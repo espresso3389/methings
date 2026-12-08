@@ -20,6 +20,7 @@ data class ToolCall(
     val id: String,
     val name: String,
     val arguments: JSONObject,
+    val extraContent: JSONObject? = null,
 )
 
 data class ToolResult(
@@ -253,6 +254,9 @@ class LlmClient {
                                     put(JSONObject().apply {
                                         put("id", tc.id)
                                         put("type", "function")
+                                        if (tc.extraContent != null) {
+                                            put("extra_content", tc.extraContent)
+                                        }
                                         put("function", JSONObject().apply {
                                             put("name", tc.name)
                                             put("arguments", tc.arguments.toString())
@@ -345,6 +349,7 @@ class LlmClient {
                             id = tc.optString("id"),
                             name = fn.optString("name"),
                             arguments = argJson,
+                            extraContent = tc.optJSONObject("extra_content"),
                         )
                     )
                 }
