@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Silicon Labs CP210x (M5Stack Basic, Gray, Fire, Core2 v1.0, StickC) -->
+    <usb-device vendor-id="4292" product-id="60000" /> <!-- 0x10C4 / 0xEA60 CP2102/CP2104 -->
+    <usb-device vendor-id="4292" product-id="60016" /> <!-- 0x10C4 / 0xEA70 CP2105 -->
+    <usb-device vendor-id="4292" product-id="60017" /> <!-- 0x10C4 / 0xEA71 CP2108 -->
+
+    <!-- WCH CH340 / CH341 / CH9102 (M5Stack Core2 v1.1, StickC Plus2, Atom Lite/Matrix) -->
+    <usb-device vendor-id="6790" product-id="29987" /> <!-- 0x1A86 / 0x7523 CH340 -->
+    <usb-device vendor-id="6790" product-id="21972" /> <!-- 0x1A86 / 0x55D4 CH9102 -->
+    <usb-device vendor-id="6790" product-id="21971" /> <!-- 0x1A86 / 0x55D3 CH343 -->
+    <usb-device vendor-id="6790" product-id="21795" /> <!-- 0x1A86 / 0x5523 CH341 -->
+
+    <!-- Espressif Native USB JTAG / Serial CDC-ACM (M5Stack CoreS3, AtomS3, Cardputer, Dial, ESP32-S3/C3/C6) -->
+    <usb-device vendor-id="12346" product-id="4097" /> <!-- 0x303A / 0x1001 ESP32-S3/C3 JTAG/Serial -->
+    <usb-device vendor-id="12346" product-id="2" />    <!-- 0x303A / 0x0002 ESP32-S2 -->
+    <usb-device vendor-id="12346" />                  <!-- Any Espressif USB device -->
+
+    <!-- FTDI (FT232R, FT2232, FT231X) -->
+    <usb-device vendor-id="1027" product-id="24577" /> <!-- 0x0403 / 0x6001 -->
+    <usb-device vendor-id="1027" product-id="24592" /> <!-- 0x0403 / 0x6010 -->
+    <usb-device vendor-id="1027" product-id="24597" /> <!-- 0x0403 / 0x6015 -->
+
+    <!-- Arduino / Raspberry Pi Pico / Generic CDC-ACM -->
+    <usb-device vendor-id="9025" />  <!-- 0x2341 Arduino -->
+    <usb-device vendor-id="11914" /> <!-- 0x2E8A Raspberry Pi Pico -->
+    <usb-device class="2" />         <!-- USB_CLASS_COMM (CDC-ACM) -->
+</resources>

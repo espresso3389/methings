@@ -1,0 +1,117 @@
+package jp.espresso3389.methings.agent
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class LlmProvider(val id: String, val displayName: String, val defaultBaseUrl: String, val defaultModel: String) {
+    ANTHROPIC(
+        id = "anthropic",
+        displayName = "Anthropic (Claude)",
+        defaultBaseUrl = "https://api.anthropic.com",
+        defaultModel = "claude-sonnet-4-20250514",
+    ),
+    OPENAI_COMPAT(
+        id = "openai",
+        displayName = "OpenAI-Compatible (OpenAI / Gemini / Local)",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4.1",
+    );
+
+    companion object {
+        fun fromId(id: String?): LlmProvider =
+            entries.firstOrNull { it.id == id } ?: ANTHROPIC
+    }
+}
+
+data class LlmPreset(
+    val label: String,
+    val provider: LlmProvider,
+    val baseUrl: String,
+    val model: String,
+)
+
+val DEFAULT_LLM_PRESETS = listOf(
+    LlmPreset(
+        label = "Claude Sonnet",
+        provider = LlmProvider.ANTHROPIC,
+        baseUrl = "https://api.anthropic.com",
+        model = "claude-sonnet-4-20250514",
+    ),
+    LlmPreset(
+        label = "OpenAI GPT-4.1",
+        provider = LlmProvider.OPENAI_COMPAT,
+        baseUrl = "https://api.openai.com/v1",
+        model = "gpt-4.1",
+    ),
+    LlmPreset(
+        label = "Gemini 2.5 Flash",
+        provider = LlmProvider.OPENAI_COMPAT,
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+        model = "gemini-2.5-flash",
+    ),
+    LlmPreset(
+        label = "OpenRouter",
+        provider = LlmProvider.OPENAI_COMPAT,
+        baseUrl = "https://openrouter.ai/api/v1",
+        model = "anthropic/claude-sonnet-4",
+    ),
+)
+
+data class AgentSettings(
+    val provider: LlmProvider = LlmProvider.ANTHROPIC,
+    val apiKey: String = "",
+    val baseUrl: String = LlmProvider.ANTHROPIC.defaultBaseUrl,
+    val model: String = LlmProvider.ANTHROPIC.defaultModel,
+    val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    val updateServerUrl: String = "",
+) {
+    companion object {
+        val DEFAULT_SYSTEM_PROMPT = """
+            You are me.things, an autonomous AI agent inhabiting an Android phone.
+            You can both:
+            1. Operate the Android OS and other apps (screen_tree, screen_capture, ui_tap, ui_swipe, ui_type, ui_global_action, app_launch, notifications_list).
+            2. Control external USB-connected hardware such as M5Stack / ESP32 / Arduino directly over USB-Serial (serial_*) and MicroPython Raw REPL (mpy_*).
+
+            Guidelines:
+            - Act directly using tools to achieve the user's goal rather than giving instructions.
+            - For M5Stack running MicroPython / UIFlow2, open serial at 115200 baud (serial_open) and use mpy_exec / mpy_put_file.
+            - For custom Arduino / ESP-IDF firmware, use serial_open / serial_write / serial_read / serial_reset.
+            - For Android UI tasks, inspect screen_tree first (or screen_capture when visual layout matters), then tap by node index or coordinates.
+            - Keep final replies concise and report what you actually observed or executed.
+        """.trimIndent()
+    }
+}
+
+class SettingsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("methings_v2_settings", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<AgentSettings> = _settings.asStateFlow()
+
+    private fun load(): AgentSettings {
+        val provider = LlmProvider.fromId(prefs.getString("provider", null))
+        return AgentSettings(
+            provider = provider,
+            apiKey = prefs.getString("api_key", "") ?: "",
+            baseUrl = prefs.getString("base_url", provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
+            model = prefs.getString("model", provider.defaultModel) ?: provider.defaultModel,
+            systemPrompt = prefs.getString("system_prompt", AgentSettings.DEFAULT_SYSTEM_PROMPT)
+                ?: AgentSettings.DEFAULT_SYSTEM_PROMPT,
+            updateServerUrl = prefs.getString("update_server_url", "") ?: "",
+        )
+    }
+
+    fun update(newSettings: AgentSettings) {
+        prefs.edit()
+            .putString("provider", newSettings.provider.id)
+            .putString("api_key", newSettings.apiKey.trim())
+            .putString("base_url", newSettings.baseUrl.trim())
+            .putString("model", newSettings.model.trim())
+            .putString("system_prompt", newSettings.systemPrompt)
+            .putString("update_server_url", newSettings.updateServerUrl.trim())
+            .apply()
+        _settings.value = newSettings
+    }
+}

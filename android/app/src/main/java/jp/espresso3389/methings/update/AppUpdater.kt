@@ -1,0 +1,159 @@
+package jp.espresso3389.methings.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import jp.espresso3389.methings.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+data class UpdateManifest(
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val notes: String,
+    val publishedAt: String,
+)
+
+data class UpdateCheckResult(
+    val currentVersionCode: Int,
+    val currentVersionName: String,
+    val manifest: UpdateManifest,
+    val hasUpdate: Boolean,
+)
+
+class AppUpdater(private val context: Context) {
+
+    companion object {
+        fun parseManifest(jsonText: String): UpdateManifest {
+            val obj = JSONObject(jsonText)
+            return UpdateManifest(
+                versionCode = obj.getInt("versionCode"),
+                versionName = obj.getString("versionName"),
+                apkUrl = obj.getString("apkUrl"),
+                sha256 = obj.optString("sha256", "").lowercase(),
+                sizeBytes = obj.optLong("sizeBytes", 0L),
+                notes = obj.optString("notes", ""),
+                publishedAt = obj.optString("publishedAt", ""),
+            )
+        }
+
+        fun isNewer(remoteVersionCode: Int, currentVersionCode: Int): Boolean =
+            remoteVersionCode > currentVersionCode
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    fun canInstallPackages(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    fun createInstallPermissionIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+
+    fun createInstallIntent(apkFile: File): Intent {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    suspend fun checkForUpdate(serverBaseUrl: String): Result<UpdateCheckResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = serverBaseUrl.trim().trimEnd('/')
+            require(cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
+                "Update Server URL must start with https:// (or http://)"
+            }
+            val manifestUrl = if (cleanBase.endsWith("/latest.json")) cleanBase else "$cleanBase/latest.json"
+            val req = Request.Builder().url(manifestUrl).get().build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Update check failed: HTTP ${resp.code} (${body.take(120)})")
+                }
+                val manifest = parseManifest(body)
+                UpdateCheckResult(
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    manifest = manifest,
+                    hasUpdate = isNewer(manifest.versionCode, BuildConfig.VERSION_CODE),
+                )
+            }
+        }
+    }
+
+    suspend fun downloadApk(
+        manifest: UpdateManifest,
+        onProgress: (percent: Int) -> Unit,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val outFile = File(dir, "methings-v2-update.apk")
+            val tmpFile = File(dir, "methings-v2-update.apk.part")
+
+            val req = Request.Builder().url(manifest.apkUrl).get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("APK download failed: HTTP ${resp.code}")
+                }
+                val body = resp.body ?: throw IllegalStateException("Empty APK response")
+                val totalBytes = body.contentLength().takeIf { it > 0 } ?: manifest.sizeBytes
+                val digest = MessageDigest.getInstance("SHA-256")
+
+                body.byteStream().use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastPct = -1
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            digest.update(buf, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    onProgress(pct)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (manifest.sha256.isNotBlank() && actualSha != manifest.sha256.lowercase()) {
+                    tmpFile.delete()
+                    throw IllegalStateException("SHA-256 mismatch! Expected ${manifest.sha256.take(12)}..., got ${actualSha.take(12)}...")
+                }
+
+                if (outFile.exists()) outFile.delete()
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.copyTo(outFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                onProgress(100)
+                outFile
+            }
+        }
+    }
+}

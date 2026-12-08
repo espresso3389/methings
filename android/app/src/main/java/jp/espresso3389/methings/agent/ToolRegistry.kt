@@ -1,0 +1,540 @@
+package jp.espresso3389.methings.agent
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.speech.tts.TextToSpeech
+import jp.espresso3389.methings.accessibility.AgentAccessibilityService
+import jp.espresso3389.methings.notification.AgentNotificationListener
+import jp.espresso3389.methings.usb.MicroPythonClient
+import jp.espresso3389.methings.usb.UsbSerialManager
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+
+class ToolRegistry(
+    private val context: Context,
+    private val usbSerial: UsbSerialManager,
+    private val microPython: MicroPythonClient,
+) {
+    private var tts: TextToSpeech? = null
+
+    val specs: List<ToolSpec> = listOf(
+        // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
+        tool(
+            "serial_list",
+            "List connected USB devices and detected USB-Serial drivers (CP210x, CH34x/CH9102, FTDI, ESP32 CDC-ACM).",
+            obj(),
+        ),
+        tool(
+            "serial_open",
+            "Open a USB-Serial connection to a connected microcontroller (e.g. M5Stack, ESP32, Arduino). Requests Android USB permission if needed.",
+            obj(
+                "device_id" to prop("integer", "Optional USB device_id from serial_list. Omit to auto-select the first serial device."),
+                "baud_rate" to prop("integer", "Baud rate (default 115200)."),
+                "dtr" to prop("boolean", "Initial DTR state (default false so ESP32 does not reset)."),
+                "rts" to prop("boolean", "Initial RTS state (default false)."),
+            ),
+        ),
+        tool(
+            "serial_write",
+            "Write raw data or commands to the open USB-Serial port.",
+            obj(
+                "data" to prop("string", "Data to send."),
+                "encoding" to prop("string", "utf8 (default), hex, or base64."),
+                "append_newline" to prop("boolean", "Append \\r\\n when encoding is utf8 (default false)."),
+            ),
+            required = listOf("data"),
+        ),
+        tool(
+            "serial_read",
+            "Read buffered or incoming bytes from the open USB-Serial port.",
+            obj(
+                "timeout_ms" to prop("integer", "Max time to wait in milliseconds (default 1000)."),
+                "until" to prop("string", "Optional UTF-8 delimiter string to stop reading at."),
+                "max_bytes" to prop("integer", "Max bytes to read (default 16384)."),
+            ),
+        ),
+        tool(
+            "serial_set_signals",
+            "Set DTR and/or RTS modem control lines on the open USB-Serial port.",
+            obj(
+                "dtr" to prop("boolean", "DTR line state."),
+                "rts" to prop("boolean", "RTS line state."),
+            ),
+        ),
+        tool(
+            "serial_reset",
+            "Reset an ESP32 / M5Stack board using the standard DTR/RTS auto-reset sequence.",
+            obj(
+                "mode" to prop("string", "normal (default) or bootloader."),
+            ),
+        ),
+        tool(
+            "serial_close",
+            "Close the active USB-Serial connection.",
+            obj(),
+        ),
+
+        // --- MicroPython Raw REPL (M5Stack UIFlow2 / MicroPython) ---
+        tool(
+            "mpy_exec",
+            "Execute Python code directly on a connected MicroPython / UIFlow2 board (e.g. M5Stack) via Raw REPL and return stdout/stderr.",
+            obj(
+                "code" to prop("string", "MicroPython code to execute."),
+                "timeout_ms" to prop("integer", "Execution timeout in ms (default 10000)."),
+            ),
+            required = listOf("code"),
+        ),
+        tool(
+            "mpy_put_file",
+            "Write a file to the connected MicroPython board's flash filesystem (e.g. main.py or a helper module).",
+            obj(
+                "path" to prop("string", "Destination path on the board (e.g. main.py)."),
+                "content" to prop("string", "UTF-8 file content."),
+            ),
+            required = listOf("path", "content"),
+        ),
+        tool(
+            "mpy_get_file",
+            "Read a UTF-8 file from the connected MicroPython board's flash filesystem.",
+            obj(
+                "path" to prop("string", "File path on the board."),
+            ),
+            required = listOf("path"),
+        ),
+        tool(
+            "mpy_list_files",
+            "List files in a directory on the connected MicroPython board.",
+            obj(
+                "dir" to prop("string", "Directory path (default '.')."),
+            ),
+        ),
+        tool(
+            "mpy_soft_reset",
+            "Soft-reboot the connected MicroPython board (Ctrl-D in friendly REPL) and return its boot banner.",
+            obj(),
+        ),
+
+        // --- Android OS Possession (Accessibility + Notifications) ---
+        tool(
+            "screen_tree",
+            "Read the current Android screen's interactive UI elements (indices, labels, bounds, clickable/editable flags).",
+            obj(
+                "max_nodes" to prop("integer", "Maximum UI nodes to return (default 120)."),
+            ),
+        ),
+        tool(
+            "screen_capture",
+            "Capture a screenshot of the current Android screen and return it as a vision image.",
+            obj(
+                "max_edge" to prop("integer", "Max image edge in pixels (default 1080)."),
+            ),
+        ),
+        tool(
+            "ui_tap",
+            "Tap a UI element by index from the latest screen_tree, or by explicit (x, y) screen coordinates.",
+            obj(
+                "index" to prop("integer", "Element index from the last screen_tree call."),
+                "x" to prop("number", "X coordinate in pixels."),
+                "y" to prop("number", "Y coordinate in pixels."),
+                "long_press" to prop("boolean", "Hold for 600ms instead of a short tap (default false)."),
+            ),
+        ),
+        tool(
+            "ui_swipe",
+            "Swipe from (x1, y1) to (x2, y2) on the Android screen.",
+            obj(
+                "x1" to prop("number", "Start X"),
+                "y1" to prop("number", "Start Y"),
+                "x2" to prop("number", "End X"),
+                "y2" to prop("number", "End Y"),
+                "duration_ms" to prop("integer", "Swipe duration in ms (default 300)."),
+            ),
+            required = listOf("x1", "y1", "x2", "y2"),
+        ),
+        tool(
+            "ui_type",
+            "Set text on the currently focused (or first visible) editable text field.",
+            obj(
+                "text" to prop("string", "Text to enter."),
+            ),
+            required = listOf("text"),
+        ),
+        tool(
+            "ui_global_action",
+            "Perform a global Android navigation action.",
+            obj(
+                "action" to prop("string", "One of: back, home, recents, notifications, quick_settings."),
+            ),
+            required = listOf("action"),
+        ),
+        tool(
+            "app_launch",
+            "Launch an installed Android app by package name.",
+            obj(
+                "package_name" to prop("string", "Android package name (e.g. com.android.settings)."),
+            ),
+            required = listOf("package_name"),
+        ),
+        tool(
+            "app_list",
+            "List launchable apps installed on this Android device, optionally filtered by keyword.",
+            obj(
+                "query" to prop("string", "Optional case-insensitive filter on app label or package name."),
+            ),
+        ),
+        tool(
+            "notifications_list",
+            "Read current/recent Android notifications (requires Notification Listener permission).",
+            obj(),
+        ),
+
+        // --- Device Utilities ---
+        tool(
+            "device_info",
+            "Return basic Android device info and status of Accessibility, Notifications, and USB-Serial.",
+            obj(),
+        ),
+        tool(
+            "tts_speak",
+            "Speak text aloud through the Android device speaker using Text-To-Speech.",
+            obj(
+                "text" to prop("string", "Text to speak."),
+            ),
+            required = listOf("text"),
+        ),
+        tool(
+            "sleep",
+            "Pause execution for a given number of milliseconds (e.g. while waiting for an app or microcontroller to settle).",
+            obj(
+                "ms" to prop("integer", "Milliseconds to sleep (max 30000)."),
+            ),
+            required = listOf("ms"),
+        ),
+    )
+
+    suspend fun execute(call: ToolCall): ToolResult {
+        val args = call.arguments
+        return try {
+            when (call.name) {
+                "serial_list" -> {
+                    val devices = usbSerial.listDevices()
+                    val arr = JSONArray()
+                    for (d in devices) {
+                        arr.put(JSONObject().apply {
+                            put("device_id", d.deviceId)
+                            put("device_name", d.deviceName)
+                            put("vid", "0x${d.vendorId.toString(16)}")
+                            put("pid", "0x${d.productId.toString(16)}")
+                            put("product_name", d.productName ?: "")
+                            put("manufacturer", d.manufacturerName ?: "")
+                            put("driver", d.driverName ?: "unsupported")
+                            put("has_permission", d.hasPermission)
+                        })
+                    }
+                    ok(call, JSONObject().put("count", devices.size).put("devices", arr).toString())
+                }
+
+                "serial_open" -> {
+                    val deviceId = if (args.has("device_id")) args.optInt("device_id") else null
+                    val baud = args.optInt("baud_rate", 115200)
+                    val dtr = args.optBoolean("dtr", false)
+                    val rts = args.optBoolean("rts", false)
+                    val res = usbSerial.open(deviceId = deviceId, baudRate = baud, dtr = dtr, rts = rts)
+                    res.fold(
+                        onSuccess = { d ->
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("status", "open")
+                                    .put("device_id", d.deviceId)
+                                    .put("product_name", d.productName ?: d.deviceName)
+                                    .put("driver", d.driverName)
+                                    .put("baud_rate", baud)
+                                    .toString()
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Failed to open serial port") }
+                    )
+                }
+
+                "serial_write" -> {
+                    val raw = args.getString("data")
+                    val enc = args.optString("encoding", "utf8")
+                    val newline = args.optBoolean("append_newline", false)
+                    val payload = if (newline && enc.lowercase() in setOf("utf8", "text", "ascii")) "$raw\r\n" else raw
+                    val written = usbSerial.writeEncoded(payload, enc)
+                    ok(call, JSONObject().put("bytes_written", written).toString())
+                }
+
+                "serial_read" -> {
+                    val timeoutMs = args.optLong("timeout_ms", 1000L).coerceIn(10L, 30_000L)
+                    val until = args.optString("until", "").takeIf { it.isNotEmpty() }
+                        ?.toByteArray(StandardCharsets.UTF_8)
+                    val maxBytes = args.optInt("max_bytes", 16384).coerceIn(1, 65536)
+                    val bytes = usbSerial.readBytes(timeoutMs = timeoutMs, until = until, maxBytes = maxBytes)
+                    ok(
+                        call,
+                        JSONObject()
+                            .put("bytes_read", bytes.size)
+                            .put("text", String(bytes, StandardCharsets.UTF_8))
+                            .toString()
+                    )
+                }
+
+                "serial_set_signals" -> {
+                    val dtr = if (args.has("dtr")) args.optBoolean("dtr") else null
+                    val rts = if (args.has("rts")) args.optBoolean("rts") else null
+                    usbSerial.setSignals(dtr, rts)
+                    ok(call, JSONObject().put("status", "ok").toString())
+                }
+
+                "serial_reset" -> {
+                    val mode = args.optString("mode", "normal").lowercase()
+                    usbSerial.resetEsp32(bootloader = mode == "bootloader")
+                    ok(call, JSONObject().put("status", "reset_sent").put("mode", mode).toString())
+                }
+
+                "serial_close" -> {
+                    usbSerial.close()
+                    ok(call, JSONObject().put("status", "closed").toString())
+                }
+
+                "mpy_exec" -> {
+                    val code = args.getString("code")
+                    val timeoutMs = args.optLong("timeout_ms", 10_000L).coerceIn(500L, 60_000L)
+                    val res = microPython.exec(code, timeoutMs)
+                    val out = JSONObject()
+                        .put("ok", res.ok)
+                        .put("stdout", res.stdout)
+                        .put("stderr", res.stderr)
+                    if (res.error != null) out.put("error", res.error)
+                    ToolResult(call.id, call.name, out.toString(), isError = !res.ok)
+                }
+
+                "mpy_put_file" -> {
+                    val path = args.getString("path")
+                    val content = args.getString("content").toByteArray(StandardCharsets.UTF_8)
+                    val res = microPython.putFile(path, content)
+                    val out = JSONObject()
+                        .put("ok", res.ok)
+                        .put("stdout", res.stdout)
+                        .put("stderr", res.stderr)
+                    if (res.error != null) out.put("error", res.error)
+                    ToolResult(call.id, call.name, out.toString(), isError = !res.ok)
+                }
+
+                "mpy_get_file" -> {
+                    val path = args.getString("path")
+                    val res = microPython.getFile(path)
+                    val out = JSONObject()
+                        .put("ok", res.ok)
+                        .put("content", res.stdout)
+                        .put("stderr", res.stderr)
+                    if (res.error != null) out.put("error", res.error)
+                    ToolResult(call.id, call.name, out.toString(), isError = !res.ok)
+                }
+
+                "mpy_list_files" -> {
+                    val dir = args.optString("dir", ".")
+                    val res = microPython.listFiles(dir)
+                    val out = JSONObject()
+                        .put("ok", res.ok)
+                        .put("files", res.stdout.trim())
+                        .put("stderr", res.stderr)
+                    if (res.error != null) out.put("error", res.error)
+                    ToolResult(call.id, call.name, out.toString(), isError = !res.ok)
+                }
+
+                "mpy_soft_reset" -> {
+                    val banner = microPython.softReset()
+                    ok(call, JSONObject().put("banner", banner).toString())
+                }
+
+                "screen_tree" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled. Ask the user to enable it in the Device tab.")
+                    val maxNodes = args.optInt("max_nodes", 120).coerceIn(10, 300)
+                    val snap = svc.dumpUiTree(maxNodes)
+                    ok(call, snap.toCompactText())
+                }
+
+                "screen_capture" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled. Ask the user to enable it in the Device tab.")
+                    val maxEdge = args.optInt("max_edge", 1080).coerceIn(360, 1920)
+                    val res = svc.captureScreenshotBase64(maxEdge = maxEdge)
+                    res.fold(
+                        onSuccess = { b64 ->
+                            ToolResult(
+                                toolCallId = call.id,
+                                toolName = call.name,
+                                text = "Screenshot captured (JPEG, max_edge=$maxEdge).",
+                                imageBase64Jpeg = b64,
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Screenshot failed") }
+                    )
+                }
+
+                "ui_tap" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    val longPress = args.optBoolean("long_press", false)
+                    val duration = if (longPress) 600L else 60L
+                    val success = if (args.has("index")) {
+                        svc.tapNode(args.getInt("index"))
+                    } else if (args.has("x") && args.has("y")) {
+                        svc.tap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat(), duration)
+                    } else {
+                        return err(call, "Provide either 'index' or both 'x' and 'y'.")
+                    }
+                    ok(call, JSONObject().put("tapped", success).toString())
+                }
+
+                "ui_swipe" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    val success = svc.swipe(
+                        x1 = args.getDouble("x1").toFloat(),
+                        y1 = args.getDouble("y1").toFloat(),
+                        x2 = args.getDouble("x2").toFloat(),
+                        y2 = args.getDouble("y2").toFloat(),
+                        durationMs = args.optLong("duration_ms", 300L),
+                    )
+                    ok(call, JSONObject().put("swiped", success).toString())
+                }
+
+                "ui_type" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    val success = svc.typeText(args.getString("text"))
+                    ok(call, JSONObject().put("typed", success).toString())
+                }
+
+                "ui_global_action" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    val action = args.getString("action")
+                    val success = svc.performNamedGlobalAction(action)
+                    ok(call, JSONObject().put("performed", success).put("action", action).toString())
+                }
+
+                "app_launch" -> {
+                    val pkg = args.getString("package_name")
+                    val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                        ?: return err(call, "No launchable activity found for package '$pkg'")
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    ok(call, JSONObject().put("launched", pkg).toString())
+                }
+
+                "app_list" -> {
+                    val query = args.optString("query", "").trim().lowercase()
+                    val pm = context.packageManager
+                    val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val resolved = pm.queryIntentActivities(launchIntent, 0)
+                    val arr = JSONArray()
+                    for (ri in resolved) {
+                        val pkg = ri.activityInfo.packageName
+                        val label = ri.loadLabel(pm).toString()
+                        if (query.isEmpty() || pkg.lowercase().contains(query) || label.lowercase().contains(query)) {
+                            arr.put(JSONObject().put("label", label).put("package", pkg))
+                        }
+                        if (arr.length() >= 80) break
+                    }
+                    ok(call, JSONObject().put("count", arr.length()).put("apps", arr).toString())
+                }
+
+                "notifications_list" -> {
+                    val listener = AgentNotificationListener.instance.value
+                        ?: return err(call, "Notification Listener is not enabled. Ask the user to enable it in the Device tab.")
+                    val items = listener.getCurrentNotifications()
+                    val arr = JSONArray()
+                    for (n in items.take(30)) {
+                        arr.put(JSONObject().apply {
+                            put("package", n.packageName)
+                            put("title", n.title)
+                            put("text", n.text)
+                            put("post_time_ms", n.postTimeMs)
+                        })
+                    }
+                    ok(call, JSONObject().put("count", arr.length()).put("notifications", arr).toString())
+                }
+
+                "device_info" -> {
+                    val info = JSONObject().apply {
+                        put("manufacturer", Build.MANUFACTURER)
+                        put("model", Build.MODEL)
+                        put("android_release", Build.VERSION.RELEASE)
+                        put("sdk_int", Build.VERSION.SDK_INT)
+                        put("accessibility_connected", AgentAccessibilityService.instance.value != null)
+                        put("notification_listener_connected", AgentNotificationListener.instance.value != null)
+                        put("usb_serial_open", usbSerial.isOpen)
+                        put("usb_devices_detected", usbSerial.listDevices().size)
+                    }
+                    ok(call, info.toString())
+                }
+
+                "tts_speak" -> {
+                    val text = args.getString("text")
+                    speakText(text)
+                    ok(call, JSONObject().put("spoken", text).toString())
+                }
+
+                "sleep" -> {
+                    val ms = args.getLong("ms").coerceIn(0L, 30_000L)
+                    delay(ms)
+                    ok(call, JSONObject().put("slept_ms", ms).toString())
+                }
+
+                else -> err(call, "Unknown tool: ${call.name}")
+            }
+        } catch (e: Exception) {
+            err(call, "${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun speakText(text: String) {
+        val engine = tts
+        if (engine != null) {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "methings_tts")
+        } else {
+            tts = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "methings_tts")
+                }
+            }
+        }
+    }
+
+    private fun ok(call: ToolCall, text: String) = ToolResult(call.id, call.name, text, isError = false)
+    private fun err(call: ToolCall, msg: String) = ToolResult(call.id, call.name, JSONObject().put("error", msg).toString(), isError = true)
+
+    private fun tool(
+        name: String,
+        description: String,
+        properties: JSONObject,
+        required: List<String> = emptyList(),
+    ): ToolSpec {
+        val schema = JSONObject().apply {
+            put("type", "object")
+            put("properties", properties)
+            if (required.isNotEmpty()) {
+                put("required", JSONArray(required))
+            }
+        }
+        return ToolSpec(name, description, schema)
+    }
+
+    private fun obj(vararg pairs: Pair<String, JSONObject>): JSONObject {
+        val o = JSONObject()
+        for ((k, v) in pairs) o.put(k, v)
+        return o
+    }
+
+    private fun prop(type: String, description: String): JSONObject =
+        JSONObject().put("type", type).put("description", description)
+}

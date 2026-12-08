@@ -1,0 +1,10 @@
+name = "methings-v2-updates"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "RELEASES_BUCKET"
+bucket_name = "methings-v2-releases"
+
+# Set PUBLISH_TOKEN as a secret before publishing:
+#   wrangler secret put PUBLISH_TOKEN

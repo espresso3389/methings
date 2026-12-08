@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">me.things v2</string>
+    <string name="accessibility_service_label">me.things Agent Control</string>
+    <string name="accessibility_service_description">Allows the on-device AI agent to read UI elements, capture screenshots, and perform taps, swipes, and text input across apps.</string>
+    <string name="notification_listener_label">me.things Notification Sensor</string>
+</resources>
