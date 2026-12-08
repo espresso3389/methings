@@ -1,10 +1,11 @@
 name = "methings-v2-updates"
+account_id = "d971ee4ff473a231eab3cc9806bd60e6"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
-[[r2_buckets]]
-binding = "RELEASES_BUCKET"
-bucket_name = "methings-v2-releases"
+[[kv_namespaces]]
+binding = "RELEASES_KV"
+id = "38a23f25a515434394112eab0dc6aa96"
 
 # Set PUBLISH_TOKEN as a secret before publishing:
 #   wrangler secret put PUBLISH_TOKEN

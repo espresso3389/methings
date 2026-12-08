@@ -65,9 +65,10 @@ data class AgentSettings(
     val baseUrl: String = LlmProvider.ANTHROPIC.defaultBaseUrl,
     val model: String = LlmProvider.ANTHROPIC.defaultModel,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
-    val updateServerUrl: String = "",
+    val updateServerUrl: String = DEFAULT_UPDATE_SERVER_URL,
 ) {
     companion object {
+        const val DEFAULT_UPDATE_SERVER_URL = "https://methings-v2-updates.clairchant.workers.dev"
         val DEFAULT_SYSTEM_PROMPT = """
             You are me.things, an autonomous AI agent inhabiting an Android phone.
             You can both:
@@ -99,7 +100,8 @@ class SettingsStore(context: Context) {
             model = prefs.getString("model", provider.defaultModel) ?: provider.defaultModel,
             systemPrompt = prefs.getString("system_prompt", AgentSettings.DEFAULT_SYSTEM_PROMPT)
                 ?: AgentSettings.DEFAULT_SYSTEM_PROMPT,
-            updateServerUrl = prefs.getString("update_server_url", "") ?: "",
+            updateServerUrl = prefs.getString("update_server_url", AgentSettings.DEFAULT_UPDATE_SERVER_URL)
+                ?.takeIf { it.isNotBlank() } ?: AgentSettings.DEFAULT_UPDATE_SERVER_URL,
         )
     }
 

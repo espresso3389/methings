@@ -1,11 +1,12 @@
 /**
- * Cloudflare Worker + R2 release host for me.things v2.
+ * Cloudflare Worker + Workers KV (chunked) release host for me.things v2.
  *
  * Routes:
- *   GET  /                     -> Mobile-friendly download & release notes page
- *   GET  /latest.json          -> Update manifest for the Android in-app updater
- *   GET  /releases/<filename>  -> Streams APK from R2
- *   PUT  /admin/publish        -> Authenticated APK + latest.json upload (Bearer PUBLISH_TOKEN)
+ *   GET  /                       -> Mobile-friendly download & release notes page
+ *   GET  /latest.json            -> Update manifest for the Android in-app updater
+ *   GET  /releases/<filename>    -> Streams chunked APK from Workers KV
+ *   PUT  /admin/publish-chunk    -> Uploads a single binary chunk (?filename=...&index=0)
+ *   POST /admin/publish-commit   -> Finalizes release metadata & updates latest.json
  */
 
 const LATEST_KEY = "latest.json";
@@ -29,16 +30,32 @@ export default {
 
     if (request.method === "GET" && path.startsWith("/releases/")) {
       const filename = path.slice("/releases/".length);
-      return handleDownloadApk(filename, request, env);
+      return handleDownloadApk(filename, env);
     }
 
-    if (request.method === "PUT" && path === "/admin/publish") {
-      return handlePublish(request, url, env);
+    if (request.method === "PUT" && path === "/admin/publish-chunk") {
+      return handlePublishChunk(request, url, env);
+    }
+
+    if (request.method === "POST" && path === "/admin/publish-commit") {
+      return handlePublishCommit(request, url, env);
     }
 
     return jsonResponse({ error: "not_found" }, 404);
   },
 };
+
+function requireAdminAuth(request, env) {
+  const expectedToken = env.PUBLISH_TOKEN || "";
+  if (!expectedToken) {
+    return jsonResponse({ error: "publish_token_not_configured" }, 500);
+  }
+  const auth = request.headers.get("authorization") || "";
+  if (auth !== `Bearer ${expectedToken}`) {
+    return jsonResponse({ error: "unauthorized" }, 401);
+  }
+  return null;
+}
 
 async function handleLandingPage(url, env) {
   const manifest = await readLatestManifest(env);
@@ -60,96 +77,128 @@ async function handleLatestJson(env) {
   return jsonResponse(manifest, 200, { "cache-control": "no-cache" });
 }
 
-async function handleDownloadApk(filename, request, env) {
-  if (!filename || filename.includes("/") || filename.includes("..") || !filename.endsWith(".apk")) {
+async function handleDownloadApk(filename, env) {
+  if (!isValidApkFilename(filename)) {
     return jsonResponse({ error: "invalid_filename" }, 400);
   }
-  const obj = await env.RELEASES_BUCKET.get(`releases/${filename}`, {
-    range: request.headers,
-  });
-  if (!obj) {
+
+  const metaRaw = await env.RELEASES_KV.get(`meta:${filename}`);
+  if (!metaRaw) {
     return jsonResponse({ error: "apk_not_found" }, 404);
   }
+  const meta = JSON.parse(metaRaw);
+  const chunkCount = Number(meta.chunkCount || 0);
+  if (!Number.isInteger(chunkCount) || chunkCount <= 0) {
+    return jsonResponse({ error: "corrupt_release_meta" }, 500);
+  }
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      try {
+        for (let i = 0; i < chunkCount; i++) {
+          const chunk = await env.RELEASES_KV.get(`chunk:${filename}:${i}`, "arrayBuffer");
+          if (!chunk) {
+            controller.error(new Error(`Missing chunk ${i} for ${filename}`));
+            return;
+          }
+          controller.enqueue(new Uint8Array(chunk));
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+  });
 
   const headers = new Headers(corsHeaders());
-  obj.writeHttpMetadata(headers);
   headers.set("content-type", "application/vnd.android.package-archive");
   headers.set("content-disposition", `attachment; filename="${filename}"`);
-  headers.set("etag", obj.httpEtag);
-  if (obj.size != null) {
-    headers.set("content-length", String(obj.size));
+  if (meta.sizeBytes) {
+    headers.set("content-length", String(meta.sizeBytes));
   }
-  return new Response(obj.body, { status: 200, headers });
+  if (meta.sha256) {
+    headers.set("etag", `"${meta.sha256}"`);
+  }
+  return new Response(stream, { status: 200, headers });
 }
 
-async function handlePublish(request, url, env) {
-  const expectedToken = env.PUBLISH_TOKEN || "";
-  if (!expectedToken) {
-    return jsonResponse({ error: "publish_token_not_configured" }, 500);
-  }
-  const auth = request.headers.get("authorization") || "";
-  if (auth !== `Bearer ${expectedToken}`) {
-    return jsonResponse({ error: "unauthorized" }, 401);
+async function handlePublishChunk(request, url, env) {
+  const authErr = requireAdminAuth(request, env);
+  if (authErr) return authErr;
+
+  const filename = (url.searchParams.get("filename") || "").trim();
+  const index = Number(url.searchParams.get("index"));
+  if (!isValidApkFilename(filename) || !Number.isInteger(index) || index < 0 || index > 500) {
+    return jsonResponse({ error: "invalid_filename_or_index" }, 400);
   }
 
-  const versionCode = Number(url.searchParams.get("versionCode") || "0");
-  const versionName = (url.searchParams.get("versionName") || "").trim();
-  const notes = (url.searchParams.get("notes") || "").trim();
-  const filenameParam = (url.searchParams.get("filename") || "").trim();
+  const buf = await request.arrayBuffer();
+  if (buf.byteLength === 0) {
+    return jsonResponse({ error: "empty_chunk" }, 400);
+  }
+
+  await env.RELEASES_KV.put(`chunk:${filename}:${index}`, buf);
+  return jsonResponse({ ok: true, filename, index, bytes: buf.byteLength }, 200);
+}
+
+async function handlePublishCommit(request, url, env) {
+  const authErr = requireAdminAuth(request, env);
+  if (authErr) return authErr;
+
+  const body = await request.json();
+  const versionCode = Number(body.versionCode || 0);
+  const versionName = String(body.versionName || "").trim();
+  const filename = String(body.filename || "").trim();
+  const sha256 = String(body.sha256 || "").trim().toLowerCase();
+  const sizeBytes = Number(body.sizeBytes || 0);
+  const chunkCount = Number(body.chunkCount || 0);
+  const notes = String(body.notes || "").trim();
 
   if (!Number.isInteger(versionCode) || versionCode <= 0 || !versionName) {
-    return jsonResponse({ error: "versionCode (positive int) and versionName are required" }, 400);
+    return jsonResponse({ error: "versionCode and versionName are required" }, 400);
   }
-
-  const safeName = (filenameParam || `methings-v2-${versionName.replace(/[^a-zA-Z0-9._-]/g, "_")}.apk`);
-  if (!safeName.endsWith(".apk") || safeName.includes("/") || safeName.includes("..")) {
-    return jsonResponse({ error: "invalid_filename" }, 400);
+  if (!isValidApkFilename(filename) || !Number.isInteger(chunkCount) || chunkCount <= 0) {
+    return jsonResponse({ error: "invalid_filename_or_chunkCount" }, 400);
   }
-
-  const apkBuffer = await request.arrayBuffer();
-  if (apkBuffer.byteLength < 1024) {
-    return jsonResponse({ error: "apk_too_small" }, 400);
-  }
-
-  const digest = await crypto.subtle.digest("SHA-256", apkBuffer);
-  const sha256 = [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  const r2Key = `releases/${safeName}`;
-  await env.RELEASES_BUCKET.put(r2Key, apkBuffer, {
-    httpMetadata: { contentType: "application/vnd.android.package-archive" },
-    customMetadata: { versionCode: String(versionCode), versionName, sha256 },
-  });
 
   const manifest = {
     versionCode,
     versionName,
-    filename: safeName,
-    apkUrl: `${url.origin}/releases/${safeName}`,
+    filename,
+    apkUrl: `${url.origin}/releases/${filename}`,
     sha256,
-    sizeBytes: apkBuffer.byteLength,
+    sizeBytes,
+    chunkCount,
     notes,
     publishedAt: new Date().toISOString(),
   };
 
-  await env.RELEASES_BUCKET.put(LATEST_KEY, JSON.stringify(manifest, null, 2), {
-    httpMetadata: { contentType: "application/json; charset=utf-8" },
-  });
+  await env.RELEASES_KV.put(`meta:${filename}`, JSON.stringify(manifest));
+  await env.RELEASES_KV.put(LATEST_KEY, JSON.stringify(manifest, null, 2));
 
   return jsonResponse({ ok: true, manifest }, 200);
 }
 
 async function readLatestManifest(env) {
-  const obj = await env.RELEASES_BUCKET.get(LATEST_KEY);
-  if (!obj) return null;
-  return JSON.parse(await obj.text());
+  const raw = await env.RELEASES_KV.get(LATEST_KEY);
+  if (!raw) return null;
+  return JSON.parse(raw);
+}
+
+function isValidApkFilename(filename) {
+  return Boolean(
+    filename &&
+      filename.endsWith(".apk") &&
+      !filename.includes("/") &&
+      !filename.includes("..") &&
+      /^[a-zA-Z0-9._-]+$/.test(filename)
+  );
 }
 
 function corsHeaders() {
   return {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET, PUT, OPTIONS",
+    "access-control-allow-methods": "GET, PUT, POST, OPTIONS",
     "access-control-allow-headers": "authorization, content-type",
   };
 }
@@ -192,7 +241,7 @@ function renderLandingHtml(manifest, origin) {
         <h3>「未確認のデベロッパー」や Play プロテクトで止められた場合</h3>
         <ol class="steps">
           <li>インストール警告が出たら <b>「詳細」</b>（または「詳細を表示」）をタップし、<b>「インストールする」</b> を選択してください。</li>
-          <li>Android のデベロッパー確認／高度な保護機能でブロックされる場合は、<b>Google Play ストア &rarr; 右上アイコン &rarr; Play プロテクト &rarr; 右上⚙</b> から保護設定を確認するか、PC から <code>adb install -r</code>（または <code>.\scripts\adb_setup.ps1</code>）でインストールしてください。</li>
+          <li>Android のデベロッパー確認／高度な保護機能でブロックされる場合は、<b>Google Play ストア &rarr; 右上アイコン &rarr; Play プロテクト &rarr; 右上⚙</b> から保護設定を確認するか、PC から <code>adb install -r</code>（または <code>.\\scripts\\adb_setup.ps1</code>）でインストールしてください。</li>
           <li>インストール後にユーザー補助・通知アクセスが「制限付き設定」でブロックされる場合は、<b>設定 &rarr; アプリ &rarr; me.things v2 &rarr; 制限付き設定を許可</b> を有効にしてください。</li>
         </ol>
       </div>
