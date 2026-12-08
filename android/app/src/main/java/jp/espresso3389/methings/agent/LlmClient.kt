@@ -88,15 +88,17 @@ class LlmClient {
             if (settings.systemPrompt.isNotBlank()) {
                 put("system", settings.systemPrompt)
             }
-            put("tools", JSONArray().apply {
-                for (t in tools) {
-                    put(JSONObject().apply {
-                        put("name", t.name)
-                        put("description", t.description)
-                        put("input_schema", t.parametersSchema)
-                    })
-                }
-            })
+            if (tools.isNotEmpty()) {
+                put("tools", JSONArray().apply {
+                    for (t in tools) {
+                        put(JSONObject().apply {
+                            put("name", t.name)
+                            put("description", t.description)
+                            put("input_schema", t.parametersSchema)
+                        })
+                    }
+                })
+            }
             put("messages", JSONArray().apply {
                 for (m in messages) {
                     when (m) {
@@ -240,7 +242,11 @@ class LlmClient {
                 is ConversationMessage.Assistant -> {
                     msgArray.put(JSONObject().apply {
                         put("role", "assistant")
-                        put("content", m.text.ifBlank { JSONObject.NULL })
+                        if (m.text.isNotBlank()) {
+                            put("content", m.text)
+                        } else if (m.toolCalls.isEmpty()) {
+                            put("content", "")
+                        }
                         if (m.toolCalls.isNotEmpty()) {
                             put("tool_calls", JSONArray().apply {
                                 for (tc in m.toolCalls) {
@@ -263,6 +269,7 @@ class LlmClient {
                         msgArray.put(JSONObject().apply {
                             put("role", "tool")
                             put("tool_call_id", r.toolCallId)
+                            put("name", r.toolName)
                             put("content", r.text)
                         })
                         if (r.imageBase64Jpeg != null) {
@@ -291,18 +298,23 @@ class LlmClient {
         val body = JSONObject().apply {
             put("model", settings.model)
             put("messages", msgArray)
-            put("tools", JSONArray().apply {
-                for (t in tools) {
-                    put(JSONObject().apply {
-                        put("type", "function")
-                        put("function", JSONObject().apply {
-                            put("name", t.name)
-                            put("description", t.description)
-                            put("parameters", t.parametersSchema)
+            if (tools.isNotEmpty()) {
+                put("tools", JSONArray().apply {
+                    for (t in tools) {
+                        put(JSONObject().apply {
+                            put("type", "function")
+                            put("function", JSONObject().apply {
+                                put("name", t.name)
+                                put("description", t.description)
+                                val props = t.parametersSchema.optJSONObject("properties")
+                                if (props != null && props.length() > 0) {
+                                    put("parameters", t.parametersSchema)
+                                }
+                            })
                         })
-                    })
-                }
-            })
+                    }
+                })
+            }
         }
 
         val req = Request.Builder()
