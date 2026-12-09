@@ -60,6 +60,7 @@ data class ArSlamSnapshot(
     val centerMinM: Double? = null,
     val rightMinM: Double? = null,
     val frameCount: Long = 0L,
+    val egoMaskedCells: Int = 0,
     val error: String? = null,
 ) {
     fun toJson(movedSinceLastM: Double? = null): JSONObject = JSONObject().apply {
@@ -69,6 +70,7 @@ data class ArSlamSnapshot(
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
         put("frame_count", frameCount)
+        put("ego_masked_cells", egoMaskedCells)
         put(
             "pose",
             JSONObject()
@@ -113,6 +115,7 @@ class ArCoreSlamEngine(
     val liveState: StateFlow<ArSlamSnapshot> = _liveState.asStateFlow()
     private val pendingCapture = AtomicReference<CompletableDeferred<Result<Bitmap>>?>(null)
     private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
+    private val egoMask = EgoMaskTracker()
 
     @Volatile
     private var workerThread: Thread? = null
@@ -268,10 +271,15 @@ class ArCoreSlamEngine(
             arSession.resume()
 
             if (resetMap) slamEngine.reset(0.0)
+            egoMask.reset()
             startSignal.complete(Result.success(Unit))
 
             var frameCount = 0L
             var lastMapFeedMs = 0L
+            var egoRefInitialized = false
+            var egoRefX = 0.0
+            var egoRefY = 0.0
+            var egoRefYaw = 0.0
             // VIO Warp Guard: keeps map origin at (0,0) and rejects impossible motor-vibration VIO jumps
             var anchorInitialized = false
             var lastRawX = 0.0
@@ -355,8 +363,28 @@ class ArCoreSlamEngine(
                     val rollDeg = ((rawRollDeg + 90.0 + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                     val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
 
+                    // Trigger Ego-Mask self-body learning only when the robot is actively moving or rotating
+                    var shouldUpdateEgo = false
+                    if (!egoRefInitialized) {
+                        egoRefInitialized = true
+                        egoRefX = mx
+                        egoRefY = my
+                        egoRefYaw = yawDeg
+                    } else {
+                        val egoMove = hypot(mx - egoRefX, my - egoRefY)
+                        val egoDyaw = abs(((yawDeg - egoRefYaw + 540.0) % 360.0) - 180.0)
+                        if (egoMove >= 0.04 || egoDyaw >= 4.0) {
+                            shouldUpdateEgo = true
+                            egoRefX = mx
+                            egoRefY = my
+                            egoRefYaw = yawDeg
+                        }
+                    }
+
                     // Real-time obstacle distances (Depth API first, fallback to 3D PointCloud)
-                    val (depthSource, bands) = readObstacleClearance(frame, depthSupported, rawX, rawY, rawZ, yawDeg)
+                    val (depthSource, bands) = readObstacleClearance(
+                        frame, depthSupported, rawX, rawY, rawZ, yawDeg, shouldUpdateEgo
+                    )
                     val (leftM, centerM, rightM) = bands
 
                     // Feed true metric pose & depth rays into MiniSlamEngine at ~4 Hz
@@ -384,6 +412,7 @@ class ArCoreSlamEngine(
                         centerMinM = centerM,
                         rightMinM = rightM,
                         frameCount = frameCount,
+                        egoMaskedCells = egoMask.maskedCount,
                         error = null,
                     )
                 } else {
@@ -436,12 +465,13 @@ class ArCoreSlamEngine(
         robotY: Double,
         robotZ: Double,
         yawDeg: Double,
+        updateEgoMask: Boolean,
     ): Pair<String, Triple<Double?, Double?, Double?>> {
         if (depthSupported) {
             try {
                 val depthImg = frame.acquireDepthImage16Bits()
                 depthImg.use { img ->
-                    val bands = sampleDepth16Bands(img)
+                    val bands = sampleDepth16Bands(img, updateEgoMask)
                     if (bands.first != null || bands.second != null || bands.third != null) {
                         return "depth_api" to bands
                     }
@@ -490,13 +520,33 @@ class ArCoreSlamEngine(
      * Samples 16-bit ARCore depth image (in mm, lower 13 bits) across portrait Left/Center/Right bands
      * along an upper-middle horizontal strip (25%..48% from top) to avoid floor reflections and robot wires.
      */
-    private fun sampleDepth16Bands(img: Image): Triple<Double?, Double?, Double?> {
+    private fun sampleDepth16Bands(img: Image, updateEgoMask: Boolean): Triple<Double?, Double?, Double?> {
         val w = img.width
         val h = img.height
         val plane = img.planes[0]
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
         val buf = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+        if (updateEgoMask && w > 0 && h > 0) {
+            val gw = egoMask.gridW
+            val gh = egoMask.gridH
+            val grid = FloatArray(gw * gh) { Float.NaN }
+            for (gy in 0 until gh) {
+                val sy = (((gy + 0.5) * h) / gh).toInt().coerceIn(0, h - 1)
+                for (gx in 0 until gw) {
+                    val sx = (((gx + 0.5) * w) / gw).toInt().coerceIn(0, w - 1)
+                    val offset = sy * rowStride + sx * pixelStride
+                    if (offset + 1 < buf.limit()) {
+                        val mm = (buf.getShort(offset).toInt() and 0xFFFF) and 0x1FFF
+                        if (mm in 100..5000) {
+                            grid[gy * gw + gx] = mm / 1000.0f
+                        }
+                    }
+                }
+            }
+            egoMask.updateOnMotion(grid)
+        }
 
         // Portrait rear camera (90 deg CW):
         //   sensor X (0..w) -> portrait Top..Bottom (0.30..0.62 catches chair legs & low boxes while staying above bottom floor/wires)
@@ -519,16 +569,18 @@ class ArCoreSlamEngine(
         while (sy < sy4) {
             var sx = sxStart
             while (sx < sxEnd) {
-                val offset = sy * rowStride + sx * pixelStride
-                if (offset + 1 < buf.limit()) {
-                    val sample = buf.getShort(offset).toInt() and 0xFFFF
-                    val mm = sample and 0x1FFF
-                    if (mm in 220..5000) {
-                        val m = mm / 1000.0
-                        when {
-                            sy < sy2 -> rightVals.add(m)
-                            sy < sy3 -> centerVals.add(m)
-                            else -> leftVals.add(m)
+                if (!egoMask.isMasked(sx, sy, w, h)) {
+                    val offset = sy * rowStride + sx * pixelStride
+                    if (offset + 1 < buf.limit()) {
+                        val sample = buf.getShort(offset).toInt() and 0xFFFF
+                        val mm = sample and 0x1FFF
+                        if (mm in 220..5000) {
+                            val m = mm / 1000.0
+                            when {
+                                sy < sy2 -> rightVals.add(m)
+                                sy < sy3 -> centerVals.add(m)
+                                else -> leftVals.add(m)
+                            }
                         }
                     }
                 }

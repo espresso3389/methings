@@ -117,6 +117,7 @@ fun LiveSlamMapCard(
                     Spacer(Modifier.width(6.dp))
                     val badgeText = when {
                         arState.tippedOver -> "TIPPED!"
+                        arState.running && arState.egoMaskedCells > 0 -> "${arState.trackingState} #${arState.frameCount} Ego:-${arState.egoMaskedCells}"
                         arState.running -> "${arState.trackingState} #${arState.frameCount}"
                         else -> "${liveMap.cells.size} cells"
                     }
