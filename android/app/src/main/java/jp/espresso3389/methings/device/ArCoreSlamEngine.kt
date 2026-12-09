@@ -499,16 +499,16 @@ class ArCoreSlamEngine(
         val buf = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
 
         // Portrait rear camera (90 deg CW):
-        //   sensor X (0..w) -> portrait Top..Bottom (0.25..0.48 avoids floor & foreground robot wires!)
+        //   sensor X (0..w) -> portrait Top..Bottom (0.30..0.62 catches chair legs & low boxes while staying above bottom floor/wires)
         //   sensor Y (0..h) -> portrait Right..Left (so small sy = RIGHT, large sy = LEFT)
-        val sxStart = (w * 0.25).toInt().coerceIn(0, w - 1)
-        val sxEnd = (w * 0.48).toInt().coerceIn(sxStart + 1, w)
+        val sxStart = (w * 0.30).toInt().coerceIn(0, w - 1)
+        val sxEnd = (w * 0.62).toInt().coerceIn(sxStart + 1, w)
         val sy1 = (h * 0.12).toInt().coerceIn(0, h - 1)
         val sy2 = (h * 0.37).toInt().coerceIn(sy1 + 1, h)
         val sy3 = (h * 0.63).toInt().coerceIn(sy2 + 1, h)
         val sy4 = (h * 0.88).toInt().coerceIn(sy3 + 1, h)
 
-        val stepX = ((sxEnd - sxStart) / 14).coerceAtLeast(1)
+        val stepX = ((sxEnd - sxStart) / 16).coerceAtLeast(1)
         val stepY = ((sy4 - sy1) / 24).coerceAtLeast(1)
 
         val leftVals = mutableListOf<Double>()
@@ -523,7 +523,7 @@ class ArCoreSlamEngine(
                 if (offset + 1 < buf.limit()) {
                     val sample = buf.getShort(offset).toInt() and 0xFFFF
                     val mm = sample and 0x1FFF
-                    if (mm in 200..5000) {
+                    if (mm in 220..5000) {
                         val m = mm / 1000.0
                         when {
                             sy < sy2 -> rightVals.add(m)
@@ -537,8 +537,8 @@ class ArCoreSlamEngine(
             sy += stepY
         }
 
-        // Use 25th percentile so thin foreground wires or isolated noise pixels don't trigger false walls
-        return Triple(percentile(leftVals, 0.25), percentile(centerVals, 0.25), percentile(rightVals, 0.25))
+        // Use 12th percentile so thin obstacles like chair legs & casters are caught reliably
+        return Triple(percentile(leftVals, 0.12), percentile(centerVals, 0.12), percentile(rightVals, 0.12))
     }
 
     private fun percentile10(values: List<Double>): Double? = percentile(values, 0.10)
