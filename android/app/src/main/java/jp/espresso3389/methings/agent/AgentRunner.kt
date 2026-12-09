@@ -233,6 +233,7 @@ class AgentRunner(
                         - NEVER end your turn with a progress update or future-intent statement (e.g. "引き続き探します！", "接近させます！", "次に○○します", "Would you like me to continue?") without calling the next tool in the SAME turn.
                         - If the user's goal is NOT yet achieved, you MUST emit the next tool call(s) immediately instead of replying with text only.
                         - Once `serial_open` succeeds, KEEP the serial port open across steps. Do NOT call `serial_close` until the entire goal is completely finished.
+                        - [Visual & OCR Grounding] Every `camera_capture` automatically runs on-device OCR on the full-resolution frame and returns `ocr_texts` (`text`, `cx`, `cy`, `w`, `zone`: left/center/right). When searching for a labeled target (e.g., a box with a specific number/text), NEVER guess or hallucinate that you found it unless it is verified in `ocr_texts` or clearly legible via `camera_crop`. Use `zone`/`cx` (target ~0.5) to steer left/right and `w` (bounding box width) to judge distance before declaring arrival.
                         - Only pause to ask the user for truly irreversible or external-impact actions (purchases, deleting important data, messaging other people) or when required info cannot be observed on the device.
                         """.trimIndent()
                     } else ""

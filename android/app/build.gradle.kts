@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.0.0-alpha13"
+        versionCode = 14
+        versionName = "2.0.0-alpha14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -58,6 +58,9 @@ dependencies {
 
     // First-class USB-Serial driver for M5Stack / ESP32 / Arduino (CP210x, CH34x/CH9102, FTDI, CDC-ACM)
     implementation("com.github.mik3y:usb-serial-for-android:3.9.0")
+
+    // On-device offline OCR (ML Kit Text Recognition) for grounded visual servoing
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // Unit tests
     testImplementation("junit:junit:4.13.2")

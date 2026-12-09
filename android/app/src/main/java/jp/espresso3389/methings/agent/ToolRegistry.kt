@@ -184,12 +184,23 @@ class ToolRegistry(
         ),
         tool(
             "camera_capture",
-            "Take a photo with the Android camera and return it as a vision image (requests CAMERA permission automatically if needed).",
+            "Take a photo with the Android camera, run fast on-device ML Kit OCR on the full-resolution frame, and return the vision image plus detected ocr_texts (with normalized cx, cy, w, h, and left/center/right zone).",
             obj(
                 "lens" to prop("string", "back (default) or front."),
                 "max_edge" to prop("integer", "Max image edge in pixels (default 1024)."),
                 "flash" to prop("boolean", "Use flash if available (default false)."),
             ),
+        ),
+        tool(
+            "camera_crop",
+            "Zoom into a normalized region [x, y, w, h] (0.0..1.0) of the last full-resolution camera_capture photo and run OCR on the zoomed crop to verify small text/numbers.",
+            obj(
+                "x" to prop("number", "Left edge normalized 0.0..0.95."),
+                "y" to prop("number", "Top edge normalized 0.0..0.95."),
+                "w" to prop("number", "Width normalized 0.05..1.0."),
+                "h" to prop("number", "Height normalized 0.05..1.0."),
+            ),
+            required = listOf("x", "y", "w", "h"),
         ),
         tool(
             "camera_torch",
@@ -543,17 +554,30 @@ class ToolRegistry(
                             ToolResult(
                                 toolCallId = call.id,
                                 toolName = call.name,
-                                text = JSONObject()
-                                    .put("lens", photo.lens)
-                                    .put("camera_id", photo.cameraId)
-                                    .put("width", photo.width)
-                                    .put("height", photo.height)
-                                    .put("saved_path", photo.savedPath)
-                                    .toString(),
+                                text = formatPhotoResultJson(photo).toString(),
                                 imageBase64Jpeg = photo.jpegBase64,
                             )
                         },
                         onFailure = { err(call, it.message ?: "Camera capture failed") }
+                    )
+                }
+
+                "camera_crop" -> {
+                    val x = args.getDouble("x").toFloat()
+                    val y = args.getDouble("y").toFloat()
+                    val w = args.getDouble("w").toFloat()
+                    val h = args.getDouble("h").toFloat()
+                    val res = cameraController.cropLastPhoto(x = x, y = y, w = w, h = h)
+                    res.fold(
+                        onSuccess = { photo ->
+                            ToolResult(
+                                toolCallId = call.id,
+                                toolName = call.name,
+                                text = formatPhotoResultJson(photo).toString(),
+                                imageBase64Jpeg = photo.jpegBase64,
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Camera crop failed") }
                     )
                 }
 
@@ -719,6 +743,30 @@ class ToolRegistry(
                 }
             }
         }
+    }
+
+    private fun formatPhotoResultJson(photo: jp.espresso3389.methings.device.CapturedPhoto): JSONObject {
+        val ocrArr = JSONArray()
+        for (item in photo.ocrTexts) {
+            ocrArr.put(
+                JSONObject()
+                    .put("text", item.text)
+                    .put("cx", item.cx)
+                    .put("cy", item.cy)
+                    .put("w", item.w)
+                    .put("h", item.h)
+                    .put("zone", item.zone)
+            )
+        }
+        return JSONObject()
+            .put("lens", photo.lens)
+            .put("camera_id", photo.cameraId)
+            .put("width", photo.width)
+            .put("height", photo.height)
+            .put("full_resolution", "${photo.fullWidth}x${photo.fullHeight}")
+            .put("ocr_count", photo.ocrTexts.size)
+            .put("ocr_texts", ocrArr)
+            .put("saved_path", photo.savedPath)
     }
 
     private fun ok(call: ToolCall, text: String) = ToolResult(call.id, call.name, text, isError = false)

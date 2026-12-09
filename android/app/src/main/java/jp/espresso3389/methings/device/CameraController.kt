@@ -20,6 +20,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Base64
 import android.util.Size
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -28,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.round
 
 data class CameraSummary(
     val id: String,
@@ -38,13 +42,25 @@ data class CameraSummary(
     val maxHeight: Int,
 )
 
+data class OcrTextBox(
+    val text: String,
+    val cx: Double,
+    val cy: Double,
+    val w: Double,
+    val h: Double,
+    val zone: String,
+)
+
 data class CapturedPhoto(
     val cameraId: String,
     val lens: String,
     val width: Int,
     val height: Int,
+    val fullWidth: Int,
+    val fullHeight: Int,
     val jpegBase64: String,
     val savedPath: String,
+    val ocrTexts: List<OcrTextBox> = emptyList(),
 )
 
 class CameraController(private val context: Context) {
@@ -52,6 +68,13 @@ class CameraController(private val context: Context) {
     private val cameraManager: CameraManager by lazy {
         context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     }
+
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
+
+    private val lastFullCaptureFile: File
+        get() = File(File(context.cacheDir, "captures").apply { mkdirs() }, "last_full.jpg")
 
     fun listCameras(): List<CameraSummary> {
         return cameraManager.cameraIdList.mapNotNull { id ->
@@ -91,6 +114,7 @@ class CameraController(private val context: Context) {
         maxEdge: Int = 1024,
         jpegQuality: Int = 80,
         flash: Boolean = false,
+        runOcr: Boolean = true,
     ): Result<CapturedPhoto> = withContext(Dispatchers.IO) {
         val granted = PermissionHelper.ensurePermissions(context, listOf(Manifest.permission.CAMERA))
         if (!granted) {
@@ -118,12 +142,12 @@ class CameraController(private val context: Context) {
             val chars = cameraManager.getCameraCharacteristics(chosen.id)
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG).orEmpty()
-            // Pick a moderate resolution around 1280..1920 for fast, crisp captures
+            // Capture at ~1920px so small labels/numbers are sharp for on-device OCR & camera_crop
             val chosenSize = jpegSizes
-                .filter { maxOf(it.width, it.height) in 800..2048 }
-                .minByOrNull { kotlin.math.abs(maxOf(it.width, it.height) - 1280) }
-                ?: jpegSizes.minByOrNull { kotlin.math.abs(maxOf(it.width, it.height) - 1280) }
-                ?: Size(1280, 720)
+                .filter { maxOf(it.width, it.height) in 1280..2560 }
+                .minByOrNull { kotlin.math.abs(maxOf(it.width, it.height) - 1920) }
+                ?: jpegSizes.minByOrNull { kotlin.math.abs(maxOf(it.width, it.height) - 1920) }
+                ?: Size(1920, 1080)
 
             val openDeferred = CompletableDeferred<Result<CameraDevice>>()
             cameraManager.openCamera(
@@ -186,7 +210,6 @@ class CameraController(private val context: Context) {
                 ?: return@withContext Result.failure(IllegalStateException("Timed out creating capture session")))
                 .getOrElse { return@withContext Result.failure(it) }
 
-            // Brief delay for sensor AE/AWB convergence
             delay(350)
 
             val captureReq = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
@@ -198,7 +221,7 @@ class CameraController(private val context: Context) {
                     if (flash && chosen.hasFlash) CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
                     else CaptureRequest.CONTROL_AE_MODE_ON
                 )
-                set(CaptureRequest.JPEG_QUALITY, jpegQuality.coerceIn(40, 95).toByte())
+                set(CaptureRequest.JPEG_QUALITY, 90.toByte())
             }.build()
 
             captureSession.capture(captureReq, null, handler)
@@ -211,6 +234,19 @@ class CameraController(private val context: Context) {
 
             val rotated = rotateIfNeeded(decoded, chosen.sensorOrientation)
             if (rotated !== decoded) decoded.recycle()
+
+            val fullW = rotated.width
+            val fullH = rotated.height
+
+            // Save full-res rotated JPEG for subsequent camera_crop zoom calls
+            runCatching {
+                val fullStream = ByteArrayOutputStream()
+                rotated.compress(Bitmap.CompressFormat.JPEG, 92, fullStream)
+                lastFullCaptureFile.writeBytes(fullStream.toByteArray())
+            }
+
+            // Run fast on-device ML Kit OCR on the full-resolution frame BEFORE downscaling!
+            val ocrResults = if (runOcr) runOcrOnBitmap(rotated) else emptyList()
 
             val scaled = scaleDownIfNeeded(rotated, maxEdge.coerceIn(320, 1920))
             if (scaled !== rotated) rotated.recycle()
@@ -232,8 +268,11 @@ class CameraController(private val context: Context) {
                     lens = chosen.lens,
                     width = outW,
                     height = outH,
+                    fullWidth = fullW,
+                    fullHeight = fullH,
                     jpegBase64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP),
                     savedPath = file.absolutePath,
+                    ocrTexts = ocrResults,
                 )
             )
         } catch (e: Exception) {
@@ -245,6 +284,100 @@ class CameraController(private val context: Context) {
             runCatching { thread.quitSafely() }
             runCatching { callbackExec.shutdown() }
         }
+    }
+
+    /**
+     * Crops a normalized region [x, y, w, h] (0.0..1.0) from the latest full-resolution capture
+     * and runs on-device OCR on the zoomed crop for verification of small text/labels.
+     */
+    suspend fun cropLastPhoto(
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        maxEdge: Int = 1024,
+        jpegQuality: Int = 85,
+    ): Result<CapturedPhoto> = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = lastFullCaptureFile
+            if (!f.exists()) throw IllegalStateException("No captured photo available yet. Call camera_capture first.")
+            val full = BitmapFactory.decodeFile(f.absolutePath)
+                ?: throw IllegalStateException("Failed to decode last full-resolution photo")
+            try {
+                val nx = x.coerceIn(0f, 0.95f)
+                val ny = y.coerceIn(0f, 0.95f)
+                val nw = w.coerceIn(0.05f, 1f - nx)
+                val nh = h.coerceIn(0.05f, 1f - ny)
+
+                val px = (nx * full.width).toInt().coerceIn(0, full.width - 1)
+                val py = (ny * full.height).toInt().coerceIn(0, full.height - 1)
+                val pw = (nw * full.width).toInt().coerceIn(1, full.width - px)
+                val ph = (nh * full.height).toInt().coerceIn(1, full.height - py)
+
+                val cropped = Bitmap.createBitmap(full, px, py, pw, ph)
+                try {
+                    val ocr = runOcrOnBitmap(cropped)
+                    val scaled = scaleDownIfNeeded(cropped, maxEdge.coerceIn(320, 1920))
+                    val outStream = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(50, 95), outStream)
+                    val outW = scaled.width
+                    val outH = scaled.height
+                    if (scaled !== cropped) scaled.recycle()
+
+                    val b64 = Base64.encodeToString(outStream.toByteArray(), Base64.NO_WRAP)
+                    CapturedPhoto(
+                        cameraId = "crop",
+                        lens = "crop",
+                        width = outW,
+                        height = outH,
+                        fullWidth = full.width,
+                        fullHeight = full.height,
+                        jpegBase64 = b64,
+                        savedPath = f.absolutePath,
+                        ocrTexts = ocr,
+                    )
+                } finally {
+                    cropped.recycle()
+                }
+            } finally {
+                full.recycle()
+            }
+        }
+    }
+
+    private suspend fun runOcrOnBitmap(bitmap: Bitmap): List<OcrTextBox> {
+        val deferred = CompletableDeferred<List<OcrTextBox>>()
+        val input = InputImage.fromBitmap(bitmap, 0)
+        val imgW = bitmap.width.toDouble().coerceAtLeast(1.0)
+        val imgH = bitmap.height.toDouble().coerceAtLeast(1.0)
+
+        textRecognizer.process(input)
+            .addOnSuccessListener { visionText ->
+                val out = mutableListOf<OcrTextBox>()
+                for (block in visionText.textBlocks) {
+                    for (line in block.lines) {
+                        val txt = line.text.trim()
+                        val box = line.boundingBox ?: continue
+                        if (txt.isEmpty()) continue
+                        val cx = round(((box.left + box.right) / 2.0 / imgW) * 1000.0) / 1000.0
+                        val cy = round(((box.top + box.bottom) / 2.0 / imgH) * 1000.0) / 1000.0
+                        val bw = round((box.width() / imgW) * 1000.0) / 1000.0
+                        val bh = round((box.height() / imgH) * 1000.0) / 1000.0
+                        val zone = when {
+                            cx < 0.36 -> "left"
+                            cx > 0.64 -> "right"
+                            else -> "center"
+                        }
+                        out.add(OcrTextBox(txt, cx, cy, bw, bh, zone))
+                    }
+                }
+                deferred.complete(out.take(40))
+            }
+            .addOnFailureListener {
+                deferred.complete(emptyList())
+            }
+
+        return withTimeoutOrNull(3_000L) { deferred.await() } ?: emptyList()
     }
 
     private fun rotateIfNeeded(src: Bitmap, degrees: Int): Bitmap {
