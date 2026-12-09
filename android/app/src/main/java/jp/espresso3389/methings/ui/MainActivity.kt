@@ -1,14 +1,21 @@
 package jp.espresso3389.methings.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Base64
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,11 +45,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Settings
@@ -72,12 +83,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -87,11 +100,17 @@ import androidx.compose.ui.unit.sp
 import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.agent.ChatEntry
 import jp.espresso3389.methings.agent.ChatRole
+import jp.espresso3389.methings.agent.PendingAttachment
 import jp.espresso3389.methings.service.AgentForegroundService
 import jp.espresso3389.methings.ui.theme.MethingsColors
 import jp.espresso3389.methings.ui.theme.MethingsTheme
 import jp.espresso3389.methings.ui.theme.StatusPill
 import jp.espresso3389.methings.ui.theme.TerminalBox
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 
 class MainActivity : ComponentActivity() {
 
@@ -292,10 +311,26 @@ private fun ChatTab(
     setupSnapshot: SetupSnapshot,
     onOpenSetup: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val entries by app.agentRunner.chatEntries.collectAsState()
     val isRunning by app.agentRunner.isRunning.collectAsState()
     var input by remember { mutableStateOf("") }
+    var pendingAttachment by remember { mutableStateOf<PendingAttachment?>(null) }
     val listState = rememberLazyListState()
+
+    val pickFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { loadAttachmentFromUri(context, uri) }
+            loaded.fold(
+                onSuccess = { pendingAttachment = it },
+                onFailure = { Toast.makeText(context, "添付失敗: ${it.message}", Toast.LENGTH_SHORT).show() }
+            )
+        }
+    }
 
     LaunchedEffect(entries.size) {
         if (entries.isNotEmpty()) {
@@ -356,6 +391,53 @@ private fun ChatTab(
             }
         }
 
+        // Pending attachment preview chip
+        val att = pendingAttachment
+        if (att != null) {
+            Surface(
+                color = MethingsColors.SurfaceAlt,
+                border = BorderStroke(1.dp, MethingsColors.CyanBorder),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (att.imageBase64Jpeg != null) Icons.Default.Image else Icons.Default.Description,
+                        contentDescription = null,
+                        tint = MethingsColors.Cyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = att.name,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MethingsColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (att.imageBase64Jpeg != null) "Image ready for vision" else "${att.sizeBytes} bytes text/code",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = MethingsColors.TextMuted,
+                        )
+                    }
+                    IconButton(
+                        onClick = { pendingAttachment = null },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove", tint = MethingsColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
         // Floating pill composer
         Surface(
             color = MethingsColors.Surface,
@@ -368,16 +450,28 @@ private fun ChatTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    enabled = !isRunning,
+                    onClick = { pickFileLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        Icons.Default.AttachFile,
+                        contentDescription = "Attach image or code/text file",
+                        tint = MethingsColors.Cyan,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 TextField(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
                     placeholder = {
                         Text(
-                            "指示を入力（他アプリ操作・M5Stack制御など）...",
+                            "指示を入力（画像・コード添付可）...",
                             color = MethingsColors.TextMuted,
                             fontSize = 14.sp,
                         )
@@ -406,14 +500,16 @@ private fun ChatTab(
                         Icon(Icons.Default.Stop, contentDescription = "Stop", tint = MethingsColors.Coral)
                     }
                 } else {
-                    val canSend = input.isNotBlank()
+                    val canSend = input.isNotBlank() || pendingAttachment != null
                     IconButton(
                         enabled = canSend,
                         onClick = {
                             val msg = input.trim()
-                            if (msg.isNotEmpty()) {
+                            val attached = pendingAttachment
+                            if (msg.isNotEmpty() || attached != null) {
                                 input = ""
-                                app.agentRunner.sendUserMessage(msg)
+                                pendingAttachment = null
+                                app.agentRunner.sendUserMessage(msg, attachment = attached)
                             }
                         },
                         modifier = Modifier
@@ -535,14 +631,30 @@ private fun ChatBubble(entry: ChatEntry) {
                     color = MethingsColors.CyanDim,
                     border = BorderStroke(1.dp, MethingsColors.CyanBorder),
                     shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-                    modifier = Modifier.widthIn(max = 310.dp),
+                    modifier = Modifier.widthIn(max = 320.dp),
                 ) {
-                    Text(
-                        text = entry.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MethingsColors.TextPrimary,
+                    Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!entry.attachmentName.isNullOrBlank()) {
+                            Text(
+                                text = "📎 ${entry.attachmentName}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = MethingsColors.Cyan,
+                            )
+                        }
+                        if (!entry.imageBase64Jpeg.isNullOrBlank()) {
+                            Base64ImageCard(
+                                base64Jpeg = entry.imageBase64Jpeg,
+                                caption = entry.attachmentName,
+                            )
+                        }
+                        if (entry.text.isNotBlank()) {
+                            RichMarkdownText(markdown = entry.text)
+                        }
+                    }
                 }
             }
         }
@@ -556,14 +668,19 @@ private fun ChatBubble(entry: ChatEntry) {
                     color = MethingsColors.Surface,
                     border = BorderStroke(1.dp, MethingsColors.Border),
                     shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
-                    modifier = Modifier.widthIn(max = 330.dp),
+                    modifier = Modifier.widthIn(max = 340.dp),
                 ) {
-                    Text(
-                        text = entry.text,
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                        color = MethingsColors.TextPrimary,
+                    Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!entry.imageBase64Jpeg.isNullOrBlank()) {
+                            Base64ImageCard(base64Jpeg = entry.imageBase64Jpeg)
+                        }
+                        if (entry.text.isNotBlank()) {
+                            RichMarkdownText(markdown = entry.text)
+                        }
+                    }
                 }
             }
         }
@@ -605,6 +722,13 @@ private fun ChatBubble(entry: ChatEntry) {
                             contentDescription = null,
                             tint = MethingsColors.TextMuted,
                             modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    if (!entry.imageBase64Jpeg.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Base64ImageCard(
+                            base64Jpeg = entry.imageBase64Jpeg,
+                            caption = entry.title?.removePrefix("← ")?.trim(),
                         )
                     }
                     if (expanded) {
@@ -651,5 +775,61 @@ private fun ChatBubble(entry: ChatEntry) {
                 }
             }
         }
+    }
+}
+
+private fun loadAttachmentFromUri(context: Context, uri: Uri): Result<PendingAttachment> = runCatching {
+    val cr = context.contentResolver
+    val mime = cr.getType(uri) ?: "application/octet-stream"
+    var name = "attachment"
+    var size = 0L
+    cr.query(uri, null, null, null, null)?.use { c ->
+        val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+        if (c.moveToFirst()) {
+            if (nameIdx >= 0) name = c.getString(nameIdx) ?: name
+            if (sizeIdx >= 0) size = c.getLong(sizeIdx)
+        }
+    }
+
+    val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+        ?: throw IllegalStateException("Cannot read selected file")
+    if (size <= 0L) size = bytes.size.toLong()
+
+    val isImage = mime.startsWith("image/") ||
+        name.lowercase().let { it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png") || it.endsWith(".webp") }
+
+    if (isImage) {
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalStateException("Failed to decode image")
+        val maxEdge = 1080
+        val maxDim = maxOf(bmp.width, bmp.height)
+        val scaled = if (maxDim > maxEdge) {
+            val ratio = maxEdge.toFloat() / maxDim.toFloat()
+            Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt().coerceAtLeast(1), (bmp.height * ratio).toInt().coerceAtLeast(1), true)
+        } else {
+            bmp
+        }
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+        if (scaled !== bmp) bmp.recycle()
+        scaled.recycle()
+        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        PendingAttachment(
+            name = name,
+            mimeType = "image/jpeg",
+            imageBase64Jpeg = b64,
+            sizeBytes = size,
+        )
+    } else {
+        val maxTextBytes = 64 * 1024
+        val slice = if (bytes.size > maxTextBytes) bytes.copyOf(maxTextBytes) else bytes
+        val text = String(slice, StandardCharsets.UTF_8)
+        PendingAttachment(
+            name = name,
+            mimeType = mime,
+            textContent = text,
+            sizeBytes = size,
+        )
     }
 }

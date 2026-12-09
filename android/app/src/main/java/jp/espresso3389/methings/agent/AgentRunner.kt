@@ -17,6 +17,16 @@ data class ChatEntry(
     val role: ChatRole,
     val title: String? = null,
     val text: String,
+    val imageBase64Jpeg: String? = null,
+    val attachmentName: String? = null,
+)
+
+data class PendingAttachment(
+    val name: String,
+    val mimeType: String,
+    val imageBase64Jpeg: String? = null,
+    val textContent: String? = null,
+    val sizeBytes: Long = 0L,
 )
 
 class AgentRunner(
@@ -38,12 +48,51 @@ class AgentRunner(
 
     private var activeJob: Job? = null
 
-    fun sendUserMessage(prompt: String, maxSteps: Int = 25) {
+    fun sendUserMessage(
+        prompt: String,
+        attachment: PendingAttachment? = null,
+        maxSteps: Int = 25,
+    ) {
         val trimmed = prompt.trim()
-        if (trimmed.isEmpty() || _isRunning.value) return
+        if ((trimmed.isEmpty() && attachment == null) || _isRunning.value) return
 
-        history.add(ConversationMessage.User(trimmed))
-        appendEntry(ChatEntry(role = ChatRole.USER, text = trimmed))
+        val llmText = buildString {
+            if (trimmed.isNotEmpty()) append(trimmed)
+            if (attachment?.textContent != null) {
+                if (isNotEmpty()) append("\n\n")
+                val ext = attachment.name.substringAfterLast('.', "").lowercase()
+                append("Attached file `${attachment.name}`:\n")
+                append("```$ext\n")
+                append(attachment.textContent)
+                if (!attachment.textContent.endsWith("\n")) append("\n")
+                append("```")
+            } else if (trimmed.isEmpty() && attachment?.imageBase64Jpeg != null) {
+                append("Attached image: ${attachment.name}")
+            }
+        }
+
+        val displayText = buildString {
+            if (trimmed.isNotEmpty()) append(trimmed)
+            if (attachment?.textContent != null) {
+                if (isNotEmpty()) append("\n\n")
+                val ext = attachment.name.substringAfterLast('.', "").lowercase()
+                append("```$ext\n")
+                append(attachment.textContent.take(4000))
+                if (attachment.textContent.length > 4000) append("\n... (truncated preview)")
+                if (!attachment.textContent.endsWith("\n")) append("\n")
+                append("```")
+            }
+        }
+
+        history.add(ConversationMessage.User(llmText, attachment?.imageBase64Jpeg))
+        appendEntry(
+            ChatEntry(
+                role = ChatRole.USER,
+                text = displayText,
+                imageBase64Jpeg = attachment?.imageBase64Jpeg,
+                attachmentName = attachment?.name,
+            )
+        )
 
         activeJob = scope.launch {
             _isRunning.value = true
@@ -82,6 +131,7 @@ class AgentRunner(
                                 role = if (result.isError) ChatRole.ERROR else ChatRole.TOOL,
                                 title = "← ${tc.name}${if (result.imageBase64Jpeg != null) " [+image]" else ""}",
                                 text = result.text.take(1200),
+                                imageBase64Jpeg = result.imageBase64Jpeg,
                             )
                         )
                     }
