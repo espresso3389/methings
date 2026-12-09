@@ -24,6 +24,7 @@ class ToolRegistry(
     private val microPython: MicroPythonClient,
     private val cameraController: CameraController,
     private val sensorController: SensorController,
+    private val memoryStore: MemoryStore,
 ) {
     private var tts: TextToSpeech? = null
 
@@ -249,6 +250,30 @@ class ToolRegistry(
         tool(
             "notifications_list",
             "Read current/recent Android notifications (requires Notification Listener permission).",
+            obj(),
+        ),
+
+        // --- Persistent Long-Term Memory ---
+        tool(
+            "memory_save",
+            "Save a persistent long-term memory note (key/value) that survives app restarts and is available in all future sessions and programs.",
+            obj(
+                "key" to prop("string", "Short descriptive key (e.g. 'user_name', 'm5stack_model', 'home_wifi_note')."),
+                "value" to prop("string", "Fact or preference to remember."),
+            ),
+            required = listOf("key", "value"),
+        ),
+        tool(
+            "memory_delete",
+            "Delete a previously saved long-term memory note by key.",
+            obj(
+                "key" to prop("string", "Memory key to delete."),
+            ),
+            required = listOf("key"),
+        ),
+        tool(
+            "memory_list",
+            "List all currently saved persistent long-term memory notes.",
             obj(),
         ),
 
@@ -622,6 +647,28 @@ class ToolRegistry(
                         })
                     }
                     ok(call, JSONObject().put("count", arr.length()).put("notifications", arr).toString())
+                }
+
+                "memory_save" -> {
+                    val key = args.getString("key")
+                    val value = args.getString("value")
+                    val saved = memoryStore.save(key, value)
+                    ok(call, JSONObject().put("saved", true).put("key", saved.key).put("value", saved.value).toString())
+                }
+
+                "memory_delete" -> {
+                    val key = args.getString("key")
+                    val deleted = memoryStore.delete(key)
+                    ok(call, JSONObject().put("deleted", deleted).put("key", key).toString())
+                }
+
+                "memory_list" -> {
+                    val items = memoryStore.items.value
+                    val arr = JSONArray()
+                    for (m in items) {
+                        arr.put(JSONObject().put("key", m.key).put("value", m.value))
+                    }
+                    ok(call, JSONObject().put("count", items.size).put("memories", arr).toString())
                 }
 
                 "device_info" -> {

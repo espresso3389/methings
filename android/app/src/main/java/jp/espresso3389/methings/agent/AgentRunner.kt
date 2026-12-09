@@ -33,9 +33,20 @@ class AgentRunner(
     private val settingsStore: SettingsStore,
     private val llmClient: LlmClient,
     private val toolRegistry: ToolRegistry,
+    private val sessionStore: SessionStore,
+    private val memoryStore: MemoryStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val history = mutableListOf<ConversationMessage>()
+
+    private val _sessions = MutableStateFlow<List<ChatSessionSummary>>(emptyList())
+    val sessions: StateFlow<List<ChatSessionSummary>> = _sessions.asStateFlow()
+
+    private val _activeSessionId = MutableStateFlow("")
+    val activeSessionId: StateFlow<String> = _activeSessionId.asStateFlow()
+
+    private val _activeSessionTitle = MutableStateFlow("New Chat")
+    val activeSessionTitle: StateFlow<String> = _activeSessionTitle.asStateFlow()
 
     private val _chatEntries = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chatEntries: StateFlow<List<ChatEntry>> = _chatEntries.asStateFlow()
@@ -48,6 +59,99 @@ class AgentRunner(
 
     private var activeJob: Job? = null
 
+    init {
+        restoreOrInitSession()
+    }
+
+    private fun restoreOrInitSession() {
+        val lastId = sessionStore.getLastActiveSessionId()
+        val summaries = sessionStore.listSummaries()
+        val toLoad = when {
+            lastId != null -> sessionStore.loadSession(lastId)
+            summaries.isNotEmpty() -> sessionStore.loadSession(summaries.first().id)
+            else -> null
+        }
+        if (toLoad != null) {
+            applySession(toLoad)
+        } else {
+            val fresh = ChatSessionData()
+            sessionStore.saveSession(fresh)
+            applySession(fresh)
+        }
+        refreshSessionList()
+    }
+
+    private fun applySession(session: ChatSessionData) {
+        history.clear()
+        history.addAll(session.messages)
+        _activeSessionId.value = session.id
+        _activeSessionTitle.value = session.title
+        _chatEntries.value = session.entries
+        sessionStore.setLastActiveSessionId(session.id)
+    }
+
+    private fun persistActiveSession() {
+        val id = _activeSessionId.value.ifBlank { return }
+        val data = ChatSessionData(
+            id = id,
+            title = _activeSessionTitle.value,
+            updatedAtMs = System.currentTimeMillis(),
+            entries = _chatEntries.value,
+            messages = history.toList(),
+        )
+        sessionStore.saveSession(data)
+        refreshSessionList()
+    }
+
+    private fun refreshSessionList() {
+        _sessions.value = sessionStore.listSummaries()
+    }
+
+    fun newSession() {
+        cancel()
+        val fresh = ChatSessionData()
+        sessionStore.saveSession(fresh)
+        applySession(fresh)
+        refreshSessionList()
+    }
+
+    fun switchSession(id: String) {
+        if (id == _activeSessionId.value) return
+        cancel()
+        val loaded = sessionStore.loadSession(id) ?: return
+        applySession(loaded)
+        refreshSessionList()
+    }
+
+    fun deleteSession(id: String) {
+        val deletingActive = id == _activeSessionId.value
+        if (deletingActive) cancel()
+        sessionStore.deleteSession(id)
+        val remaining = sessionStore.listSummaries()
+        if (deletingActive) {
+            val next = remaining.firstOrNull()?.let { sessionStore.loadSession(it.id) } ?: ChatSessionData().also {
+                sessionStore.saveSession(it)
+            }
+            applySession(next)
+        }
+        refreshSessionList()
+    }
+
+    fun exportSessionJson(id: String = _activeSessionId.value): String? {
+        if (id == _activeSessionId.value) {
+            persistActiveSession()
+        }
+        return sessionStore.exportSessionJson(id)
+    }
+
+    fun importSessionJson(jsonText: String): Result<ChatSessionData> = runCatching {
+        cancel()
+        val imported = sessionStore.importSessionJson(jsonText)
+        applySession(imported)
+        refreshSessionList()
+        imported
+    }
+
     fun sendUserMessage(
         prompt: String,
         attachment: PendingAttachment? = null,
@@ -55,6 +159,12 @@ class AgentRunner(
     ) {
         val trimmed = prompt.trim()
         if ((trimmed.isEmpty() && attachment == null) || _isRunning.value) return
+
+        // Auto-title session from the first user prompt
+        if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
+            val rawTitle = trimmed.ifBlank { attachment?.name ?: "New Chat" }
+            _activeSessionTitle.value = rawTitle.replace("\n", " ").take(32)
+        }
 
         val llmText = buildString {
             if (trimmed.isNotEmpty()) append(trimmed)
@@ -93,22 +203,27 @@ class AgentRunner(
                 attachmentName = attachment?.name,
             )
         )
+        persistActiveSession()
 
         activeJob = scope.launch {
             _isRunning.value = true
             _statusText.value = "Thinking..."
             try {
-                val settings = settingsStore.settings.value
                 var step = 0
                 while (step < maxSteps) {
                     step++
                     _statusText.value = "Thinking (step $step)..."
-                    val resp = llmClient.complete(settings, history.toList(), toolRegistry.specs)
+                    val baseSettings = settingsStore.settings.value
+                    val effectiveSettings = baseSettings.copy(
+                        systemPrompt = baseSettings.systemPrompt + memoryStore.formatForSystemPrompt()
+                    )
+                    val resp = llmClient.complete(effectiveSettings, history.toList(), toolRegistry.specs)
 
                     history.add(ConversationMessage.Assistant(resp.text, resp.toolCalls))
                     if (resp.text.isNotBlank()) {
                         appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = resp.text))
                     }
+                    persistActiveSession()
 
                     if (resp.toolCalls.isEmpty()) {
                         break
@@ -136,15 +251,19 @@ class AgentRunner(
                         )
                     }
                     history.add(ConversationMessage.ToolResults(results))
+                    persistActiveSession()
                 }
                 if (step >= maxSteps) {
                     appendEntry(ChatEntry(role = ChatRole.ERROR, text = "Stopped after reaching max steps ($maxSteps)."))
+                    persistActiveSession()
                 }
             } catch (e: CancellationException) {
                 appendEntry(ChatEntry(role = ChatRole.ERROR, text = "Cancelled."))
+                persistActiveSession()
                 throw e
             } catch (e: Exception) {
                 appendEntry(ChatEntry(role = ChatRole.ERROR, text = e.message ?: e.javaClass.simpleName))
+                persistActiveSession()
             } finally {
                 _isRunning.value = false
                 _statusText.value = "Idle"
@@ -161,6 +280,8 @@ class AgentRunner(
         cancel()
         history.clear()
         _chatEntries.value = emptyList()
+        _activeSessionTitle.value = "New Chat"
+        persistActiveSession()
     }
 
     private fun appendEntry(entry: ChatEntry) {

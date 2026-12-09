@@ -3,6 +3,8 @@ package jp.espresso3389.methings
 import android.app.Application
 import jp.espresso3389.methings.agent.AgentRunner
 import jp.espresso3389.methings.agent.LlmClient
+import jp.espresso3389.methings.agent.MemoryStore
+import jp.espresso3389.methings.agent.SessionStore
 import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.device.CameraController
@@ -15,6 +17,10 @@ import jp.espresso3389.methings.usb.UsbSerialManager
 class MethingsApp : Application() {
 
     lateinit var settingsStore: SettingsStore
+        private set
+    lateinit var memoryStore: MemoryStore
+        private set
+    lateinit var sessionStore: SessionStore
         private set
     lateinit var llmClient: LlmClient
         private set
@@ -38,14 +44,16 @@ class MethingsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         settingsStore = SettingsStore(this)
+        memoryStore = MemoryStore(this)
+        sessionStore = SessionStore(this)
         llmClient = LlmClient()
         usbSerial = UsbSerialManager(this)
         microPython = MicroPythonClient(usbSerial)
         cameraController = CameraController(this)
         sensorController = SensorController(this)
-        toolRegistry = ToolRegistry(this, usbSerial, microPython, cameraController, sensorController)
-        agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry)
-        programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry)
+        toolRegistry = ToolRegistry(this, usbSerial, microPython, cameraController, sensorController, memoryStore)
+        agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore)
+        programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore)
         appUpdater = AppUpdater(this)
     }
 }

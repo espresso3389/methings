@@ -87,6 +87,7 @@ data class AgentSettings(
             - To operate another app: find its package with app_list, open it with app_launch (or open_url), then inspect screen_tree / screen_capture and interact with ui_tap / ui_scroll / ui_type.
             - Use camera_capture to see the physical environment (front/back camera) and sensor_read / location_get for physical state.
             - For M5Stack running MicroPython / UIFlow2, open serial at 115200 baud (serial_open) and use mpy_exec / mpy_put_file.
+            - Use memory_save / memory_delete / memory_list to remember important user facts, preferences, or hardware notes across restarts.
             - Keep final replies concise and report what you actually observed or executed.
         """.trimIndent()
     }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,17 +56,20 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -76,6 +80,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -150,21 +155,42 @@ private fun MethingsRootScreen(
     onRequestRuntimePermissions: (Array<String>) -> Unit,
 ) {
     val setupSnapshot = rememberSetupSnapshot(app)
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
     val statusText by app.agentRunner.statusText.collectAsState()
     val isRunning by app.agentRunner.isRunning.collectAsState()
     val remainingSetup = setupSnapshot.totalCount - setupSnapshot.completedCount
 
-    Scaffold(
-        containerColor = MethingsColors.Bg,
-        topBar = {
-            Column {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MethingsColors.Bg,
-                        titleContentColor = MethingsColors.TextPrimary,
-                    ),
-                    title = {
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            SessionDrawerContent(
+                app = app,
+                onCloseDrawer = { drawerScope.launch { drawerState.close() } },
+                onSelectAgentTab = { selectedTab = 0 },
+            )
+        },
+    ) {
+        Scaffold(
+            containerColor = MethingsColors.Bg,
+            topBar = {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MethingsColors.Bg,
+                            titleContentColor = MethingsColors.TextPrimary,
+                        ),
+                        navigationIcon = {
+                            IconButton(onClick = { drawerScope.launch { drawerState.open() } }) {
+                                Icon(
+                                    Icons.Default.Menu,
+                                    contentDescription = "Sessions & Memory",
+                                    tint = MethingsColors.TextPrimary,
+                                )
+                            }
+                        },
+                        title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "me.things",
@@ -283,6 +309,7 @@ private fun MethingsRootScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .imePadding()
         ) {
             when (selectedTab) {
@@ -302,6 +329,7 @@ private fun MethingsRootScreen(
                 4 -> SettingsScreen(app)
             }
         }
+    }
     }
 }
 

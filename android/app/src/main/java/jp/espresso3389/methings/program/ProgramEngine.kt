@@ -1,9 +1,9 @@
 package jp.espresso3389.methings.program
 
 import android.content.Context
-import jp.espresso3389.methings.agent.AgentRunner
 import jp.espresso3389.methings.agent.ConversationMessage
 import jp.espresso3389.methings.agent.LlmClient
+import jp.espresso3389.methings.agent.MemoryStore
 import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import kotlinx.coroutines.CancellationException
@@ -51,6 +51,7 @@ class ProgramEngine(
     private val settingsStore: SettingsStore,
     private val llmClient: LlmClient,
     private val toolRegistry: ToolRegistry,
+    private val memoryStore: MemoryStore,
 ) {
     private val prefs = context.getSharedPreferences("methings_v2_programs", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -132,7 +133,10 @@ class ProgramEngine(
 
         val log = StringBuilder()
         try {
-            val settings = settingsStore.settings.value
+            val baseSettings = settingsStore.settings.value
+            val settings = baseSettings.copy(
+                systemPrompt = baseSettings.systemPrompt + memoryStore.formatForSystemPrompt()
+            )
             val history = mutableListOf<ConversationMessage>(
                 ConversationMessage.User(
                     "[Autonomous Program: ${prog.name}]\n${prog.prompt}"
