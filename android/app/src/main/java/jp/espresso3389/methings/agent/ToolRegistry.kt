@@ -36,8 +36,8 @@ class ToolRegistry(
     @Volatile private var lastCaptureYawDeg: Double? = null
     @Volatile private var referenceImageBase64: String? = null
     @Volatile private var referenceImageName: String? = null
-    private val slamEngine = MiniSlamEngine()
-    private val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
+    val slamEngine = MiniSlamEngine()
+    val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
 
     fun setReferenceImage(base64Jpeg: String?, name: String? = null) {
         if (!base64Jpeg.isNullOrBlank()) {

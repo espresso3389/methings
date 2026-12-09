@@ -27,6 +27,9 @@ import com.google.ar.core.exceptions.NotYetAvailableException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -106,7 +109,8 @@ class ArCoreSlamEngine(
     private val slamEngine: MiniSlamEngine,
 ) {
     private val running = AtomicBoolean(false)
-    private val latestSnapshot = AtomicReference(ArSlamSnapshot())
+    private val _liveState = MutableStateFlow(ArSlamSnapshot())
+    val liveState: StateFlow<ArSlamSnapshot> = _liveState.asStateFlow()
     private val pendingCapture = AtomicReference<CompletableDeferred<Result<Bitmap>>?>(null)
     private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
 
@@ -117,7 +121,7 @@ class ArCoreSlamEngine(
         get() = running.get()
 
     fun getStateSnapshot(): JSONObject {
-        val snap = latestSnapshot.get()
+        val snap = _liveState.value
         val prev = lastQueriedPos.getAndSet(snap.x to snap.y)
         val moved = if (prev != null && snap.trackingState == "TRACKING") {
             hypot(snap.x - prev.first, snap.y - prev.second)
@@ -125,7 +129,7 @@ class ArCoreSlamEngine(
         return snap.toJson(movedSinceLastM = moved)
     }
 
-    fun getCurrentPose(): ArSlamSnapshot = latestSnapshot.get()
+    fun getCurrentPose(): ArSlamSnapshot = _liveState.value
 
     suspend fun start(resetMap: Boolean = true, waitLockMs: Long = 3_000L): Result<JSONObject> = withContext(Dispatchers.IO) {
         val granted = PermissionHelper.ensurePermissions(context, listOf(Manifest.permission.CAMERA))
@@ -140,7 +144,7 @@ class ArCoreSlamEngine(
 
         if (running.get()) {
             if (resetMap) {
-                val cur = latestSnapshot.get()
+                val cur = _liveState.value
                 slamEngine.reset(cur.yawDeg)
             }
             return@withContext Result.success(getStateSnapshot())
@@ -171,7 +175,7 @@ class ArCoreSlamEngine(
         // Wait briefly for first frames / TRACKING lock
         val deadline = System.currentTimeMillis() + waitLockMs.coerceIn(500L, 6_000L)
         while (System.currentTimeMillis() < deadline && running.get()) {
-            val s = latestSnapshot.get()
+            val s = _liveState.value
             if (s.trackingState == "TRACKING" && s.frameCount >= 3) break
             delay(80L)
         }
@@ -187,7 +191,7 @@ class ArCoreSlamEngine(
         if (t != null && t !== Thread.currentThread()) {
             runCatching { t.join(2_000L) }
         }
-        latestSnapshot.set(ArSlamSnapshot(running = false, trackingState = "STOPPED"))
+        _liveState.value = ArSlamSnapshot(running = false, trackingState = "STOPPED")
     }
 
     /**
@@ -268,17 +272,23 @@ class ArCoreSlamEngine(
 
             var frameCount = 0L
             var lastMapFeedMs = 0L
+            // VIO Warp Guard: keeps map origin at (0,0) and rejects impossible motor-vibration VIO jumps
+            var anchorInitialized = false
+            var lastRawX = 0.0
+            var lastRawY = 0.0
+            var lastRawZ = 0.0
+            var lastTrackMs = 0L
+            var offsetX = 0.0
+            var offsetY = 0.0
 
             while (running.get()) {
                 val frame: Frame = try {
                     arSession.update()
                 } catch (e: Exception) {
-                    latestSnapshot.set(
-                        latestSnapshot.get().copy(
-                            running = true,
-                            trackingState = "ERROR",
-                            error = e.message ?: e.javaClass.simpleName,
-                        )
+                    _liveState.value = _liveState.value.copy(
+                        running = true,
+                        trackingState = "ERROR",
+                        error = e.message ?: e.javaClass.simpleName,
                     )
                     Thread.sleep(80L)
                     continue
@@ -297,9 +307,38 @@ class ArCoreSlamEngine(
                     val pose = cam.pose
                     val t = pose.translation
                     // ARCore world: +X right, +Y up, -Z forward -> 2D map (x = +X, y = -Z, z = +Y)
-                    val mx = t[0].toDouble()
-                    val my = -t[2].toDouble()
-                    val mz = t[1].toDouble()
+                    val rawX = t[0].toDouble()
+                    val rawY = -t[2].toDouble()
+                    val rawZ = t[1].toDouble()
+                    val now = System.currentTimeMillis()
+
+                    if (!anchorInitialized) {
+                        anchorInitialized = true
+                        offsetX = -rawX
+                        offsetY = -rawY
+                        lastRawX = rawX
+                        lastRawY = rawY
+                        lastRawZ = rawZ
+                        lastTrackMs = now
+                    } else {
+                        val dtSec = ((now - lastTrackMs).coerceAtLeast(20L)) / 1000.0
+                        val stepXY = hypot(rawX - lastRawX, rawY - lastRawY)
+                        val stepZ = abs(rawZ - lastRawZ)
+                        val maxAllowedStep = (1.2 * dtSec).coerceIn(0.18, 0.45)
+                        if (stepXY > maxAllowedStep || stepZ > 0.15) {
+                            // Reject impossible VIO scale jump / shock spike by re-anchoring seamlessly
+                            offsetX += (lastRawX - rawX)
+                            offsetY += (lastRawY - rawY)
+                        }
+                        lastRawX = rawX
+                        lastRawY = rawY
+                        lastRawZ = rawZ
+                        lastTrackMs = now
+                    }
+
+                    val mx = rawX + offsetX
+                    val my = rawY + offsetY
+                    val mz = rawZ
 
                     // Camera forward axis (-Z) and right axis (+X) in world coords
                     val fwdAxis = FloatArray(3)
@@ -317,11 +356,10 @@ class ArCoreSlamEngine(
                     val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
 
                     // Real-time obstacle distances (Depth API first, fallback to 3D PointCloud)
-                    val (depthSource, bands) = readObstacleClearance(frame, depthSupported, mx, my, mz, yawDeg)
+                    val (depthSource, bands) = readObstacleClearance(frame, depthSupported, rawX, rawY, rawZ, yawDeg)
                     val (leftM, centerM, rightM) = bands
 
                     // Feed true metric pose & depth rays into MiniSlamEngine at ~4 Hz
-                    val now = System.currentTimeMillis()
                     if (now - lastMapFeedMs >= 250L) {
                         lastMapFeedMs = now
                         slamEngine.updateTruePose(mx, my, yawDeg)
@@ -330,34 +368,30 @@ class ArCoreSlamEngine(
                         feedDepthToSlam(yawDeg + 22.0, rightM)
                     }
 
-                    latestSnapshot.set(
-                        ArSlamSnapshot(
-                            running = true,
-                            trackingState = "TRACKING",
-                            depthSupported = depthSupported,
-                            depthSource = depthSource,
-                            x = mx,
-                            y = my,
-                            z = mz,
-                            yawDeg = yawDeg,
-                            pitchDeg = pitchDeg,
-                            rollDeg = rollDeg,
-                            tippedOver = tipped,
-                            leftMinM = leftM,
-                            centerMinM = centerM,
-                            rightMinM = rightM,
-                            frameCount = frameCount,
-                            error = null,
-                        )
+                    _liveState.value = ArSlamSnapshot(
+                        running = true,
+                        trackingState = "TRACKING",
+                        depthSupported = depthSupported,
+                        depthSource = depthSource,
+                        x = mx,
+                        y = my,
+                        z = mz,
+                        yawDeg = yawDeg,
+                        pitchDeg = pitchDeg,
+                        rollDeg = rollDeg,
+                        tippedOver = tipped,
+                        leftMinM = leftM,
+                        centerMinM = centerM,
+                        rightMinM = rightM,
+                        frameCount = frameCount,
+                        error = null,
                     )
                 } else {
-                    latestSnapshot.set(
-                        latestSnapshot.get().copy(
-                            running = true,
-                            trackingState = tracking.name,
-                            depthSupported = depthSupported,
-                            frameCount = frameCount,
-                        )
+                    _liveState.value = _liveState.value.copy(
+                        running = true,
+                        trackingState = tracking.name,
+                        depthSupported = depthSupported,
+                        frameCount = frameCount,
                     )
                 }
 
@@ -367,12 +401,10 @@ class ArCoreSlamEngine(
             if (!startSignal.isCompleted) {
                 startSignal.complete(Result.failure(e))
             }
-            latestSnapshot.set(
-                ArSlamSnapshot(
-                    running = false,
-                    trackingState = "ERROR",
-                    error = e.message ?: e.javaClass.simpleName,
-                )
+            _liveState.value = ArSlamSnapshot(
+                running = false,
+                trackingState = "ERROR",
+                error = e.message ?: e.javaClass.simpleName,
             )
         } finally {
             running.set(false)

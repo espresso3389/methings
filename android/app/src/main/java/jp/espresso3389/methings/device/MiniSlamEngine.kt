@@ -7,6 +7,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -56,10 +59,25 @@ class MiniSlamEngine(
         val reason: String,
     )
 
+    data class LiveMapSnapshot(
+        val revision: Long = 0L,
+        val cellSizeM: Double = 0.25,
+        val robotX: Double = 0.0,
+        val robotY: Double = 0.0,
+        val robotYawDeg: Double = 0.0,
+        val cells: Map<GridCell, CellState> = emptyMap(),
+        val trail: List<Pair<Double, Double>> = emptyList(),
+        val landmarks: List<Landmark> = emptyList(),
+        val frontier: FrontierSuggestion? = null,
+    )
+
     private val lock = Any()
     private val grid = HashMap<GridCell, CellState>()
     private val trail = mutableListOf<Pair<Double, Double>>()
     private val landmarks = mutableListOf<Landmark>()
+    private var revisionCounter: Long = 0L
+    private val _liveMap = MutableStateFlow(LiveMapSnapshot(cellSizeM = cellSizeM))
+    val liveMap: StateFlow<LiveMapSnapshot> = _liveMap.asStateFlow()
 
     private var robotX: Double = 0.0
     private var robotY: Double = 0.0
@@ -67,6 +85,21 @@ class MiniSlamEngine(
     private var lastSuggestion: FrontierSuggestion? = null
     private var consecutiveLeftDrift: Int = 0
     private var consecutiveRightDrift: Int = 0
+
+    private fun publishLiveLocked() {
+        revisionCounter++
+        _liveMap.value = LiveMapSnapshot(
+            revision = revisionCounter,
+            cellSizeM = cellSizeM,
+            robotX = robotX,
+            robotY = robotY,
+            robotYawDeg = robotYawDeg,
+            cells = HashMap(grid),
+            trail = trail.toList(),
+            landmarks = landmarks.toList(),
+            frontier = lastSuggestion,
+        )
+    }
 
     init {
         reset(0.0)
@@ -84,10 +117,12 @@ class MiniSlamEngine(
         consecutiveRightDrift = 0
         grid[GridCell(0, 0)] = CellState.VISITED
         trail.add(0.0 to 0.0)
+        publishLiveLocked()
     }
 
     fun updateHeading(yawDeg: Double) = synchronized(lock) {
         robotYawDeg = normalizeYaw(yawDeg)
+        publishLiveLocked()
     }
 
     /**
@@ -114,6 +149,7 @@ class MiniSlamEngine(
             robotY = y
             grid[toCell(robotX, robotY)] = CellState.VISITED
         }
+        publishLiveLocked()
     }
 
     /**
@@ -216,6 +252,7 @@ class MiniSlamEngine(
             }
         }
 
+        publishLiveLocked()
         val wheelSlipWarning = consecutiveLeftDrift >= 3 || consecutiveRightDrift >= 3
         statusJsonLocked().apply {
             put("collision_type", collisionType)
@@ -257,6 +294,7 @@ class MiniSlamEngine(
                 }
             }
         }
+        publishLiveLocked()
         statusJsonLocked()
     }
 
@@ -268,6 +306,7 @@ class MiniSlamEngine(
         landmarks.removeAll { it.label.equals(label, ignoreCase = true) && hypot(it.x - lx, it.y - ly) < 0.5 }
         landmarks.add(Landmark(round2(lx), round2(ly), round1(heading), label.take(32)))
         if (landmarks.size > 40) landmarks.removeAt(0)
+        publishLiveLocked()
         statusJsonLocked()
     }
 
@@ -359,6 +398,7 @@ class MiniSlamEngine(
             )
         }
         lastSuggestion = suggestion
+        publishLiveLocked()
 
         JSONObject().apply {
             put("has_frontier", suggestion.hasFrontier)

@@ -411,6 +411,8 @@ private fun ChatTab(
             }
         }
 
+        LiveSlamMapCard(app = app)
+
         LazyColumn(
             state = listState,
             modifier = Modifier
