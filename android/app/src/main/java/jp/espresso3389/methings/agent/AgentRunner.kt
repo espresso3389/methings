@@ -233,7 +233,7 @@ class AgentRunner(
                     val effectiveSettings = baseSettings.copy(
                         systemPrompt = baseSettings.systemPrompt + autonomousDirective + memoryStore.formatForSystemPrompt()
                     )
-                    val requestMessages = buildLlmWindow(history.toList(), maxMessages = 40, maxImages = 2)
+                    val requestMessages = buildLlmWindow(history.toList(), maxMessages = 180, maxImages = 2)
                     val resp = llmClient.complete(effectiveSettings, requestMessages, toolRegistry.specs)
 
                     history.add(ConversationMessage.Assistant(resp.text, resp.toolCalls))
@@ -315,61 +315,130 @@ class AgentRunner(
         _chatEntries.value = _chatEntries.value + entry
     }
 
-    private fun buildLlmWindow(
-        allMessages: List<ConversationMessage>,
-        maxMessages: Int,
-        maxImages: Int,
-    ): List<ConversationMessage> {
-        val sliced = if (allMessages.size <= maxMessages) {
-            allMessages
-        } else {
-            var startIdx = (allMessages.size - maxMessages).coerceAtLeast(0)
-            // Align start on a User message so we never split an Assistant(toolCalls) -> ToolResults pair
-            while (startIdx < allMessages.size - 1 && allMessages[startIdx] !is ConversationMessage.User) {
-                startIdx++
-            }
-            allMessages.subList(startIdx, allMessages.size)
-        }
-        return trimImagesInMessages(sliced, maxImages)
-    }
+    internal companion object {
+        fun buildLlmWindow(
+            allMessages: List<ConversationMessage>,
+            maxMessages: Int,
+            maxImages: Int,
+        ): List<ConversationMessage> {
+            val sanitized = sanitizeForApi(allMessages)
+            if (sanitized.isEmpty()) return emptyList()
 
-    private fun trimImagesInMessages(
-        messages: List<ConversationMessage>,
-        maxImages: Int,
-    ): List<ConversationMessage> {
-        var remainingImages = maxImages
-        val reversed = ArrayList<ConversationMessage>(messages.size)
-        for (i in messages.indices.reversed()) {
-            val m = messages[i]
-            val cleaned = when (m) {
-                is ConversationMessage.User -> {
-                    if (m.imageBase64Jpeg != null) {
-                        if (remainingImages > 0) {
-                            remainingImages--
-                            m
-                        } else {
-                            m.copy(imageBase64Jpeg = null)
-                        }
-                    } else m
+            val windowed = if (sanitized.size <= maxMessages) {
+                sanitized
+            } else {
+                val targetStart = sanitized.size - maxMessages
+                // Prefer starting at a User message near targetStart
+                val forwardUser = (targetStart until sanitized.size).firstOrNull {
+                    sanitized[it] is ConversationMessage.User
                 }
-                is ConversationMessage.ToolResults -> {
-                    val newResults = m.results.reversed().map { r ->
-                        if (r.imageBase64Jpeg != null) {
+                if (forwardUser != null && forwardUser < sanitized.size - 1) {
+                    sanitized.subList(forwardUser, sanitized.size)
+                } else {
+                    // Long autonomous turn (> maxMessages without a new User message):
+                    // Keep the triggering User prompt + the latest complete Assistant/ToolResults pairs!
+                    val lastUserIdx = (sanitized.indices.reversed()).firstOrNull {
+                        sanitized[it] is ConversationMessage.User
+                    } ?: 0
+                    val tailStart = (sanitized.size - (maxMessages - 1)).coerceAtLeast(lastUserIdx + 1)
+                    // Advance tailStart to the next Assistant message so we never start with an orphaned ToolResults
+                    var alignedTail = tailStart
+                    while (alignedTail < sanitized.size && sanitized[alignedTail] is ConversationMessage.ToolResults) {
+                        alignedTail++
+                    }
+                    buildList {
+                        add(sanitized[lastUserIdx])
+                        if (alignedTail < sanitized.size) {
+                            addAll(sanitized.subList(alignedTail, sanitized.size))
+                        }
+                    }
+                }
+            }
+
+            return trimImagesInMessages(sanitizeForApi(windowed), maxImages)
+        }
+
+        /**
+         * Ensures strict API invariants:
+         * 1. Never starts with an orphaned ToolResults.
+         * 2. Every Assistant(toolCalls) is immediately followed by ToolResults (drops dangling toolCalls from cancelled turns).
+         * 3. Every ToolResults is immediately preceded by Assistant(toolCalls) (drops orphaned ToolResults).
+         */
+        fun sanitizeForApi(messages: List<ConversationMessage>): List<ConversationMessage> {
+            val out = mutableListOf<ConversationMessage>()
+            var i = 0
+            while (i < messages.size) {
+                when (val m = messages[i]) {
+                    is ConversationMessage.User -> {
+                        out.add(m)
+                        i++
+                    }
+                    is ConversationMessage.Assistant -> {
+                        if (m.toolCalls.isNotEmpty()) {
+                            val next = messages.getOrNull(i + 1)
+                            if (next is ConversationMessage.ToolResults && next.results.isNotEmpty()) {
+                                out.add(m)
+                                out.add(next)
+                                i += 2
+                            } else {
+                                // Dangling tool call (e.g. user pressed Stop mid-tool): keep text only if present
+                                if (m.text.isNotBlank()) {
+                                    out.add(ConversationMessage.Assistant(m.text, emptyList()))
+                                }
+                                i++
+                            }
+                        } else {
+                            out.add(m)
+                            i++
+                        }
+                    }
+                    is ConversationMessage.ToolResults -> {
+                        // Orphaned ToolResults without preceding Assistant(toolCalls): drop it
+                        i++
+                    }
+                }
+            }
+            return out
+        }
+
+        fun trimImagesInMessages(
+            messages: List<ConversationMessage>,
+            maxImages: Int,
+        ): List<ConversationMessage> {
+            var remainingImages = maxImages
+            val reversed = ArrayList<ConversationMessage>(messages.size)
+            for (i in messages.indices.reversed()) {
+                val m = messages[i]
+                val cleaned = when (m) {
+                    is ConversationMessage.User -> {
+                        if (m.imageBase64Jpeg != null) {
                             if (remainingImages > 0) {
                                 remainingImages--
-                                r
+                                m
                             } else {
-                                r.copy(imageBase64Jpeg = null)
+                                m.copy(imageBase64Jpeg = null)
                             }
-                        } else r
-                    }.reversed()
-                    m.copy(results = newResults)
+                        } else m
+                    }
+                    is ConversationMessage.ToolResults -> {
+                        val newResults = m.results.reversed().map { r ->
+                            if (r.imageBase64Jpeg != null) {
+                                if (remainingImages > 0) {
+                                    remainingImages--
+                                    r
+                                } else {
+                                    r.copy(imageBase64Jpeg = null)
+                                }
+                            } else r
+                        }.reversed()
+                        m.copy(results = newResults)
+                    }
+                    is ConversationMessage.Assistant -> m
                 }
-                is ConversationMessage.Assistant -> m
+                reversed.add(cleaned)
             }
-            reversed.add(cleaned)
+            return reversed.reversed()
         }
-        return reversed.reversed()
     }
 
     private fun trimImagesInEntries(entries: List<ChatEntry>, maxImages: Int): List<ChatEntry> {
