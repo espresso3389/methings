@@ -58,6 +58,8 @@ class ScriptEngine {
         val clampedTimeout = timeoutMs.coerceIn(1_000L, 300_000L)
         val logs = mutableListOf<String>()
         val lastImage = AtomicReference<String?>(null)
+        val scriptReturnRef = AtomicReference<String?>(null)
+        val scriptErrorRef = AtomicReference<String?>(null)
         val toolCount = AtomicInteger(0)
         val aiCount = AtomicInteger(0)
 
@@ -92,6 +94,14 @@ class ScriptEngine {
                 // Native host bridge
                 js.define("__host") {
                     function("log") { args -> appendLog("", args) }
+                    function("setResult") { args ->
+                        val v = args.getOrNull(0)?.toString()
+                        scriptReturnRef.set(v)
+                    }
+                    function("setError") { args ->
+                        val v = args.getOrNull(0)?.toString()
+                        scriptErrorRef.set(v)
+                    }
 
                     // Synchronous tool bridge: works both with `tool(...)` and `await tool(...)`
                     function("toolJson") { args ->
@@ -178,22 +188,45 @@ class ScriptEngine {
 
                 val wrapped = """
                     (async function() {
+                        try {
+                            const __res = await (async function() {
                     $code
+                            })();
+                            if (__res !== undefined) {
+                                __host.setResult(typeof __res === "string" ? __res : JSON.stringify(__res));
+                            }
+                        } catch (__err) {
+                            const msg = (__err && __err.stack) ? String(__err.stack) : String(__err);
+                            __host.setError(msg);
+                        }
                     })()
                 """.trimIndent()
 
-                val rawResult = withTimeout(clampedTimeout) {
+                withTimeout(clampedTimeout) {
                     js.evaluate<Any?>(wrapped)
                 }
 
-                ScriptExecutionResult(
-                    ok = true,
-                    returnValue = stringifyResult(rawResult),
-                    logs = synchronized(logs) { logs.toList() },
-                    toolCallsCount = toolCount.get(),
-                    aiCallbacksCount = aiCount.get(),
-                    lastImageBase64Jpeg = lastImage.get(),
-                )
+                val errMsg = scriptErrorRef.get()
+                if (errMsg != null) {
+                    ScriptExecutionResult(
+                        ok = false,
+                        returnValue = "",
+                        logs = synchronized(logs) { logs.toList() },
+                        toolCallsCount = toolCount.get(),
+                        aiCallbacksCount = aiCount.get(),
+                        lastImageBase64Jpeg = lastImage.get(),
+                        error = errMsg,
+                    )
+                } else {
+                    ScriptExecutionResult(
+                        ok = true,
+                        returnValue = scriptReturnRef.get().orEmpty(),
+                        logs = synchronized(logs) { logs.toList() },
+                        toolCallsCount = toolCount.get(),
+                        aiCallbacksCount = aiCount.get(),
+                        lastImageBase64Jpeg = lastImage.get(),
+                    )
+                }
             }
         } catch (_: TimeoutCancellationException) {
             ScriptExecutionResult(
