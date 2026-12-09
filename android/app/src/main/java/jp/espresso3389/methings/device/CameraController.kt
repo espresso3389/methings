@@ -68,9 +68,18 @@ data class CapturedPhoto(
     val savedPath: String,
     val ocrTexts: List<OcrTextBox> = emptyList(),
     val motionScore: Double? = null,
+    val keyframeId: String? = null,
+    val revisitSimilarity: Double? = null,
+    val matchedKeyframeId: String? = null,
 )
 
 class CameraController(private val context: Context) {
+
+    private data class VisualKeyframe(
+        val id: String,
+        val frameIndex: Int,
+        val normVec: FloatArray,
+    )
 
     private val cameraManager: CameraManager by lazy {
         context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -84,6 +93,17 @@ class CameraController(private val context: Context) {
         get() = File(File(context.cacheDir, "captures").apply { mkdirs() }, "last_full.jpg")
 
     private val lastLumaThumb = AtomicReference<ByteArray?>(null)
+    private val keyframeLock = Any()
+    private val keyframes = mutableListOf<VisualKeyframe>()
+    private var captureCounter = 0
+
+    fun resetVisualMemory(): Int = synchronized(keyframeLock) {
+        val cleared = keyframes.size
+        keyframes.clear()
+        captureCounter = 0
+        lastLumaThumb.set(null)
+        cleared
+    }
 
     fun listCameras(): List<CameraSummary> {
         return cameraManager.cameraIdList.mapNotNull { id ->
@@ -262,7 +282,9 @@ class CameraController(private val context: Context) {
             if (scaled !== rotated) rotated.recycle()
 
             // Fast on-device visual motion score (0.0..1.0) vs previous capture for instant stall/stuck detection
+            // + lightweight keyframe place recognition (revisit_similarity via 32x32 zero-mean NCC)
             val motionScore = computeAndStoreMotionScore(scaled)
+            val (kfId, revisitSim, matchedKfId) = matchAndStoreKeyframe(scaled)
 
             val annotated = if (annotateOcr && ocrResults.isNotEmpty()) {
                 drawBoxesOnBitmap(scaled, ocrResults.map {
@@ -301,6 +323,9 @@ class CameraController(private val context: Context) {
                     savedPath = file.absolutePath,
                     ocrTexts = ocrResults,
                     motionScore = motionScore,
+                    keyframeId = kfId,
+                    revisitSimilarity = revisitSim,
+                    matchedKeyframeId = matchedKfId,
                 )
             )
         } catch (e: Exception) {
@@ -655,6 +680,64 @@ class CameraController(private val context: Context) {
             }
         } finally {
             if (small !== src) small.recycle()
+        }
+    }
+
+    private fun matchAndStoreKeyframe(src: Bitmap): Triple<String, Double?, String?> {
+        val dim = 32
+        val small = Bitmap.createScaledBitmap(src, dim, dim, true)
+        val vec = try {
+            val pixels = IntArray(dim * dim)
+            small.getPixels(pixels, 0, dim, 0, 0, dim, dim)
+            val raw = FloatArray(pixels.size)
+            var mean = 0.0
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val luma = (((p shr 16) and 0xFF) * 0.299 + ((p shr 8) and 0xFF) * 0.587 + (p and 0xFF) * 0.114)
+                raw[i] = luma.toFloat()
+                mean += luma
+            }
+            mean /= pixels.size
+            var normSq = 0.0
+            for (i in raw.indices) {
+                val v = raw[i] - mean.toFloat()
+                raw[i] = v
+                normSq += (v * v).toDouble()
+            }
+            val invNorm = if (normSq > 1e-6) (1.0 / kotlin.math.sqrt(normSq)).toFloat() else 0f
+            for (i in raw.indices) raw[i] *= invNorm
+            raw
+        } finally {
+            if (small !== src) small.recycle()
+        }
+
+        return synchronized(keyframeLock) {
+            captureCounter++
+            val idx = captureCounter
+            var bestSim = -1.0
+            var bestId: String? = null
+            // Exclude the most recent 2 captures so normal sequential overlap isn't flagged as a revisit
+            for (kf in keyframes) {
+                if (idx - kf.frameIndex <= 2) continue
+                var dot = 0.0
+                val kv = kf.normVec
+                for (i in vec.indices) dot += (vec[i] * kv[i]).toDouble()
+                if (dot > bestSim) {
+                    bestSim = dot
+                    bestId = kf.id
+                }
+            }
+            val clampedSim = if (bestId != null) {
+                round(bestSim.coerceIn(0.0, 1.0) * 1000.0) / 1000.0
+            } else null
+
+            // Store novel views as keyframes (up to 80 in memory)
+            val newId = "kf_$idx"
+            if (clampedSim == null || clampedSim < 0.82) {
+                keyframes.add(VisualKeyframe(newId, idx, vec))
+                if (keyframes.size > 80) keyframes.removeAt(0)
+            }
+            Triple(bestId?.takeIf { (clampedSim ?: 0.0) >= 0.82 } ?: newId, clampedSim, bestId)
         }
     }
 

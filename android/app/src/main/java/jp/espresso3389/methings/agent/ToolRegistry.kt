@@ -189,7 +189,7 @@ class ToolRegistry(
         ),
         tool(
             "camera_capture",
-            "Take a photo with the Android camera, run fast on-device ML Kit OCR on the full-resolution frame, and return the vision image plus detected ocr_texts (with normalized cx, cy, w, h, and left/center/right zone), motion_score (0.0..1.0 visual change vs previous capture; <0.035 after a move means stuck/blocked!), and IMU heading yaw_deg (0..360) & yaw_delta_deg (-180..+180 vs previous capture) for closed-loop turning & stall detection.",
+            "Take a photo with the Android camera, run fast on-device ML Kit OCR on the full-resolution frame, and return the vision image plus: ocr_texts (text, cx, cy, w, h, zone), motion_score (0.0..1.0 visual change vs previous capture; <0.035 after a move means stuck/blocked!), continuous IMU heading yaw_deg (0..360) & yaw_delta_deg (-180..+180 vs previous capture), and visual place recognition revisit_similarity (0.0..1.0 NCC vs earlier keyframes; >=0.78 means you've already seen this view/dead-end before!) + matched_keyframe_id.",
             obj(
                 "lens" to prop("string", "back (default) or front."),
                 "max_edge" to prop("integer", "Max image edge in pixels (default 1024)."),
@@ -246,6 +246,11 @@ class ToolRegistry(
                 "max_edge" to prop("integer", "Max output edge in pixels (default 1440)."),
             ),
             required = listOf("paths"),
+        ),
+        tool(
+            "camera_memory_reset",
+            "Clear the on-device visual keyframe memory (used for revisit_similarity) at the start of a new room exploration mission.",
+            obj(),
         ),
         tool(
             "sensor_list",
@@ -721,6 +726,12 @@ class ToolRegistry(
                     )
                 }
 
+                "camera_memory_reset" -> {
+                    val cleared = cameraController.resetVisualMemory()
+                    lastCaptureYawDeg = null
+                    ok(call, JSONObject().put("cleared_keyframes", cleared).toString())
+                }
+
                 "sensor_list" -> {
                     val sensors = sensorController.listSensors()
                     val arr = JSONArray()
@@ -936,6 +947,9 @@ class ToolRegistry(
             .put("saved_path", photo.savedPath)
             .apply {
                 if (photo.motionScore != null) put("motion_score", photo.motionScore)
+                if (photo.keyframeId != null) put("keyframe_id", photo.keyframeId)
+                if (photo.revisitSimilarity != null) put("revisit_similarity", photo.revisitSimilarity)
+                if (photo.matchedKeyframeId != null) put("matched_keyframe_id", photo.matchedKeyframeId)
             }
     }
 

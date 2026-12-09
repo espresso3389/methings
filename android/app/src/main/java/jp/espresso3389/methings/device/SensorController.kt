@@ -18,6 +18,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 data class SensorSummary(
     val key: String,
@@ -34,6 +36,40 @@ class SensorController(private val context: Context) {
 
     private val locationManager: LocationManager by lazy {
         context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    }
+
+    // Persistent GAME_ROTATION_VECTOR listener so relative yaw origin NEVER resets between captures!
+    private val headingRegistered = AtomicBoolean(false)
+    private val latestHeadingYawDeg = AtomicReference<Double?>(null)
+    private val headingListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val r = FloatArray(9)
+            SensorManager.getRotationMatrixFromVector(r, event.values)
+            // Rear camera points along device -Z -> world horizontal (East=-R[2], North=-R[5])
+            var fx = -r[2].toDouble()
+            var fy = -r[5].toDouble()
+            if (kotlin.math.hypot(fx, fy) < 0.25) {
+                // Phone lying nearly flat: fall back to device +Y
+                fx = r[1].toDouble()
+                fy = r[4].toDouble()
+            }
+            val rawDeg = Math.toDegrees(kotlin.math.atan2(fx, fy))
+            val normDeg = ((rawDeg % 360.0) + 360.0) % 360.0
+            latestHeadingYawDeg.set(kotlin.math.round(normDeg * 10.0) / 10.0)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    private fun ensureHeadingListenerStarted(): Boolean {
+        if (headingRegistered.get()) return true
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: return false
+        if (headingRegistered.compareAndSet(false, true)) {
+            sensorManager.registerListener(headingListener, sensor, SensorManager.SENSOR_DELAY_UI)
+        }
+        return true
     }
 
     private val namedTypes: Map<String, Pair<Int, String>> = mapOf(
@@ -126,42 +162,19 @@ class SensorController(private val context: Context) {
     }
 
     /**
-     * Reads the current horizontal heading (yaw in degrees, 0..360, increasing clockwise / right turn)
-     * of the rear camera using GAME_ROTATION_VECTOR (gyro+accel fusion, immune to motor magnetic interference),
-     * falling back to ROTATION_VECTOR. Uses the rear camera forward vector (-Z) projected onto the
-     * horizontal world plane so upright phone mounting has zero gimbal lock.
+     * Reads the current continuous horizontal heading (yaw in degrees, 0..360, increasing clockwise / right turn)
+     * of the rear camera using a persistent GAME_ROTATION_VECTOR listener (gyro+accel fusion, immune to motor
+     * magnetic interference and never resets its 0-degree origin between captures).
      */
     suspend fun readHeadingYawDeg(timeoutMs: Long = 350L): Double? = withContext(Dispatchers.IO) {
-        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            ?: return@withContext null
-
-        val deferred = CompletableDeferred<Double?>()
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                val r = FloatArray(9)
-                SensorManager.getRotationMatrixFromVector(r, event.values)
-                // Rear camera points along device -Z -> world horizontal (East=-R[2], North=-R[5])
-                var fx = -r[2].toDouble()
-                var fy = -r[5].toDouble()
-                if (kotlin.math.hypot(fx, fy) < 0.25) {
-                    // Phone lying nearly flat: fall back to device +Y
-                    fx = r[1].toDouble()
-                    fy = r[4].toDouble()
-                }
-                val rawDeg = Math.toDegrees(kotlin.math.atan2(fx, fy))
-                val normDeg = ((rawDeg % 360.0) + 360.0) % 360.0
-                deferred.complete(kotlin.math.round(normDeg * 10.0) / 10.0)
-            }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        if (!ensureHeadingListenerStarted()) return@withContext null
+        latestHeadingYawDeg.get()?.let { return@withContext it }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            latestHeadingYawDeg.get()?.let { return@withContext it }
+            kotlinx.coroutines.delay(25L)
         }
-        try {
-            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-            withTimeoutOrNull(timeoutMs) { deferred.await() }
-        } finally {
-            runCatching { sensorManager.unregisterListener(listener) }
-        }
+        latestHeadingYawDeg.get()
     }
 
     @SuppressLint("MissingPermission")
