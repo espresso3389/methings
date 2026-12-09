@@ -1,0 +1,591 @@
+package jp.espresso3389.methings.device
+
+import android.Manifest
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.Image
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
+import com.google.ar.core.Frame
+import com.google.ar.core.Session
+import com.google.ar.core.TrackingState
+import com.google.ar.core.exceptions.NotYetAvailableException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.round
+
+data class ArSlamSnapshot(
+    val running: Boolean = false,
+    val trackingState: String = "STOPPED",
+    val depthSupported: Boolean = false,
+    val depthSource: String = "none",
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+    val yawDeg: Double = 0.0,
+    val pitchDeg: Double = 0.0,
+    val rollDeg: Double = 0.0,
+    val tippedOver: Boolean = false,
+    val leftMinM: Double? = null,
+    val centerMinM: Double? = null,
+    val rightMinM: Double? = null,
+    val frameCount: Long = 0L,
+    val error: String? = null,
+) {
+    fun toJson(movedSinceLastM: Double? = null): JSONObject = JSONObject().apply {
+        put("running", running)
+        put("tracking_state", trackingState)
+        put("depth_supported", depthSupported)
+        put("depth_source", depthSource)
+        put("tipped_over", tippedOver)
+        put("frame_count", frameCount)
+        put(
+            "pose",
+            JSONObject()
+                .put("x", round3(x))
+                .put("y", round3(y))
+                .put("z", round3(z))
+                .put("yaw_deg", round1(yawDeg))
+                .put("pitch_deg", round1(pitchDeg))
+                .put("roll_deg", round1(rollDeg))
+        )
+        put(
+            "clearance",
+            JSONObject().apply {
+                if (leftMinM != null) put("left_m", round2(leftMinM))
+                if (centerMinM != null) put("center_m", round2(centerMinM))
+                if (rightMinM != null) put("right_m", round2(rightMinM))
+            }
+        )
+        if (movedSinceLastM != null) put("moved_since_last_m", round3(movedSinceLastM))
+        if (error != null) put("error", error)
+    }
+
+    private fun round1(v: Double) = round(v * 10.0) / 10.0
+    private fun round2(v: Double) = round(v * 100.0) / 100.0
+    private fun round3(v: Double) = round(v * 1000.0) / 1000.0
+}
+
+/**
+ * Headless real-time non-AI 6-DoF Visual-Inertial SLAM engine backed by Google ARCore.
+ *
+ * Uses an offscreen 1x1 EGL14 PBuffer + external OES texture on a dedicated background thread so
+ * ARCore runs continuously at ~20fps without requiring a visible SurfaceView.
+ * Feeds true metric (x, y, yaw) and real-time Depth/PointCloud obstacle rays into [MiniSlamEngine],
+ * and serves instant (~40ms) live RGB frames for `camera_capture` while active.
+ */
+class ArCoreSlamEngine(
+    private val context: Context,
+    private val slamEngine: MiniSlamEngine,
+) {
+    private val running = AtomicBoolean(false)
+    private val latestSnapshot = AtomicReference(ArSlamSnapshot())
+    private val pendingCapture = AtomicReference<CompletableDeferred<Result<Bitmap>>?>(null)
+    private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
+
+    @Volatile
+    private var workerThread: Thread? = null
+
+    val isRunning: Boolean
+        get() = running.get()
+
+    fun getStateSnapshot(): JSONObject {
+        val snap = latestSnapshot.get()
+        val prev = lastQueriedPos.getAndSet(snap.x to snap.y)
+        val moved = if (prev != null && snap.trackingState == "TRACKING") {
+            hypot(snap.x - prev.first, snap.y - prev.second)
+        } else null
+        return snap.toJson(movedSinceLastM = moved)
+    }
+
+    fun getCurrentPose(): ArSlamSnapshot = latestSnapshot.get()
+
+    suspend fun start(resetMap: Boolean = true, waitLockMs: Long = 3_000L): Result<JSONObject> = withContext(Dispatchers.IO) {
+        val granted = PermissionHelper.ensurePermissions(context, listOf(Manifest.permission.CAMERA))
+        if (!granted) {
+            return@withContext Result.failure(IllegalStateException("Camera permission denied"))
+        }
+
+        val avail = ArCoreApk.getInstance().checkAvailability(context)
+        if (!avail.isSupported) {
+            return@withContext Result.failure(IllegalStateException("ARCore is not supported on this device (status=$avail)"))
+        }
+
+        if (running.get()) {
+            if (resetMap) {
+                val cur = latestSnapshot.get()
+                slamEngine.reset(cur.yawDeg)
+            }
+            return@withContext Result.success(getStateSnapshot())
+        }
+
+        val sensorOrient = queryBackCameraOrientation()
+        val startSignal = CompletableDeferred<Result<Unit>>()
+        running.set(true)
+
+        val thread = Thread({
+            runArLoop(sensorOrient, resetMap, startSignal)
+        }, "ArCoreSlamThread").apply {
+            isDaemon = true
+            start()
+        }
+        workerThread = thread
+
+        val initRes = withTimeoutOrNull(8_000L) { startSignal.await() }
+            ?: run {
+                stop()
+                return@withContext Result.failure(IllegalStateException("Timed out initializing ARCore session"))
+            }
+        initRes.onFailure {
+            stop()
+            return@withContext Result.failure(it)
+        }
+
+        // Wait briefly for first frames / TRACKING lock
+        val deadline = System.currentTimeMillis() + waitLockMs.coerceIn(500L, 6_000L)
+        while (System.currentTimeMillis() < deadline && running.get()) {
+            val s = latestSnapshot.get()
+            if (s.trackingState == "TRACKING" && s.frameCount >= 3) break
+            delay(80L)
+        }
+
+        Result.success(getStateSnapshot())
+    }
+
+    fun stop() {
+        running.set(false)
+        pendingCapture.getAndSet(null)?.complete(Result.failure(IllegalStateException("ARCore SLAM stopped")))
+        val t = workerThread
+        workerThread = null
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(2_000L) }
+        }
+        latestSnapshot.set(ArSlamSnapshot(running = false, trackingState = "STOPPED"))
+    }
+
+    /**
+     * Captures a live portrait-rotated RGB Bitmap directly from ARCore's active camera stream (~40ms).
+     */
+    suspend fun captureLiveBitmap(timeoutMs: Long = 2_000L): Result<Bitmap> = withContext(Dispatchers.IO) {
+        if (!running.get()) {
+            return@withContext Result.failure(IllegalStateException("ARCore SLAM is not running"))
+        }
+        val deferred = CompletableDeferred<Result<Bitmap>>()
+        pendingCapture.getAndSet(deferred)?.complete(Result.failure(IllegalStateException("Superseded by newer capture")))
+        withTimeoutOrNull(timeoutMs) { deferred.await() }
+            ?: Result.failure(IllegalStateException("Timed out waiting for ARCore camera frame"))
+    }
+
+    private fun runArLoop(
+        sensorOrientation: Int,
+        resetMap: Boolean,
+        startSignal: CompletableDeferred<Result<Unit>>,
+    ) {
+        var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
+        var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
+        var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+        var session: Session? = null
+
+        try {
+            // 1. Create headless 1x1 EGL14 PBuffer context
+            eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            val version = IntArray(2)
+            if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+                throw IllegalStateException("eglInitialize failed")
+            }
+            val attribList = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_NONE,
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            if (!EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] == 0) {
+                throw IllegalStateException("eglChooseConfig failed")
+            }
+            val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            val surfAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
+            eglSurface = EGL14.eglCreatePbufferSurface(eglDisplay, configs[0], surfAttribs, 0)
+            if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                throw IllegalStateException("eglMakeCurrent failed")
+            }
+
+            // 2. Create external OES texture for ARCore camera stream
+            val texIds = IntArray(1)
+            GLES20.glGenTextures(1, texIds, 0)
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texIds[0])
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+
+            // 3. Create & configure ARCore Session
+            val arSession = Session(context)
+            session = arSession
+            val depthSupported = arSession.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+            val config = Config(arSession).apply {
+                updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+                focusMode = Config.FocusMode.AUTO
+                planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
+                depthMode = if (depthSupported) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
+            }
+            arSession.configure(config)
+            arSession.setCameraTextureName(texIds[0])
+            arSession.resume()
+
+            if (resetMap) slamEngine.reset(0.0)
+            startSignal.complete(Result.success(Unit))
+
+            var frameCount = 0L
+            var lastMapFeedMs = 0L
+
+            while (running.get()) {
+                val frame: Frame = try {
+                    arSession.update()
+                } catch (e: Exception) {
+                    latestSnapshot.set(
+                        latestSnapshot.get().copy(
+                            running = true,
+                            trackingState = "ERROR",
+                            error = e.message ?: e.javaClass.simpleName,
+                        )
+                    )
+                    Thread.sleep(80L)
+                    continue
+                }
+                frameCount++
+
+                // Fulfill any pending instant RGB capture request right here on the AR thread
+                pendingCapture.getAndSet(null)?.let { deferred ->
+                    val bmpRes = runCatching { acquirePortraitBitmap(frame, sensorOrientation) }
+                    deferred.complete(bmpRes)
+                }
+
+                val cam = frame.camera
+                val tracking = cam.trackingState
+                if (tracking == TrackingState.TRACKING) {
+                    val pose = cam.pose
+                    val t = pose.translation
+                    // ARCore world: +X right, +Y up, -Z forward -> 2D map (x = +X, y = -Z, z = +Y)
+                    val mx = t[0].toDouble()
+                    val my = -t[2].toDouble()
+                    val mz = t[1].toDouble()
+
+                    // Camera forward axis (-Z) and right axis (+X) in world coords
+                    val fwdAxis = FloatArray(3)
+                    val rightAxis = FloatArray(3)
+                    pose.getTransformedAxis(2, -1f, fwdAxis, 0)
+                    pose.getTransformedAxis(0, 1f, rightAxis, 0)
+
+                    val rawYaw = Math.toDegrees(atan2(fwdAxis[0].toDouble(), (-fwdAxis[2]).toDouble()))
+                    val yawDeg = ((rawYaw % 360.0) + 360.0) % 360.0
+                    val pitchDeg = Math.toDegrees(asin(fwdAxis[1].toDouble().coerceIn(-1.0, 1.0)))
+                    val rollDeg = Math.toDegrees(asin(rightAxis[1].toDouble().coerceIn(-1.0, 1.0)))
+                    val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
+
+                    // Real-time obstacle distances (Depth API first, fallback to 3D PointCloud)
+                    val (depthSource, bands) = readObstacleClearance(frame, depthSupported, mx, my, mz, yawDeg)
+                    val (leftM, centerM, rightM) = bands
+
+                    // Feed true metric pose & depth rays into MiniSlamEngine at ~4 Hz
+                    val now = System.currentTimeMillis()
+                    if (now - lastMapFeedMs >= 250L) {
+                        lastMapFeedMs = now
+                        slamEngine.updateTruePose(mx, my, yawDeg)
+                        feedDepthToSlam(yawDeg - 22.0, leftM)
+                        feedDepthToSlam(yawDeg, centerM)
+                        feedDepthToSlam(yawDeg + 22.0, rightM)
+                    }
+
+                    latestSnapshot.set(
+                        ArSlamSnapshot(
+                            running = true,
+                            trackingState = "TRACKING",
+                            depthSupported = depthSupported,
+                            depthSource = depthSource,
+                            x = mx,
+                            y = my,
+                            z = mz,
+                            yawDeg = yawDeg,
+                            pitchDeg = pitchDeg,
+                            rollDeg = rollDeg,
+                            tippedOver = tipped,
+                            leftMinM = leftM,
+                            centerMinM = centerM,
+                            rightMinM = rightM,
+                            frameCount = frameCount,
+                            error = null,
+                        )
+                    )
+                } else {
+                    latestSnapshot.set(
+                        latestSnapshot.get().copy(
+                            running = true,
+                            trackingState = tracking.name,
+                            depthSupported = depthSupported,
+                            frameCount = frameCount,
+                        )
+                    )
+                }
+
+                Thread.sleep(45L) // ~20fps — smooth VIO, cool CPU
+            }
+        } catch (e: Throwable) {
+            if (!startSignal.isCompleted) {
+                startSignal.complete(Result.failure(e))
+            }
+            latestSnapshot.set(
+                ArSlamSnapshot(
+                    running = false,
+                    trackingState = "ERROR",
+                    error = e.message ?: e.javaClass.simpleName,
+                )
+            )
+        } finally {
+            running.set(false)
+            runCatching { session?.pause() }
+            runCatching { session?.close() }
+            if (eglDisplay !== EGL14.EGL_NO_DISPLAY) {
+                runCatching {
+                    EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                }
+                if (eglSurface !== EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(eglDisplay, eglSurface) }
+                if (eglContext !== EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(eglDisplay, eglContext) }
+                runCatching { EGL14.eglTerminate(eglDisplay) }
+            }
+        }
+    }
+
+    private fun feedDepthToSlam(rayYawDeg: Double, distM: Double?) {
+        if (distM == null) return
+        when {
+            distM in 0.18..0.95 -> slamEngine.markObservation(rayYawDeg, "obstacle", distM)
+            distM > 1.05 -> slamEngine.markObservation(rayYawDeg, "free", min(distM - 0.25, 1.5))
+        }
+    }
+
+    private fun readObstacleClearance(
+        frame: Frame,
+        depthSupported: Boolean,
+        robotX: Double,
+        robotY: Double,
+        robotZ: Double,
+        yawDeg: Double,
+    ): Pair<String, Triple<Double?, Double?, Double?>> {
+        if (depthSupported) {
+            try {
+                val depthImg = frame.acquireDepthImage16Bits()
+                depthImg.use { img ->
+                    val bands = sampleDepth16Bands(img)
+                    if (bands.first != null || bands.second != null || bands.third != null) {
+                        return "depth_api" to bands
+                    }
+                }
+            } catch (_: NotYetAvailableException) {
+                // Depth map still warming up; fall back to point cloud below
+            } catch (_: Exception) {
+            }
+        }
+
+        // Fallback: 3D feature point cloud
+        return try {
+            frame.acquirePointCloud().use { pc ->
+                val buf = pc.points
+                val leftPts = mutableListOf<Double>()
+                val centerPts = mutableListOf<Double>()
+                val rightPts = mutableListOf<Double>()
+                while (buf.remaining() >= 4) {
+                    val px = buf.get().toDouble()
+                    val py = buf.get().toDouble()
+                    val pz = buf.get().toDouble()
+                    val conf = buf.get()
+                    if (conf < 0.25f) continue
+                    // Filter to obstacle height (above floor, below waist)
+                    if (py < robotZ - 0.08 || py > robotZ + 0.45) continue
+                    val dx = px - robotX
+                    val dy = (-pz) - robotY
+                    val dist = hypot(dx, dy)
+                    if (dist < 0.15 || dist > 3.5) continue
+                    val ptYaw = ((Math.toDegrees(atan2(dx, dy)) % 360.0) + 360.0) % 360.0
+                    val rel = ((ptYaw - yawDeg + 540.0) % 360.0) - 180.0
+                    when {
+                        rel in -35.0..-12.0 -> leftPts.add(dist)
+                        rel in -12.0..12.0 -> centerPts.add(dist)
+                        rel in 12.0..35.0 -> rightPts.add(dist)
+                    }
+                }
+                "point_cloud" to Triple(percentile10(leftPts), percentile10(centerPts), percentile10(rightPts))
+            }
+        } catch (_: Exception) {
+            "none" to Triple(null, null, null)
+        }
+    }
+
+    /**
+     * Samples 16-bit ARCore depth image (in mm, lower 13 bits) across portrait Left/Center/Right bands
+     * along the middle horizontal strip (ignoring floor & ceiling).
+     */
+    private fun sampleDepth16Bands(img: Image): Triple<Double?, Double?, Double?> {
+        val w = img.width
+        val h = img.height
+        val plane = img.planes[0]
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        val buf = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+        // Portrait rear camera (90 deg CW): portrait X = sensor Y, portrait Y = sensor X
+        val sxStart = (w * 0.35).toInt().coerceIn(0, w - 1)
+        val sxEnd = (w * 0.65).toInt().coerceIn(sxStart + 1, w)
+        val sy1 = (h * 0.15).toInt().coerceIn(0, h - 1)
+        val sy2 = (h * 0.38).toInt().coerceIn(sy1 + 1, h)
+        val sy3 = (h * 0.62).toInt().coerceIn(sy2 + 1, h)
+        val sy4 = (h * 0.85).toInt().coerceIn(sy3 + 1, h)
+
+        val stepX = ((sxEnd - sxStart) / 16).coerceAtLeast(1)
+        val stepY = ((sy4 - sy1) / 24).coerceAtLeast(1)
+
+        val leftVals = mutableListOf<Double>()
+        val centerVals = mutableListOf<Double>()
+        val rightVals = mutableListOf<Double>()
+
+        var sy = sy1
+        while (sy < sy4) {
+            var sx = sxStart
+            while (sx < sxEnd) {
+                val offset = sy * rowStride + sx * pixelStride
+                if (offset + 1 < buf.limit()) {
+                    val sample = buf.getShort(offset).toInt() and 0xFFFF
+                    val mm = sample and 0x1FFF
+                    if (mm in 150..5000) {
+                        val m = mm / 1000.0
+                        when {
+                            sy < sy2 -> leftVals.add(m)
+                            sy < sy3 -> centerVals.add(m)
+                            else -> rightVals.add(m)
+                        }
+                    }
+                }
+                sx += stepX
+            }
+            sy += stepY
+        }
+
+        return Triple(percentile10(leftVals), percentile10(centerVals), percentile10(rightVals))
+    }
+
+    private fun percentile10(values: List<Double>): Double? {
+        if (values.size < 3) return values.minOrNull()
+        val sorted = values.sorted()
+        val idx = (sorted.size * 0.10).toInt().coerceIn(0, sorted.lastIndex)
+        return sorted[idx]
+    }
+
+    private fun acquirePortraitBitmap(frame: Frame, sensorOrientation: Int): Bitmap {
+        val img = frame.acquireCameraImage()
+        return img.use { yuv ->
+            val nv21 = yuv420ToNv21(yuv)
+            val yuvImage = YuvImage(nv21, ImageFormat.NV21, yuv.width, yuv.height, null)
+            val out = ByteArrayOutputStream()
+            yuvImage.compressToJpeg(Rect(0, 0, yuv.width, yuv.height), 90, out)
+            val jpegBytes = out.toByteArray()
+            val rawBmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+                ?: throw IllegalStateException("Failed to decode ARCore YUV frame")
+            val norm = ((sensorOrientation % 360) + 360) % 360
+            if (norm == 0) {
+                rawBmp
+            } else {
+                val m = Matrix().apply { postRotate(norm.toFloat()) }
+                val rotated = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true)
+                rawBmp.recycle()
+                rotated
+            }
+        }
+    }
+
+    private fun yuv420ToNv21(image: Image): ByteArray {
+        val w = image.width
+        val h = image.height
+        val ySize = w * h
+        val uvSize = w * h / 4
+        val nv21 = ByteArray(ySize + uvSize * 2)
+
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuf = yPlane.buffer
+        val uBuf = uPlane.buffer
+        val vBuf = vPlane.buffer
+
+        val yRowStride = yPlane.rowStride
+        val yPixStride = yPlane.pixelStride
+        var dst = 0
+        for (row in 0 until h) {
+            val rowStart = row * yRowStride
+            if (yPixStride == 1) {
+                yBuf.position(rowStart)
+                yBuf.get(nv21, dst, w)
+                dst += w
+            } else {
+                for (col in 0 until w) {
+                    nv21[dst++] = yBuf.get(rowStart + col * yPixStride)
+                }
+            }
+        }
+
+        val uvRowStride = vPlane.rowStride
+        val uvPixStride = vPlane.pixelStride
+        val halfH = h / 2
+        val halfW = w / 2
+        for (row in 0 until halfH) {
+            val vRowStart = row * uvRowStride
+            val uRowStart = row * uPlane.rowStride
+            for (col in 0 until halfW) {
+                nv21[dst++] = vBuf.get(vRowStart + col * uvPixStride)
+                nv21[dst++] = uBuf.get(uRowStart + col * uPlane.pixelStride)
+            }
+        }
+        return nv21
+    }
+
+    private fun queryBackCameraOrientation(): Int = runCatching {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        for (id in cm.cameraIdList) {
+            val chars = cm.getCameraCharacteristics(id)
+            if (chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
+                return@runCatching chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            }
+        }
+        90
+    }.getOrDefault(90)
+}

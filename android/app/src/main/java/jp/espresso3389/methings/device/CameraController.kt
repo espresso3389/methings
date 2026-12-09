@@ -340,6 +340,78 @@ class CameraController(private val context: Context) {
     }
 
     /**
+     * Processes an already-decoded portrait Bitmap (e.g. live frame from ARCore VIO) through the
+     * exact same OCR + motion_score + keyframe revisit_similarity + capture save pipeline as Camera2.
+     */
+    suspend fun processExternalBitmap(
+        srcBitmap: Bitmap,
+        lens: String = "back",
+        cameraId: String = "arcore",
+        maxEdge: Int = 1024,
+        jpegQuality: Int = 82,
+        runOcr: Boolean = true,
+        annotateOcr: Boolean = false,
+    ): Result<CapturedPhoto> = withContext(Dispatchers.IO) {
+        runCatching {
+            try {
+                val fullW = srcBitmap.width
+                val fullH = srcBitmap.height
+                runCatching {
+                    val fullStream = ByteArrayOutputStream()
+                    srcBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fullStream)
+                    lastFullCaptureFile.writeBytes(fullStream.toByteArray())
+                }
+                val ocrResults = if (runOcr) runOcrOnBitmap(srcBitmap) else emptyList()
+                val scaled = scaleDownIfNeeded(srcBitmap, maxEdge.coerceIn(320, 1920))
+                val motionScore = computeAndStoreMotionScore(scaled)
+                val (kfId, revisitSim, matchedKfId) = matchAndStoreKeyframe(scaled)
+                val annotated = if (annotateOcr && ocrResults.isNotEmpty()) {
+                    drawBoxesOnBitmap(scaled, ocrResults.map {
+                        AnnotationBox(
+                            x = (it.cx - it.w / 2.0).toFloat(),
+                            y = (it.cy - it.h / 2.0).toFloat(),
+                            w = it.w.toFloat(),
+                            h = it.h.toFloat(),
+                            label = it.text,
+                        )
+                    })
+                } else {
+                    scaled
+                }
+                val outStream = ByteArrayOutputStream()
+                annotated.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(40, 95), outStream)
+                val finalBytes = outStream.toByteArray()
+                val outW = annotated.width
+                val outH = annotated.height
+                if (annotated !== scaled) annotated.recycle()
+                if (scaled !== srcBitmap) scaled.recycle()
+
+                val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+                val file = File(dir, "cam_${lens}_${System.currentTimeMillis()}.jpg")
+                file.writeBytes(finalBytes)
+
+                CapturedPhoto(
+                    cameraId = cameraId,
+                    lens = lens,
+                    width = outW,
+                    height = outH,
+                    fullWidth = fullW,
+                    fullHeight = fullH,
+                    jpegBase64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP),
+                    savedPath = file.absolutePath,
+                    ocrTexts = ocrResults,
+                    motionScore = motionScore,
+                    keyframeId = kfId,
+                    revisitSimilarity = revisitSim,
+                    matchedKeyframeId = matchedKfId,
+                )
+            } finally {
+                srcBitmap.recycle()
+            }
+        }
+    }
+
+    /**
      * Crops a normalized region [x, y, w, h] (0.0..1.0) from the latest full-resolution capture
      * and runs on-device OCR on the zoomed crop for verification of small text/labels.
      */

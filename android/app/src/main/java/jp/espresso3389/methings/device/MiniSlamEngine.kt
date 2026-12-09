@@ -91,6 +91,32 @@ class MiniSlamEngine(
     }
 
     /**
+     * Updates robot pose directly from an external metric VIO tracker (e.g. Google ARCore 6-DoF SLAM),
+     * marking traversed cells as VISITED and appending to the trail when moved >= 5cm.
+     */
+    fun updateTruePose(x: Double, y: Double, yawDeg: Double) = synchronized(lock) {
+        robotYawDeg = normalizeYaw(yawDeg)
+        val dist = hypot(x - robotX, y - robotY)
+        if (dist >= 0.05) {
+            val steps = max(1, (dist / (cellSizeM * 0.4)).toInt())
+            for (s in 1..steps) {
+                val frac = s.toDouble() / steps.toDouble()
+                val nx = robotX + (x - robotX) * frac
+                val ny = robotY + (y - robotY) * frac
+                grid[toCell(nx, ny)] = CellState.VISITED
+            }
+            robotX = x
+            robotY = y
+            trail.add(robotX to robotY)
+            if (trail.size > 400) trail.removeAt(0)
+        } else {
+            robotX = x
+            robotY = y
+            grid[toCell(robotX, robotY)] = CellState.VISITED
+        }
+    }
+
+    /**
      * Records a robot movement attempt and automatically classifies collision type using
      * camera `motionScore` and IMU `yawDeltaDeg`:
      * - `head_on`: `blocked == true` or (`motionScore < 0.035` and `|yawDeltaDeg| < 8`) -> obstacle ahead, no advance.

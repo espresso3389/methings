@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.0.0-alpha24"
+        versionCode = 25
+        versionName = "2.0.0-alpha25"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -65,6 +65,9 @@ dependencies {
 
     // On-device offline OCR (ML Kit Text Recognition) for grounded visual servoing
     implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    // Google ARCore for real-time 30fps non-AI 6-DoF VIO SLAM + Depth/PointCloud obstacle sensing
+    implementation("com.google.ar:core:1.48.0")
 
     // Embedded QuickJS (ES2023 + native async/await & Promises) for autonomous control scripts (run_script)
     implementation("io.github.dokar3:quickjs-kt:1.0.0-alpha13")

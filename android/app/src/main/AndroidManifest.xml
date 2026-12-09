@@ -25,6 +25,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Methings">
 
+        <meta-data
+            android:name="com.google.ar.core"
+            android:value="optional" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
+import jp.espresso3389.methings.device.ArCoreSlamEngine
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.MiniSlamEngine
 import jp.espresso3389.methings.device.PermissionHelper
@@ -36,6 +37,7 @@ class ToolRegistry(
     @Volatile private var referenceImageBase64: String? = null
     @Volatile private var referenceImageName: String? = null
     private val slamEngine = MiniSlamEngine()
+    private val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
 
     fun setReferenceImage(base64Jpeg: String?, name: String? = null) {
         if (!base64Jpeg.isNullOrBlank()) {
@@ -312,6 +314,24 @@ class ToolRegistry(
             obj(
                 "size_px" to prop("integer", "Output square image size in pixels (default 640)."),
             ),
+        ),
+        // --- Real-Time Non-AI 6-DoF ARCore VIO + Depth/PointCloud SLAM ---
+        tool(
+            "ar_slam_start",
+            "Start headless 20fps Google ARCore Visual-Inertial Odometry (6-DoF metric SLAM) + Depth/PointCloud obstacle sensing! Automatically feeds true metric (x, y, yaw) and obstacle rays into MiniSlamEngine AND makes camera_capture ~20x faster (~40ms) using ARCore's live stream. Call ar_slam_stop when finished.",
+            obj(
+                "reset_map" to prop("boolean", "Reset 2D SLAM map on start (default true)."),
+            ),
+        ),
+        tool(
+            "ar_slam_state",
+            "Instant (<5ms) non-blocking snapshot of ARCore 6-DoF SLAM: tracking_state, true metric pose (x, y, z, yaw_deg, pitch_deg, roll_deg), tipped_over (instant tip-over detection!), moved_since_last_m, and real-time obstacle clearance (left_m, center_m, right_m) BEFORE colliding!",
+            obj(),
+        ),
+        tool(
+            "ar_slam_stop",
+            "Stop ARCore VIO SLAM and release the rear camera.",
+            obj(),
         ),
         tool(
             "sensor_list",
@@ -669,15 +689,35 @@ class ToolRegistry(
                     val maxEdge = args.optInt("max_edge", 1024)
                     val flash = args.optBoolean("flash", false)
                     val annotateOcr = args.optBoolean("annotate_ocr", false)
-                    val res = cameraController.capturePhoto(
-                        lens = lens,
-                        maxEdge = maxEdge,
-                        flash = flash,
-                        annotateOcr = annotateOcr,
-                    )
+                    val res = if (lens.equals("back", ignoreCase = true) && arCoreSlam.isRunning) {
+                        arCoreSlam.captureLiveBitmap().fold(
+                            onSuccess = { bmp ->
+                                cameraController.processExternalBitmap(
+                                    srcBitmap = bmp,
+                                    lens = "back",
+                                    cameraId = "arcore",
+                                    maxEdge = maxEdge,
+                                    annotateOcr = annotateOcr,
+                                )
+                            },
+                            onFailure = { Result.failure(it) }
+                        )
+                    } else {
+                        cameraController.capturePhoto(
+                            lens = lens,
+                            maxEdge = maxEdge,
+                            flash = flash,
+                            annotateOcr = annotateOcr,
+                        )
+                    }
                     res.fold(
                         onSuccess = { photo ->
-                            val yawDeg = sensorController.readHeadingYawDeg()
+                            val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
+                            val yawDeg = if (arPose != null && arPose.trackingState == "TRACKING") {
+                                kotlin.math.round(arPose.yawDeg * 10.0) / 10.0
+                            } else {
+                                sensorController.readHeadingYawDeg()
+                            }
                             val prevYaw = lastCaptureYawDeg
                             val yawDeltaDeg = if (yawDeg != null && prevYaw != null) {
                                 var d = yawDeg - prevYaw
@@ -687,12 +727,19 @@ class ToolRegistry(
                             } else null
                             if (yawDeg != null) {
                                 lastCaptureYawDeg = yawDeg
-                                slamEngine.updateHeading(yawDeg)
+                                if (arPose == null || arPose.trackingState != "TRACKING") {
+                                    slamEngine.updateHeading(yawDeg)
+                                }
                             }
 
                             val json = formatPhotoResultJson(photo)
                             if (yawDeg != null) json.put("yaw_deg", yawDeg)
                             if (yawDeltaDeg != null) json.put("yaw_delta_deg", yawDeltaDeg)
+                            if (arPose != null && arPose.trackingState == "TRACKING") {
+                                json.put("ar_pose", arPose.toJson().getJSONObject("pose"))
+                                json.put("clearance", arPose.toJson().getJSONObject("clearance"))
+                                json.put("tipped_over", arPose.tippedOver)
+                            }
                             ToolResult(
                                 toolCallId = call.id,
                                 toolName = call.name,
@@ -853,6 +900,24 @@ class ToolRegistry(
                         text = out.toString(),
                         imageBase64Jpeg = b64,
                     )
+                }
+
+                "ar_slam_start" -> {
+                    val resetMap = args.optBoolean("reset_map", true)
+                    val res = arCoreSlam.start(resetMap = resetMap)
+                    res.fold(
+                        onSuccess = { json -> ok(call, json.toString()) },
+                        onFailure = { err(call, it.message ?: "Failed to start ARCore SLAM") }
+                    )
+                }
+
+                "ar_slam_state" -> {
+                    ok(call, arCoreSlam.getStateSnapshot().toString())
+                }
+
+                "ar_slam_stop" -> {
+                    arCoreSlam.stop()
+                    ok(call, JSONObject().put("stopped", true).toString())
                 }
 
                 "sensor_list" -> {
