@@ -434,7 +434,13 @@ class MiniSlamEngine(
             // Check line-of-sight for obstacles between robot and candidate
             val losClear = isLineOfSightClear(curCell, cand)
 
-            var score = unknownCount * 1.6 - obsCount * 2.2 - (dist / cellSizeM) * 0.45 - (turnErr / 180.0) * 0.5
+            // Prefer bold room-scale frontiers (0.75m..2.5m ahead) over tiny 25cm adjacent cells
+            val distBonus = when {
+                dist in 0.75..2.5 -> 2.0
+                dist < 0.50 -> -1.0
+                else -> 0.5
+            }
+            var score = unknownCount * 1.6 - obsCount * 2.2 + distBonus - (dist / cellSizeM) * 0.15 - (turnErr / 180.0) * 1.4
             if (!losClear) score -= 4.0
 
             if (score > bestScore) {

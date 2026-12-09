@@ -65,6 +65,7 @@ fun LiveSlamMapCard(
 ) {
     val liveMap by app.toolRegistry.slamEngine.liveMap.collectAsState()
     val arState by app.toolRegistry.arCoreSlam.liveState.collectAsState()
+    val liveLogs by app.toolRegistry.scriptEngine.liveLogs.collectAsState()
     var expanded by remember { mutableStateOf(true) }
 
     val hasData = arState.running || liveMap.cells.size > 1 || liveMap.trail.size > 1
@@ -167,27 +168,47 @@ fun LiveSlamMapCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val poseText = String.format(
-                    "Pos(%.2f, %.2f)m  Yaw %d°",
-                    liveMap.robotX,
-                    liveMap.robotY,
-                    liveMap.robotYawDeg.toInt(),
-                )
+                val poseText = if (arState.running) {
+                    String.format(
+                        "(%.2f,%.2f)m %d° %.2fm/s",
+                        liveMap.robotX,
+                        liveMap.robotY,
+                        liveMap.robotYawDeg.toInt(),
+                        arState.speedMps,
+                    )
+                } else {
+                    String.format(
+                        "Pos(%.2f, %.2f)m  Yaw %d°",
+                        liveMap.robotX,
+                        liveMap.robotY,
+                        liveMap.robotYawDeg.toInt(),
+                    )
+                }
                 Text(
                     text = poseText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                     ),
                     color = MethingsColors.TextSecondary,
                 )
 
                 if (arState.running && (arState.leftMinM != null || arState.centerMinM != null || arState.rightMinM != null)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         DepthPill("L", arState.leftMinM)
                         DepthPill("C", arState.centerMinM)
                         DepthPill("R", arState.rightMinM)
                     }
+                } else if (arState.running) {
+                    Text(
+                        text = "Depth: N/A",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MethingsColors.Amber,
+                    )
                 } else {
                     val visited = liveMap.cells.values.count { it == MiniSlamEngine.CellState.VISITED }
                     val obs = liveMap.cells.values.count { it == MiniSlamEngine.CellState.OBSTACLE }
@@ -245,6 +266,43 @@ fun LiveSlamMapCard(
                         LegendDot(Color(0xFFEF4444), "Obs")
                         if (liveMap.frontier?.hasFrontier == true) {
                             LegendDot(MethingsColors.Amber, "Target")
+                        }
+                    }
+                }
+
+                // Real-time streaming action log ticker from run_script
+                if (liveLogs.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MethingsColors.TerminalBg)
+                            .border(1.dp, MethingsColors.Border, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        val recent = liveLogs.takeLast(3)
+                        recent.forEachIndexed { idx, line ->
+                            val isLatest = idx == recent.lastIndex
+                            val upper = line.uppercase()
+                            val lineColor = when {
+                                !isLatest -> MethingsColors.TextMuted
+                                upper.contains("BUMP") || upper.contains("STALL") || upper.contains("TIPPED") -> MethingsColors.Coral
+                                upper.contains("DODGE") || upper.contains("TURN") || upper.contains("NULL") -> MethingsColors.Amber
+                                upper.contains("FWD") || upper.contains("CRUISE") -> MethingsColors.Emerald
+                                else -> MethingsColors.Cyan
+                            }
+                            Text(
+                                text = if (isLatest) "▸ $line" else "  $line",
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isLatest) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = lineColor,
+                            )
                         }
                     }
                 }

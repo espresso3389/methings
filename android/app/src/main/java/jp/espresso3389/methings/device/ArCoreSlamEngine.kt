@@ -346,6 +346,8 @@ class ArCoreSlamEngine(
             var speedRefY = 0.0
             var speedRefMs = 0L
             var smoothedSpeedMps = 0.0
+            var lastValidDepthBands: Triple<Double?, Double?, Double?> = Triple(null, null, null)
+            var lastValidDepthMs = 0L
             // Non-holonomic + Spin-Lock VIO filter:
             // keeps map origin at (0,0), removes sideways drift, and locks position during in-place spins
             var anchorInitialized = false
@@ -472,10 +474,21 @@ class ArCoreSlamEngine(
                         }
                     }
 
-                    // Real-time obstacle distances (Depth API first, fallback to 3D PointCloud)
-                    val (depthSource, bands) = readObstacleClearance(
+                    // Real-time obstacle distances (Depth API first, 600ms transient hold, fallback to 3D PointCloud)
+                    val (rawDepthSource, rawBands) = readObstacleClearance(
                         frame, depthSupported, rawX, rawY, rawZ, yawDeg, shouldUpdateEgo
                     )
+                    val (depthSource, bands) = if (rawBands.first != null || rawBands.second != null || rawBands.third != null) {
+                        lastValidDepthBands = rawBands
+                        lastValidDepthMs = now
+                        rawDepthSource to rawBands
+                    } else if (now - lastValidDepthMs <= 600L &&
+                        (lastValidDepthBands.first != null || lastValidDepthBands.second != null || lastValidDepthBands.third != null)
+                    ) {
+                        "depth_hold" to lastValidDepthBands
+                    } else {
+                        rawDepthSource to rawBands
+                    }
                     val (leftM, centerM, rightM) = bands
 
                     // Feed true metric pose & depth rays into MiniSlamEngine at ~4 Hz
@@ -595,9 +608,9 @@ class ArCoreSlamEngine(
                     val py = buf.get().toDouble()
                     val pz = buf.get().toDouble()
                     val conf = buf.get()
-                    if (conf < 0.25f) continue
+                    if (conf < 0.15f) continue
                     // Filter to obstacle height (above floor, below waist)
-                    if (py < robotZ - 0.08 || py > robotZ + 0.45) continue
+                    if (py < robotZ - 0.15 || py > robotZ + 0.65) continue
                     val dx = px - robotX
                     val dy = (-pz) - robotY
                     val dist = hypot(dx, dy)

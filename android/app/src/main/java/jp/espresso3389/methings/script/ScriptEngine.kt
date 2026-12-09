@@ -12,6 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -48,6 +51,8 @@ data class ScriptExecutionResult(
  * - `log(...)` / `console.log(...)`    -> appends to script output log
  */
 class ScriptEngine {
+    private val _liveLogs = MutableStateFlow<List<String>>(emptyList())
+    val liveLogs: StateFlow<List<String>> = _liveLogs.asStateFlow()
 
     suspend fun execute(
         code: String,
@@ -57,6 +62,7 @@ class ScriptEngine {
     ): ScriptExecutionResult {
         val clampedTimeout = timeoutMs.coerceIn(1_000L, 300_000L)
         val logs = mutableListOf<String>()
+        _liveLogs.value = emptyList()
         val lastImage = AtomicReference<String?>(null)
         val scriptReturnRef = AtomicReference<String?>(null)
         val scriptErrorRef = AtomicReference<String?>(null)
@@ -81,6 +87,7 @@ class ScriptEngine {
                     synchronized(logs) {
                         if (logs.size < 200) logs.add(line)
                     }
+                    _liveLogs.value = (_liveLogs.value + line.take(120)).takeLast(4)
                 }
 
                 // console.log / warn / error / info

@@ -30,7 +30,7 @@ class ToolRegistry(
     private val memoryStore: MemoryStore,
     private val settingsStore: SettingsStore,
     private val llmClient: LlmClient,
-    private val scriptEngine: ScriptEngine = ScriptEngine(),
+    val scriptEngine: ScriptEngine = ScriptEngine(),
 ) {
     private var tts: TextToSpeech? = null
     @Volatile private var lastCaptureYawDeg: Double? = null
