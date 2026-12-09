@@ -59,6 +59,7 @@ data class ArSlamSnapshot(
     val leftMinM: Double? = null,
     val centerMinM: Double? = null,
     val rightMinM: Double? = null,
+    val speedMps: Double = 0.0,
     val frameCount: Long = 0L,
     val egoMaskedCells: Int = 0,
     val error: String? = null,
@@ -69,6 +70,7 @@ data class ArSlamSnapshot(
         put("depth_supported", depthSupported)
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
+        put("speed_mps", round2(speedMps))
         put("frame_count", frameCount)
         put("ego_masked_cells", egoMaskedCells)
         put(
@@ -277,9 +279,11 @@ class ArCoreSlamEngine(
             var frameCount = 0L
             var lastMapFeedMs = 0L
             var egoRefInitialized = false
-            var egoRefX = 0.0
-            var egoRefY = 0.0
             var egoRefYaw = 0.0
+            var speedRefX = 0.0
+            var speedRefY = 0.0
+            var speedRefMs = 0L
+            var smoothedSpeedMps = 0.0
             // VIO Warp Guard: keeps map origin at (0,0) and rejects impossible motor-vibration VIO jumps
             var anchorInitialized = false
             var lastRawX = 0.0
@@ -363,21 +367,27 @@ class ArCoreSlamEngine(
                     val rollDeg = ((rawRollDeg + 90.0 + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                     val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
 
-                    // Trigger Ego-Mask self-body learning only when the robot is actively moving or rotating
+                    // Trigger Ego-Mask self-body learning ONLY during pure rotation (>= 8 deg) before it freezes
                     var shouldUpdateEgo = false
                     if (!egoRefInitialized) {
                         egoRefInitialized = true
-                        egoRefX = mx
-                        egoRefY = my
                         egoRefYaw = yawDeg
+                        speedRefX = mx
+                        speedRefY = my
+                        speedRefMs = now
                     } else {
-                        val egoMove = hypot(mx - egoRefX, my - egoRefY)
                         val egoDyaw = abs(((yawDeg - egoRefYaw + 540.0) % 360.0) - 180.0)
-                        if (egoMove >= 0.04 || egoDyaw >= 4.0) {
+                        if (!egoMask.frozen && egoDyaw >= 8.0) {
                             shouldUpdateEgo = true
-                            egoRefX = mx
-                            egoRefY = my
                             egoRefYaw = yawDeg
+                        }
+                        val dtSpeedMs = now - speedRefMs
+                        if (dtSpeedMs >= 250L) {
+                            val instSpeed = hypot(mx - speedRefX, my - speedRefY) / (dtSpeedMs / 1000.0)
+                            smoothedSpeedMps = smoothedSpeedMps * 0.4 + instSpeed * 0.6
+                            speedRefX = mx
+                            speedRefY = my
+                            speedRefMs = now
                         }
                     }
 
@@ -411,6 +421,7 @@ class ArCoreSlamEngine(
                         leftMinM = leftM,
                         centerMinM = centerM,
                         rightMinM = rightM,
+                        speedMps = smoothedSpeedMps,
                         frameCount = frameCount,
                         egoMaskedCells = egoMask.maskedCount,
                         error = null,
