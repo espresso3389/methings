@@ -1,0 +1,57 @@
+package jp.espresso3389.methings.device
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MiniSlamEngineTest {
+
+    @Test
+    fun forwardMoveAdvancesPoseAndBlockedMoveMarksObstacleWithoutMoving() {
+        val slam = MiniSlamEngine(cellSizeM = 0.25)
+        slam.reset(0.0)
+
+        // Move North (0 deg) by 0.50m
+        val s1 = slam.recordMove(distanceM = 0.50, yawDeg = 0.0, blocked = false)
+        assertEquals(0.0, s1.getJSONObject("pose").getDouble("x"), 0.02)
+        assertEquals(0.50, s1.getJSONObject("pose").getDouble("y"), 0.02)
+        assertTrue(s1.getInt("visited_cells") >= 3)
+        assertEquals(0, s1.getInt("obstacle_cells"))
+
+        // Hit obstacle straight ahead (North 0 deg) -> pose must NOT advance, obstacle_cells == 1
+        val s2 = slam.recordMove(distanceM = 0.25, yawDeg = 0.0, blocked = true)
+        assertEquals(0.50, s2.getJSONObject("pose").getDouble("y"), 0.02)
+        assertEquals(1, s2.getInt("obstacle_cells"))
+    }
+
+    @Test
+    fun frontierSuggestionAvoidsBlockedDirections() {
+        val slam = MiniSlamEngine(cellSizeM = 0.25)
+        slam.reset(0.0)
+
+        // Box robot in on North (0), East (90), and South (180) — only West (270) is open!
+        slam.recordMove(distanceM = 0.25, yawDeg = 0.0, blocked = true)
+        slam.recordMove(distanceM = 0.25, yawDeg = 90.0, blocked = true)
+        slam.recordMove(distanceM = 0.25, yawDeg = 180.0, blocked = true)
+
+        val frontier = slam.suggestFrontier()
+        assertTrue(frontier.getBoolean("has_frontier"))
+        val targetYaw = frontier.getDouble("target_yaw_deg")
+        // Should point roughly West (~270 deg, within 35 deg)
+        val err = kotlin.math.abs(((targetYaw - 270.0 + 540.0) % 360.0) - 180.0)
+        assertTrue("Expected frontier near 270 deg (West), got $targetYaw", err <= 35.0)
+    }
+
+    @Test
+    fun landmarksAndAsciiMapAreRecorded() {
+        val slam = MiniSlamEngine(cellSizeM = 0.25)
+        slam.reset(90.0)
+        slam.recordMove(distanceM = 0.50, yawDeg = 90.0, blocked = false)
+        val st = slam.addLandmark("2169 box", distanceM = 0.25)
+        assertEquals(1, st.getJSONArray("landmarks").length())
+        assertEquals("2169 box", st.getJSONArray("landmarks").getJSONObject(0).getString("label"))
+
+        val full = slam.getStatus()
+        assertTrue(full.getString("ascii_map").contains("R"))
+    }
+}

@@ -86,7 +86,7 @@ class ScriptEngineTest {
                     ToolResult(tc.id, tc.name, """{"bytes_written":6}""")
                 }
             },
-            onAskAi = { prompt, img ->
+            onAskAi = { prompt, img, _ ->
                 assertEquals("Verify box 2169", prompt)
                 sawImageInCallback = (img == "FAKE_JPEG_B64")
                 "CONFIRMED_2169"
@@ -131,7 +131,7 @@ class ScriptEngineTest {
                     ToolResult(tc.id, tc.name, """{"ok":true}""")
                 }
             },
-            onAskAi = { prompt, img ->
+            onAskAi = { prompt, img, _ ->
                 seenImages.add(img)
                 delay(120)
                 "$prompt=>$img"

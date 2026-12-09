@@ -8,6 +8,7 @@ import android.os.Build
 import android.speech.tts.TextToSpeech
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.device.CameraController
+import jp.espresso3389.methings.device.MiniSlamEngine
 import jp.espresso3389.methings.device.PermissionHelper
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.notification.AgentNotificationListener
@@ -32,6 +33,16 @@ class ToolRegistry(
 ) {
     private var tts: TextToSpeech? = null
     @Volatile private var lastCaptureYawDeg: Double? = null
+    @Volatile private var referenceImageBase64: String? = null
+    @Volatile private var referenceImageName: String? = null
+    private val slamEngine = MiniSlamEngine()
+
+    fun setReferenceImage(base64Jpeg: String?, name: String? = null) {
+        if (!base64Jpeg.isNullOrBlank()) {
+            referenceImageBase64 = base64Jpeg
+            referenceImageName = name
+        }
+    }
 
     val specs: List<ToolSpec> = listOf(
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
@@ -252,6 +263,54 @@ class ToolRegistry(
             "Clear the on-device visual keyframe memory (used for revisit_similarity) at the start of a new room exploration mission.",
             obj(),
         ),
+        // --- Built-in 2D Occupancy Grid & Frontier SLAM Engine ---
+        tool(
+            "slam_reset",
+            "Reset the built-in 2D SLAM occupancy grid, robot pose (0, 0), and visual keyframe memory at the start of a new room exploration mission.",
+            obj(),
+        ),
+        tool(
+            "slam_record_move",
+            "Update the 2D SLAM occupancy grid after a robot move. If blocked=true (e.g. motion_score < 0.035), marks the cell ahead as OBSTACLE without advancing (x,y). Otherwise advances (x,y) by distance_m along yaw_deg and marks traversed cells as VISITED.",
+            obj(
+                "distance_m" to prop("number", "Estimated move distance in meters (e.g. 0.25 for ~500ms fwd, -0.25 for rev)."),
+                "blocked" to prop("boolean", "true if the move was blocked/stalled (e.g. motion_score < 0.035). Default false."),
+                "yaw_deg" to prop("number", "Optional heading in degrees; omits to use latest IMU yaw_deg."),
+            ),
+            required = listOf("distance_m"),
+        ),
+        tool(
+            "slam_mark_observation",
+            "Mark a visually observed ray (from a 360-degree scan) on the 2D SLAM grid as 'free' (open corridor) or 'obstacle' (wall/furniture) at distance_m.",
+            obj(
+                "yaw_deg" to prop("number", "Direction in degrees (0..360)."),
+                "kind" to prop("string", "'free' or 'obstacle'."),
+                "distance_m" to prop("number", "Observed distance in meters (default 0.5)."),
+            ),
+            required = listOf("yaw_deg", "kind"),
+        ),
+        tool(
+            "slam_add_landmark",
+            "Pin a named landmark (e.g. '2169 box', 'toy kitchen', 'sofa', 'dead end') onto the 2D SLAM map at the current pose/heading.",
+            obj(
+                "label" to prop("string", "Short descriptive landmark label."),
+                "distance_m" to prop("number", "Estimated distance ahead in meters (default 0.35)."),
+                "yaw_deg" to prop("number", "Optional heading override in degrees."),
+            ),
+            required = listOf("label"),
+        ),
+        tool(
+            "slam_next_frontier",
+            "Query the built-in SLAM engine for the best unexplored frontier direction (avoiding recorded obstacles & dead-ends). Returns target_yaw_deg, turn_delta_deg, sector_clearance, and ascii_map.",
+            obj(),
+        ),
+        tool(
+            "slam_map",
+            "Render the current 2D top-down SLAM occupancy map (visited cells, red obstacles, robot trail, frontier ring, landmarks) as a JPEG image for the user and AI.",
+            obj(
+                "size_px" to prop("integer", "Output square image size in pixels (default 640)."),
+            ),
+        ),
         tool(
             "sensor_list",
             "List available hardware sensors on this Android device (accelerometer, gyroscope, light, pressure, etc.).",
@@ -313,7 +372,7 @@ class ToolRegistry(
                 "Code runs inside an async function so top-level `await` and `return value;` work naturally. " +
                 "Available globals: " +
                 "tool(name, argsObj) -> calls any device/camera/serial/UI tool and returns parsed JSON object (works with or without await); " +
-                "ask_ai(prompt, includeLastImage) -> ASYNC (returns Promise<string>; uses fast model like gemini-flash-latest automatically). Snapshots latest photo immediately and runs in parallel on a background thread so you can turn/move the robot WHILE recognition is running! Use `await ask_ai(...)` or start `const p = ask_ai(..., true); tool(...); await sleep(...); const ans = await p;`; " +
+                "ask_ai(prompt, includeLastImage, includeReferenceImage?) -> ASYNC (returns Promise<string>; uses fast model like gemini-flash-latest automatically). Snapshots latest photo immediately and runs in parallel on a background thread so you can turn/move the robot WHILE recognition is running! Set 3rd arg includeReferenceImage=true when searching for a user-attached photo target to compare [TARGET REFERENCE] vs [LIVE CAMERA] side-by-side!; " +
                 "sleep(ms) / delay(ms) -> async non-blocking delay (use `await sleep(ms)`); " +
                 "log(msg) / console.log(msg) -> append output log.",
             obj(
@@ -624,7 +683,10 @@ class ToolRegistry(
                                 while (d < -180.0) d += 360.0
                                 kotlin.math.round(d * 10.0) / 10.0
                             } else null
-                            if (yawDeg != null) lastCaptureYawDeg = yawDeg
+                            if (yawDeg != null) {
+                                lastCaptureYawDeg = yawDeg
+                                slamEngine.updateHeading(yawDeg)
+                            }
 
                             val json = formatPhotoResultJson(photo)
                             if (yawDeg != null) json.put("yaw_deg", yawDeg)
@@ -732,6 +794,54 @@ class ToolRegistry(
                     ok(call, JSONObject().put("cleared_keyframes", cleared).toString())
                 }
 
+                "slam_reset" -> {
+                    val yaw = sensorController.readHeadingYawDeg() ?: 0.0
+                    slamEngine.reset(yaw)
+                    val cleared = cameraController.resetVisualMemory()
+                    lastCaptureYawDeg = yaw
+                    ok(call, slamEngine.getStatus().put("cleared_keyframes", cleared).toString())
+                }
+
+                "slam_record_move" -> {
+                    val dist = args.optDouble("distance_m", 0.25)
+                    val blocked = args.optBoolean("blocked", false)
+                    val yaw = if (args.has("yaw_deg")) args.optDouble("yaw_deg")
+                    else sensorController.readHeadingYawDeg() ?: lastCaptureYawDeg
+                    ok(call, slamEngine.recordMove(distanceM = dist, yawDeg = yaw, blocked = blocked).toString())
+                }
+
+                "slam_mark_observation" -> {
+                    val yaw = args.getDouble("yaw_deg")
+                    val kind = args.getString("kind")
+                    val dist = args.optDouble("distance_m", 0.5)
+                    ok(call, slamEngine.markObservation(yawDeg = yaw, kind = kind, distanceM = dist).toString())
+                }
+
+                "slam_add_landmark" -> {
+                    val label = args.getString("label")
+                    val dist = args.optDouble("distance_m", 0.35)
+                    val yaw = if (args.has("yaw_deg")) args.optDouble("yaw_deg") else null
+                    ok(call, slamEngine.addLandmark(label = label, distanceM = dist, yawDeg = yaw).toString())
+                }
+
+                "slam_next_frontier" -> {
+                    sensorController.readHeadingYawDeg()?.let { slamEngine.updateHeading(it) }
+                    ok(call, slamEngine.suggestFrontier().toString())
+                }
+
+                "slam_map" -> {
+                    sensorController.readHeadingYawDeg()?.let { slamEngine.updateHeading(it) }
+                    val sizePx = args.optInt("size_px", 640)
+                    val (b64, path) = slamEngine.renderMapJpeg(context.cacheDir, sizePx)
+                    val out = slamEngine.getStatus().put("saved_path", path)
+                    ToolResult(
+                        toolCallId = call.id,
+                        toolName = call.name,
+                        text = out.toString(),
+                        imageBase64Jpeg = b64,
+                    )
+                }
+
                 "sensor_list" -> {
                     val sensors = sensorController.listSensors()
                     val arr = JSONArray()
@@ -820,15 +930,22 @@ class ToolRegistry(
                         code = code,
                         timeoutMs = timeoutMs,
                         onToolCall = { innerCall -> execute(innerCall) },
-                        onAskAi = { prompt, imgBase64 ->
+                        onAskAi = { prompt, imgBase64, includeRef ->
                             val base = settingsStore.settings.value
+                            val refB64 = if (includeRef) referenceImageBase64 else null
+                            val finalImage = when {
+                                refB64 != null && imgBase64 != null ->
+                                    cameraController.composeSideBySideComparison(refB64, imgBase64) ?: imgBase64
+                                refB64 != null -> refB64
+                                else -> imgBase64
+                            }
                             val callbackSettings = base.copy(
                                 model = base.resolvedFastModel(),
-                                systemPrompt = "You are a fast, concise vision/decision helper called from inside an autonomous robot/device script via ask_ai(). Answer directly and concisely (follow JSON format if requested). Do not call tools."
+                                systemPrompt = "You are a fast, concise vision/decision helper called from inside an autonomous robot/device script via ask_ai(). Answer directly and concisely (follow JSON format if requested). If the image shows [TARGET REFERENCE] on the left and [LIVE CAMERA] on the right, compare them carefully to check whether the exact target object appears in [LIVE CAMERA]. Do not call tools."
                             )
                             val llmResp = llmClient.complete(
                                 settings = callbackSettings,
-                                messages = listOf(ConversationMessage.User(prompt, imgBase64)),
+                                messages = listOf(ConversationMessage.User(prompt, finalImage)),
                                 tools = emptyList(),
                             )
                             llmResp.text
@@ -887,6 +1004,7 @@ class ToolRegistry(
                         put("sensors_detected", sensorController.listSensors().size)
                         put("usb_serial_open", usbSerial.isOpen)
                         put("usb_devices_detected", usbSerial.listDevices().size)
+                        put("has_reference_image", referenceImageBase64 != null)
                     }
                     ok(call, info.toString())
                 }

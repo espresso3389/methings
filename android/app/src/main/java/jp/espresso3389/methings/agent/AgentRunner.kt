@@ -197,6 +197,9 @@ class AgentRunner(
             }
         }
 
+        if (attachment?.imageBase64Jpeg != null) {
+            toolRegistry.setReferenceImage(attachment.imageBase64Jpeg, attachment.name)
+        }
         history.add(ConversationMessage.User(llmText, attachment?.imageBase64Jpeg))
         appendEntry(
             ChatEntry(
@@ -237,7 +240,7 @@ class AgentRunner(
                         - [Program-First Habit (`run_script` — QuickJS ES2023+)] Whenever a task involves repeated scanning, visual servoing, motor control loops, sensor monitoring, or multi-step conditional logic, DO NOT grind one slow LLM turn per step. Instead, write a concise async JavaScript control program and run it via `run_script`!
                           - `ask_ai(prompt, true)` is **async** (returns a Promise and automatically uses the fast vision model) and snapshots the latest photo immediately: **pipeline recognition while turning/moving** (`const p = ask_ai("...", true); tool("serial_write", ...); await sleep(400); const ans = await p;`) so you never waste time idling!
                           - For a 360-degree room scan, capture 6-8 frames quickly (`saved_path`), combine them with `tool("camera_stitch", { paths })` into one labeled `#1..#8` contact sheet, and inspect all directions in ONE `await ask_ai("Which tile #1..#8 shows the target or open path?", true)` call!
-                          - [Closed-Loop Motion, Dead-Reckoning & Topological SLAM] Every `camera_capture` returns `motion_score` (0.0..1.0 visual diff vs previous frame), continuous `yaw_deg` / `yaw_delta_deg` (persistent gyro heading in degrees), AND `revisit_similarity` (0.0..1.0 visual similarity to earlier keyframes; >=0.78 means already visited!). ALWAYS define a reverse (`rev`) motor command! Track dead-reckoning `(x, y)` + a `visitedLog` array of seen landmarks/dead-ends, pass `visitedLog` into `ask_ai()` so it avoids dead-ends and chooses UNEXPLORED open directions, and if `motion_score < 0.035` or `revisit_similarity >= 0.78`, back out and pivot toward a fresh heading!
+                          - [Built-in 2D SLAM Engine (`slam_*`) & Reference Photo Matching] For room exploration, DO NOT reinvent occupancy maps in JS! Use the built-in SLAM engine: `slam_reset()` at start, `slam_record_move({distance_m, blocked})` after each move (`blocked = cap.motion_score < 0.035`), `slam_mark_observation({yaw_deg, kind:'free'|'obstacle', distance_m})` for scan rays, `slam_next_frontier()` to get the best unexplored `target_yaw_deg` (avoiding obstacles & dead-ends!), `slam_add_landmark({label})` for notable objects, and `slam_map()` to show the 2D top-down room map! When searching for a user-attached target photo (e.g. a toy with no text), pass `true` as the 3rd arg of `ask_ai(prompt, true, true)` to compare `[TARGET REFERENCE]` vs `[LIVE CAMERA]` side-by-side!
                         - Only pause to ask the user for truly irreversible or external-impact actions (purchases, deleting important data, messaging other people) or when required info cannot be observed on the device.
                         """.trimIndent()
                     } else ""

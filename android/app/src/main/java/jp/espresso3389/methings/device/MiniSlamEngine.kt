@@ -1,0 +1,550 @@
+package jp.espresso3389.methings.device
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.round
+import kotlin.math.sin
+
+/**
+ * Lightweight on-device 2D Occupancy Grid & Frontier Exploration SLAM engine.
+ *
+ * Coordinate convention (matches SensorController.readHeadingYawDeg()):
+ * - yaw = 0 deg   -> +Y (North / initial forward)
+ * - yaw = 90 deg  -> +X (East / right)
+ * - yaw increases clockwise (right turn).
+ *
+ * Cell size defaults to 0.25m (25cm), roughly one robot body length.
+ */
+class MiniSlamEngine(
+    private val cellSizeM: Double = 0.25,
+) {
+    enum class CellState { UNKNOWN, FREE, VISITED, OBSTACLE }
+
+    data class GridCell(val gx: Int, val gy: Int)
+
+    data class Landmark(
+        val x: Double,
+        val y: Double,
+        val yawDeg: Double,
+        val label: String,
+    )
+
+    data class FrontierSuggestion(
+        val hasFrontier: Boolean,
+        val targetX: Double,
+        val targetY: Double,
+        val targetYawDeg: Double,
+        val turnDeltaDeg: Double,
+        val distanceM: Double,
+        val reason: String,
+    )
+
+    private val lock = Any()
+    private val grid = HashMap<GridCell, CellState>()
+    private val trail = mutableListOf<Pair<Double, Double>>()
+    private val landmarks = mutableListOf<Landmark>()
+
+    private var robotX: Double = 0.0
+    private var robotY: Double = 0.0
+    private var robotYawDeg: Double = 0.0
+    private var lastSuggestion: FrontierSuggestion? = null
+
+    init {
+        reset(0.0)
+    }
+
+    fun reset(initialYawDeg: Double = 0.0) = synchronized(lock) {
+        grid.clear()
+        trail.clear()
+        landmarks.clear()
+        robotX = 0.0
+        robotY = 0.0
+        robotYawDeg = normalizeYaw(initialYawDeg)
+        lastSuggestion = null
+        grid[GridCell(0, 0)] = CellState.VISITED
+        trail.add(0.0 to 0.0)
+    }
+
+    fun updateHeading(yawDeg: Double) = synchronized(lock) {
+        robotYawDeg = normalizeYaw(yawDeg)
+    }
+
+    /**
+     * Records a robot movement attempt.
+     * - If `blocked == true` (e.g. camera motion_score < 0.035), marks the cell ahead as OBSTACLE
+     *   and does NOT advance robot (x, y).
+     * - If `blocked == false`, advances robot (x, y) by `distanceM` along `yawDeg` (negative for reverse),
+     *   marking traversed cells as VISITED.
+     */
+    fun recordMove(
+        distanceM: Double,
+        yawDeg: Double? = null,
+        blocked: Boolean = false,
+    ): JSONObject = synchronized(lock) {
+        if (yawDeg != null) robotYawDeg = normalizeYaw(yawDeg)
+        val rad = Math.toRadians(robotYawDeg)
+        val dx = sin(rad)
+        val dy = cos(rad)
+
+        if (blocked) {
+            val sign = if (distanceM < 0.0) -1.0 else 1.0
+            val obsX = robotX + dx * cellSizeM * sign
+            val obsY = robotY + dy * cellSizeM * sign
+            val cell = toCell(obsX, obsY)
+            if (cell != toCell(robotX, robotY)) {
+                grid[cell] = CellState.OBSTACLE
+            }
+        } else {
+            val steps = max(1, (abs(distanceM) / (cellSizeM * 0.4)).toInt())
+            for (s in 1..steps) {
+                val frac = s.toDouble() / steps.toDouble()
+                val nx = robotX + dx * distanceM * frac
+                val ny = robotY + dy * distanceM * frac
+                grid[toCell(nx, ny)] = CellState.VISITED
+            }
+            robotX += dx * distanceM
+            robotY += dy * distanceM
+            trail.add(robotX to robotY)
+            if (trail.size > 400) trail.removeAt(0)
+        }
+
+        statusJsonLocked()
+    }
+
+    /**
+     * Marks a ray/direction observed visually during a 360-degree scan as either "free" (open corridor)
+     * or "obstacle" (wall/furniture at `distanceM`). Never overwrites VISITED cells with FREE.
+     */
+    fun markObservation(
+        yawDeg: Double,
+        kind: String,
+        distanceM: Double = 0.5,
+    ): JSONObject = synchronized(lock) {
+        val normYaw = normalizeYaw(yawDeg)
+        val rad = Math.toRadians(normYaw)
+        val dx = sin(rad)
+        val dy = cos(rad)
+        val clampedDist = distanceM.coerceIn(cellSizeM, 2.5)
+        val isObs = kind.equals("obstacle", ignoreCase = true) || kind.equals("blocked", ignoreCase = true)
+
+        val steps = max(1, (clampedDist / (cellSizeM * 0.5)).toInt())
+        val curCell = toCell(robotX, robotY)
+        for (s in 1..steps) {
+            val d = clampedDist * (s.toDouble() / steps.toDouble())
+            val c = toCell(robotX + dx * d, robotY + dy * d)
+            if (c == curCell) continue
+            val isLast = (s == steps)
+            if (isObs && isLast) {
+                if (grid[c] != CellState.VISITED) {
+                    grid[c] = CellState.OBSTACLE
+                }
+            } else {
+                if (grid[c] == null || grid[c] == CellState.UNKNOWN) {
+                    grid[c] = CellState.FREE
+                }
+            }
+        }
+        statusJsonLocked()
+    }
+
+    fun addLandmark(label: String, distanceM: Double = 0.35, yawDeg: Double? = null): JSONObject = synchronized(lock) {
+        val heading = if (yawDeg != null) normalizeYaw(yawDeg) else robotYawDeg
+        val rad = Math.toRadians(heading)
+        val lx = robotX + sin(rad) * distanceM.coerceIn(0.0, 3.0)
+        val ly = robotY + cos(rad) * distanceM.coerceIn(0.0, 3.0)
+        landmarks.removeAll { it.label.equals(label, ignoreCase = true) && hypot(it.x - lx, it.y - ly) < 0.5 }
+        landmarks.add(Landmark(round2(lx), round2(ly), round1(heading), label.take(32)))
+        if (landmarks.size > 40) landmarks.removeAt(0)
+        statusJsonLocked()
+    }
+
+    /**
+     * Suggests the best unexplored frontier direction from the current robot pose,
+     * avoiding OBSTACLE cells and already-VISITED dead-ends.
+     */
+    fun suggestFrontier(): JSONObject = synchronized(lock) {
+        val curCell = toCell(robotX, robotY)
+        val neighbors4 = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+        val neighbors8 = listOf(
+            1 to 0, -1 to 0, 0 to 1, 0 to -1,
+            1 to 1, 1 to -1, -1 to 1, -1 to -1,
+        )
+
+        // Collect all UNKNOWN cells adjacent to any FREE or VISITED cell
+        val candidates = HashSet<GridCell>()
+        for ((cell, state) in grid) {
+            if (state == CellState.VISITED || state == CellState.FREE) {
+                for ((ox, oy) in neighbors4) {
+                    val nb = GridCell(cell.gx + ox, cell.gy + oy)
+                    if (grid[nb] == null || grid[nb] == CellState.UNKNOWN) {
+                        candidates.add(nb)
+                    }
+                }
+            }
+        }
+
+        var bestCell: GridCell? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        var bestYaw = robotYawDeg
+        var bestDist = cellSizeM
+
+        for (cand in candidates) {
+            val cx = cand.gx * cellSizeM
+            val cy = cand.gy * cellSizeM
+            val dist = hypot(cx - robotX, cy - robotY).coerceAtLeast(cellSizeM * 0.5)
+            val targetYaw = normalizeYaw(Math.toDegrees(atan2(cx - robotX, cy - robotY)))
+            val turnErr = abs(shortestAngleDelta(robotYawDeg, targetYaw))
+
+            // Count unknown neighbors (prefers wide open unexplored areas) and obstacle neighbors (avoids tight corners)
+            var unknownCount = 0
+            var obsCount = 0
+            for ((ox, oy) in neighbors8) {
+                val st = grid[GridCell(cand.gx + ox, cand.gy + oy)]
+                when (st) {
+                    null, CellState.UNKNOWN -> unknownCount++
+                    CellState.OBSTACLE -> obsCount++
+                    else -> {}
+                }
+            }
+
+            // Check line-of-sight for obstacles between robot and candidate
+            val losClear = isLineOfSightClear(curCell, cand)
+
+            var score = unknownCount * 1.6 - obsCount * 2.2 - (dist / cellSizeM) * 0.45 - (turnErr / 180.0) * 0.5
+            if (!losClear) score -= 4.0
+
+            if (score > bestScore) {
+                bestScore = score
+                bestCell = cand
+                bestYaw = targetYaw
+                bestDist = dist
+            }
+        }
+
+        val suggestion = if (bestCell != null) {
+            val tx = round2(bestCell.gx * cellSizeM)
+            val ty = round2(bestCell.gy * cellSizeM)
+            val delta = round1(shortestAngleDelta(robotYawDeg, bestYaw))
+            FrontierSuggestion(
+                hasFrontier = true,
+                targetX = tx,
+                targetY = ty,
+                targetYawDeg = round1(bestYaw),
+                turnDeltaDeg = delta,
+                distanceM = round2(bestDist),
+                reason = "Nearest open unexplored frontier avoiding recorded obstacles.",
+            )
+        } else {
+            FrontierSuggestion(
+                hasFrontier = false,
+                targetX = round2(robotX),
+                targetY = round2(robotY),
+                targetYawDeg = round1(normalizeYaw(robotYawDeg + 90.0)),
+                turnDeltaDeg = 90.0,
+                distanceM = cellSizeM,
+                reason = "No frontier candidates yet; pivot 90 deg to explore.",
+            )
+        }
+        lastSuggestion = suggestion
+
+        JSONObject().apply {
+            put("has_frontier", suggestion.hasFrontier)
+            put("target_x", suggestion.targetX)
+            put("target_y", suggestion.targetY)
+            put("target_yaw_deg", suggestion.targetYawDeg)
+            put("turn_delta_deg", suggestion.turnDeltaDeg)
+            put("distance_m", suggestion.distanceM)
+            put("reason", suggestion.reason)
+            put("pose", poseJsonLocked())
+            put("sector_clearance", buildSectorClearanceLocked())
+            put("ascii_map", renderAsciiMapLocked())
+        }
+    }
+
+    fun getStatus(): JSONObject = synchronized(lock) {
+        statusJsonLocked().apply {
+            put("sector_clearance", buildSectorClearanceLocked())
+            put("ascii_map", renderAsciiMapLocked())
+        }
+    }
+
+    /**
+     * Renders a crisp top-down 2D map JPEG (Obsidian Telemetry style) for the user and AI.
+     */
+    fun renderMapJpeg(cacheDir: File, sizePx: Int = 640): Pair<String, String> = synchronized(lock) {
+        val dim = sizePx.coerceIn(320, 1024)
+        val bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.parseColor("#0B0E14"))
+
+            // Determine bounding box in grid coordinates with padding
+            var minGx = -4
+            var maxGx = 4
+            var minGy = -4
+            var maxGy = 4
+            for (c in grid.keys) {
+                minGx = min(minGx, c.gx - 2)
+                maxGx = max(maxGx, c.gx + 2)
+                minGy = min(minGy, c.gy - 2)
+                maxGy = max(maxGy, c.gy + 2)
+            }
+            val span = max(maxGx - minGx + 1, maxGy - minGy + 1).coerceAtLeast(9)
+            val margin = 44f
+            val cellPx = (dim - margin * 2f) / span.toFloat()
+
+            fun worldToPx(wx: Double, wy: Double): Pair<Float, Float> {
+                val gx = wx / cellSizeM
+                val gy = wy / cellSizeM
+                val px = margin + ((gx - minGx) * cellPx).toFloat()
+                val py = dim - margin - ((gy - minGy) * cellPx).toFloat()
+                return px to py
+            }
+
+            // Grid lines
+            val gridLinePaint = Paint().apply {
+                color = Color.parseColor("#182030")
+                strokeWidth = 1f
+            }
+            for (i in 0..span) {
+                val x = margin + i * cellPx
+                val y = margin + i * cellPx
+                canvas.drawLine(x, margin, x, dim - margin, gridLinePaint)
+                canvas.drawLine(margin, y, dim - margin, y, gridLinePaint)
+            }
+
+            // Draw cells
+            val freePaint = Paint().apply { color = Color.parseColor("#1E293B") }
+            val visitedPaint = Paint().apply { color = Color.parseColor("#0E4A5C") }
+            val obsPaint = Paint().apply { color = Color.parseColor("#EF4444") }
+
+            for ((cell, state) in grid) {
+                val left = margin + (cell.gx - minGx - 0.5f) * cellPx + 1.5f
+                val bottom = dim - margin - (cell.gy - minGy - 0.5f) * cellPx - 1.5f
+                val rect = RectF(left, bottom - cellPx + 3f, left + cellPx - 3f, bottom)
+                val paint = when (state) {
+                    CellState.FREE -> freePaint
+                    CellState.VISITED -> visitedPaint
+                    CellState.OBSTACLE -> obsPaint
+                    CellState.UNKNOWN -> continue
+                }
+                canvas.drawRoundRect(rect, 4f, 4f, paint)
+            }
+
+            // Draw robot trail
+            if (trail.size >= 2) {
+                val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#38BDF8")
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                }
+                val path = Path()
+                val (sx, sy) = worldToPx(trail.first().first, trail.first().second)
+                path.moveTo(sx, sy)
+                for (i in 1 until trail.size) {
+                    val (px, py) = worldToPx(trail[i].first, trail[i].second)
+                    path.lineTo(px, py)
+                }
+                canvas.drawPath(path, trailPaint)
+            }
+
+            // Draw suggested frontier target
+            lastSuggestion?.takeIf { it.hasFrontier }?.let { f ->
+                val (fx, fy) = worldToPx(f.targetX, f.targetY)
+                val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#F59E0B")
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3.5f
+                }
+                canvas.drawCircle(fx, fy, (cellPx * 0.38f).coerceIn(8f, 18f), ringPaint)
+            }
+
+            // Draw landmarks
+            val lmDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#34D399") }
+            val lmText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#34D399")
+                textSize = 18f
+                isFakeBoldText = true
+            }
+            for (lm in landmarks) {
+                val (lx, ly) = worldToPx(lm.x, lm.y)
+                canvas.drawCircle(lx, ly, 6f, lmDot)
+                canvas.drawText(lm.label, lx + 9f, ly + 6f, lmText)
+            }
+
+            // Draw robot pose arrow
+            val (rx, ry) = worldToPx(robotX, robotY)
+            val rad = Math.toRadians(robotYawDeg)
+            val arrowLen = (cellPx * 0.45f).coerceIn(12f, 22f)
+            val tipX = rx + (sin(rad) * arrowLen).toFloat()
+            val tipY = ry - (cos(rad) * arrowLen).toFloat()
+            val leftX = rx + (sin(rad - 2.4) * arrowLen * 0.7).toFloat()
+            val leftY = ry - (cos(rad - 2.4) * arrowLen * 0.7).toFloat()
+            val rightX = rx + (sin(rad + 2.4) * arrowLen * 0.7).toFloat()
+            val rightY = ry - (cos(rad + 2.4) * arrowLen * 0.7).toFloat()
+            val arrowPath = Path().apply {
+                moveTo(tipX, tipY)
+                lineTo(leftX, leftY)
+                lineTo(rightX, rightY)
+                close()
+            }
+            val robotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F8FAFC") }
+            canvas.drawPath(arrowPath, robotPaint)
+
+            // Header & Legend
+            val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 18f
+                isFakeBoldText = true
+            }
+            canvas.drawText(
+                "SLAM MAP  pose=(${round2(robotX)}, ${round2(robotY)})m  yaw=${round1(robotYawDeg)}deg  25cm/cell",
+                16f,
+                28f,
+                hudPaint,
+            )
+            canvas.drawText("N(0)", dim / 2f - 18f, margin - 8f, hudPaint)
+            canvas.drawText(
+                "Teal=Visited  Red=Obstacle  Amber=Frontier  Green=Landmark",
+                16f,
+                dim - 14f,
+                hudPaint,
+            )
+
+            val outStream = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 88, outStream)
+            val bytes = outStream.toByteArray()
+            val dir = File(cacheDir, "captures").apply { mkdirs() }
+            val file = File(dir, "slam_map_${System.currentTimeMillis()}.jpg")
+            file.writeBytes(bytes)
+            Base64.encodeToString(bytes, Base64.NO_WRAP) to file.absolutePath
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun isLineOfSightClear(from: GridCell, to: GridCell): Boolean {
+        val steps = max(abs(to.gx - from.gx), abs(to.gy - from.gy))
+        if (steps <= 1) return true
+        for (s in 1 until steps) {
+            val gx = round(from.gx + (to.gx - from.gx) * (s.toDouble() / steps)).toInt()
+            val gy = round(from.gy + (to.gy - from.gy) * (s.toDouble() / steps)).toInt()
+            if (grid[GridCell(gx, gy)] == CellState.OBSTACLE) return false
+        }
+        return true
+    }
+
+    private fun buildSectorClearanceLocked(): JSONArray {
+        val arr = JSONArray()
+        for (i in 0 until 8) {
+            val deg = i * 45.0
+            val rad = Math.toRadians(deg)
+            val c1 = toCell(robotX + sin(rad) * cellSizeM, robotY + cos(rad) * cellSizeM)
+            val c2 = toCell(robotX + sin(rad) * cellSizeM * 2.0, robotY + cos(rad) * cellSizeM * 2.0)
+            val s1 = grid[c1] ?: CellState.UNKNOWN
+            val s2 = grid[c2] ?: CellState.UNKNOWN
+            val status = when {
+                s1 == CellState.OBSTACLE -> "obstacle"
+                s1 == CellState.UNKNOWN -> "unexplored"
+                s2 == CellState.UNKNOWN -> "frontier"
+                s1 == CellState.VISITED && s2 == CellState.VISITED -> "visited"
+                else -> "open"
+            }
+            arr.put(JSONObject().put("yaw_deg", deg.toInt()).put("status", status))
+        }
+        return arr
+    }
+
+    private fun renderAsciiMapLocked(): String {
+        var minGx = -3
+        var maxGx = 3
+        var minGy = -3
+        var maxGy = 3
+        for (c in grid.keys) {
+            minGx = min(minGx, c.gx - 1)
+            maxGx = max(maxGx, c.gx + 1)
+            minGy = min(minGy, c.gy - 1)
+            maxGy = max(maxGy, c.gy + 1)
+        }
+        val cur = toCell(robotX, robotY)
+        val sb = StringBuilder()
+        for (gy in maxGy downTo minGy) {
+            for (gx in minGx..maxGx) {
+                val cell = GridCell(gx, gy)
+                val ch = when {
+                    cell == cur -> 'R'
+                    grid[cell] == CellState.OBSTACLE -> '#'
+                    grid[cell] == CellState.VISITED -> '.'
+                    grid[cell] == CellState.FREE -> 'o'
+                    else -> ' '
+                }
+                sb.append(ch)
+            }
+            if (gy > minGy) sb.append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun poseJsonLocked(): JSONObject = JSONObject()
+        .put("x", round2(robotX))
+        .put("y", round2(robotY))
+        .put("yaw_deg", round1(robotYawDeg))
+
+    private fun statusJsonLocked(): JSONObject {
+        var visited = 0
+        var free = 0
+        var obstacles = 0
+        for (st in grid.values) {
+            when (st) {
+                CellState.VISITED -> visited++
+                CellState.FREE -> free++
+                CellState.OBSTACLE -> obstacles++
+                CellState.UNKNOWN -> {}
+            }
+        }
+        val lmArr = JSONArray()
+        for (lm in landmarks) {
+            lmArr.put(
+                JSONObject()
+                    .put("label", lm.label)
+                    .put("x", lm.x)
+                    .put("y", lm.y)
+                    .put("yaw_deg", lm.yawDeg)
+            )
+        }
+        return JSONObject()
+            .put("pose", poseJsonLocked())
+            .put("visited_cells", visited)
+            .put("free_cells", free)
+            .put("obstacle_cells", obstacles)
+            .put("landmarks", lmArr)
+    }
+
+    private fun toCell(wx: Double, wy: Double): GridCell =
+        GridCell(round(wx / cellSizeM).toInt(), round(wy / cellSizeM).toInt())
+
+    private fun normalizeYaw(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
+
+    private fun shortestAngleDelta(fromDeg: Double, toDeg: Double): Double =
+        ((toDeg - fromDeg + 540.0) % 360.0) - 180.0
+
+    private fun round1(v: Double): Double = round(v * 10.0) / 10.0
+    private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+}

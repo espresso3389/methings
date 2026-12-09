@@ -577,6 +577,70 @@ class CameraController(private val context: Context) {
         }
     }
 
+    /**
+     * Composes a side-by-side comparison JPEG of a user-provided [TARGET REFERENCE] image
+     * and the current [LIVE CAMERA] frame so any vision LLM can directly match arbitrary toys/objects
+     * without relying solely on text descriptions.
+     */
+    fun composeSideBySideComparison(refBase64: String, liveBase64: String, targetHeight: Int = 640): String? {
+        val refBytes = runCatching { Base64.decode(refBase64, Base64.DEFAULT) }.getOrNull() ?: return null
+        val liveBytes = runCatching { Base64.decode(liveBase64, Base64.DEFAULT) }.getOrNull() ?: return null
+        val refBmp = BitmapFactory.decodeByteArray(refBytes, 0, refBytes.size) ?: return null
+        val liveBmp = BitmapFactory.decodeByteArray(liveBytes, 0, liveBytes.size) ?: run {
+            refBmp.recycle()
+            return null
+        }
+        return try {
+            val h = targetHeight.coerceIn(320, 960)
+            val refW = (refBmp.width.toFloat() * h / refBmp.height.coerceAtLeast(1)).toInt().coerceIn(200, 900)
+            val liveW = (liveBmp.width.toFloat() * h / liveBmp.height.coerceAtLeast(1)).toInt().coerceIn(200, 900)
+            val pad = 10
+            val outW = refW + liveW + pad * 3
+            val outH = h + pad * 2
+
+            val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(out)
+                canvas.drawColor(Color.parseColor("#0B0E14"))
+
+                val refRect = RectF(pad.toFloat(), pad.toFloat(), (pad + refW).toFloat(), (pad + h).toFloat())
+                val liveRect = RectF((pad * 2 + refW).toFloat(), pad.toFloat(), (pad * 2 + refW + liveW).toFloat(), (pad + h).toFloat())
+                canvas.drawBitmap(refBmp, null, refRect, null)
+                canvas.drawBitmap(liveBmp, null, liveRect, null)
+
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 9, 11, 15) }
+                val refLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#F59E0B")
+                    textSize = 24f
+                    isFakeBoldText = true
+                }
+                val liveLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#38BDF8")
+                    textSize = 24f
+                    isFakeBoldText = true
+                }
+
+                fun drawTag(rect: RectF, text: String, paint: Paint) {
+                    val tw = paint.measureText(text)
+                    val th = paint.textSize
+                    canvas.drawRoundRect(RectF(rect.left + 6f, rect.top + 6f, rect.left + tw + 24f, rect.top + th + 18f), 6f, 6f, bgPaint)
+                    canvas.drawText(text, rect.left + 15f, rect.top + th + 8f, paint)
+                }
+                drawTag(refRect, "TARGET REFERENCE", refLabelPaint)
+                drawTag(liveRect, "LIVE CAMERA", liveLabelPaint)
+
+                val outStream = ByteArrayOutputStream()
+                out.compress(Bitmap.CompressFormat.JPEG, 85, outStream)
+                Base64.encodeToString(outStream.toByteArray(), Base64.NO_WRAP)
+            } finally {
+                out.recycle()
+            }
+        } finally {
+            refBmp.recycle()
+            liveBmp.recycle()
+        }
+    }
+
     private fun drawBoxesOnBitmap(src: Bitmap, boxes: List<AnnotationBox>): Bitmap {
         val out = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)

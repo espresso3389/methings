@@ -53,7 +53,7 @@ class ScriptEngine {
         code: String,
         timeoutMs: Long = 120_000L,
         onToolCall: suspend (ToolCall) -> ToolResult,
-        onAskAi: suspend (prompt: String, imageBase64Jpeg: String?) -> String,
+        onAskAi: suspend (prompt: String, imageBase64Jpeg: String?, includeReferenceImage: Boolean) -> String,
     ): ScriptExecutionResult {
         val clampedTimeout = timeoutMs.coerceIn(1_000L, 300_000L)
         val logs = mutableListOf<String>()
@@ -135,19 +135,22 @@ class ScriptEngine {
 
                     // Async AI callback: snapshots lastImage immediately before switching to Dispatchers.IO
                     // so subsequent camera_capture / motor turns run in parallel with vision recognition!
+                    // Optional 3rd arg `includeReferenceImage` composes a side-by-side [TARGET REFERENCE] vs [LIVE CAMERA] image.
                     asyncFunction("askAi") { args ->
                         val prompt = args.getOrNull(0)?.toString().orEmpty()
-                        if (prompt.isEmpty()) throw IllegalArgumentException("ask_ai(prompt, includeLastImage) requires a prompt")
-                        val includeImage = when (val v = args.getOrNull(1)) {
+                        if (prompt.isEmpty()) throw IllegalArgumentException("ask_ai(prompt, includeLastImage, includeRefImage) requires a prompt")
+                        fun toBool(v: Any?): Boolean = when (v) {
                             is Boolean -> v
                             is Number -> v.toInt() != 0
                             is String -> v.equals("true", ignoreCase = true)
                             else -> false
                         }
+                        val includeImage = toBool(args.getOrNull(1))
+                        val includeRef = toBool(args.getOrNull(2))
                         val imgSnapshot = if (includeImage) lastImage.get() else null
                         aiCount.incrementAndGet()
                         withContext(Dispatchers.IO) {
-                            onAskAi(prompt, imgSnapshot)
+                            onAskAi(prompt, imgSnapshot, includeRef)
                         }
                     }
 
@@ -172,8 +175,8 @@ class ScriptEngine {
                         const raw = __host.toolJson(String(name), args === undefined || args === null ? "{}" : JSON.stringify(args));
                         try { return JSON.parse(raw); } catch (_) { return raw; }
                     };
-                    globalThis.ask_ai = function(prompt, includeLastImage) {
-                        return __host.askAi(String(prompt), Boolean(includeLastImage));
+                    globalThis.ask_ai = function(prompt, includeLastImage, includeReferenceImage) {
+                        return __host.askAi(String(prompt), Boolean(includeLastImage), Boolean(includeReferenceImage));
                     };
                     globalThis.ask_ai_async = globalThis.ask_ai;
                     globalThis.wait_ai = async function(promiseOrValue) {
