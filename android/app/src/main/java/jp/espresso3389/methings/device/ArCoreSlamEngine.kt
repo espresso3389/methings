@@ -431,12 +431,13 @@ class ArCoreSlamEngine(
                             val hy = kotlin.math.cos(yawRad)
                             val rawFwd = rawDx * hx + rawDy * hy
 
-                            // Spin-lock: suppress IMU centripetal drift during fast in-place spinning
-                            val maxSpeedMps = if (yawRateDps > 45.0) 0.04 else 0.38
+                            // Spin-lock: suppress IMU centripetal drift only during fast in-place spinning (> 95 deg/s)
+                            // so gentle differential-steering curves while cruising forward are never clamped!
+                            val maxSpeedMps = if (yawRateDps > 95.0) 0.04 else 0.42
                             val maxStep = maxSpeedMps * dtSec
                             val clampedFwd = rawFwd.coerceIn(-maxStep, maxStep)
 
-                            if (abs(clampedFwd) >= 0.003) {
+                            if (abs(clampedFwd) >= 0.0005) {
                                 mx += hx * clampedFwd
                                 my += hy * clampedFwd
                             }
