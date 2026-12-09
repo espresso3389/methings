@@ -155,7 +155,7 @@ class AgentRunner(
     fun sendUserMessage(
         prompt: String,
         attachment: PendingAttachment? = null,
-        maxSteps: Int = 25,
+        maxSteps: Int = 40,
     ) {
         val trimmed = prompt.trim()
         if ((trimmed.isEmpty() && attachment == null) || _isRunning.value) return
@@ -210,12 +210,24 @@ class AgentRunner(
             _statusText.value = "Thinking..."
             try {
                 var step = 0
+                var autoNudges = 0
                 while (step < maxSteps) {
                     step++
                     _statusText.value = "Thinking (step $step)..."
                     val baseSettings = settingsStore.settings.value
+                    val autonomousDirective = if (baseSettings.autonomousMode) {
+                        """
+
+                        [Autonomous Execution Policy]
+                        - Execute multi-step tasks continuously from start to finish without stopping to ask the user for confirmation or intermediate check-ins.
+                        - NEVER say "Would you like me to continue?", "Shall I proceed?", "次に○○してもよろしいですか？", or announce what you plan to do without immediately calling the tool in the same turn.
+                        - Chain tool calls (e.g., app_launch -> sleep -> screen_tree/screen_capture -> ui_tap/ui_type -> verify) until the entire user goal is genuinely completed.
+                        - Only pause to ask the user for truly irreversible or external-impact actions (e.g., purchases, deleting important data, sending public posts/messages to other people) or when required credentials/info cannot be observed on the device.
+                        """.trimIndent()
+                    } else ""
+
                     val effectiveSettings = baseSettings.copy(
-                        systemPrompt = baseSettings.systemPrompt + memoryStore.formatForSystemPrompt()
+                        systemPrompt = baseSettings.systemPrompt + autonomousDirective + memoryStore.formatForSystemPrompt()
                     )
                     val resp = llmClient.complete(effectiveSettings, history.toList(), toolRegistry.specs)
 
@@ -226,6 +238,16 @@ class AgentRunner(
                     persistActiveSession()
 
                     if (resp.toolCalls.isEmpty()) {
+                        if (baseSettings.autonomousMode && autoNudges < 3 && looksLikePrematureCheckIn(resp.text)) {
+                            autoNudges++
+                            _statusText.value = "Continuing autonomously..."
+                            history.add(
+                                ConversationMessage.User(
+                                    "[Auto-Continue] Do not stop to ask for confirmation or wait for a reply. Immediately execute the next required tool call(s) to finish the task completely."
+                                )
+                            )
+                            continue
+                        }
                         break
                     }
 
@@ -286,5 +308,22 @@ class AgentRunner(
 
     private fun appendEntry(entry: ChatEntry) {
         _chatEntries.value = _chatEntries.value + entry
+    }
+
+    private fun looksLikePrematureCheckIn(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        val lower = t.lowercase()
+        val jpPatterns = listOf(
+            "続けますか", "続けましょうか", "よろしいでしょうか", "よろしいですか",
+            "実行しますか", "実行しても", "進めても", "進めましょうか", "操作しますか",
+            "試してみますか", "確認しますか", "どうしますか", "いかがでしょうか",
+            "次へ進みます", "これから実行します"
+        )
+        val enPatterns = listOf(
+            "shall i ", "should i ", "would you like me to ", "do you want me to ",
+            "let me know if you want me to", "ready to proceed"
+        )
+        return jpPatterns.any { t.contains(it) } || enPatterns.any { lower.contains(it) }
     }
 }

@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -69,6 +71,7 @@ fun SettingsScreen(app: MethingsApp) {
     var model by remember(current) { mutableStateOf(current.model) }
     var systemPrompt by remember(current) { mutableStateOf(current.systemPrompt) }
     var updateServerUrl by remember(current) { mutableStateOf(current.updateServerUrl) }
+    var autonomousMode by remember(current) { mutableStateOf(current.autonomousMode) }
 
     var statusMsg by remember { mutableStateOf("") }
     var statusIsError by remember { mutableStateOf(false) }
@@ -103,6 +106,7 @@ fun SettingsScreen(app: MethingsApp) {
                 model = model,
                 systemPrompt = systemPrompt,
                 updateServerUrl = updateServerUrl,
+                autonomousMode = autonomousMode,
             )
         )
     }
@@ -252,9 +256,38 @@ fun SettingsScreen(app: MethingsApp) {
             }
         }
 
-        // System Prompt Card
+        // System Prompt & Autonomy Card
         PanelCard {
             SectionLabel("Behavior")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Autonomous Mode (自律連続実行)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MethingsColors.TextPrimary,
+                    )
+                    Text(
+                        "途中で「続けますか？」と止まらず、完了までツールを連続実行します。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MethingsColors.TextSecondary,
+                    )
+                }
+                Switch(
+                    checked = autonomousMode,
+                    onCheckedChange = {
+                        autonomousMode = it
+                        app.settingsStore.update(current.copy(autonomousMode = it))
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF041A13),
+                        checkedTrackColor = MethingsColors.Emerald,
+                    ),
+                )
+            }
             Text(
                 "System Prompt",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),

@@ -72,6 +72,7 @@ data class AgentSettings(
     val model: String = LlmProvider.ANTHROPIC.defaultModel,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val updateServerUrl: String = DEFAULT_UPDATE_SERVER_URL,
+    val autonomousMode: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_UPDATE_SERVER_URL = "https://methings-v2-updates.clairchant.workers.dev"
@@ -110,6 +111,7 @@ class SettingsStore(context: Context) {
                 ?: AgentSettings.DEFAULT_SYSTEM_PROMPT,
             updateServerUrl = prefs.getString("update_server_url", AgentSettings.DEFAULT_UPDATE_SERVER_URL)
                 ?.takeIf { it.isNotBlank() } ?: AgentSettings.DEFAULT_UPDATE_SERVER_URL,
+            autonomousMode = prefs.getBoolean("autonomous_mode", true),
         )
     }
 
@@ -121,6 +123,7 @@ class SettingsStore(context: Context) {
             .putString("model", newSettings.model.trim())
             .putString("system_prompt", newSettings.systemPrompt)
             .putString("update_server_url", newSettings.updateServerUrl.trim())
+            .putBoolean("autonomous_mode", newSettings.autonomousMode)
             .apply()
         _settings.value = newSettings
     }
