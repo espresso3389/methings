@@ -47,6 +47,9 @@ echo "[4/7] Allowing Restricted Settings & AppOps..."
 "${ADB[@]}" shell appops set "$PACKAGE" SYSTEM_ALERT_WINDOW allow || true
 "${ADB[@]}" shell appops set "$PACKAGE" REQUEST_INSTALL_PACKAGES allow || true
 "${ADB[@]}" shell pm grant "$PACKAGE" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.CAMERA 2>/dev/null || true
+"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
+"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
 
 echo "[5/7] Enabling Accessibility Service..."
 CURRENT="$("${ADB[@]}" shell settings get secure enabled_accessibility_services | tr -d '\r\n')"

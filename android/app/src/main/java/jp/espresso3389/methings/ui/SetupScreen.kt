@@ -71,6 +71,8 @@ data class SetupSnapshot(
     val notificationsReady: Boolean,
     val batteryUnrestricted: Boolean,
     val postNotificationsGranted: Boolean,
+    val cameraGranted: Boolean,
+    val locationGranted: Boolean,
     val overlayGranted: Boolean,
     val apiKeyConfigured: Boolean,
 ) {
@@ -80,11 +82,13 @@ data class SetupSnapshot(
             notificationsReady,
             batteryUnrestricted,
             postNotificationsGranted,
+            cameraGranted,
+            locationGranted,
             overlayGranted,
             apiKeyConfigured,
         ).count { it }
 
-    val totalCount: Int get() = 6
+    val totalCount: Int get() = 8
     val missingEssentialCount: Int
         get() = listOf(accessibilityReady, apiKeyConfigured).count { !it }
 }
@@ -117,12 +121,18 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
         } else {
             true
         }
+        val cameraOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        val locationOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
         val overlayOk = Settings.canDrawOverlays(context)
         SetupSnapshot(
             accessibilityReady = a11y != null,
             notificationsReady = notif != null,
             batteryUnrestricted = batteryOk,
             postNotificationsGranted = postNotifOk,
+            cameraGranted = cameraOk,
+            locationGranted = locationOk,
             overlayGranted = overlayOk,
             apiKeyConfigured = settings.apiKey.isNotBlank(),
         )
@@ -134,7 +144,7 @@ fun SetupScreen(
     app: MethingsApp,
     snapshot: SetupSnapshot,
     onGoToSettings: () -> Unit,
-    onRequestPostNotifications: () -> Unit,
+    onRequestRuntimePermissions: (Array<String>) -> Unit,
 ) {
     val context = LocalContext.current
     val pkg = context.packageName
@@ -243,10 +253,34 @@ fun SetupScreen(
             }
         }
 
+        val runtimeMissing = buildList {
+            if (!snapshot.cameraGranted) add(Manifest.permission.CAMERA)
+            if (!snapshot.locationGranted) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (!snapshot.postNotificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (runtimeMissing.isNotEmpty()) {
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MethingsColors.Emerald,
+                    contentColor = Color(0xFF041A13),
+                ),
+                onClick = { onRequestRuntimePermissions(runtimeMissing.toTypedArray()) },
+            ) {
+                Text("カメラ・位置情報・通知の権限をまとめて許可", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
         // Checklist Items
         SetupItemCard(
             title = "1. ユーザー補助 (AccessibilityService)",
-            description = "画面のUIツリー取得・スクリーンショット・タップ/スワイプ/文字入力に必要です。",
+            description = "他アプリのUIツリー取得・スクリーンショット・タップ/スワイプ/文字入力に必要です。",
             ready = snapshot.accessibilityReady,
             actionLabel = "設定",
             onAction = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
@@ -261,8 +295,28 @@ fun SetupScreen(
         )
 
         SetupItemCard(
-            title = "3. バッテリー最適化の除外",
-            description = "バックグラウンド待機中や他アプリ操作中にOSから終了されないようにします。",
+            title = "3. カメラ権限 (Camera2 / トーチ)",
+            description = "前面・背面カメラで撮影してAIが周囲を視覚認識するために必要です。",
+            ready = snapshot.cameraGranted,
+            actionLabel = "許可",
+            onAction = { onRequestRuntimePermissions(arrayOf(Manifest.permission.CAMERA)) },
+        )
+
+        SetupItemCard(
+            title = "4. 位置情報権限 (GPS / Location)",
+            description = "現在地センサーの取得に必要です（加速度・照度・気圧等は権限不要で利用可能）。",
+            ready = snapshot.locationGranted,
+            actionLabel = "許可",
+            onAction = {
+                onRequestRuntimePermissions(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                )
+            },
+        )
+
+        SetupItemCard(
+            title = "5. バッテリー最適化の除外",
+            description = "バックグラウンド待機中や定期プログラム実行中にOSから終了されないようにします。",
             ready = snapshot.batteryUnrestricted,
             actionLabel = "許可",
             onAction = {
@@ -276,15 +330,19 @@ fun SetupScreen(
         )
 
         SetupItemCard(
-            title = "4. 通知権限 (フォアグラウンド常駐)",
+            title = "6. 通知権限 (フォアグラウンド常駐)",
             description = "エージェント実行ステータスを通知バーに表示します。",
             ready = snapshot.postNotificationsGranted,
             actionLabel = "許可",
-            onAction = onRequestPostNotifications,
+            onAction = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    onRequestRuntimePermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                }
+            },
         )
 
         SetupItemCard(
-            title = "5. 他のアプリの上に重ねて表示 (Overlay)",
+            title = "7. 他のアプリの上に重ねて表示 (Overlay)",
             description = "フローティング停止ボタンやステータス表示に使用します（任意）。",
             ready = snapshot.overlayGranted,
             actionLabel = "設定",
@@ -298,7 +356,7 @@ fun SetupScreen(
         )
 
         SetupItemCard(
-            title = "6. LLM API キー設定",
+            title = "8. LLM API キー設定",
             description = "Gemini / Claude / OpenAI などの API キーを設定します。",
             ready = snapshot.apiKeyConfigured,
             actionLabel = "開く",

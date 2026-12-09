@@ -1,10 +1,15 @@
 package jp.espresso3389.methings.agent
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
+import jp.espresso3389.methings.device.CameraController
+import jp.espresso3389.methings.device.PermissionHelper
+import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
@@ -17,6 +22,8 @@ class ToolRegistry(
     private val context: Context,
     private val usbSerial: UsbSerialManager,
     private val microPython: MicroPythonClient,
+    private val cameraController: CameraController,
+    private val sensorController: SensorController,
 ) {
     private var tts: TextToSpeech? = null
 
@@ -153,6 +160,60 @@ class ToolRegistry(
                 "duration_ms" to prop("integer", "Swipe duration in ms (default 300)."),
             ),
             required = listOf("x1", "y1", "x2", "y2"),
+        ),
+        tool(
+            "ui_scroll",
+            "Scroll the current screen in a direction (down, up, left, right).",
+            obj(
+                "direction" to prop("string", "Scroll direction: down (default), up, left, or right."),
+            ),
+        ),
+        tool(
+            "open_url",
+            "Open a URL or Android deep link in the default browser or handling app.",
+            obj(
+                "url" to prop("string", "URL or URI to open (e.g. https://example.com)."),
+            ),
+            required = listOf("url"),
+        ),
+        tool(
+            "camera_list",
+            "List available Android cameras (back, front, external), flash availability, and max resolutions.",
+            obj(),
+        ),
+        tool(
+            "camera_capture",
+            "Take a photo with the Android camera and return it as a vision image (requests CAMERA permission automatically if needed).",
+            obj(
+                "lens" to prop("string", "back (default) or front."),
+                "max_edge" to prop("integer", "Max image edge in pixels (default 1024)."),
+                "flash" to prop("boolean", "Use flash if available (default false)."),
+            ),
+        ),
+        tool(
+            "camera_torch",
+            "Turn the Android rear camera LED flashlight (torch) on or off.",
+            obj(
+                "enabled" to prop("boolean", "true to turn torch on, false to turn off."),
+            ),
+            required = listOf("enabled"),
+        ),
+        tool(
+            "sensor_list",
+            "List available hardware sensors on this Android device (accelerometer, gyroscope, light, pressure, etc.).",
+            obj(),
+        ),
+        tool(
+            "sensor_read",
+            "Read current values from Android hardware sensors (accelerometer, gyroscope, magnetometer, light, proximity, pressure, rotation_vector).",
+            obj(
+                "sensors" to prop("string", "Optional comma-separated sensor names (e.g. 'accelerometer,light,pressure'). Omit to read all common sensors."),
+            ),
+        ),
+        tool(
+            "location_get",
+            "Get the device's current GPS/network location (latitude, longitude, accuracy, altitude). Requests Location permission automatically if needed.",
+            obj(),
         ),
         tool(
             "ui_type",
@@ -407,6 +468,105 @@ class ToolRegistry(
                     ok(call, JSONObject().put("swiped", success).toString())
                 }
 
+                "ui_scroll" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    val dm = context.resources.displayMetrics
+                    val w = dm.widthPixels.toFloat()
+                    val h = dm.heightPixels.toFloat()
+                    val dir = args.optString("direction", "down").lowercase()
+                    val (x1, y1, x2, y2) = when (dir) {
+                        "up" -> listOf(w * 0.5f, h * 0.25f, w * 0.5f, h * 0.75f)
+                        "left" -> listOf(w * 0.2f, h * 0.5f, w * 0.8f, h * 0.5f)
+                        "right" -> listOf(w * 0.8f, h * 0.5f, w * 0.2f, h * 0.5f)
+                        else -> listOf(w * 0.5f, h * 0.75f, w * 0.5f, h * 0.25f) // down
+                    }
+                    val success = svc.swipe(x1, y1, x2, y2, 320L)
+                    ok(call, JSONObject().put("scrolled", success).put("direction", dir).toString())
+                }
+
+                "open_url" -> {
+                    val url = args.getString("url").trim()
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    ok(call, JSONObject().put("opened", url).toString())
+                }
+
+                "camera_list" -> {
+                    val cams = cameraController.listCameras()
+                    val arr = JSONArray()
+                    for (c in cams) {
+                        arr.put(JSONObject().apply {
+                            put("id", c.id)
+                            put("lens", c.lens)
+                            put("has_flash", c.hasFlash)
+                            put("max_resolution", "${c.maxWidth}x${c.maxHeight}")
+                        })
+                    }
+                    ok(call, JSONObject().put("count", cams.size).put("cameras", arr).toString())
+                }
+
+                "camera_capture" -> {
+                    val lens = args.optString("lens", "back")
+                    val maxEdge = args.optInt("max_edge", 1024)
+                    val flash = args.optBoolean("flash", false)
+                    val res = cameraController.capturePhoto(lens = lens, maxEdge = maxEdge, flash = flash)
+                    res.fold(
+                        onSuccess = { photo ->
+                            ToolResult(
+                                toolCallId = call.id,
+                                toolName = call.name,
+                                text = JSONObject()
+                                    .put("lens", photo.lens)
+                                    .put("camera_id", photo.cameraId)
+                                    .put("width", photo.width)
+                                    .put("height", photo.height)
+                                    .put("saved_path", photo.savedPath)
+                                    .toString(),
+                                imageBase64Jpeg = photo.jpegBase64,
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Camera capture failed") }
+                    )
+                }
+
+                "camera_torch" -> {
+                    val enabled = args.getBoolean("enabled")
+                    val res = cameraController.setTorch(enabled)
+                    res.fold(
+                        onSuccess = { camId ->
+                            ok(call, JSONObject().put("torch", enabled).put("camera_id", camId).toString())
+                        },
+                        onFailure = { err(call, it.message ?: "Torch failed") }
+                    )
+                }
+
+                "sensor_list" -> {
+                    val sensors = sensorController.listSensors()
+                    val arr = JSONArray()
+                    for (s in sensors) {
+                        arr.put(JSONObject().put("key", s.key).put("name", s.name).put("vendor", s.vendor))
+                    }
+                    ok(call, JSONObject().put("count", sensors.size).put("sensors", arr).toString())
+                }
+
+                "sensor_read" -> {
+                    val raw = args.optString("sensors", "").trim()
+                    val keys = if (raw.isEmpty()) null else raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    val data = sensorController.readSensors(keys)
+                    ok(call, data.toString())
+                }
+
+                "location_get" -> {
+                    val res = sensorController.getLocation()
+                    res.fold(
+                        onSuccess = { loc -> ok(call, loc.toString()) },
+                        onFailure = { err(call, it.message ?: "Location failed") }
+                    )
+                }
+
                 "ui_type" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled.")
@@ -472,6 +632,10 @@ class ToolRegistry(
                         put("sdk_int", Build.VERSION.SDK_INT)
                         put("accessibility_connected", AgentAccessibilityService.instance.value != null)
                         put("notification_listener_connected", AgentNotificationListener.instance.value != null)
+                        put("camera_permission", PermissionHelper.hasAll(context, listOf(Manifest.permission.CAMERA)))
+                        put("location_permission", PermissionHelper.hasAll(context, listOf(Manifest.permission.ACCESS_FINE_LOCATION)))
+                        put("cameras_detected", cameraController.listCameras().size)
+                        put("sensors_detected", sensorController.listSensors().size)
                         put("usb_serial_open", usbSerial.isOpen)
                         put("usb_devices_detected", usbSerial.listDevices().size)
                     }

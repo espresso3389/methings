@@ -62,6 +62,9 @@ Invoke-Adb @("shell", "appops", "set", $Package, "ACCESS_RESTRICTED_SETTINGS", "
 Invoke-Adb @("shell", "appops", "set", $Package, "SYSTEM_ALERT_WINDOW", "allow") | Out-Null
 Invoke-Adb @("shell", "appops", "set", $Package, "REQUEST_INSTALL_PACKAGES", "allow") | Out-Null
 Invoke-Adb @("shell", "pm", "grant", $Package, "android.permission.POST_NOTIFICATIONS") 2>$null | Out-Null
+Invoke-Adb @("shell", "pm", "grant", $Package, "android.permission.CAMERA") 2>$null | Out-Null
+Invoke-Adb @("shell", "pm", "grant", $Package, "android.permission.ACCESS_FINE_LOCATION") 2>$null | Out-Null
+Invoke-Adb @("shell", "pm", "grant", $Package, "android.permission.ACCESS_COARSE_LOCATION") 2>$null | Out-Null
 
 Write-Host "[5/7] Enabling Accessibility Service (preserving existing services)..." -ForegroundColor Cyan
 $currentA11y = (Invoke-Adb @("shell", "settings", "get", "secure", "enabled_accessibility_services") | Out-String).Trim()

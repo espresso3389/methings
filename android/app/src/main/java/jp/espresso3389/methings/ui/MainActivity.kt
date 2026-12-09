@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -94,8 +95,8 @@ import jp.espresso3389.methings.ui.theme.TerminalBox
 
 class MainActivity : ComponentActivity() {
 
-    private val requestNotifPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val requestRuntimePermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,7 +106,7 @@ class MainActivity : ComponentActivity() {
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            requestRuntimePermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
         AgentForegroundService.start(this)
 
@@ -114,17 +115,8 @@ class MainActivity : ComponentActivity() {
             MethingsTheme {
                 MethingsRootScreen(
                     app = app,
-                    onRequestPostNotifications = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", packageName, null)
-                                )
-                            )
-                        }
+                    onRequestRuntimePermissions = { perms ->
+                        requestRuntimePermissions.launch(perms)
                     }
                 )
             }
@@ -136,7 +128,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MethingsRootScreen(
     app: MethingsApp,
-    onRequestPostNotifications: () -> Unit,
+    onRequestRuntimePermissions: (Array<String>) -> Unit,
 ) {
     val setupSnapshot = rememberSetupSnapshot(app)
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -221,18 +213,25 @@ private fun MethingsRootScreen(
                         onClick = { selectedTab = 0 },
                         colors = navColors,
                         icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
-                        label = { Text("Agent", fontSize = 11.sp) }
+                        label = { Text("Agent", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         colors = navColors,
-                        icon = { Icon(Icons.Default.Memory, contentDescription = null) },
-                        label = { Text("USB / M5", fontSize = 11.sp) }
+                        icon = { Icon(Icons.Default.PlayCircleOutline, contentDescription = null) },
+                        label = { Text("Programs", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
+                        colors = navColors,
+                        icon = { Icon(Icons.Default.Memory, contentDescription = null) },
+                        label = { Text("USB/M5", fontSize = 10.sp) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
                         colors = navColors,
                         icon = {
                             BadgedBox(
@@ -248,14 +247,14 @@ private fun MethingsRootScreen(
                                 Icon(Icons.Default.Checklist, contentDescription = null)
                             }
                         },
-                        label = { Text("Setup", fontSize = 11.sp) }
+                        label = { Text("Setup", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
                         colors = navColors,
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text("Settings", fontSize = 11.sp) }
+                        label = { Text("Settings", fontSize = 10.sp) }
                     )
                 }
             }
@@ -271,16 +270,17 @@ private fun MethingsRootScreen(
                 0 -> ChatTab(
                     app = app,
                     setupSnapshot = setupSnapshot,
-                    onOpenSetup = { selectedTab = 2 },
+                    onOpenSetup = { selectedTab = 3 },
                 )
-                1 -> DeviceUsbScreen(app)
-                2 -> SetupScreen(
+                1 -> ProgramsScreen(app)
+                2 -> DeviceUsbScreen(app)
+                3 -> SetupScreen(
                     app = app,
                     snapshot = setupSnapshot,
-                    onGoToSettings = { selectedTab = 3 },
-                    onRequestPostNotifications = onRequestPostNotifications,
+                    onGoToSettings = { selectedTab = 4 },
+                    onRequestRuntimePermissions = onRequestRuntimePermissions,
                 )
-                3 -> SettingsScreen(app)
+                4 -> SettingsScreen(app)
             }
         }
     }
@@ -482,9 +482,9 @@ private fun AgentHeroEmptyState(onQuickPrompt: (String) -> Unit) {
         Spacer(Modifier.height(24.dp))
 
         val quickPrompts = listOf(
-            "今の端末の状態と接続中のUSB機器を確認して",
+            "背面カメラで周囲を撮って、センサー値と一緒に今の状況を教えて",
+            "設定アプリを開いて画面の内容を確認して",
             "M5Stack にシリアル接続して MicroPython で挨拶を実行して",
-            "最近の通知をまとめて教えて",
         )
         Column(
             modifier = Modifier.fillMaxWidth(),
