@@ -228,6 +228,25 @@ class ToolRegistry(
             required = listOf("enabled"),
         ),
         tool(
+            "camera_stitch",
+            "Stitch 2..12 captured photo paths (from camera_capture's saved_path) into a single labeled contact-sheet grid JPEG (#1, #2, ...) so you can inspect a full 360-degree sweep in ONE vision call instead of 8 slow ones! Also updates lastImage for ask_ai(..., true) inside run_script.",
+            obj(
+                "paths" to JSONObject().apply {
+                    put("type", "array")
+                    put("items", JSONObject().put("type", "string"))
+                    put("description", "Array of saved_path strings returned by camera_capture (2..12 items).")
+                },
+                "labels" to JSONObject().apply {
+                    put("type", "array")
+                    put("items", JSONObject().put("type", "string"))
+                    put("description", "Optional short labels per tile (e.g. ['0deg','45deg',...]). Defaults to #1, #2, ...")
+                },
+                "columns" to prop("integer", "Optional grid columns (default auto: 2 for <=4, 3 for <=6, 4 for 7..12)."),
+                "max_edge" to prop("integer", "Max output edge in pixels (default 1440)."),
+            ),
+            required = listOf("paths"),
+        ),
+        tool(
             "sensor_list",
             "List available hardware sensors on this Android device (accelerometer, gyroscope, light, pressure, etc.).",
             obj(),
@@ -281,18 +300,18 @@ class ToolRegistry(
             obj(),
         ),
 
-        // --- Programmable Autonomous Script Execution (JavaScript) ---
+        // --- Programmable Autonomous Script Execution (QuickJS ES2023 + async/await) ---
         tool(
             "run_script",
-            "Execute a JavaScript (ES6) control program on-device with fast loops and callbacks! " +
-                "Available globals inside JS: " +
-                "tool(name, argsObj) -> calls any device/camera/serial/UI tool synchronously and returns parsed JSON object; " +
-                "ask_ai(prompt, includeLastImage) -> calls back to the AI (with optional vision on the latest captured photo!) and returns its string answer; " +
-                "sleep(ms) -> pause; " +
-                "log(msg) -> append output log. " +
-                "Use `return value;` to return a final result object.",
+            "Execute a JavaScript (QuickJS ES2023+ with native async/await & Promises) control program on-device! " +
+                "Code runs inside an async function so top-level `await` and `return value;` work naturally. " +
+                "Available globals: " +
+                "tool(name, argsObj) -> calls any device/camera/serial/UI tool and returns parsed JSON object (works with or without await); " +
+                "ask_ai(prompt, includeLastImage) -> ASYNC (returns Promise<string>; uses fast model like gemini-flash-latest automatically). Snapshots latest photo immediately and runs in parallel on a background thread so you can turn/move the robot WHILE recognition is running! Use `await ask_ai(...)` or start `const p = ask_ai(..., true); tool(...); await sleep(...); const ans = await p;`; " +
+                "sleep(ms) / delay(ms) -> async non-blocking delay (use `await sleep(ms)`); " +
+                "log(msg) / console.log(msg) -> append output log.",
             obj(
-                "code" to prop("string", "JavaScript (ES6) body to execute."),
+                "code" to prop("string", "JavaScript (ES2023+ with top-level await) body to execute."),
                 "timeout_ms" to prop("integer", "Max execution time in ms (default 120000, max 300000)."),
             ),
             required = listOf("code"),
@@ -654,6 +673,40 @@ class ToolRegistry(
                     )
                 }
 
+                "camera_stitch" -> {
+                    val pathsArr = args.optJSONArray("paths")
+                        ?: return err(call, "camera_stitch requires a 'paths' array of saved_path strings")
+                    val paths = List(pathsArr.length()) { pathsArr.optString(it) }.filter { it.isNotBlank() }
+                    val labelsArr = args.optJSONArray("labels")
+                    val labels = if (labelsArr != null) {
+                        List(labelsArr.length()) { labelsArr.optString(it) }
+                    } else emptyList()
+                    val columns = args.optInt("columns", 0)
+                    val maxEdge = args.optInt("max_edge", 1440)
+                    val res = cameraController.stitchPhotos(
+                        paths = paths,
+                        labels = labels,
+                        columns = columns,
+                        maxEdge = maxEdge,
+                    )
+                    res.fold(
+                        onSuccess = { photo ->
+                            ToolResult(
+                                toolCallId = call.id,
+                                toolName = call.name,
+                                text = JSONObject()
+                                    .put("stitched_count", paths.size)
+                                    .put("width", photo.width)
+                                    .put("height", photo.height)
+                                    .put("saved_path", photo.savedPath)
+                                    .toString(),
+                                imageBase64Jpeg = photo.jpegBase64,
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Camera stitch failed") }
+                    )
+                }
+
                 "sensor_list" -> {
                     val sensors = sensorController.listSensors()
                     val arr = JSONArray()
@@ -745,7 +798,8 @@ class ToolRegistry(
                         onAskAi = { prompt, imgBase64 ->
                             val base = settingsStore.settings.value
                             val callbackSettings = base.copy(
-                                systemPrompt = "You are a concise helper called from inside an autonomous robot/device script via ask_ai(). Answer directly and concisely (follow JSON format if requested). Do not call tools."
+                                model = base.resolvedFastModel(),
+                                systemPrompt = "You are a fast, concise vision/decision helper called from inside an autonomous robot/device script via ask_ai(). Answer directly and concisely (follow JSON format if requested). Do not call tools."
                             )
                             val llmResp = llmClient.complete(
                                 settings = callbackSettings,

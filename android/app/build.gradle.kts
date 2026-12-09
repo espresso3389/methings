@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.0.0-alpha19"
+        versionCode = 20
+        versionName = "2.0.0-alpha20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -66,8 +66,8 @@ dependencies {
     // On-device offline OCR (ML Kit Text Recognition) for grounded visual servoing
     implementation("com.google.mlkit:text-recognition:16.0.1")
 
-    // Pure-JVM JavaScript runtime for agent-authored autonomous control scripts (run_script)
-    implementation("org.mozilla:rhino:1.8.0")
+    // Embedded QuickJS (ES2023 + native async/await & Promises) for autonomous control scripts (run_script)
+    implementation("io.github.dokar3:quickjs-kt:1.0.0-alpha13")
 
     // Unit tests
     testImplementation("junit:junit:4.13.2")

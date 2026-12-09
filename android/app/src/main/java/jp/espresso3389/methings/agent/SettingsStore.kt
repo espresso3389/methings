@@ -76,10 +76,27 @@ data class AgentSettings(
     val apiKey: String = "",
     val baseUrl: String = LlmProvider.ANTHROPIC.defaultBaseUrl,
     val model: String = LlmProvider.ANTHROPIC.defaultModel,
+    val fastModel: String = "",
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val updateServerUrl: String = DEFAULT_UPDATE_SERVER_URL,
     val autonomousMode: Boolean = true,
 ) {
+    /**
+     * Resolves the fast/lightweight model for in-script `ask_ai()` / `ask_ai_async()` callbacks.
+     * If `fastModel` is blank, automatically picks `gemini-flash-latest` when using Google Gemini
+     * with a heavier primary model (e.g. `gemini-3.1-pro-preview`), otherwise falls back to `model`.
+     */
+    fun resolvedFastModel(): String {
+        val explicit = fastModel.trim()
+        if (explicit.isNotEmpty()) return explicit
+        if (baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true) &&
+            !model.contains("flash", ignoreCase = true)
+        ) {
+            return "gemini-flash-latest"
+        }
+        return model
+    }
+
     companion object {
         const val DEFAULT_UPDATE_SERVER_URL = "https://methings-v2-updates.clairchant.workers.dev"
         val DEFAULT_SYSTEM_PROMPT = """
@@ -113,6 +130,7 @@ class SettingsStore(context: Context) {
             apiKey = prefs.getString("api_key", "") ?: "",
             baseUrl = prefs.getString("base_url", provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
             model = prefs.getString("model", provider.defaultModel) ?: provider.defaultModel,
+            fastModel = prefs.getString("fast_model", "") ?: "",
             systemPrompt = prefs.getString("system_prompt", AgentSettings.DEFAULT_SYSTEM_PROMPT)
                 ?: AgentSettings.DEFAULT_SYSTEM_PROMPT,
             updateServerUrl = prefs.getString("update_server_url", AgentSettings.DEFAULT_UPDATE_SERVER_URL)
@@ -127,6 +145,7 @@ class SettingsStore(context: Context) {
             .putString("api_key", newSettings.apiKey.trim())
             .putString("base_url", newSettings.baseUrl.trim())
             .putString("model", newSettings.model.trim())
+            .putString("fast_model", newSettings.fastModel.trim())
             .putString("system_prompt", newSettings.systemPrompt)
             .putString("update_server_url", newSettings.updateServerUrl.trim())
             .putBoolean("autonomous_mode", newSettings.autonomousMode)

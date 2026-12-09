@@ -409,6 +409,140 @@ class CameraController(private val context: Context) {
         }
     }
 
+    /**
+     * Stitches multiple captured photos (e.g. a 360-degree sweep of 4-8 frames) into a single
+     * labeled contact-sheet grid JPEG so an LLM can inspect all directions in ONE vision call.
+     */
+    suspend fun stitchPhotos(
+        paths: List<String>,
+        labels: List<String> = emptyList(),
+        columns: Int = 0,
+        maxEdge: Int = 1440,
+        jpegQuality: Int = 82,
+    ): Result<CapturedPhoto> = withContext(Dispatchers.IO) {
+        runCatching {
+            val validFiles = paths.take(12).mapIndexedNotNull { idx, rawPath ->
+                val f = File(rawPath)
+                if (f.exists() && f.isFile) {
+                    val label = labels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: "#${idx + 1}"
+                    f to label
+                } else null
+            }
+            if (validFiles.isEmpty()) {
+                throw IllegalArgumentException("No valid image files found in paths.")
+            }
+
+            val count = validFiles.size
+            val cols = if (columns in 1..6) {
+                columns.coerceAtMost(count)
+            } else {
+                when {
+                    count <= 2 -> count
+                    count <= 4 -> 2
+                    count <= 6 -> 3
+                    else -> 4
+                }
+            }
+            val rows = (count + cols - 1) / cols
+
+            // Decode first image bounds to preserve aspect ratio of tiles
+            val probeOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(validFiles.first().first.absolutePath, probeOpts)
+            val srcW = probeOpts.outWidth.coerceAtLeast(1)
+            val srcH = probeOpts.outHeight.coerceAtLeast(1)
+            val aspect = srcW.toFloat() / srcH.toFloat()
+
+            val clampedMax = maxEdge.coerceIn(640, 2048)
+            val pad = 6
+            // Fit total width & height within clampedMax while keeping aspect ratio per tile
+            var tileW = ((clampedMax - pad * (cols + 1)) / cols).coerceAtLeast(120)
+            var tileH = (tileW / aspect).toInt().coerceAtLeast(120)
+            val totalHGuess = rows * tileH + pad * (rows + 1)
+            if (totalHGuess > clampedMax) {
+                tileH = ((clampedMax - pad * (rows + 1)) / rows).coerceAtLeast(120)
+                tileW = (tileH * aspect).toInt().coerceAtLeast(120)
+            }
+
+            val outW = cols * tileW + pad * (cols + 1)
+            val outH = rows * tileH + pad * (rows + 1)
+
+            val sheet = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(sheet)
+                canvas.drawColor(Color.parseColor("#0B0E14"))
+
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#334155")
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2f
+                }
+                val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(215, 9, 11, 15)
+                    style = Paint.Style.FILL
+                }
+                val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#38BDF8")
+                    textSize = (tileW / 8.5f).coerceIn(18f, 34f)
+                    isFakeBoldText = true
+                }
+
+                for ((index, pair) in validFiles.withIndex()) {
+                    val (file, label) = pair
+                    val r = index / cols
+                    val c = index % cols
+                    val left = pad + c * (tileW + pad)
+                    val top = pad + r * (tileH + pad)
+                    val dstRect = RectF(left.toFloat(), top.toFloat(), (left + tileW).toFloat(), (top + tileH).toFloat())
+
+                    // Subsample during decode to keep RAM low
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, opts)
+                    var sample = 1
+                    while (opts.outWidth / (sample * 2) >= tileW && opts.outHeight / (sample * 2) >= tileH) {
+                        sample *= 2
+                    }
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                    if (bmp != null) {
+                        try {
+                            canvas.drawBitmap(bmp, null, dstRect, null)
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                    canvas.drawRect(dstRect, borderPaint)
+
+                    // Draw high-contrast tile label badge at top-left
+                    val tw = badgeText.measureText(label)
+                    val th = badgeText.textSize
+                    val badgeRect = RectF(left + 4f, top + 4f, left + tw + 18f, top + th + 14f)
+                    canvas.drawRoundRect(badgeRect, 6f, 6f, badgeBg)
+                    canvas.drawText(label, left + 11f, top + th + 6f, badgeText)
+                }
+
+                val outStream = ByteArrayOutputStream()
+                sheet.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(50, 95), outStream)
+                val finalBytes = outStream.toByteArray()
+
+                val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+                val outFile = File(dir, "stitch_${System.currentTimeMillis()}.jpg")
+                outFile.writeBytes(finalBytes)
+
+                CapturedPhoto(
+                    cameraId = "stitch",
+                    lens = "stitch",
+                    width = outW,
+                    height = outH,
+                    fullWidth = outW,
+                    fullHeight = outH,
+                    jpegBase64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP),
+                    savedPath = outFile.absolutePath,
+                )
+            } finally {
+                sheet.recycle()
+            }
+        }
+    }
+
     private fun drawBoxesOnBitmap(src: Bitmap, boxes: List<AnnotationBox>): Bitmap {
         val out = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)

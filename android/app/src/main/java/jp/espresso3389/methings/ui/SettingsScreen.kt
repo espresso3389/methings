@@ -69,6 +69,7 @@ fun SettingsScreen(app: MethingsApp) {
     var apiKey by remember(current) { mutableStateOf(current.apiKey) }
     var baseUrl by remember(current) { mutableStateOf(current.baseUrl) }
     var model by remember(current) { mutableStateOf(current.model) }
+    var fastModel by remember(current) { mutableStateOf(current.fastModel) }
     var systemPrompt by remember(current) { mutableStateOf(current.systemPrompt) }
     var updateServerUrl by remember(current) { mutableStateOf(current.updateServerUrl) }
     var autonomousMode by remember(current) { mutableStateOf(current.autonomousMode) }
@@ -104,6 +105,7 @@ fun SettingsScreen(app: MethingsApp) {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 model = model,
+                fastModel = fastModel,
                 systemPrompt = systemPrompt,
                 updateServerUrl = updateServerUrl,
                 autonomousMode = autonomousMode,
@@ -193,6 +195,17 @@ fun SettingsScreen(app: MethingsApp) {
                 value = model,
                 onValueChange = { model = it },
                 label = { Text("Model") },
+                colors = fieldColors,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+
+            OutlinedTextField(
+                value = fastModel,
+                onValueChange = { fastModel = it },
+                label = { Text("Fast Vision Model for ask_ai() (blank = auto)") },
+                placeholder = { Text(current.resolvedFastModel(), color = MethingsColors.TextMuted) },
                 colors = fieldColors,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),

@@ -188,6 +188,8 @@ class DebugBridgeServer(
                         put("provider", s.provider.id)
                         put("base_url", s.baseUrl)
                         put("model", s.model)
+                        put("fast_model", s.fastModel)
+                        put("resolved_fast_model", s.resolvedFastModel())
                         put("autonomous_mode", s.autonomousMode)
                         put("update_server_url", s.updateServerUrl)
                         put("system_prompt", s.systemPrompt)
@@ -203,6 +205,7 @@ class DebugBridgeServer(
                         provider = if (req.has("provider")) LlmProvider.fromId(req.getString("provider")) else cur.provider,
                         baseUrl = if (req.has("base_url")) req.getString("base_url").trim() else cur.baseUrl,
                         model = if (req.has("model")) req.getString("model").trim() else cur.model,
+                        fastModel = if (req.has("fast_model")) req.getString("fast_model").trim() else cur.fastModel,
                         autonomousMode = if (req.has("autonomous_mode")) req.getBoolean("autonomous_mode") else cur.autonomousMode,
                         systemPrompt = if (req.has("system_prompt")) req.getString("system_prompt") else cur.systemPrompt,
                         updateServerUrl = if (req.has("update_server_url")) req.getString("update_server_url").trim() else cur.updateServerUrl,
@@ -214,6 +217,8 @@ class DebugBridgeServer(
                         .put("provider", updated.provider.id)
                         .put("base_url", updated.baseUrl)
                         .put("model", updated.model)
+                        .put("fast_model", updated.fastModel)
+                        .put("resolved_fast_model", updated.resolvedFastModel())
                         .put("autonomous_mode", updated.autonomousMode)
                         .toString(2)
                 }

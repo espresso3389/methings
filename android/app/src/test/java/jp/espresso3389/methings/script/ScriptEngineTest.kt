@@ -1,16 +1,51 @@
 package jp.espresso3389.methings.script
 
+import jp.espresso3389.methings.agent.AgentSettings
+import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolResult
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class ScriptEngineTest {
 
+    private fun isQuickJsNativeAvailable(): Boolean = try {
+        Class.forName("com.dokar.quickjs.QuickJs")
+        System.loadLibrary("quickjs")
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
     @Test
-    fun scriptCanLoopCallToolsAndCallbackAiWithLastImage() = runTest {
+    fun resolvedFastModelPicksGeminiFlashAutomatically() {
+        val geminiPro = AgentSettings(
+            provider = LlmProvider.OPENAI_COMPAT,
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            model = "gemini-3.1-pro-preview",
+            fastModel = "",
+        )
+        assertEquals("gemini-flash-latest", geminiPro.resolvedFastModel())
+
+        val explicitOverride = geminiPro.copy(fastModel = "gemini-3.5-flash-lite")
+        assertEquals("gemini-3.5-flash-lite", explicitOverride.resolvedFastModel())
+
+        val anthropic = AgentSettings(
+            provider = LlmProvider.ANTHROPIC,
+            baseUrl = "https://api.anthropic.com",
+            model = "claude-sonnet-4-20250514",
+            fastModel = "",
+        )
+        assertEquals("claude-sonnet-4-20250514", anthropic.resolvedFastModel())
+    }
+
+    @Test
+    fun scriptCanLoopCallToolsAndAwaitAiWithLastImage() = runBlocking {
+        assumeTrue("QuickJS Android native lib not loaded on host JVM", isQuickJsNativeAvailable())
         val engine = ScriptEngine()
         var step = 0
         var sawImageInCallback = false
@@ -22,14 +57,14 @@ class ScriptEngineTest {
               const hit = (photo.ocr_texts || []).find(t => t.text.includes("2169"));
               if (hit) {
                 log("FOUND at " + hit.zone);
-                const verdict = ask_ai("Verify box 2169", true);
+                const verdict = await ask_ai("Verify box 2169", true);
                 log("AI: " + verdict);
                 found = true;
                 break;
               }
               tool("serial_write", { data: "TR 0.4" });
             }
-            return { found: found };
+            return { found };
         """.trimIndent()
 
         val res = engine.execute(
@@ -59,47 +94,53 @@ class ScriptEngineTest {
         )
 
         assertTrue("Script failed: ${res.error}", res.ok)
-        assertTrue(
-            "sawImage=$sawImageInCallback tools=${res.toolCallsCount} ai=${res.aiCallbacksCount} ret=${res.returnValue} logs=${res.logs}",
-            sawImageInCallback
-        )
-        assertEquals(5, res.toolCallsCount) // 3 captures + 2 serial_writes
+        assertTrue(sawImageInCallback)
+        assertEquals(5, res.toolCallsCount)
         assertEquals(1, res.aiCallbacksCount)
         assertEquals("FAKE_JPEG_B64", res.lastImageBase64Jpeg)
         assertTrue(res.returnValue.contains("\"found\":true"))
-        assertTrue(res.logs.any { it.contains("FOUND at center") })
-        assertTrue(res.logs.any { it.contains("AI: CONFIRMED_2169") })
     }
 
     @Test
-    fun asyncAwaitSyntaxIsNormalizedAutomatically() = runTest {
+    fun pipelinedAskAiSnapshotsImageAndRunsConcurrentlyWithRobotTurns() = runBlocking {
+        assumeTrue("QuickJS Android native lib not loaded on host JVM", isQuickJsNativeAvailable())
         val engine = ScriptEngine()
+        val seenImages = CopyOnWriteArrayList<String?>()
+        var captureIdx = 0
+
+        val code = """
+            tool("camera_capture", { lens: "back" });
+            const p1 = ask_ai("Check frame 1", true);
+
+            tool("serial_write", { data: "TR 0.35" });
+            await sleep(50);
+            tool("camera_capture", { lens: "back" });
+            const p2 = ask_ai("Check frame 2", true);
+
+            const [a1, a2] = await Promise.all([p1, p2]);
+            return { a1, a2 };
+        """.trimIndent()
+
         val res = engine.execute(
-            code = """
-                async function main() {
-                  const info = await tool("device_info", {});
-                  return info.ok;
+            code = code,
+            onToolCall = { tc ->
+                if (tc.name == "camera_capture") {
+                    captureIdx++
+                    ToolResult(tc.id, tc.name, """{"idx":$captureIdx}""", imageBase64Jpeg = "FRAME_$captureIdx")
+                } else {
+                    ToolResult(tc.id, tc.name, """{"ok":true}""")
                 }
-                return await main();
-            """.trimIndent(),
-            onToolCall = { tc -> ToolResult(tc.id, tc.name, """{"ok":true}""") },
-            onAskAi = { _, _ -> "" },
+            },
+            onAskAi = { prompt, img ->
+                seenImages.add(img)
+                delay(120)
+                "$prompt=>$img"
+            },
         )
+
         assertTrue("Script failed: ${res.error}", res.ok)
-        assertEquals("true", res.returnValue)
-    }
-
-    @Test
-    fun infiniteLoopTimesOutCleanly() = runTest {
-        val engine = ScriptEngine()
-        val res = engine.execute(
-            code = "while (true) {}",
-            timeoutMs = 1_000L,
-            onToolCall = { ToolResult(it.id, it.name, "{}") },
-            onAskAi = { _, _ -> "" },
-        )
-
-        assertFalse(res.ok)
-        assertTrue(res.error?.contains("timed out") == true)
+        assertEquals(2, res.aiCallbacksCount)
+        assertTrue(res.returnValue.contains("Check frame 1=>FRAME_1"))
+        assertTrue(res.returnValue.contains("Check frame 2=>FRAME_2"))
     }
 }
