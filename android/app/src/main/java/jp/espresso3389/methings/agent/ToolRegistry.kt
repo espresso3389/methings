@@ -11,6 +11,7 @@ import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.PermissionHelper
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.notification.AgentNotificationListener
+import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
 import kotlinx.coroutines.delay
@@ -25,6 +26,9 @@ class ToolRegistry(
     private val cameraController: CameraController,
     private val sensorController: SensorController,
     private val memoryStore: MemoryStore,
+    private val settingsStore: SettingsStore,
+    private val llmClient: LlmClient,
+    private val scriptEngine: ScriptEngine = ScriptEngine(),
 ) {
     private var tts: TextToSpeech? = null
 
@@ -262,6 +266,23 @@ class ToolRegistry(
             "notifications_list",
             "Read current/recent Android notifications (requires Notification Listener permission).",
             obj(),
+        ),
+
+        // --- Programmable Autonomous Script Execution (JavaScript) ---
+        tool(
+            "run_script",
+            "Execute a JavaScript (ES6) control program on-device with fast loops and callbacks! " +
+                "Available globals inside JS: " +
+                "tool(name, argsObj) -> calls any device/camera/serial/UI tool synchronously and returns parsed JSON object; " +
+                "ask_ai(prompt, includeLastImage) -> calls back to the AI (with optional vision on the latest captured photo!) and returns its string answer; " +
+                "sleep(ms) -> pause; " +
+                "log(msg) -> append output log. " +
+                "Use `return value;` to return a final result object.",
+            obj(
+                "code" to prop("string", "JavaScript (ES6) body to execute."),
+                "timeout_ms" to prop("integer", "Max execution time in ms (default 120000, max 300000)."),
+            ),
+            required = listOf("code"),
         ),
 
         // --- Persistent Long-Term Memory ---
@@ -671,6 +692,43 @@ class ToolRegistry(
                         })
                     }
                     ok(call, JSONObject().put("count", arr.length()).put("notifications", arr).toString())
+                }
+
+                "run_script" -> {
+                    val code = args.getString("code")
+                    val timeoutMs = args.optLong("timeout_ms", 120_000L).coerceIn(1_000L, 300_000L)
+                    val res = scriptEngine.execute(
+                        code = code,
+                        timeoutMs = timeoutMs,
+                        onToolCall = { innerCall -> execute(innerCall) },
+                        onAskAi = { prompt, imgBase64 ->
+                            val base = settingsStore.settings.value
+                            val callbackSettings = base.copy(
+                                systemPrompt = "You are a concise helper called from inside an autonomous robot/device script via ask_ai(). Answer directly and concisely (follow JSON format if requested). Do not call tools."
+                            )
+                            val llmResp = llmClient.complete(
+                                settings = callbackSettings,
+                                messages = listOf(ConversationMessage.User(prompt, imgBase64)),
+                                tools = emptyList(),
+                            )
+                            llmResp.text
+                        },
+                    )
+                    val out = JSONObject().apply {
+                        put("ok", res.ok)
+                        if (res.returnValue.isNotBlank()) put("return_value", res.returnValue)
+                        put("tool_calls_count", res.toolCallsCount)
+                        put("ai_callbacks_count", res.aiCallbacksCount)
+                        put("logs", JSONArray(res.logs))
+                        if (res.error != null) put("error", res.error)
+                    }
+                    ToolResult(
+                        toolCallId = call.id,
+                        toolName = call.name,
+                        text = out.toString(),
+                        imageBase64Jpeg = res.lastImageBase64Jpeg,
+                        isError = !res.ok,
+                    )
                 }
 
                 "memory_save" -> {

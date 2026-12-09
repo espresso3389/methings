@@ -51,7 +51,16 @@ class MethingsApp : Application() {
         microPython = MicroPythonClient(usbSerial)
         cameraController = CameraController(this)
         sensorController = SensorController(this)
-        toolRegistry = ToolRegistry(this, usbSerial, microPython, cameraController, sensorController, memoryStore)
+        toolRegistry = ToolRegistry(
+            this,
+            usbSerial,
+            microPython,
+            cameraController,
+            sensorController,
+            memoryStore,
+            settingsStore,
+            llmClient,
+        )
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore)
         programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore)
         appUpdater = AppUpdater(this)
