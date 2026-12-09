@@ -346,14 +346,16 @@ class ArCoreSlamEngine(
             var speedRefY = 0.0
             var speedRefMs = 0L
             var smoothedSpeedMps = 0.0
-            // VIO Warp Guard: keeps map origin at (0,0) and rejects impossible motor-vibration VIO jumps
+            // Non-holonomic + Spin-Lock VIO filter:
+            // keeps map origin at (0,0), removes sideways drift, and locks position during in-place spins
             var anchorInitialized = false
+            var mx = 0.0
+            var my = 0.0
             var lastRawX = 0.0
             var lastRawY = 0.0
             var lastRawZ = 0.0
+            var lastYawDeg = 0.0
             var lastTrackMs = 0L
-            var offsetX = 0.0
-            var offsetY = 0.0
 
             while (running.get()) {
                 val frame: Frame = try {
@@ -386,34 +388,6 @@ class ArCoreSlamEngine(
                     val rawZ = t[1].toDouble()
                     val now = System.currentTimeMillis()
 
-                    if (!anchorInitialized) {
-                        anchorInitialized = true
-                        offsetX = -rawX
-                        offsetY = -rawY
-                        lastRawX = rawX
-                        lastRawY = rawY
-                        lastRawZ = rawZ
-                        lastTrackMs = now
-                    } else {
-                        val dtSec = ((now - lastTrackMs).coerceAtLeast(20L)) / 1000.0
-                        val stepXY = hypot(rawX - lastRawX, rawY - lastRawY)
-                        val stepZ = abs(rawZ - lastRawZ)
-                        val maxAllowedStep = (1.2 * dtSec).coerceIn(0.18, 0.45)
-                        if (stepXY > maxAllowedStep || stepZ > 0.15) {
-                            // Reject impossible VIO scale jump / shock spike by re-anchoring seamlessly
-                            offsetX += (lastRawX - rawX)
-                            offsetY += (lastRawY - rawY)
-                        }
-                        lastRawX = rawX
-                        lastRawY = rawY
-                        lastRawZ = rawZ
-                        lastTrackMs = now
-                    }
-
-                    val mx = rawX + offsetX
-                    val my = rawY + offsetY
-                    val mz = rawZ
-
                     // Camera forward axis (-Z) and right axis (+X) in world coords
                     val fwdAxis = FloatArray(3)
                     val rightAxis = FloatArray(3)
@@ -428,6 +402,51 @@ class ArCoreSlamEngine(
                     val rawRollDeg = Math.toDegrees(asin(rightAxis[1].toDouble().coerceIn(-1.0, 1.0)))
                     val rollDeg = ((rawRollDeg + 90.0 + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                     val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
+
+                    if (!anchorInitialized) {
+                        anchorInitialized = true
+                        mx = 0.0
+                        my = 0.0
+                        lastRawX = rawX
+                        lastRawY = rawY
+                        lastRawZ = rawZ
+                        lastYawDeg = yawDeg
+                        lastTrackMs = now
+                    } else {
+                        val dtSec = ((now - lastTrackMs).coerceAtLeast(20L)) / 1000.0
+                        val rawDx = rawX - lastRawX
+                        val rawDy = rawY - lastRawY
+                        val stepXY = hypot(rawDx, rawDy)
+                        val stepZ = abs(rawZ - lastRawZ)
+                        val dyaw = abs(((yawDeg - lastYawDeg + 540.0) % 360.0) - 180.0)
+                        val yawRateDps = dyaw / dtSec
+
+                        val maxJump = (1.0 * dtSec).coerceIn(0.12, 0.35)
+                        if (stepXY <= maxJump && stepZ <= 0.12) {
+                            // Non-holonomic projection onto robot heading axis (kills sideways VIO drift)
+                            val yawRad = Math.toRadians(yawDeg)
+                            val hx = kotlin.math.sin(yawRad)
+                            val hy = kotlin.math.cos(yawRad)
+                            val rawFwd = rawDx * hx + rawDy * hy
+
+                            // Spin-lock: suppress IMU centripetal drift during fast in-place spinning
+                            val maxSpeedMps = if (yawRateDps > 45.0) 0.04 else 0.38
+                            val maxStep = maxSpeedMps * dtSec
+                            val clampedFwd = rawFwd.coerceIn(-maxStep, maxStep)
+
+                            if (abs(clampedFwd) >= 0.003) {
+                                mx += hx * clampedFwd
+                                my += hy * clampedFwd
+                            }
+                        }
+                        lastRawX = rawX
+                        lastRawY = rawY
+                        lastRawZ = rawZ
+                        lastYawDeg = yawDeg
+                        lastTrackMs = now
+                    }
+
+                    val mz = rawZ
 
                     // Trigger Ego-Mask self-body learning ONLY during pure rotation (>= 8 deg) before it freezes
                     var shouldUpdateEgo = false
