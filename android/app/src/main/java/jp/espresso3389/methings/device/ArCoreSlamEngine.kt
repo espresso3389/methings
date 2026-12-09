@@ -310,7 +310,10 @@ class ArCoreSlamEngine(
                     val rawYaw = Math.toDegrees(atan2(fwdAxis[0].toDouble(), (-fwdAxis[2]).toDouble()))
                     val yawDeg = ((rawYaw % 360.0) + 360.0) % 360.0
                     val pitchDeg = Math.toDegrees(asin(fwdAxis[1].toDouble().coerceIn(-1.0, 1.0)))
-                    val rollDeg = Math.toDegrees(asin(rightAxis[1].toDouble().coerceIn(-1.0, 1.0)))
+                    // ARCore camera sensor is landscape-native (+X points down in upright portrait -> rawRoll ~ -90 deg).
+                    // Offset by +90 deg so upright portrait = ~0 deg roll!
+                    val rawRollDeg = Math.toDegrees(asin(rightAxis[1].toDouble().coerceIn(-1.0, 1.0)))
+                    val rollDeg = ((rawRollDeg + 90.0 + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                     val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
 
                     // Real-time obstacle distances (Depth API first, fallback to 3D PointCloud)
