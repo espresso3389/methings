@@ -94,6 +94,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -164,6 +166,13 @@ private fun MethingsRootScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val statusText by app.agentRunner.statusText.collectAsState()
     val isRunning by app.agentRunner.isRunning.collectAsState()
+    val arState by app.toolRegistry.arCoreSlam.liveState.collectAsState()
+    val keepAwake = isRunning || arState.running
+    val rootView = LocalView.current
+    DisposableEffect(rootView, keepAwake) {
+        rootView.keepScreenOn = keepAwake
+        onDispose { rootView.keepScreenOn = false }
+    }
     val remainingSetup = setupSnapshot.totalCount - setupSnapshot.completedCount
 
     ModalNavigationDrawer(

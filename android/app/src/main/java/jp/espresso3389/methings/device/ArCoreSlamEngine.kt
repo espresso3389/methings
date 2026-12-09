@@ -64,6 +64,7 @@ data class ArSlamSnapshot(
     val centerMinM: Double? = null,
     val rightMinM: Double? = null,
     val speedMps: Double = 0.0,
+    val fwdSpeedMps: Double = 0.0,
     val bumpDetected: Boolean = false,
     val bumpSide: String? = null,
     val bumpAccelMps2: Double? = null,
@@ -81,6 +82,7 @@ data class ArSlamSnapshot(
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
         put("speed_mps", round2(speedMps))
+        put("fwd_speed_mps", round2(fwdSpeedMps))
         val activeBump = bumpOverride
         put("bump_detected", activeBump != null || bumpDetected)
         val side = activeBump?.side ?: bumpSide
@@ -346,8 +348,19 @@ class ArCoreSlamEngine(
             var speedRefY = 0.0
             var speedRefMs = 0L
             var smoothedSpeedMps = 0.0
+            var smoothedFwdSpeedMps = 0.0
             var lastValidDepthBands: Triple<Double?, Double?, Double?> = Triple(null, null, null)
             var lastValidDepthMs = 0L
+            val leftDepthHist = ArrayDeque<Double>()
+            val centerDepthHist = ArrayDeque<Double>()
+            val rightDepthHist = ArrayDeque<Double>()
+            fun pushMedian5(hist: ArrayDeque<Double>, v: Double?): Double? {
+                if (v == null) return null
+                hist.addLast(v)
+                if (hist.size > 5) hist.removeFirst()
+                val sorted = hist.sorted()
+                return sorted[sorted.size / 2]
+            }
             // Non-holonomic + Spin-Lock VIO filter:
             // keeps map origin at (0,0), removes sideways drift, and locks position during in-place spins
             var anchorInitialized = false
@@ -467,28 +480,39 @@ class ArCoreSlamEngine(
                         }
                         val dtSpeedMs = now - speedRefMs
                         if (dtSpeedMs >= 250L) {
-                            val instSpeed = hypot(mx - speedRefX, my - speedRefY) / (dtSpeedMs / 1000.0)
+                            val dtS = dtSpeedMs / 1000.0
+                            val dmx = mx - speedRefX
+                            val dmy = my - speedRefY
+                            val instSpeed = hypot(dmx, dmy) / dtS
+                            val yRad = Math.toRadians(yawDeg)
+                            val instFwd = (dmx * kotlin.math.sin(yRad) + dmy * kotlin.math.cos(yRad)) / dtS
                             smoothedSpeedMps = smoothedSpeedMps * 0.4 + instSpeed * 0.6
+                            smoothedFwdSpeedMps = smoothedFwdSpeedMps * 0.4 + instFwd * 0.6
                             speedRefX = mx
                             speedRefY = my
                             speedRefMs = now
                         }
                     }
 
-                    // Real-time obstacle distances (Depth API first, 600ms transient hold, fallback to 3D PointCloud)
+                    // Real-time obstacle distances (Depth API first, 5-frame median filter, 600ms transient hold, PointCloud fallback)
                     val (rawDepthSource, rawBands) = readObstacleClearance(
                         frame, depthSupported, rawX, rawY, rawZ, yawDeg, shouldUpdateEgo
                     )
-                    val (depthSource, bands) = if (rawBands.first != null || rawBands.second != null || rawBands.third != null) {
-                        lastValidDepthBands = rawBands
+                    val filteredBands = Triple(
+                        pushMedian5(leftDepthHist, rawBands.first),
+                        pushMedian5(centerDepthHist, rawBands.second),
+                        pushMedian5(rightDepthHist, rawBands.third),
+                    )
+                    val (depthSource, bands) = if (filteredBands.first != null || filteredBands.second != null || filteredBands.third != null) {
+                        lastValidDepthBands = filteredBands
                         lastValidDepthMs = now
-                        rawDepthSource to rawBands
+                        rawDepthSource to filteredBands
                     } else if (now - lastValidDepthMs <= 600L &&
                         (lastValidDepthBands.first != null || lastValidDepthBands.second != null || lastValidDepthBands.third != null)
                     ) {
                         "depth_hold" to lastValidDepthBands
                     } else {
-                        rawDepthSource to rawBands
+                        rawDepthSource to filteredBands
                     }
                     val (leftM, centerM, rightM) = bands
 
@@ -520,6 +544,7 @@ class ArCoreSlamEngine(
                         centerMinM = centerM,
                         rightMinM = rightM,
                         speedMps = smoothedSpeedMps,
+                        fwdSpeedMps = smoothedFwdSpeedMps,
                         bumpDetected = activeBump != null,
                         bumpSide = activeBump?.side,
                         bumpAccelMps2 = activeBump?.peakMps2,
@@ -664,10 +689,10 @@ class ArCoreSlamEngine(
         }
 
         // Portrait rear camera (90 deg CW):
-        //   sensor X (0..w) -> portrait Top..Bottom (0.30..0.62 catches chair legs & low boxes while staying above bottom floor/wires)
+        //   sensor X (0..w) -> portrait Top..Bottom (0.30..0.56 catches chair legs & boxes while avoiding launch-pitch floor glare)
         //   sensor Y (0..h) -> portrait Right..Left (so small sy = RIGHT, large sy = LEFT)
         val sxStart = (w * 0.30).toInt().coerceIn(0, w - 1)
-        val sxEnd = (w * 0.62).toInt().coerceIn(sxStart + 1, w)
+        val sxEnd = (w * 0.56).toInt().coerceIn(sxStart + 1, w)
         val sy1 = (h * 0.12).toInt().coerceIn(0, h - 1)
         val sy2 = (h * 0.37).toInt().coerceIn(sy1 + 1, h)
         val sy3 = (h * 0.63).toInt().coerceIn(sy2 + 1, h)
