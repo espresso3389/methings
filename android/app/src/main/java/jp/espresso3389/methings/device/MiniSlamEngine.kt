@@ -350,6 +350,26 @@ class MiniSlamEngine(
         publishLiveLocked()
     }
 
+    /**
+     * Immediately stamps a confirmed obstacle cell on the map when the IMU virtual bumper
+     * detects a physical collision (head-on or left/right corner clip).
+     */
+    fun recordBumpObstacle(yawDeg: Double, side: String) = synchronized(lock) {
+        val offsetDeg = when (side) {
+            "left" -> -35.0
+            "right" -> 35.0
+            else -> 0.0
+        }
+        val rad = Math.toRadians(normalizeYaw(yawDeg + offsetDeg))
+        val obsCell = toCell(robotX + sin(rad) * cellSizeM, robotY + cos(rad) * cellSizeM)
+        val curCell = toCell(robotX, robotY)
+        if (obsCell != curCell && grid[obsCell] != CellState.VISITED) {
+            obsVotes[obsCell] = 5
+            grid[obsCell] = CellState.OBSTACLE
+            publishLiveLocked()
+        }
+    }
+
     fun addLandmark(label: String, distanceM: Double = 0.35, yawDeg: Double? = null): JSONObject = synchronized(lock) {
         val heading = if (yawDeg != null) normalizeYaw(yawDeg) else robotYawDeg
         val rad = Math.toRadians(heading)

@@ -8,6 +8,10 @@ import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.Image
@@ -60,17 +64,29 @@ data class ArSlamSnapshot(
     val centerMinM: Double? = null,
     val rightMinM: Double? = null,
     val speedMps: Double = 0.0,
+    val bumpDetected: Boolean = false,
+    val bumpSide: String? = null,
+    val bumpAccelMps2: Double? = null,
     val frameCount: Long = 0L,
     val egoMaskedCells: Int = 0,
     val error: String? = null,
 ) {
-    fun toJson(movedSinceLastM: Double? = null): JSONObject = JSONObject().apply {
+    fun toJson(
+        movedSinceLastM: Double? = null,
+        bumpOverride: BumpDetector.BumpEvent? = null,
+    ): JSONObject = JSONObject().apply {
         put("running", running)
         put("tracking_state", trackingState)
         put("depth_supported", depthSupported)
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
         put("speed_mps", round2(speedMps))
+        val activeBump = bumpOverride
+        put("bump_detected", activeBump != null || bumpDetected)
+        val side = activeBump?.side ?: bumpSide
+        if (side != null) put("bump_side", side)
+        val peak = activeBump?.peakMps2 ?: bumpAccelMps2
+        if (peak != null) put("bump_accel_mps2", round2(peak))
         put("frame_count", frameCount)
         put("ego_masked_cells", egoMaskedCells)
         put(
@@ -118,6 +134,8 @@ class ArCoreSlamEngine(
     private val pendingCapture = AtomicReference<CompletableDeferred<Result<Bitmap>>?>(null)
     private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
     private val egoMask = EgoMaskTracker()
+    private val bumpLock = Any()
+    private val bumpDetector = BumpDetector()
 
     @Volatile
     private var workerThread: Thread? = null
@@ -131,7 +149,10 @@ class ArCoreSlamEngine(
         val moved = if (prev != null && snap.trackingState == "TRACKING") {
             hypot(snap.x - prev.first, snap.y - prev.second)
         } else null
-        return snap.toJson(movedSinceLastM = moved)
+        val consumedBump = synchronized(bumpLock) {
+            bumpDetector.consumeBump(System.currentTimeMillis())
+        }
+        return snap.toJson(movedSinceLastM = moved, bumpOverride = consumedBump)
     }
 
     fun getCurrentPose(): ArSlamSnapshot = _liveState.value
@@ -221,6 +242,8 @@ class ArCoreSlamEngine(
         var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
         var session: Session? = null
+        var sensorMgr: SensorManager? = null
+        var imuListener: SensorEventListener? = null
 
         try {
             // 1. Create headless 1x1 EGL14 PBuffer context
@@ -274,6 +297,45 @@ class ArCoreSlamEngine(
 
             if (resetMap) slamEngine.reset(0.0)
             egoMask.reset()
+            synchronized(bumpLock) { bumpDetector.reset() }
+
+            // Register high-rate IMU virtual bumper (Linear Acceleration + Gyroscope)
+            sensorMgr = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val nowMs = System.currentTimeMillis()
+                    when (event.sensor.type) {
+                        Sensor.TYPE_GYROSCOPE -> {
+                            synchronized(bumpLock) {
+                                bumpDetector.onGyroYaw(event.values[1].toDouble())
+                            }
+                        }
+                        Sensor.TYPE_LINEAR_ACCELERATION -> {
+                            val ev = synchronized(bumpLock) {
+                                bumpDetector.onLinearAccel(
+                                    event.values[0].toDouble(),
+                                    event.values[1].toDouble(),
+                                    event.values[2].toDouble(),
+                                    nowMs,
+                                )
+                            }
+                            if (ev != null) {
+                                val curYaw = _liveState.value.yawDeg
+                                slamEngine.recordBumpObstacle(curYaw, ev.side)
+                            }
+                        }
+                    }
+                }
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            imuListener = listener
+            sensorMgr?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let {
+                sensorMgr?.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+            sensorMgr?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
+                sensorMgr?.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+
             startSignal.complete(Result.success(Unit))
 
             var frameCount = 0L
@@ -406,6 +468,9 @@ class ArCoreSlamEngine(
                         feedDepthToSlam(yawDeg + 22.0, rightM)
                     }
 
+                    val activeBump = synchronized(bumpLock) {
+                        bumpDetector.peekActiveBump(now)
+                    }
                     _liveState.value = ArSlamSnapshot(
                         running = true,
                         trackingState = "TRACKING",
@@ -422,6 +487,9 @@ class ArCoreSlamEngine(
                         centerMinM = centerM,
                         rightMinM = rightM,
                         speedMps = smoothedSpeedMps,
+                        bumpDetected = activeBump != null,
+                        bumpSide = activeBump?.side,
+                        bumpAccelMps2 = activeBump?.peakMps2,
                         frameCount = frameCount,
                         egoMaskedCells = egoMask.maskedCount,
                         error = null,
@@ -448,6 +516,9 @@ class ArCoreSlamEngine(
             )
         } finally {
             running.set(false)
+            if (imuListener != null) {
+                runCatching { sensorMgr?.unregisterListener(imuListener) }
+            }
             runCatching { session?.pause() }
             runCatching { session?.close() }
             if (eglDisplay !== EGL14.EGL_NO_DISPLAY) {

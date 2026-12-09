@@ -71,7 +71,7 @@ fun LiveSlamMapCard(
     if (!hasData) return
 
     val statusColor = when {
-        arState.tippedOver -> MethingsColors.Coral
+        arState.tippedOver || arState.bumpDetected -> MethingsColors.Coral
         arState.running && arState.trackingState == "TRACKING" -> MethingsColors.Emerald
         arState.running -> MethingsColors.Amber
         else -> MethingsColors.Cyan
@@ -117,6 +117,7 @@ fun LiveSlamMapCard(
                     Spacer(Modifier.width(6.dp))
                     val badgeText = when {
                         arState.tippedOver -> "TIPPED!"
+                        arState.bumpDetected -> "BUMP (${arState.bumpSide ?: "hit"})!"
                         arState.running && arState.egoMaskedCells > 0 -> "${arState.trackingState} #${arState.frameCount} Ego:-${arState.egoMaskedCells}"
                         arState.running -> "${arState.trackingState} #${arState.frameCount}"
                         else -> "${liveMap.cells.size} cells"
