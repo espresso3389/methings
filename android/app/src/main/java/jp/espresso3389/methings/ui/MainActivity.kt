@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
@@ -229,6 +230,16 @@ private fun MethingsRootScreen(
                     },
                     actions = {
                         if (selectedTab == 0) {
+                            IconButton(
+                                enabled = !isRunning,
+                                onClick = { app.agentRunner.compactNow() },
+                            ) {
+                                Icon(
+                                    Icons.Default.Compress,
+                                    contentDescription = "Compact context",
+                                    tint = if (isRunning) MethingsColors.TextMuted else MethingsColors.Cyan,
+                                )
+                            }
                             IconButton(onClick = { app.agentRunner.clearHistory() }) {
                                 Icon(
                                     Icons.Default.DeleteOutline,

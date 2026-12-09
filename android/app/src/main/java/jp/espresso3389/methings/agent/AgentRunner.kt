@@ -218,6 +218,13 @@ class AgentRunner(
                     step++
                     _statusText.value = "Thinking (step $step)..."
                     val baseSettings = settingsStore.settings.value
+
+                    // Auto-compact when history grows large so long autonomous runs stay fast & never lose key context
+                    if (history.size >= AUTO_COMPACT_THRESHOLD) {
+                        _statusText.value = "Compacting context..."
+                        runCatching { performCompaction(baseSettings, keepTail = COMPACT_KEEP_TAIL) }
+                    }
+
                     val autonomousDirective = if (baseSettings.autonomousMode) {
                         """
 
@@ -303,6 +310,114 @@ class AgentRunner(
         activeJob = null
     }
 
+    fun compactNow() {
+        if (_isRunning.value) return
+        if (history.size < 6) {
+            appendEntry(
+                ChatEntry(
+                    role = ChatRole.TOOL,
+                    title = "🗜 Compact skipped",
+                    text = "履歴が短いためコンパクト化は不要です (${history.size} msgs)。",
+                )
+            )
+            return
+        }
+        activeJob = scope.launch {
+            _isRunning.value = true
+            _statusText.value = "Compacting context..."
+            try {
+                performCompaction(settingsStore.settings.value, keepTail = 6)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendEntry(ChatEntry(role = ChatRole.ERROR, title = "Compact failed", text = e.message ?: "Unknown error"))
+            } finally {
+                _isRunning.value = false
+                _statusText.value = "Idle"
+            }
+        }
+    }
+
+    private suspend fun performCompaction(baseSettings: AgentSettings, keepTail: Int) {
+        val sanitized = sanitizeForApi(history.toList())
+        if (sanitized.size <= keepTail + 2) return
+
+        var splitIdx = (sanitized.size - keepTail).coerceAtLeast(1)
+        // Never leave an orphaned ToolResults at the start of tail
+        while (splitIdx < sanitized.size && sanitized[splitIdx] is ConversationMessage.ToolResults) {
+            splitIdx++
+        }
+        if (splitIdx <= 1) return
+
+        val older = sanitized.subList(0, splitIdx)
+        val tail = sanitized.subList(splitIdx, sanitized.size)
+
+        val transcript = buildString {
+            for (m in older) {
+                when (m) {
+                    is ConversationMessage.User -> appendLine("USER: ${m.text.take(600)}")
+                    is ConversationMessage.Assistant -> {
+                        if (m.text.isNotBlank()) appendLine("ASSISTANT: ${m.text.take(600)}")
+                        for (tc in m.toolCalls) {
+                            appendLine("TOOL_CALL: ${tc.name}(${tc.arguments.toString().take(200)})")
+                        }
+                    }
+                    is ConversationMessage.ToolResults -> {
+                        for (r in m.results) {
+                            val imgTag = if (r.imageBase64Jpeg != null) " [+image]" else ""
+                            appendLine("TOOL_RESULT(${r.toolName}$imgTag): ${r.text.take(300)}")
+                        }
+                    }
+                }
+            }
+        }.take(24_000)
+
+        val compactSettings = baseSettings.copy(
+            systemPrompt = """
+                You are a context compaction assistant for an autonomous Android + M5Stack AI agent.
+                Summarize the conversation transcript below into a concise, high-density handoff summary in the same language as the user.
+                You MUST preserve:
+                1. The user's overarching goal and any constraints/preferences.
+                2. All discovered hardware/environment facts (pinouts, drivers, serial commands, baud rates, file paths, app package names).
+                3. What has already been tried, what succeeded, and what failed (with key error causes).
+                4. Current state and the immediate next step to continue seamlessly.
+                Keep it compact and structured with bullet points. Do NOT call any tools.
+            """.trimIndent()
+        )
+
+        val resp = llmClient.complete(
+            settings = compactSettings,
+            messages = listOf(ConversationMessage.User("Compact this session transcript:\n\n$transcript")),
+            tools = emptyList(),
+        )
+        val summary = resp.text.trim().ifBlank { return }
+
+        val oldSize = history.size
+        val newHistory = mutableListOf<ConversationMessage>()
+        newHistory.add(
+            ConversationMessage.User(
+                "[Compacted Session Summary — earlier $splitIdx messages compressed]\n$summary"
+            )
+        )
+        if (tail.firstOrNull() !is ConversationMessage.Assistant) {
+            newHistory.add(
+                ConversationMessage.Assistant("Understood. Continuing from the compacted session summary.")
+            )
+        }
+        newHistory.addAll(tail)
+
+        history.clear()
+        history.addAll(newHistory)
+        appendEntry(
+            ChatEntry(
+                role = ChatRole.TOOL,
+                title = "🗜 Compacted context ($oldSize → ${history.size} msgs)",
+                text = summary,
+            )
+        )
+        persistActiveSession()
+    }
+
     fun clearHistory() {
         cancel()
         history.clear()
@@ -316,6 +431,9 @@ class AgentRunner(
     }
 
     internal companion object {
+        const val AUTO_COMPACT_THRESHOLD = 80
+        const val COMPACT_KEEP_TAIL = 16
+
         fun buildLlmWindow(
             allMessages: List<ConversationMessage>,
             maxMessages: Int,
