@@ -31,6 +31,7 @@ class ToolRegistry(
     private val scriptEngine: ScriptEngine = ScriptEngine(),
 ) {
     private var tts: TextToSpeech? = null
+    @Volatile private var lastCaptureYawDeg: Double? = null
 
     val specs: List<ToolSpec> = listOf(
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
@@ -188,7 +189,7 @@ class ToolRegistry(
         ),
         tool(
             "camera_capture",
-            "Take a photo with the Android camera, run fast on-device ML Kit OCR on the full-resolution frame, and return the vision image plus detected ocr_texts (with normalized cx, cy, w, h, and left/center/right zone).",
+            "Take a photo with the Android camera, run fast on-device ML Kit OCR on the full-resolution frame, and return the vision image plus detected ocr_texts (with normalized cx, cy, w, h, and left/center/right zone), motion_score (0.0..1.0 visual change vs previous capture; <0.035 after a move means stuck/blocked!), and IMU heading yaw_deg (0..360) & yaw_delta_deg (-180..+180 vs previous capture) for closed-loop turning & stall detection.",
             obj(
                 "lens" to prop("string", "back (default) or front."),
                 "max_edge" to prop("integer", "Max image edge in pixels (default 1024)."),
@@ -610,10 +611,23 @@ class ToolRegistry(
                     )
                     res.fold(
                         onSuccess = { photo ->
+                            val yawDeg = sensorController.readHeadingYawDeg()
+                            val prevYaw = lastCaptureYawDeg
+                            val yawDeltaDeg = if (yawDeg != null && prevYaw != null) {
+                                var d = yawDeg - prevYaw
+                                while (d > 180.0) d -= 360.0
+                                while (d < -180.0) d += 360.0
+                                kotlin.math.round(d * 10.0) / 10.0
+                            } else null
+                            if (yawDeg != null) lastCaptureYawDeg = yawDeg
+
+                            val json = formatPhotoResultJson(photo)
+                            if (yawDeg != null) json.put("yaw_deg", yawDeg)
+                            if (yawDeltaDeg != null) json.put("yaw_delta_deg", yawDeltaDeg)
                             ToolResult(
                                 toolCallId = call.id,
                                 toolName = call.name,
-                                text = formatPhotoResultJson(photo).toString(),
+                                text = json.toString(),
                                 imageBase64Jpeg = photo.jpegBase64,
                             )
                         },
@@ -920,6 +934,9 @@ class ToolRegistry(
             .put("ocr_count", photo.ocrTexts.size)
             .put("ocr_texts", ocrArr)
             .put("saved_path", photo.savedPath)
+            .apply {
+                if (photo.motionScore != null) put("motion_score", photo.motionScore)
+            }
     }
 
     private fun ok(call: ToolCall, text: String) = ToolResult(call.id, call.name, text, isError = false)

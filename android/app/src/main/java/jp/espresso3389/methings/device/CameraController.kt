@@ -35,6 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.round
 
 data class CameraSummary(
@@ -65,6 +67,7 @@ data class CapturedPhoto(
     val jpegBase64: String,
     val savedPath: String,
     val ocrTexts: List<OcrTextBox> = emptyList(),
+    val motionScore: Double? = null,
 )
 
 class CameraController(private val context: Context) {
@@ -79,6 +82,8 @@ class CameraController(private val context: Context) {
 
     private val lastFullCaptureFile: File
         get() = File(File(context.cacheDir, "captures").apply { mkdirs() }, "last_full.jpg")
+
+    private val lastLumaThumb = AtomicReference<ByteArray?>(null)
 
     fun listCameras(): List<CameraSummary> {
         return cameraManager.cameraIdList.mapNotNull { id ->
@@ -256,6 +261,9 @@ class CameraController(private val context: Context) {
             val scaled = scaleDownIfNeeded(rotated, maxEdge.coerceIn(320, 1920))
             if (scaled !== rotated) rotated.recycle()
 
+            // Fast on-device visual motion score (0.0..1.0) vs previous capture for instant stall/stuck detection
+            val motionScore = computeAndStoreMotionScore(scaled)
+
             val annotated = if (annotateOcr && ocrResults.isNotEmpty()) {
                 drawBoxesOnBitmap(scaled, ocrResults.map {
                     AnnotationBox(
@@ -292,6 +300,7 @@ class CameraController(private val context: Context) {
                     jpegBase64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP),
                     savedPath = file.absolutePath,
                     ocrTexts = ocrResults,
+                    motionScore = motionScore,
                 )
             )
         } catch (e: Exception) {
@@ -617,6 +626,36 @@ class CameraController(private val context: Context) {
         if (norm == 0) return src
         val matrix = Matrix().apply { postRotate(norm.toFloat()) }
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+    }
+
+    private fun computeAndStoreMotionScore(src: Bitmap): Double? {
+        val thumbSize = 64
+        val small = Bitmap.createScaledBitmap(src, thumbSize, thumbSize, true)
+        return try {
+            val pixels = IntArray(thumbSize * thumbSize)
+            small.getPixels(pixels, 0, thumbSize, 0, 0, thumbSize, thumbSize)
+            val luma = ByteArray(pixels.size)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                luma[i] = ((r * 77 + g * 150 + b * 29) shr 8).toByte()
+            }
+            val prev = lastLumaThumb.getAndSet(luma)
+            if (prev == null || prev.size != luma.size) {
+                null
+            } else {
+                var diffSum = 0L
+                for (i in luma.indices) {
+                    diffSum += abs((luma[i].toInt() and 0xFF) - (prev[i].toInt() and 0xFF))
+                }
+                val mad = diffSum.toDouble() / (luma.size * 255.0)
+                round(mad * 10_000.0) / 10_000.0
+            }
+        } finally {
+            if (small !== src) small.recycle()
+        }
     }
 
     private fun scaleDownIfNeeded(src: Bitmap, maxEdge: Int): Bitmap {

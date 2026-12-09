@@ -125,6 +125,45 @@ class SensorController(private val context: Context) {
             .put("readings", readingsJson)
     }
 
+    /**
+     * Reads the current horizontal heading (yaw in degrees, 0..360, increasing clockwise / right turn)
+     * of the rear camera using GAME_ROTATION_VECTOR (gyro+accel fusion, immune to motor magnetic interference),
+     * falling back to ROTATION_VECTOR. Uses the rear camera forward vector (-Z) projected onto the
+     * horizontal world plane so upright phone mounting has zero gimbal lock.
+     */
+    suspend fun readHeadingYawDeg(timeoutMs: Long = 350L): Double? = withContext(Dispatchers.IO) {
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: return@withContext null
+
+        val deferred = CompletableDeferred<Double?>()
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val r = FloatArray(9)
+                SensorManager.getRotationMatrixFromVector(r, event.values)
+                // Rear camera points along device -Z -> world horizontal (East=-R[2], North=-R[5])
+                var fx = -r[2].toDouble()
+                var fy = -r[5].toDouble()
+                if (kotlin.math.hypot(fx, fy) < 0.25) {
+                    // Phone lying nearly flat: fall back to device +Y
+                    fx = r[1].toDouble()
+                    fy = r[4].toDouble()
+                }
+                val rawDeg = Math.toDegrees(kotlin.math.atan2(fx, fy))
+                val normDeg = ((rawDeg % 360.0) + 360.0) % 360.0
+                deferred.complete(kotlin.math.round(normDeg * 10.0) / 10.0)
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        try {
+            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            runCatching { sensorManager.unregisterListener(listener) }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun getLocation(timeoutMs: Long = 6_000L): Result<JSONObject> = withContext(Dispatchers.IO) {
         val granted = PermissionHelper.ensurePermissions(
