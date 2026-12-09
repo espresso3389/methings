@@ -269,14 +269,25 @@ class DebugBridgeServer(
 
                 method == "POST" && path == "/chat" -> {
                     val json = JSONObject(body)
-                    val prompt = json.getString("prompt").trim()
-                    if (prompt.isEmpty()) return 400 to JSONObject().put("error", "empty prompt").toString()
+                    val prompt = json.optString("prompt", "").trim()
+                    val imgB64 = json.optString("image_base64", "").trim().takeIf { it.isNotEmpty() }
+                    val imgName = json.optString("image_name", "reference.jpg").trim().ifEmpty { "reference.jpg" }
+                    if (prompt.isEmpty() && imgB64 == null) {
+                        return 400 to JSONObject().put("error", "empty prompt").toString()
+                    }
                     val wait = json.optBoolean("wait", false)
                     val timeoutMs = json.optLong("timeout_ms", 90_000L).coerceIn(5_000L, 180_000L)
                     val beforeCount = app.agentRunner.chatEntries.value.size
-                    app.agentRunner.sendUserMessage(prompt)
+                    val attachment = imgB64?.let {
+                        jp.espresso3389.methings.agent.PendingAttachment(
+                            name = imgName,
+                            mimeType = "image/jpeg",
+                            imageBase64Jpeg = it,
+                        )
+                    }
+                    app.agentRunner.sendUserMessage(prompt, attachment = attachment)
                     if (!wait) {
-                        200 to JSONObject().put("ok", true).put("sent", prompt).toString()
+                        200 to JSONObject().put("ok", true).put("sent", prompt).put("has_image", imgB64 != null).toString()
                     } else {
                         val replyObj = waitForAgentTurn(beforeCount, timeoutMs)
                         200 to replyObj.toString(2)
