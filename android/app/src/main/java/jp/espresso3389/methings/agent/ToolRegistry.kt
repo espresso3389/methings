@@ -305,8 +305,11 @@ class ToolRegistry(
         ),
         tool(
             "slam_next_frontier",
-            "Query the built-in SLAM engine for the best unexplored frontier direction (avoiding recorded obstacles & dead-ends). Returns target_yaw_deg, turn_delta_deg, sector_clearance, and ascii_map.",
-            obj(),
+            "Query the built-in SLAM engine for a global Far-Goal unexplored waypoint (with BFS obstacle avoidance). Locks a distant unvisited goal until reached or timed out so the robot roams the whole room instead of oscillating locally. Returns target_x/y (far goal), waypoint_x/y (BFS lookahead), target_yaw_deg, turn_delta_deg, distance_m, goal_reached, sector_clearance, and ascii_map.",
+            obj(
+                "mode" to prop("string", "'far' (default: sticky distant unvisited goal + BFS) or 'local' (nearest frontier)."),
+                "force_new" to prop("boolean", "Force picking a new distant unvisited goal immediately (e.g. if current goal is blocked)."),
+            ),
         ),
         tool(
             "slam_map",
@@ -886,7 +889,10 @@ class ToolRegistry(
 
                 "slam_next_frontier" -> {
                     sensorController.readHeadingYawDeg()?.let { slamEngine.updateHeading(it) }
-                    ok(call, slamEngine.suggestFrontier().toString())
+                    val mode = args.optString("mode", "far")
+                    val forceNew = args.optBoolean("force_new", false)
+                    val far = !mode.equals("local", ignoreCase = true)
+                    ok(call, slamEngine.suggestFrontier(far = far, forceNew = forceNew).toString())
                 }
 
                 "slam_map" -> {

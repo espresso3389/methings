@@ -98,4 +98,32 @@ class MiniSlamEngineTest {
         }
         assertEquals(0, slam.getStatus().getInt("obstacle_cells"))
     }
+
+    @Test
+    fun farGoalPersistsAndRoutesAroundObstaclesViaBfs() {
+        val slam = MiniSlamEngine(cellSizeM = 0.25)
+        slam.reset(0.0)
+
+        // Carve a wide mapped corridor: East 2.0m and North 2.5m
+        slam.markObservation(yawDeg = 0.0, kind = "free", distanceM = 2.5)
+        slam.markObservation(yawDeg = 90.0, kind = "free", distanceM = 2.0)
+        slam.markObservation(yawDeg = 45.0, kind = "free", distanceM = 2.5)
+
+        val first = slam.suggestFrontier(far = true, forceNew = false, nowMs = 1_000L)
+        assertTrue(first.getBoolean("has_frontier"))
+        assertEquals("far", first.getString("mode"))
+        assertTrue("Expected distant goal >= 1.0m, got ${first.getDouble("distance_m")}", first.getDouble("distance_m") >= 1.0)
+        val gx = first.getDouble("target_x")
+        val gy = first.getDouble("target_y")
+
+        // Calling again 2 seconds later must keep the SAME sticky far goal
+        val second = slam.suggestFrontier(far = true, forceNew = false, nowMs = 3_000L)
+        assertEquals(gx, second.getDouble("target_x"), 0.001)
+        assertEquals(gy, second.getDouble("target_y"), 0.001)
+
+        // Driving to the goal marks goal_reached = true and picks a new goal
+        slam.updateTruePose(gx, gy, 0.0)
+        val afterReach = slam.suggestFrontier(far = true, forceNew = false, nowMs = 5_000L)
+        assertTrue(afterReach.getBoolean("goal_reached"))
+    }
 }

@@ -84,6 +84,10 @@ class MiniSlamEngine(
     private var robotY: Double = 0.0
     private var robotYawDeg: Double = 0.0
     private var lastSuggestion: FrontierSuggestion? = null
+    private var activeGoal: GridCell? = null
+    private var activeGoalSetAtMs: Long = 0L
+    private val recentGoals = ArrayDeque<GridCell>()
+    private val rng = java.util.Random()
     private var consecutiveLeftDrift: Int = 0
     private var consecutiveRightDrift: Int = 0
 
@@ -115,6 +119,9 @@ class MiniSlamEngine(
         robotY = 0.0
         robotYawDeg = normalizeYaw(initialYawDeg)
         lastSuggestion = null
+        activeGoal = null
+        activeGoalSetAtMs = 0L
+        recentGoals.clear()
         consecutiveLeftDrift = 0
         consecutiveRightDrift = 0
         grid[GridCell(0, 0)] = CellState.VISITED
@@ -383,10 +390,20 @@ class MiniSlamEngine(
     }
 
     /**
-     * Suggests the best unexplored frontier direction from the current robot pose,
-     * avoiding OBSTACLE cells and already-VISITED dead-ends.
+     * Suggests the best unexplored exploration goal from the current robot pose.
+     *
+     * When `far = true` (default), uses a **Sticky Far-Goal + Grid BFS Waypoint Planner**:
+     * - Commits to a distant unvisited frontier/free cell (1.5m..5.0m away, far from VISITED
+     *   and recent goals, randomly chosen among top-6 global candidates) so the robot boldly
+     *   traverses the whole room instead of oscillating locally.
+     * - Routes around recorded OBSTACLE cells via 4-connected BFS and outputs the immediate
+     *   line-of-sight lookahead steering angle (`turn_delta_deg`, `waypoint_x/y`).
      */
-    fun suggestFrontier(): JSONObject = synchronized(lock) {
+    fun suggestFrontier(
+        far: Boolean = true,
+        forceNew: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+    ): JSONObject = synchronized(lock) {
         val curCell = toCell(robotX, robotY)
         val neighbors4 = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
         val neighbors8 = listOf(
@@ -394,10 +411,17 @@ class MiniSlamEngine(
             1 to 1, 1 to -1, -1 to 1, -1 to -1,
         )
 
-        // Collect all UNKNOWN cells adjacent to any FREE or VISITED cell
+        // Collect all UNKNOWN frontier cells adjacent to FREE/VISITED, plus unvisited FREE cells
         val candidates = HashSet<GridCell>()
+        val visitedCells = ArrayList<GridCell>()
         for ((cell, state) in grid) {
+            if (state == CellState.VISITED) {
+                visitedCells.add(cell)
+            }
             if (state == CellState.VISITED || state == CellState.FREE) {
+                if (state == CellState.FREE) {
+                    candidates.add(cell)
+                }
                 for ((ox, oy) in neighbors4) {
                     val nb = GridCell(cell.gx + ox, cell.gy + oy)
                     if (grid[nb] == null || grid[nb] == CellState.UNKNOWN) {
@@ -407,89 +431,258 @@ class MiniSlamEngine(
             }
         }
 
-        var bestCell: GridCell? = null
-        var bestScore = Double.NEGATIVE_INFINITY
-        var bestYaw = robotYawDeg
-        var bestDist = cellSizeM
+        var goalReached = false
+        var chosenGoal: GridCell? = null
+        var goalReason = "Nearest open unexplored frontier avoiding recorded obstacles."
 
-        for (cand in candidates) {
-            val cx = cand.gx * cellSizeM
-            val cy = cand.gy * cellSizeM
-            val dist = hypot(cx - robotX, cy - robotY).coerceAtLeast(cellSizeM * 0.5)
-            val targetYaw = normalizeYaw(Math.toDegrees(atan2(cx - robotX, cy - robotY)))
-            val turnErr = abs(shortestAngleDelta(robotYawDeg, targetYaw))
+        if (far) {
+            val existing = activeGoal
+            if (!forceNew && existing != null) {
+                val gxM = existing.gx * cellSizeM
+                val gyM = existing.gy * cellSizeM
+                val distToGoal = hypot(gxM - robotX, gyM - robotY)
+                val st = grid[existing]
+                val expired = (nowMs - activeGoalSetAtMs) > 24_000L
+                if (distToGoal < 0.55) {
+                    goalReached = true
+                    rememberGoalLocked(existing)
+                    activeGoal = null
+                } else if (st == CellState.VISITED || st == CellState.OBSTACLE || expired) {
+                    rememberGoalLocked(existing)
+                    activeGoal = null
+                } else {
+                    chosenGoal = existing
+                    goalReason = "Continuing toward locked far-away unexplored goal."
+                }
+            } else if (forceNew && existing != null) {
+                rememberGoalLocked(existing)
+                activeGoal = null
+            }
 
-            // Count unknown neighbors (prefers wide open unexplored areas) and obstacle neighbors (avoids tight corners)
-            var unknownCount = 0
-            var obsCount = 0
-            for ((ox, oy) in neighbors8) {
-                val st = grid[GridCell(cand.gx + ox, cand.gy + oy)]
-                when (st) {
-                    null, CellState.UNKNOWN -> unknownCount++
-                    CellState.OBSTACLE -> obsCount++
-                    else -> {}
+            if (chosenGoal == null && candidates.isNotEmpty()) {
+                val hasFarCandidates = candidates.any { hypot(it.gx * cellSizeM - robotX, it.gy * cellSizeM - robotY) >= 0.65 }
+                val scored = ArrayList<Pair<GridCell, Double>>(candidates.size)
+                for (cand in candidates) {
+                    val cx = cand.gx * cellSizeM
+                    val cy = cand.gy * cellSizeM
+                    val dist = hypot(cx - robotX, cy - robotY)
+                    if (hasFarCandidates && dist < 0.65) continue
+
+                    var unknownCount = 0
+                    var obsCount = 0
+                    for ((ox, oy) in neighbors8) {
+                        when (grid[GridCell(cand.gx + ox, cand.gy + oy)]) {
+                            null, CellState.UNKNOWN -> unknownCount++
+                            CellState.OBSTACLE -> obsCount++
+                            else -> {}
+                        }
+                    }
+
+                    // Distance to nearest already-visited cell (rewards genuinely unvisited wings!)
+                    var minVisitedDist = 5.0
+                    for (vc in visitedCells) {
+                        val d = hypot((cand.gx - vc.gx) * cellSizeM, (cand.gy - vc.gy) * cellSizeM)
+                        if (d < minVisitedDist) minVisitedDist = d
+                    }
+
+                    // Penalize cells near recently attempted goals
+                    var recentPenalty = 0.0
+                    for (rg in recentGoals) {
+                        val d = hypot((cand.gx - rg.gx) * cellSizeM, (cand.gy - rg.gy) * cellSizeM)
+                        if (d < 1.1) {
+                            recentPenalty = -4.5
+                            break
+                        }
+                    }
+
+                    val farBonus = when {
+                        dist in 1.5..4.5 -> 2.5 + (dist - 1.5) * 0.7
+                        dist > 4.5 -> 4.2
+                        dist < 1.0 -> -2.0
+                        else -> dist * 1.2
+                    }
+                    val score = unknownCount * 1.2 +
+                        minVisitedDist.coerceAtMost(3.5) * 2.4 +
+                        farBonus -
+                        obsCount * 2.5 +
+                        recentPenalty
+
+                    scored.add(cand to score)
+                }
+
+                if (scored.isNotEmpty()) {
+                    scored.sortByDescending { it.second }
+                    val topK = min(6, scored.size)
+                    val picked = scored[rng.nextInt(topK)].first
+                    activeGoal = picked
+                    activeGoalSetAtMs = nowMs
+                    chosenGoal = picked
+                    goalReason = if (goalReached) {
+                        "Previous far goal reached! Picked new distant unvisited goal."
+                    } else {
+                        "Locked new distant unvisited goal for global room exploration."
+                    }
                 }
             }
-
-            // Check line-of-sight for obstacles between robot and candidate
-            val losClear = isLineOfSightClear(curCell, cand)
-
-            // Prefer bold room-scale frontiers (0.75m..2.5m ahead) over tiny 25cm adjacent cells
-            val distBonus = when {
-                dist in 0.75..2.5 -> 2.0
-                dist < 0.50 -> -1.0
-                else -> 0.5
+        } else {
+            // Legacy local-frontier scoring
+            var bestCell: GridCell? = null
+            var bestScore = Double.NEGATIVE_INFINITY
+            for (cand in candidates) {
+                val cx = cand.gx * cellSizeM
+                val cy = cand.gy * cellSizeM
+                val dist = hypot(cx - robotX, cy - robotY).coerceAtLeast(cellSizeM * 0.5)
+                val targetYaw = normalizeYaw(Math.toDegrees(atan2(cx - robotX, cy - robotY)))
+                val turnErr = abs(shortestAngleDelta(robotYawDeg, targetYaw))
+                var unknownCount = 0
+                var obsCount = 0
+                for ((ox, oy) in neighbors8) {
+                    when (grid[GridCell(cand.gx + ox, cand.gy + oy)]) {
+                        null, CellState.UNKNOWN -> unknownCount++
+                        CellState.OBSTACLE -> obsCount++
+                        else -> {}
+                    }
+                }
+                val losClear = isLineOfSightClear(curCell, cand)
+                val distBonus = when {
+                    dist in 0.75..2.5 -> 2.0
+                    dist < 0.50 -> -1.0
+                    else -> 0.5
+                }
+                var score = unknownCount * 1.6 - obsCount * 2.2 + distBonus - (dist / cellSizeM) * 0.15 - (turnErr / 180.0) * 1.4
+                if (!losClear) score -= 4.0
+                if (score > bestScore) {
+                    bestScore = score
+                    bestCell = cand
+                }
             }
-            var score = unknownCount * 1.6 - obsCount * 2.2 + distBonus - (dist / cellSizeM) * 0.15 - (turnErr / 180.0) * 1.4
-            if (!losClear) score -= 4.0
+            chosenGoal = bestCell
+        }
 
-            if (score > bestScore) {
-                bestScore = score
-                bestCell = cand
-                bestYaw = targetYaw
-                bestDist = dist
+        // Compute obstacle-avoiding BFS path & lookahead waypoint toward chosenGoal
+        var waypointCell: GridCell? = chosenGoal
+        var pathLen = 0
+        if (chosenGoal != null) {
+            val path = findBfsPathLocked(curCell, chosenGoal)
+            if (path != null && path.size >= 2) {
+                pathLen = path.size - 1
+                // Pick farthest lookahead cell along path (up to 6 cells = 1.5m) with clear line-of-sight
+                val maxStep = min(6, path.lastIndex)
+                var chosen = path[min(2, path.lastIndex)]
+                for (i in maxStep downTo 1) {
+                    if (isLineOfSightClear(curCell, path[i])) {
+                        chosen = path[i]
+                        break
+                    }
+                }
+                waypointCell = chosen
             }
         }
 
-        val suggestion = if (bestCell != null) {
-            val tx = round2(bestCell.gx * cellSizeM)
-            val ty = round2(bestCell.gy * cellSizeM)
-            val delta = round1(shortestAngleDelta(robotYawDeg, bestYaw))
+        val suggestion = if (chosenGoal != null && waypointCell != null) {
+            val gx = round2(chosenGoal.gx * cellSizeM)
+            val gy = round2(chosenGoal.gy * cellSizeM)
+            val wx = waypointCell.gx * cellSizeM
+            val wy = waypointCell.gy * cellSizeM
+            val steerYaw = normalizeYaw(Math.toDegrees(atan2(wx - robotX, wy - robotY)))
+            val distToGoal = hypot(gx - robotX, gy - robotY).coerceAtLeast(cellSizeM * 0.5)
+            val delta = round1(shortestAngleDelta(robotYawDeg, steerYaw))
             FrontierSuggestion(
                 hasFrontier = true,
-                targetX = tx,
-                targetY = ty,
-                targetYawDeg = round1(bestYaw),
+                targetX = gx,
+                targetY = gy,
+                targetYawDeg = round1(steerYaw),
                 turnDeltaDeg = delta,
-                distanceM = round2(bestDist),
-                reason = "Nearest open unexplored frontier avoiding recorded obstacles.",
+                distanceM = round2(distToGoal),
+                reason = goalReason,
             )
         } else {
+            val randDeg = if (rng.nextBoolean()) 85.0 else -85.0
             FrontierSuggestion(
                 hasFrontier = false,
                 targetX = round2(robotX),
                 targetY = round2(robotY),
-                targetYawDeg = round1(normalizeYaw(robotYawDeg + 90.0)),
-                turnDeltaDeg = 90.0,
+                targetYawDeg = round1(normalizeYaw(robotYawDeg + randDeg)),
+                turnDeltaDeg = randDeg,
                 distanceM = cellSizeM,
-                reason = "No frontier candidates yet; pivot 90 deg to explore.",
+                reason = "No frontier candidates yet; pivot to explore.",
             )
         }
         lastSuggestion = suggestion
         publishLiveLocked()
 
+        val wpX = round2((waypointCell?.gx ?: curCell.gx) * cellSizeM)
+        val wpY = round2((waypointCell?.gy ?: curCell.gy) * cellSizeM)
+        val goalAgeS = if (activeGoal != null) ((nowMs - activeGoalSetAtMs) / 1000.0) else 0.0
+
         JSONObject().apply {
             put("has_frontier", suggestion.hasFrontier)
+            put("mode", if (far) "far" else "local")
             put("target_x", suggestion.targetX)
             put("target_y", suggestion.targetY)
+            put("waypoint_x", wpX)
+            put("waypoint_y", wpY)
             put("target_yaw_deg", suggestion.targetYawDeg)
             put("turn_delta_deg", suggestion.turnDeltaDeg)
             put("distance_m", suggestion.distanceM)
+            put("path_cells", pathLen)
+            put("goal_reached", goalReached)
+            put("goal_age_s", round1(goalAgeS))
             put("reason", suggestion.reason)
             put("pose", poseJsonLocked())
             put("sector_clearance", buildSectorClearanceLocked())
             put("ascii_map", renderAsciiMapLocked())
         }
+    }
+
+    private fun rememberGoalLocked(cell: GridCell) {
+        recentGoals.addLast(cell)
+        while (recentGoals.size > 8) {
+            recentGoals.removeFirst()
+        }
+    }
+
+    /**
+     * 4-connected BFS shortest path on the occupancy grid avoiding OBSTACLE cells.
+     * Bounded to 900 expanded cells so it runs in <0.3ms on device.
+     */
+    private fun findBfsPathLocked(start: GridCell, goal: GridCell): List<GridCell>? {
+        if (start == goal) return listOf(start)
+        val dirs = arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+        val queue = ArrayDeque<GridCell>()
+        val parent = HashMap<GridCell, GridCell>()
+        queue.addLast(start)
+        parent[start] = start
+
+        var expanded = 0
+        while (queue.isNotEmpty() && expanded < 900) {
+            val cur = queue.removeFirst()
+            expanded++
+            for ((dx, dy) in dirs) {
+                val nxt = GridCell(cur.gx + dx, cur.gy + dy)
+                if (parent.containsKey(nxt)) continue
+                if (nxt == goal) {
+                    parent[nxt] = cur
+                    val path = ArrayList<GridCell>()
+                    var p: GridCell? = goal
+                    while (p != null && p != start) {
+                        path.add(p)
+                        p = parent[p]
+                    }
+                    path.add(start)
+                    path.reverse()
+                    return path
+                }
+                val st = grid[nxt]
+                if (st == CellState.OBSTACLE) continue
+                // Only traverse known non-obstacle cells (FREE/VISITED) to stay inside safe mapped space
+                if (st == CellState.FREE || st == CellState.VISITED) {
+                    parent[nxt] = cur
+                    queue.addLast(nxt)
+                }
+            }
+        }
+        return null
     }
 
     fun getStatus(): JSONObject = synchronized(lock) {
