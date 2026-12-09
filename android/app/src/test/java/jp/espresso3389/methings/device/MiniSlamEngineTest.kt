@@ -54,4 +54,28 @@ class MiniSlamEngineTest {
         val full = slam.getStatus()
         assertTrue(full.getString("ascii_map").contains("R"))
     }
+
+    @Test
+    fun classifiesHeadOnOffsetCollisionsAndWheelSlip() {
+        val slam = MiniSlamEngine(cellSizeM = 0.25)
+        slam.reset(0.0)
+
+        // Head-on collision: low motion_score + tiny yaw delta
+        val headOn = slam.recordMove(distanceM = 0.25, yawDeg = 0.0, motionScore = 0.015, yawDeltaDeg = 1.2)
+        assertEquals("head_on", headOn.getString("collision_type"))
+        assertEquals("rev_and_turn_90", headOn.getString("recommended_action"))
+
+        // Offset-left collision: forward command pivoted left (-16 deg) despite high motion_score
+        val offLeft = slam.recordMove(distanceM = 0.25, yawDeg = 344.0, motionScore = 0.09, yawDeltaDeg = -16.0)
+        assertEquals("offset_left", offLeft.getString("collision_type"))
+        assertEquals("nudge_rev_and_dodge_right", offLeft.getString("recommended_action"))
+
+        // Offset-right collision x3 -> triggers wheel_slip_warning
+        val r1 = slam.recordMove(distanceM = 0.25, yawDeg = 0.0, motionScore = 0.08, yawDeltaDeg = 14.0)
+        assertEquals("offset_right", r1.getString("collision_type"))
+        assertEquals("nudge_rev_and_dodge_left", r1.getString("recommended_action"))
+        slam.recordMove(distanceM = 0.25, yawDeg = 14.0, motionScore = 0.08, yawDeltaDeg = 15.0)
+        val r3 = slam.recordMove(distanceM = 0.25, yawDeg = 29.0, motionScore = 0.08, yawDeltaDeg = 15.0)
+        assertTrue(r3.optBoolean("wheel_slip_warning", false))
+    }
 }

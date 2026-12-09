@@ -65,6 +65,8 @@ class MiniSlamEngine(
     private var robotY: Double = 0.0
     private var robotYawDeg: Double = 0.0
     private var lastSuggestion: FrontierSuggestion? = null
+    private var consecutiveLeftDrift: Int = 0
+    private var consecutiveRightDrift: Int = 0
 
     init {
         reset(0.0)
@@ -78,6 +80,8 @@ class MiniSlamEngine(
         robotY = 0.0
         robotYawDeg = normalizeYaw(initialYawDeg)
         lastSuggestion = null
+        consecutiveLeftDrift = 0
+        consecutiveRightDrift = 0
         grid[GridCell(0, 0)] = CellState.VISITED
         trail.add(0.0 to 0.0)
     }
@@ -87,45 +91,111 @@ class MiniSlamEngine(
     }
 
     /**
-     * Records a robot movement attempt.
-     * - If `blocked == true` (e.g. camera motion_score < 0.035), marks the cell ahead as OBSTACLE
-     *   and does NOT advance robot (x, y).
-     * - If `blocked == false`, advances robot (x, y) by `distanceM` along `yawDeg` (negative for reverse),
-     *   marking traversed cells as VISITED.
+     * Records a robot movement attempt and automatically classifies collision type using
+     * camera `motionScore` and IMU `yawDeltaDeg`:
+     * - `head_on`: `blocked == true` or (`motionScore < 0.035` and `|yawDeltaDeg| < 8`) -> obstacle ahead, no advance.
+     * - `offset_left`: forward move with `yawDeltaDeg <= -10` -> front-left corner clipped obstacle -> dodge right.
+     * - `offset_right`: forward move with `yawDeltaDeg >= 10` -> front-right corner clipped obstacle -> dodge left.
+     * - `none`: clean forward/reverse progress.
      */
     fun recordMove(
         distanceM: Double,
         yawDeg: Double? = null,
         blocked: Boolean = false,
+        motionScore: Double? = null,
+        yawDeltaDeg: Double? = null,
     ): JSONObject = synchronized(lock) {
         if (yawDeg != null) robotYawDeg = normalizeYaw(yawDeg)
         val rad = Math.toRadians(robotYawDeg)
         val dx = sin(rad)
         val dy = cos(rad)
 
-        if (blocked) {
-            val sign = if (distanceM < 0.0) -1.0 else 1.0
-            val obsX = robotX + dx * cellSizeM * sign
-            val obsY = robotY + dy * cellSizeM * sign
-            val cell = toCell(obsX, obsY)
-            if (cell != toCell(robotX, robotY)) {
-                grid[cell] = CellState.OBSTACLE
+        val isForward = distanceM > 0.0
+        val headOn = blocked || (
+            motionScore != null && motionScore < 0.035 &&
+                (yawDeltaDeg == null || abs(yawDeltaDeg) < 8.0)
+            )
+        val offsetLeft = !headOn && isForward && yawDeltaDeg != null && yawDeltaDeg <= -10.0
+        val offsetRight = !headOn && isForward && yawDeltaDeg != null && yawDeltaDeg >= 10.0
+
+        val collisionType: String
+        val recommendedAction: String
+
+        when {
+            headOn -> {
+                collisionType = "head_on"
+                recommendedAction = "rev_and_turn_90"
+                consecutiveLeftDrift = 0
+                consecutiveRightDrift = 0
+                val sign = if (distanceM < 0.0) -1.0 else 1.0
+                val obsX = robotX + dx * cellSizeM * sign
+                val obsY = robotY + dy * cellSizeM * sign
+                val cell = toCell(obsX, obsY)
+                if (cell != toCell(robotX, robotY)) {
+                    grid[cell] = CellState.OBSTACLE
+                }
             }
-        } else {
-            val steps = max(1, (abs(distanceM) / (cellSizeM * 0.4)).toInt())
-            for (s in 1..steps) {
-                val frac = s.toDouble() / steps.toDouble()
-                val nx = robotX + dx * distanceM * frac
-                val ny = robotY + dy * distanceM * frac
-                grid[toCell(nx, ny)] = CellState.VISITED
+            offsetLeft -> {
+                collisionType = "offset_left"
+                recommendedAction = "nudge_rev_and_dodge_right"
+                consecutiveLeftDrift++
+                consecutiveRightDrift = 0
+                val obsRad = Math.toRadians(normalizeYaw(robotYawDeg - 35.0))
+                val obsCell = toCell(robotX + sin(obsRad) * cellSizeM, robotY + cos(obsRad) * cellSizeM)
+                if (obsCell != toCell(robotX, robotY)) {
+                    grid[obsCell] = CellState.OBSTACLE
+                }
+                val partialDist = distanceM * 0.35
+                robotX += dx * partialDist
+                robotY += dy * partialDist
+                grid[toCell(robotX, robotY)] = CellState.VISITED
+                trail.add(robotX to robotY)
+                if (trail.size > 400) trail.removeAt(0)
             }
-            robotX += dx * distanceM
-            robotY += dy * distanceM
-            trail.add(robotX to robotY)
-            if (trail.size > 400) trail.removeAt(0)
+            offsetRight -> {
+                collisionType = "offset_right"
+                recommendedAction = "nudge_rev_and_dodge_left"
+                consecutiveRightDrift++
+                consecutiveLeftDrift = 0
+                val obsRad = Math.toRadians(normalizeYaw(robotYawDeg + 35.0))
+                val obsCell = toCell(robotX + sin(obsRad) * cellSizeM, robotY + cos(obsRad) * cellSizeM)
+                if (obsCell != toCell(robotX, robotY)) {
+                    grid[obsCell] = CellState.OBSTACLE
+                }
+                val partialDist = distanceM * 0.35
+                robotX += dx * partialDist
+                robotY += dy * partialDist
+                grid[toCell(robotX, robotY)] = CellState.VISITED
+                trail.add(robotX to robotY)
+                if (trail.size > 400) trail.removeAt(0)
+            }
+            else -> {
+                collisionType = "none"
+                recommendedAction = "continue"
+                if (isForward) {
+                    consecutiveLeftDrift = 0
+                    consecutiveRightDrift = 0
+                }
+                val steps = max(1, (abs(distanceM) / (cellSizeM * 0.4)).toInt())
+                for (s in 1..steps) {
+                    val frac = s.toDouble() / steps.toDouble()
+                    val nx = robotX + dx * distanceM * frac
+                    val ny = robotY + dy * distanceM * frac
+                    grid[toCell(nx, ny)] = CellState.VISITED
+                }
+                robotX += dx * distanceM
+                robotY += dy * distanceM
+                trail.add(robotX to robotY)
+                if (trail.size > 400) trail.removeAt(0)
+            }
         }
 
-        statusJsonLocked()
+        val wheelSlipWarning = consecutiveLeftDrift >= 3 || consecutiveRightDrift >= 3
+        statusJsonLocked().apply {
+            put("collision_type", collisionType)
+            put("recommended_action", recommendedAction)
+            if (wheelSlipWarning) put("wheel_slip_warning", true)
+        }
     }
 
     /**
@@ -417,10 +487,10 @@ class MiniSlamEngine(
             canvas.drawText(
                 "SLAM MAP  pose=(${round2(robotX)}, ${round2(robotY)})m  yaw=${round1(robotYawDeg)}deg  25cm/cell",
                 16f,
-                28f,
+                26f,
                 hudPaint,
             )
-            canvas.drawText("N(0)", dim / 2f - 18f, margin - 8f, hudPaint)
+            canvas.drawText("N(0)", dim - 62f, 26f, hudPaint)
             canvas.drawText(
                 "Teal=Visited  Red=Obstacle  Amber=Frontier  Green=Landmark",
                 16f,

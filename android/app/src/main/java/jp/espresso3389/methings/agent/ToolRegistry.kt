@@ -271,10 +271,12 @@ class ToolRegistry(
         ),
         tool(
             "slam_record_move",
-            "Update the 2D SLAM occupancy grid after a robot move. If blocked=true (e.g. motion_score < 0.035), marks the cell ahead as OBSTACLE without advancing (x,y). Otherwise advances (x,y) by distance_m along yaw_deg and marks traversed cells as VISITED.",
+            "Update the 2D SLAM occupancy grid after a robot move and automatically classify collision_type ('none', 'head_on', 'offset_left', 'offset_right') + recommended_action ('continue', 'rev_and_turn_90', 'nudge_rev_and_dodge_right', 'nudge_rev_and_dodge_left') + wheel_slip_warning! Pass motion_score and yaw_delta_deg directly from camera_capture.",
             obj(
                 "distance_m" to prop("number", "Estimated move distance in meters (e.g. 0.25 for ~500ms fwd, -0.25 for rev)."),
-                "blocked" to prop("boolean", "true if the move was blocked/stalled (e.g. motion_score < 0.035). Default false."),
+                "motion_score" to prop("number", "Optional motion_score from camera_capture (0.0..1.0) for head-on collision detection."),
+                "yaw_delta_deg" to prop("number", "Optional yaw_delta_deg from camera_capture (-180..+180) for offset left/right collision & wheel-slip detection."),
+                "blocked" to prop("boolean", "Optional manual override: true if move was blocked."),
                 "yaw_deg" to prop("number", "Optional heading in degrees; omits to use latest IMU yaw_deg."),
             ),
             required = listOf("distance_m"),
@@ -805,9 +807,20 @@ class ToolRegistry(
                 "slam_record_move" -> {
                     val dist = args.optDouble("distance_m", 0.25)
                     val blocked = args.optBoolean("blocked", false)
+                    val motionScore = if (args.has("motion_score") && !args.isNull("motion_score")) args.optDouble("motion_score") else null
+                    val yawDelta = if (args.has("yaw_delta_deg") && !args.isNull("yaw_delta_deg")) args.optDouble("yaw_delta_deg") else null
                     val yaw = if (args.has("yaw_deg")) args.optDouble("yaw_deg")
                     else sensorController.readHeadingYawDeg() ?: lastCaptureYawDeg
-                    ok(call, slamEngine.recordMove(distanceM = dist, yawDeg = yaw, blocked = blocked).toString())
+                    ok(
+                        call,
+                        slamEngine.recordMove(
+                            distanceM = dist,
+                            yawDeg = yaw,
+                            blocked = blocked,
+                            motionScore = motionScore,
+                            yawDeltaDeg = yawDelta,
+                        ).toString()
+                    )
                 }
 
                 "slam_mark_observation" -> {
