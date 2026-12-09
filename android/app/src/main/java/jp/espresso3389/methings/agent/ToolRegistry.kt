@@ -193,7 +193,20 @@ class ToolRegistry(
                 "lens" to prop("string", "back (default) or front."),
                 "max_edge" to prop("integer", "Max image edge in pixels (default 1024)."),
                 "flash" to prop("boolean", "Use flash if available (default false)."),
+                "annotate_ocr" to prop("boolean", "Draw detected OCR bounding boxes and labels onto the returned image (default false)."),
             ),
+        ),
+        tool(
+            "image_annotate",
+            "Draw labeled bounding boxes onto the latest captured photo and show it to the user so they can visually verify where a detected object/label is located.",
+            obj(
+                "x" to prop("number", "Normalized left edge 0.0..1.0."),
+                "y" to prop("number", "Normalized top edge 0.0..1.0."),
+                "w" to prop("number", "Normalized width 0.01..1.0."),
+                "h" to prop("number", "Normalized height 0.01..1.0."),
+                "label" to prop("string", "Label text to draw on the box (e.g. '2169')."),
+            ),
+            required = listOf("x", "y", "w", "h", "label"),
         ),
         tool(
             "camera_crop",
@@ -569,7 +582,13 @@ class ToolRegistry(
                     val lens = args.optString("lens", "back")
                     val maxEdge = args.optInt("max_edge", 1024)
                     val flash = args.optBoolean("flash", false)
-                    val res = cameraController.capturePhoto(lens = lens, maxEdge = maxEdge, flash = flash)
+                    val annotateOcr = args.optBoolean("annotate_ocr", false)
+                    val res = cameraController.capturePhoto(
+                        lens = lens,
+                        maxEdge = maxEdge,
+                        flash = flash,
+                        annotateOcr = annotateOcr,
+                    )
                     res.fold(
                         onSuccess = { photo ->
                             ToolResult(
@@ -580,6 +599,28 @@ class ToolRegistry(
                             )
                         },
                         onFailure = { err(call, it.message ?: "Camera capture failed") }
+                    )
+                }
+
+                "image_annotate" -> {
+                    val box = CameraController.AnnotationBox(
+                        x = args.getDouble("x").toFloat(),
+                        y = args.getDouble("y").toFloat(),
+                        w = args.getDouble("w").toFloat(),
+                        h = args.getDouble("h").toFloat(),
+                        label = args.getString("label"),
+                    )
+                    val res = cameraController.annotateLastPhoto(listOf(box))
+                    res.fold(
+                        onSuccess = { photo ->
+                            ToolResult(
+                                toolCallId = call.id,
+                                toolName = call.name,
+                                text = JSONObject().put("annotated", true).put("label", box.label).toString(),
+                                imageBase64Jpeg = photo.jpegBase64,
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Annotate failed") }
                     )
                 }
 

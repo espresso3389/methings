@@ -5,8 +5,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -115,6 +119,7 @@ class CameraController(private val context: Context) {
         jpegQuality: Int = 80,
         flash: Boolean = false,
         runOcr: Boolean = true,
+        annotateOcr: Boolean = false,
     ): Result<CapturedPhoto> = withContext(Dispatchers.IO) {
         val granted = PermissionHelper.ensurePermissions(context, listOf(Manifest.permission.CAMERA))
         if (!granted) {
@@ -251,12 +256,26 @@ class CameraController(private val context: Context) {
             val scaled = scaleDownIfNeeded(rotated, maxEdge.coerceIn(320, 1920))
             if (scaled !== rotated) rotated.recycle()
 
+            val annotated = if (annotateOcr && ocrResults.isNotEmpty()) {
+                drawBoxesOnBitmap(scaled, ocrResults.map {
+                    AnnotationBox(
+                        x = (it.cx - it.w / 2.0).toFloat(),
+                        y = (it.cy - it.h / 2.0).toFloat(),
+                        w = it.w.toFloat(),
+                        h = it.h.toFloat(),
+                        label = it.text,
+                    )
+                }).also { scaled.recycle() }
+            } else {
+                scaled
+            }
+
             val outStream = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(40, 95), outStream)
+            annotated.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(40, 95), outStream)
             val finalBytes = outStream.toByteArray()
-            val outW = scaled.width
-            val outH = scaled.height
-            scaled.recycle()
+            val outW = annotated.width
+            val outH = annotated.height
+            annotated.recycle()
 
             val dir = File(context.cacheDir, "captures").apply { mkdirs() }
             val file = File(dir, "cam_${chosen.lens}_${System.currentTimeMillis()}.jpg")
@@ -343,6 +362,85 @@ class CameraController(private val context: Context) {
                 full.recycle()
             }
         }
+    }
+
+    data class AnnotationBox(
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val h: Float,
+        val label: String,
+    )
+
+    suspend fun annotateLastPhoto(
+        boxes: List<AnnotationBox>,
+        maxEdge: Int = 1024,
+        jpegQuality: Int = 85,
+    ): Result<CapturedPhoto> = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = lastFullCaptureFile
+            if (!f.exists()) throw IllegalStateException("No captured photo available yet. Call camera_capture first.")
+            val full = BitmapFactory.decodeFile(f.absolutePath)
+                ?: throw IllegalStateException("Failed to decode last full-resolution photo")
+            try {
+                val scaled = scaleDownIfNeeded(full, maxEdge.coerceIn(320, 1920))
+                val annotated = drawBoxesOnBitmap(scaled, boxes)
+                if (scaled !== full) scaled.recycle()
+                try {
+                    val outStream = ByteArrayOutputStream()
+                    annotated.compress(Bitmap.CompressFormat.JPEG, jpegQuality, outStream)
+                    val b64 = Base64.encodeToString(outStream.toByteArray(), Base64.NO_WRAP)
+                    CapturedPhoto(
+                        cameraId = "annotated",
+                        lens = "annotated",
+                        width = annotated.width,
+                        height = annotated.height,
+                        fullWidth = full.width,
+                        fullHeight = full.height,
+                        jpegBase64 = b64,
+                        savedPath = f.absolutePath,
+                    )
+                } finally {
+                    annotated.recycle()
+                }
+            } finally {
+                full.recycle()
+            }
+        }
+    }
+
+    private fun drawBoxesOnBitmap(src: Bitmap, boxes: List<AnnotationBox>): Bitmap {
+        val out = src.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            style = Paint.Style.STROKE
+            strokeWidth = (maxOf(out.width, out.height) / 220f).coerceAtLeast(3f)
+        }
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(200, 9, 11, 15)
+            style = Paint.Style.FILL
+        }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#34D399")
+            textSize = (maxOf(out.width, out.height) / 36f).coerceAtLeast(20f)
+            isFakeBoldText = true
+        }
+        for (b in boxes) {
+            val left = (b.x.coerceIn(0f, 1f)) * out.width
+            val top = (b.y.coerceIn(0f, 1f)) * out.height
+            val right = ((b.x + b.w).coerceIn(0f, 1f)) * out.width
+            val bottom = ((b.y + b.h).coerceIn(0f, 1f)) * out.height
+            canvas.drawRect(RectF(left, top, right, bottom), strokePaint)
+            if (b.label.isNotBlank()) {
+                val tw = textPaint.measureText(b.label)
+                val th = textPaint.textSize
+                val labelTop = (top - th - 10f).coerceAtLeast(0f)
+                canvas.drawRect(RectF(left, labelTop, left + tw + 14f, labelTop + th + 10f), bgPaint)
+                canvas.drawText(b.label, left + 7f, labelTop + th + 2f, textPaint)
+            }
+        }
+        return out
     }
 
     private suspend fun runOcrOnBitmap(bitmap: Bitmap): List<OcrTextBox> {

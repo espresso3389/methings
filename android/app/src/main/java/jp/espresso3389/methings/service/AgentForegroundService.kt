@@ -10,9 +10,12 @@ import android.content.Intent
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.ui.MainActivity
 
 class AgentForegroundService : Service() {
+
+    private var debugBridge: DebugBridgeServer? = null
 
     companion object {
         private const val CHANNEL_ID = "methings_agent_channel"
@@ -32,6 +35,16 @@ class AgentForegroundService : Service() {
         super.onCreate()
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
+        val app = application as? MethingsApp
+        if (app != null) {
+            debugBridge = DebugBridgeServer(app).also { it.start() }
+        }
+    }
+
+    override fun onDestroy() {
+        debugBridge?.stop()
+        debugBridge = null
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

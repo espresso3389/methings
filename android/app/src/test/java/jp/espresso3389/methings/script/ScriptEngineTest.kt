@@ -72,6 +72,24 @@ class ScriptEngineTest {
     }
 
     @Test
+    fun asyncAwaitSyntaxIsNormalizedAutomatically() = runTest {
+        val engine = ScriptEngine()
+        val res = engine.execute(
+            code = """
+                async function main() {
+                  const info = await tool("device_info", {});
+                  return info.ok;
+                }
+                return await main();
+            """.trimIndent(),
+            onToolCall = { tc -> ToolResult(tc.id, tc.name, """{"ok":true}""") },
+            onAskAi = { _, _ -> "" },
+        )
+        assertTrue("Script failed: ${res.error}", res.ok)
+        assertEquals("true", res.returnValue)
+    }
+
+    @Test
     fun infiniteLoopTimesOutCleanly() = runTest {
         val engine = ScriptEngine()
         val res = engine.execute(

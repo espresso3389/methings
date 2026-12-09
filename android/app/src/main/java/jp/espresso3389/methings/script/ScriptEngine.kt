@@ -183,7 +183,7 @@ class ScriptEngine {
                 }
             })
 
-            val normalizedCode = replaceConstWithLet(code)
+            val normalizedCode = normalizeEs6ForRhino(code)
             val wrapped = "(function() {\n$normalizedCode\n})();"
             val result = cx.evaluateString(scope, wrapped, "agent_script.js", 1, null)
             val resultStr = when {
@@ -238,10 +238,12 @@ class ScriptEngine {
     }
 
     /**
-     * Rhino's interpreter treats `const` inside loops as function-scoped (locking it on iteration 0).
-     * Rewriting `const` declarations to `let` outside string literals makes standard ES6 LLM code work reliably.
+     * Normalizes common LLM-generated ES6/ES2017 idioms for Rhino's interpreter:
+     * 1. `const` -> `let` (Rhino's interpreter treats `const` in loops as function-scoped)
+     * 2. Strips `async` / `await` (all host bridges tool/ask_ai/sleep are synchronous)
+     * String literals are preserved untouched.
      */
-    private fun replaceConstWithLet(src: String): String {
+    private fun normalizeEs6ForRhino(src: String): String {
         val sb = StringBuilder(src.length)
         var i = 0
         var quote: Char? = null
@@ -264,13 +266,19 @@ class ScriptEngine {
                 i++
                 continue
             }
-            if (src.startsWith("const", i)) {
-                val prevOk = i == 0 || (!src[i - 1].isLetterOrDigit() && src[i - 1] != '_' && src[i - 1] != '$')
-                val nextIdx = i + 5
-                val nextOk = nextIdx < src.length && src[nextIdx].isWhitespace()
-                if (prevOk && nextOk) {
+            val prevOk = i == 0 || (!src[i - 1].isLetterOrDigit() && src[i - 1] != '_' && src[i - 1] != '$')
+            if (prevOk) {
+                if (src.startsWith("const", i) && i + 5 < src.length && src[i + 5].isWhitespace()) {
                     sb.append("let")
                     i += 5
+                    continue
+                }
+                if (src.startsWith("async", i) && i + 5 < src.length && src[i + 5].isWhitespace()) {
+                    i += 6
+                    continue
+                }
+                if (src.startsWith("await", i) && i + 5 < src.length && src[i + 5].isWhitespace()) {
+                    i += 6
                     continue
                 }
             }
