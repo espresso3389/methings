@@ -1,20 +1,44 @@
 package jp.espresso3389.methings.service
 
+import android.util.Base64
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.agent.LlmProvider
+import jp.espresso3389.methings.agent.ToolCall
+import jp.espresso3389.methings.program.AgentProgram
+import jp.espresso3389.methings.program.ProgramTrigger
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Minimal loopback-only (127.0.0.1:33390) HTTP debug bridge for direct ADB interaction
- * (`adb forward tcp:33390 tcp:33390`). Zero external dependencies.
+ * Loopback-only (127.0.0.1:33390) External AI Control & MCP Bridge (`adb forward tcp:33390 tcp:33390`).
+ *
+ * REST routes:
+ *   GET  /status
+ *   GET  /settings
+ *   POST /settings            (update model, provider, base_url, autonomous_mode, system_prompt, etc.)
+ *   GET  /tools               (list all ToolRegistry specs)
+ *   POST /tool                (execute any device/camera/serial/script tool directly)
+ *   POST /chat                (send prompt to in-phone agent)
+ *   POST /cancel | /compact
+ *   GET  /entries?last=20
+ *   GET  /sessions | POST /sessions/new | POST /sessions/switch | DELETE /sessions?id=...
+ *   GET  /memory   | POST /memory       | DELETE /memory?key=...
+ *   GET  /programs | POST /programs     | POST /programs/run
+ *
+ * MCP Streamable HTTP (JSON-RPC 2.0):
+ *   POST /mcp                 (initialize, tools/list, tools/call)
  */
 class DebugBridgeServer(
     private val app: MethingsApp,
@@ -28,7 +52,7 @@ class DebugBridgeServer(
         if (!running.compareAndSet(false, true)) return
         executor.execute {
             try {
-                val ss = ServerSocket(port, 16, InetAddress.getByName("127.0.0.1"))
+                val ss = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
                 serverSocket = ss
                 while (running.get()) {
                     val client = ss.accept()
@@ -48,7 +72,7 @@ class DebugBridgeServer(
 
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
-            sock.soTimeout = 10_000
+            sock.soTimeout = 120_000
             val input = BufferedInputStream(sock.getInputStream())
             val headerBytes = readUntilHeadersEnd(input) ?: return
             val headerText = String(headerBytes, StandardCharsets.UTF_8)
@@ -59,7 +83,7 @@ class DebugBridgeServer(
             val method = requestLine[0].uppercase()
             val fullPath = requestLine[1]
             val path = fullPath.substringBefore('?')
-            val query = fullPath.substringAfter('?', "")
+            val query = parseQuery(fullPath.substringAfter('?', ""))
 
             var contentLength = 0
             for (line in lines.drop(1)) {
@@ -69,7 +93,7 @@ class DebugBridgeServer(
                 }
             }
 
-            val bodyStr = if (contentLength > 0 && contentLength <= 2 * 1024 * 1024) {
+            val bodyStr = if (contentLength > 0 && contentLength <= 8 * 1024 * 1024) {
                 val buf = ByteArray(contentLength)
                 var read = 0
                 while (read < contentLength) {
@@ -80,44 +104,149 @@ class DebugBridgeServer(
                 String(buf, 0, read, StandardCharsets.UTF_8)
             } else ""
 
-            val (status, respJson) = route(method, path, query, bodyStr)
-            val respBytes = respJson.toByteArray(StandardCharsets.UTF_8)
+            val resp = route(method, path, query, bodyStr)
             val httpResp = buildString {
-                append("HTTP/1.1 $status OK\r\n")
-                append("Content-Type: application/json; charset=utf-8\r\n")
-                append("Content-Length: ${respBytes.size}\r\n")
+                append("HTTP/1.1 ${resp.status} OK\r\n")
+                append("Content-Type: ${resp.contentType}\r\n")
+                append("Content-Length: ${resp.body.size}\r\n")
                 append("Connection: close\r\n\r\n")
             }.toByteArray(StandardCharsets.UTF_8)
 
             val out = sock.getOutputStream()
             out.write(httpResp)
-            out.write(respBytes)
+            out.write(resp.body)
             out.flush()
         }
     }
 
-    private fun route(method: String, path: String, query: String, body: String): Pair<Int, String> {
+    private data class HttpResp(
+        val status: Int,
+        val contentType: String,
+        val body: ByteArray,
+    )
+
+    private fun jsonResp(status: Int, json: String) =
+        HttpResp(status, "application/json; charset=utf-8", json.toByteArray(StandardCharsets.UTF_8))
+
+    private fun route(method: String, path: String, query: Map<String, String>, body: String): HttpResp {
         return try {
             when {
-                method == "GET" && path == "/status" -> {
-                    val settings = app.settingsStore.settings.value
+                method == "GET" && path == "/entry/image" -> {
+                    val id = query["id"]?.toLongOrNull()
+                        ?: return jsonResp(400, JSONObject().put("error", "id query param required").toString())
+                    val entry = app.agentRunner.chatEntries.value.firstOrNull { it.id == id }
+                    val b64 = entry?.imageBase64Jpeg
+                        ?: return jsonResp(404, JSONObject().put("error", "image_not_found").toString())
+                    HttpResp(200, "image/jpeg", Base64.decode(b64, Base64.DEFAULT))
+                }
+
+                method == "GET" && path == "/captures" -> {
+                    val dir = File(app.cacheDir, "captures")
+                    val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") }
+                        .orEmpty()
+                        .sortedByDescending { it.lastModified() }
+                    val arr = JSONArray()
+                    for (f in files.take(50)) {
+                        arr.put(JSONObject().apply {
+                            put("name", f.name)
+                            put("size_bytes", f.length())
+                            put("modified_ms", f.lastModified())
+                            put("url", "/captures/${f.name}")
+                        })
+                    }
+                    jsonResp(200, JSONObject().put("count", arr.length()).put("files", arr).toString(2))
+                }
+
+                method == "GET" && path.startsWith("/captures/") -> {
+                    val name = path.removePrefix("/captures/")
+                    if (name.contains("/") || name.contains("..") || !name.endsWith(".jpg")) {
+                        return jsonResp(400, JSONObject().put("error", "invalid_filename").toString())
+                    }
+                    val f = File(File(app.cacheDir, "captures"), name)
+                    if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
+                    HttpResp(200, "image/jpeg", f.readBytes())
+                }
+
+                else -> {
+                    val (status, respJson) = routeJson(method, path, query, body)
+                    jsonResp(status, respJson)
+                }
+            }
+        } catch (e: Exception) {
+            jsonResp(500, JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString())
+        }
+    }
+
+    private fun routeJson(method: String, path: String, query: Map<String, String>, body: String): Pair<Int, String> {
+        return try {
+            when {
+                method == "GET" && path == "/status" -> 200 to buildStatusJson().toString(2)
+
+                method == "GET" && path == "/settings" -> {
+                    val s = app.settingsStore.settings.value
                     val obj = JSONObject().apply {
-                        put("running", app.agentRunner.isRunning.value)
-                        put("status_text", app.agentRunner.statusText.value)
-                        put("active_session_id", app.agentRunner.activeSessionId.value)
-                        put("active_session_title", app.agentRunner.activeSessionTitle.value)
-                        put("entries_count", app.agentRunner.chatEntries.value.size)
-                        put("model", settings.model)
-                        put("autonomous_mode", settings.autonomousMode)
-                        put("usb_open", app.usbSerial.isOpen)
-                        put("usb_devices", app.usbSerial.listDevices().size)
-                        put("memories_count", app.memoryStore.items.value.size)
+                        put("provider", s.provider.id)
+                        put("base_url", s.baseUrl)
+                        put("model", s.model)
+                        put("autonomous_mode", s.autonomousMode)
+                        put("update_server_url", s.updateServerUrl)
+                        put("system_prompt", s.systemPrompt)
+                        put("api_key_set", s.apiKey.isNotBlank())
                     }
                     200 to obj.toString(2)
                 }
 
+                method == "POST" && path == "/settings" -> {
+                    val req = JSONObject(body)
+                    val cur = app.settingsStore.settings.value
+                    val updated = cur.copy(
+                        provider = if (req.has("provider")) LlmProvider.fromId(req.getString("provider")) else cur.provider,
+                        baseUrl = if (req.has("base_url")) req.getString("base_url").trim() else cur.baseUrl,
+                        model = if (req.has("model")) req.getString("model").trim() else cur.model,
+                        autonomousMode = if (req.has("autonomous_mode")) req.getBoolean("autonomous_mode") else cur.autonomousMode,
+                        systemPrompt = if (req.has("system_prompt")) req.getString("system_prompt") else cur.systemPrompt,
+                        updateServerUrl = if (req.has("update_server_url")) req.getString("update_server_url").trim() else cur.updateServerUrl,
+                        apiKey = if (req.has("api_key")) req.getString("api_key").trim() else cur.apiKey,
+                    )
+                    app.settingsStore.update(updated)
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("provider", updated.provider.id)
+                        .put("base_url", updated.baseUrl)
+                        .put("model", updated.model)
+                        .put("autonomous_mode", updated.autonomousMode)
+                        .toString(2)
+                }
+
+                method == "GET" && path == "/tools" -> {
+                    val arr = JSONArray()
+                    for (t in app.toolRegistry.specs) {
+                        arr.put(JSONObject().apply {
+                            put("name", t.name)
+                            put("description", t.description)
+                            put("parameters", t.parametersSchema)
+                        })
+                    }
+                    200 to JSONObject().put("count", arr.length()).put("tools", arr).toString(2)
+                }
+
+                method == "POST" && path == "/tool" -> {
+                    val req = JSONObject(body)
+                    val name = req.getString("name").trim()
+                    val args = req.optJSONObject("arguments") ?: JSONObject()
+                    val call = ToolCall("ext_${UUID.randomUUID().toString().take(8)}", name, args)
+                    val res = runBlocking { app.toolRegistry.execute(call) }
+                    val out = JSONObject().apply {
+                        put("ok", !res.isError)
+                        put("tool", res.toolName)
+                        put("text", res.text)
+                        if (res.imageBase64Jpeg != null) put("image_base64_jpeg", res.imageBase64Jpeg)
+                    }
+                    200 to out.toString()
+                }
+
                 method == "GET" && path == "/entries" -> {
-                    val lastN = Regex("last=(\\d+)").find(query)?.groupValues?.get(1)?.toIntOrNull() ?: 20
+                    val lastN = query["last"]?.toIntOrNull() ?: 20
                     val entries = app.agentRunner.chatEntries.value.takeLast(lastN.coerceIn(1, 200))
                     val arr = JSONArray()
                     for (e in entries) {
@@ -127,6 +256,7 @@ class DebugBridgeServer(
                             if (e.title != null) put("title", e.title)
                             put("text", e.text)
                             put("has_image", e.imageBase64Jpeg != null)
+                            if (e.imageBase64Jpeg != null) put("image_url", "/entry/image?id=${e.id}")
                         })
                     }
                     200 to JSONObject().put("count", arr.length()).put("entries", arr).toString(2)
@@ -136,8 +266,16 @@ class DebugBridgeServer(
                     val json = JSONObject(body)
                     val prompt = json.getString("prompt").trim()
                     if (prompt.isEmpty()) return 400 to JSONObject().put("error", "empty prompt").toString()
+                    val wait = json.optBoolean("wait", false)
+                    val timeoutMs = json.optLong("timeout_ms", 90_000L).coerceIn(5_000L, 180_000L)
+                    val beforeCount = app.agentRunner.chatEntries.value.size
                     app.agentRunner.sendUserMessage(prompt)
-                    200 to JSONObject().put("ok", true).put("sent", prompt).toString()
+                    if (!wait) {
+                        200 to JSONObject().put("ok", true).put("sent", prompt).toString()
+                    } else {
+                        val replyObj = waitForAgentTurn(beforeCount, timeoutMs)
+                        200 to replyObj.toString(2)
+                    }
                 }
 
                 method == "POST" && path == "/cancel" -> {
@@ -150,16 +288,257 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).toString()
                 }
 
-                method == "POST" && path == "/new_session" -> {
+                method == "GET" && path == "/sessions" -> {
+                    val arr = JSONArray()
+                    for (s in app.agentRunner.sessions.value) {
+                        arr.put(JSONObject().apply {
+                            put("id", s.id)
+                            put("title", s.title)
+                            put("updated_at_ms", s.updatedAtMs)
+                            put("message_count", s.messageCount)
+                            put("active", s.id == app.agentRunner.activeSessionId.value)
+                        })
+                    }
+                    200 to JSONObject().put("count", arr.length()).put("sessions", arr).toString(2)
+                }
+
+                method == "POST" && (path == "/new_session" || path == "/sessions/new") -> {
                     app.agentRunner.newSession()
                     200 to JSONObject().put("ok", true).put("session_id", app.agentRunner.activeSessionId.value).toString()
                 }
+
+                method == "POST" && path == "/sessions/switch" -> {
+                    val id = JSONObject(body).getString("id")
+                    app.agentRunner.switchSession(id)
+                    200 to JSONObject().put("ok", true).put("session_id", app.agentRunner.activeSessionId.value).toString()
+                }
+
+                method == "DELETE" && path == "/sessions" -> {
+                    val id = query["id"] ?: return 400 to JSONObject().put("error", "id query param required").toString()
+                    app.agentRunner.deleteSession(id)
+                    200 to JSONObject().put("ok", true).put("deleted", id).toString()
+                }
+
+                method == "GET" && path == "/memory" -> {
+                    val arr = JSONArray()
+                    for (m in app.memoryStore.items.value) {
+                        arr.put(JSONObject().put("key", m.key).put("value", m.value).put("updated_at_ms", m.updatedAtMs))
+                    }
+                    200 to JSONObject().put("count", arr.length()).put("memories", arr).toString(2)
+                }
+
+                method == "POST" && path == "/memory" -> {
+                    val req = JSONObject(body)
+                    val saved = app.memoryStore.save(req.getString("key"), req.getString("value"))
+                    200 to JSONObject().put("ok", true).put("key", saved.key).put("value", saved.value).toString()
+                }
+
+                method == "DELETE" && path == "/memory" -> {
+                    val key = query["key"] ?: return 400 to JSONObject().put("error", "key query param required").toString()
+                    val deleted = app.memoryStore.delete(key)
+                    200 to JSONObject().put("ok", true).put("deleted", deleted).toString()
+                }
+
+                method == "GET" && path == "/programs" -> {
+                    val arr = JSONArray()
+                    for (p in app.programEngine.programs.value) {
+                        arr.put(JSONObject().apply {
+                            put("id", p.id)
+                            put("name", p.name)
+                            put("prompt", p.prompt)
+                            put("trigger", p.trigger.id)
+                            put("interval_sec", p.intervalSec)
+                            put("enabled", p.enabled)
+                            put("is_running", p.isRunning)
+                            put("last_run_at", p.lastRunAt)
+                            put("last_output", p.lastOutput)
+                        })
+                    }
+                    200 to JSONObject().put("count", arr.length()).put("programs", arr).toString(2)
+                }
+
+                method == "POST" && path == "/programs" -> {
+                    val req = JSONObject(body)
+                    val saved = app.programEngine.upsert(
+                        AgentProgram(
+                            id = req.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
+                            name = req.getString("name"),
+                            prompt = req.getString("prompt"),
+                            trigger = ProgramTrigger.fromId(req.optString("trigger", "manual")),
+                            intervalSec = req.optInt("interval_sec", 60),
+                            enabled = req.optBoolean("enabled", false),
+                        )
+                    )
+                    200 to JSONObject().put("ok", true).put("id", saved.id).toString()
+                }
+
+                method == "POST" && path == "/programs/run" -> {
+                    val id = JSONObject(body).getString("id")
+                    app.programEngine.runOnce(id)
+                    200 to JSONObject().put("ok", true).put("started", id).toString()
+                }
+
+                method == "POST" && path == "/mcp" -> handleMcpJsonRpc(body)
 
                 else -> 404 to JSONObject().put("error", "not_found").toString()
             }
         } catch (e: Exception) {
             500 to JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString()
         }
+    }
+
+    private fun handleMcpJsonRpc(body: String): Pair<Int, String> {
+        val req = JSONObject(body)
+        val id = req.opt("id")
+        val method = req.optString("method")
+        val params = req.optJSONObject("params") ?: JSONObject()
+
+        fun okRpc(result: JSONObject): Pair<Int, String> =
+            200 to JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result).toString()
+
+        fun errRpc(code: Int, message: String): Pair<Int, String> =
+            200 to JSONObject().put("jsonrpc", "2.0").put("id", id)
+                .put("error", JSONObject().put("code", code).put("message", message)).toString()
+
+        return when (method) {
+            "initialize" -> okRpc(
+                JSONObject()
+                    .put("protocolVersion", "2024-11-05")
+                    .put("capabilities", JSONObject().put("tools", JSONObject()))
+                    .put("serverInfo", JSONObject().put("name", "methings-v2-android").put("version", "2.0"))
+            )
+
+            "tools/list" -> {
+                val arr = JSONArray()
+                // Include meta-control tools + all ToolRegistry device tools
+                arr.put(mcpToolDef("agent_status", "Get current in-phone agent status, model, USB state, and session info.", JSONObject().put("type", "object").put("properties", JSONObject())))
+                arr.put(
+                    mcpToolDef(
+                        "agent_chat",
+                        "Send a prompt to the in-phone autonomous agent and optionally wait for its complete reply.",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject()
+                                    .put("prompt", JSONObject().put("type", "string"))
+                                    .put("wait", JSONObject().put("type", "boolean").put("description", "Wait for the agent turn to finish and return its reply (default true)."))
+                            )
+                            .put("required", JSONArray().put("prompt"))
+                    )
+                )
+                arr.put(mcpToolDef("agent_set_model", "Change the in-phone agent's LLM model or autonomous_mode.", JSONObject().put("type", "object").put("properties", JSONObject().put("model", JSONObject().put("type", "string")).put("autonomous_mode", JSONObject().put("type", "boolean")))))
+                for (t in app.toolRegistry.specs) {
+                    arr.put(mcpToolDef(t.name, t.description, t.parametersSchema))
+                }
+                okRpc(JSONObject().put("tools", arr))
+            }
+
+            "tools/call" -> {
+                val name = params.getString("name")
+                val args = params.optJSONObject("arguments") ?: JSONObject()
+                when (name) {
+                    "agent_status" -> okRpc(mcpTextResult(buildStatusJson().toString(2)))
+                    "agent_chat" -> {
+                        val prompt = args.getString("prompt")
+                        val wait = args.optBoolean("wait", true)
+                        val beforeCount = app.agentRunner.chatEntries.value.size
+                        app.agentRunner.sendUserMessage(prompt)
+                        if (!wait) {
+                            okRpc(mcpTextResult(JSONObject().put("ok", true).put("sent", prompt).toString()))
+                        } else {
+                            val replyObj = waitForAgentTurn(beforeCount, 90_000L)
+                            okRpc(mcpTextResult(replyObj.toString(2)))
+                        }
+                    }
+                    "agent_set_model" -> {
+                        val cur = app.settingsStore.settings.value
+                        val updated = cur.copy(
+                            model = if (args.has("model")) args.getString("model").trim() else cur.model,
+                            autonomousMode = if (args.has("autonomous_mode")) args.getBoolean("autonomous_mode") else cur.autonomousMode,
+                        )
+                        app.settingsStore.update(updated)
+                        okRpc(mcpTextResult(JSONObject().put("ok", true).put("model", updated.model).put("autonomous_mode", updated.autonomousMode).toString()))
+                    }
+                    else -> {
+                        val call = ToolCall("mcp_${UUID.randomUUID().toString().take(8)}", name, args)
+                        val res = runBlocking { app.toolRegistry.execute(call) }
+                        val content = JSONArray().apply {
+                            put(JSONObject().put("type", "text").put("text", res.text))
+                            if (res.imageBase64Jpeg != null) {
+                                put(JSONObject().put("type", "image").put("data", res.imageBase64Jpeg).put("mimeType", "image/jpeg"))
+                            }
+                        }
+                        okRpc(JSONObject().put("content", content).put("isError", res.isError))
+                    }
+                }
+            }
+
+            else -> errRpc(-32601, "Method not found: $method")
+        }
+    }
+
+    private fun mcpToolDef(name: String, desc: String, schema: JSONObject): JSONObject =
+        JSONObject().put("name", name).put("description", desc).put("inputSchema", schema)
+
+    private fun mcpTextResult(text: String): JSONObject =
+        JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+
+    private fun waitForAgentTurn(beforeCount: Int, timeoutMs: Long): JSONObject {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        // Give coroutine a moment to flip isRunning = true
+        Thread.sleep(150)
+        while (app.agentRunner.isRunning.value && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250)
+        }
+        val all = app.agentRunner.chatEntries.value
+        val newEntries = if (all.size > beforeCount) all.subList(beforeCount, all.size) else emptyList()
+        val arr = JSONArray()
+        var lastAssistantText = ""
+        for (e in newEntries) {
+            if (e.role.name == "ASSISTANT") lastAssistantText = e.text
+            arr.put(JSONObject().apply {
+                put("id", e.id)
+                put("role", e.role.name)
+                if (e.title != null) put("title", e.title)
+                put("text", e.text.take(1500))
+                put("has_image", e.imageBase64Jpeg != null)
+                if (e.imageBase64Jpeg != null) put("image_url", "/entry/image?id=${e.id}")
+            })
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("completed", !app.agentRunner.isRunning.value)
+            .put("reply", lastAssistantText)
+            .put("new_entries_count", arr.length())
+            .put("entries", arr)
+    }
+
+    private fun buildStatusJson(): JSONObject {
+        val settings = app.settingsStore.settings.value
+        return JSONObject().apply {
+            put("running", app.agentRunner.isRunning.value)
+            put("status_text", app.agentRunner.statusText.value)
+            put("active_session_id", app.agentRunner.activeSessionId.value)
+            put("active_session_title", app.agentRunner.activeSessionTitle.value)
+            put("entries_count", app.agentRunner.chatEntries.value.size)
+            put("provider", settings.provider.id)
+            put("model", settings.model)
+            put("autonomous_mode", settings.autonomousMode)
+            put("usb_open", app.usbSerial.isOpen)
+            put("usb_devices", app.usbSerial.listDevices().size)
+            put("memories_count", app.memoryStore.items.value.size)
+            put("programs_count", app.programEngine.programs.value.size)
+        }
+    }
+
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        return query.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null
+            else URLDecoder.decode(pair.substring(0, idx), "UTF-8") to URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+        }.toMap()
     }
 
     private fun readUntilHeadersEnd(input: BufferedInputStream): ByteArray? {
