@@ -12,9 +12,9 @@ import kotlin.math.hypot
  * miss brief 20ms collisions.
  */
 class BumpDetector(
-    private val spikeThresholdMps2: Double = 3.8,
-    private val debounceMs: Long = 550L,
-    private val latchDurationMs: Long = 900L,
+    private val spikeThresholdMps2: Double = 7.5,
+    private val debounceMs: Long = 1200L,
+    private val latchDurationMs: Long = 800L,
 ) {
     data class BumpEvent(
         val side: String, // "center", "left", "right"
