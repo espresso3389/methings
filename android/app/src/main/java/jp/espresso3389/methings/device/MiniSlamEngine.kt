@@ -73,6 +73,7 @@ class MiniSlamEngine(
 
     private val lock = Any()
     private val grid = HashMap<GridCell, CellState>()
+    private val obsVotes = HashMap<GridCell, Int>()
     private val trail = mutableListOf<Pair<Double, Double>>()
     private val landmarks = mutableListOf<Landmark>()
     private var revisionCounter: Long = 0L
@@ -107,6 +108,7 @@ class MiniSlamEngine(
 
     fun reset(initialYawDeg: Double = 0.0) = synchronized(lock) {
         grid.clear()
+        obsVotes.clear()
         trail.clear()
         landmarks.clear()
         robotX = 0.0
@@ -296,6 +298,56 @@ class MiniSlamEngine(
         }
         publishLiveLocked()
         statusJsonLocked()
+    }
+
+    /**
+     * Probabilistic / vote-filtered depth ray update for continuous 20fps ARCore Depth SLAM:
+     * - Free cells along the ray decrement obstacle votes and clear stale noise back to FREE.
+     * - Obstacle endpoints increment votes (+2) and require >= 3 votes (>= 2 consistent hits)
+     *   before turning a cell red, preventing single-frame glare/wire artifacts from creating phantom walls.
+     */
+    fun markDepthRay(
+        yawDeg: Double,
+        distanceM: Double,
+        isObstacle: Boolean,
+    ) = synchronized(lock) {
+        val normYaw = normalizeYaw(yawDeg)
+        val rad = Math.toRadians(normYaw)
+        val dx = sin(rad)
+        val dy = cos(rad)
+        val clampedDist = distanceM.coerceIn(cellSizeM, 2.5)
+
+        val steps = max(1, (clampedDist / (cellSizeM * 0.5)).toInt())
+        val curCell = toCell(robotX, robotY)
+        val endCell = toCell(robotX + dx * clampedDist, robotY + dy * clampedDist)
+        val seenInRay = HashSet<GridCell>()
+
+        for (s in 1..steps) {
+            val d = clampedDist * (s.toDouble() / steps.toDouble())
+            val c = toCell(robotX + dx * d, robotY + dy * d)
+            if (c == curCell || !seenInRay.add(c)) continue
+            if (grid[c] == CellState.VISITED) continue
+
+            val isEnd = isObstacle && (c == endCell)
+            if (isEnd) {
+                val v = ((obsVotes[c] ?: 0) + 2).coerceAtMost(5)
+                obsVotes[c] = v
+                if (v >= 3) {
+                    grid[c] = CellState.OBSTACLE
+                } else if (grid[c] == null || grid[c] == CellState.UNKNOWN) {
+                    grid[c] = CellState.FREE
+                }
+            } else {
+                val v = ((obsVotes[c] ?: 0) - 1).coerceAtLeast(-3)
+                obsVotes[c] = v
+                if (grid[c] == CellState.OBSTACLE && v <= 0) {
+                    grid[c] = CellState.FREE
+                } else if (grid[c] == null || grid[c] == CellState.UNKNOWN) {
+                    grid[c] = CellState.FREE
+                }
+            }
+        }
+        publishLiveLocked()
     }
 
     fun addLandmark(label: String, distanceM: Double = 0.35, yawDeg: Double? = null): JSONObject = synchronized(lock) {

@@ -78,4 +78,24 @@ class MiniSlamEngineTest {
         val r3 = slam.recordMove(distanceM = 0.25, yawDeg = 29.0, motionScore = 0.08, yawDeltaDeg = 15.0)
         assertTrue(r3.optBoolean("wheel_slip_warning", false))
     }
+
+    @Test
+    fun depthRayFilteringIgnoresSingleGlitchAndClearsStaleObstacles() {
+        val slam = MiniSlamEngine(cellSizeM = 0.25)
+        slam.reset(0.0)
+
+        // Single noisy obstacle hit at 0.50m North should NOT lock cell as OBSTACLE yet
+        slam.markDepthRay(yawDeg = 0.0, distanceM = 0.50, isObstacle = true)
+        assertEquals(0, slam.getStatus().getInt("obstacle_cells"))
+
+        // Second consistent hit confirms the obstacle
+        slam.markDepthRay(yawDeg = 0.0, distanceM = 0.50, isObstacle = true)
+        assertEquals(1, slam.getStatus().getInt("obstacle_cells"))
+
+        // Repeated clear rays through 1.5m North eventually clear the stale obstacle back to FREE
+        repeat(5) {
+            slam.markDepthRay(yawDeg = 0.0, distanceM = 1.50, isObstacle = false)
+        }
+        assertEquals(0, slam.getStatus().getInt("obstacle_cells"))
+    }
 }

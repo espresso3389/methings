@@ -424,8 +424,8 @@ class ArCoreSlamEngine(
     private fun feedDepthToSlam(rayYawDeg: Double, distM: Double?) {
         if (distM == null) return
         when {
-            distM in 0.18..0.95 -> slamEngine.markObservation(rayYawDeg, "obstacle", distM)
-            distM > 1.05 -> slamEngine.markObservation(rayYawDeg, "free", min(distM - 0.25, 1.5))
+            distM in 0.22..1.35 -> slamEngine.markDepthRay(rayYawDeg, distM, isObstacle = true)
+            distM > 1.35 -> slamEngine.markDepthRay(rayYawDeg, min(distM - 0.25, 1.8), isObstacle = false)
         }
     }
 
@@ -488,7 +488,7 @@ class ArCoreSlamEngine(
 
     /**
      * Samples 16-bit ARCore depth image (in mm, lower 13 bits) across portrait Left/Center/Right bands
-     * along the middle horizontal strip (ignoring floor & ceiling).
+     * along an upper-middle horizontal strip (25%..48% from top) to avoid floor reflections and robot wires.
      */
     private fun sampleDepth16Bands(img: Image): Triple<Double?, Double?, Double?> {
         val w = img.width
@@ -498,15 +498,17 @@ class ArCoreSlamEngine(
         val pixelStride = plane.pixelStride
         val buf = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
 
-        // Portrait rear camera (90 deg CW): portrait X = sensor Y, portrait Y = sensor X
-        val sxStart = (w * 0.35).toInt().coerceIn(0, w - 1)
-        val sxEnd = (w * 0.65).toInt().coerceIn(sxStart + 1, w)
-        val sy1 = (h * 0.15).toInt().coerceIn(0, h - 1)
-        val sy2 = (h * 0.38).toInt().coerceIn(sy1 + 1, h)
-        val sy3 = (h * 0.62).toInt().coerceIn(sy2 + 1, h)
-        val sy4 = (h * 0.85).toInt().coerceIn(sy3 + 1, h)
+        // Portrait rear camera (90 deg CW):
+        //   sensor X (0..w) -> portrait Top..Bottom (0.25..0.48 avoids floor & foreground robot wires!)
+        //   sensor Y (0..h) -> portrait Right..Left (so small sy = RIGHT, large sy = LEFT)
+        val sxStart = (w * 0.25).toInt().coerceIn(0, w - 1)
+        val sxEnd = (w * 0.48).toInt().coerceIn(sxStart + 1, w)
+        val sy1 = (h * 0.12).toInt().coerceIn(0, h - 1)
+        val sy2 = (h * 0.37).toInt().coerceIn(sy1 + 1, h)
+        val sy3 = (h * 0.63).toInt().coerceIn(sy2 + 1, h)
+        val sy4 = (h * 0.88).toInt().coerceIn(sy3 + 1, h)
 
-        val stepX = ((sxEnd - sxStart) / 16).coerceAtLeast(1)
+        val stepX = ((sxEnd - sxStart) / 14).coerceAtLeast(1)
         val stepY = ((sy4 - sy1) / 24).coerceAtLeast(1)
 
         val leftVals = mutableListOf<Double>()
@@ -521,12 +523,12 @@ class ArCoreSlamEngine(
                 if (offset + 1 < buf.limit()) {
                     val sample = buf.getShort(offset).toInt() and 0xFFFF
                     val mm = sample and 0x1FFF
-                    if (mm in 150..5000) {
+                    if (mm in 200..5000) {
                         val m = mm / 1000.0
                         when {
-                            sy < sy2 -> leftVals.add(m)
+                            sy < sy2 -> rightVals.add(m)
                             sy < sy3 -> centerVals.add(m)
-                            else -> rightVals.add(m)
+                            else -> leftVals.add(m)
                         }
                     }
                 }
@@ -535,13 +537,16 @@ class ArCoreSlamEngine(
             sy += stepY
         }
 
-        return Triple(percentile10(leftVals), percentile10(centerVals), percentile10(rightVals))
+        // Use 25th percentile so thin foreground wires or isolated noise pixels don't trigger false walls
+        return Triple(percentile(leftVals, 0.25), percentile(centerVals, 0.25), percentile(rightVals, 0.25))
     }
 
-    private fun percentile10(values: List<Double>): Double? {
+    private fun percentile10(values: List<Double>): Double? = percentile(values, 0.10)
+
+    private fun percentile(values: List<Double>, q: Double): Double? {
         if (values.size < 3) return values.minOrNull()
         val sorted = values.sorted()
-        val idx = (sorted.size * 0.10).toInt().coerceIn(0, sorted.lastIndex)
+        val idx = (sorted.size * q).toInt().coerceIn(0, sorted.lastIndex)
         return sorted[idx]
     }
 
