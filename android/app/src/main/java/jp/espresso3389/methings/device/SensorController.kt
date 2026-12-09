@@ -106,7 +106,7 @@ class SensorController(private val context: Context) {
                     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
                 }
                 listeners.add(listener)
-                sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_FASTEST)
+                sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
             }
 
             withTimeoutOrNull(timeoutMs.coerceIn(200L, 10_000L)) { doneDeferred.await() }

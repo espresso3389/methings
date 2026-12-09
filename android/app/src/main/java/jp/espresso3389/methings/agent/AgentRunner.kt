@@ -92,12 +92,15 @@ class AgentRunner(
 
     private fun persistActiveSession() {
         val id = _activeSessionId.value.ifBlank { return }
+        // Keep only the latest 2 images in LLM message history and latest 8 in UI entries so session JSON stays fast & small
+        val trimmedMessages = trimImagesInMessages(history.toList(), maxImages = 2)
+        val trimmedEntries = trimImagesInEntries(_chatEntries.value, maxImages = 8)
         val data = ChatSessionData(
             id = id,
             title = _activeSessionTitle.value,
             updatedAtMs = System.currentTimeMillis(),
-            entries = _chatEntries.value,
-            messages = history.toList(),
+            entries = trimmedEntries,
+            messages = trimmedMessages,
         )
         sessionStore.saveSession(data)
         refreshSessionList()
@@ -155,7 +158,7 @@ class AgentRunner(
     fun sendUserMessage(
         prompt: String,
         attachment: PendingAttachment? = null,
-        maxSteps: Int = 40,
+        maxSteps: Int = 60,
     ) {
         val trimmed = prompt.trim()
         if ((trimmed.isEmpty() && attachment == null) || _isRunning.value) return
@@ -220,16 +223,18 @@ class AgentRunner(
 
                         [Autonomous Execution Policy]
                         - Execute multi-step tasks continuously from start to finish without stopping to ask the user for confirmation or intermediate check-ins.
-                        - NEVER say "Would you like me to continue?", "Shall I proceed?", "次に○○してもよろしいですか？", or announce what you plan to do without immediately calling the tool in the same turn.
-                        - Chain tool calls (e.g., app_launch -> sleep -> screen_tree/screen_capture -> ui_tap/ui_type -> verify) until the entire user goal is genuinely completed.
-                        - Only pause to ask the user for truly irreversible or external-impact actions (e.g., purchases, deleting important data, sending public posts/messages to other people) or when required credentials/info cannot be observed on the device.
+                        - NEVER end your turn with a progress update or future-intent statement (e.g. "引き続き探します！", "接近させます！", "次に○○します", "Would you like me to continue?") without calling the next tool in the SAME turn.
+                        - If the user's goal is NOT yet achieved, you MUST emit the next tool call(s) immediately instead of replying with text only.
+                        - Once `serial_open` succeeds, KEEP the serial port open across steps. Do NOT call `serial_close` until the entire goal is completely finished.
+                        - Only pause to ask the user for truly irreversible or external-impact actions (purchases, deleting important data, messaging other people) or when required info cannot be observed on the device.
                         """.trimIndent()
                     } else ""
 
                     val effectiveSettings = baseSettings.copy(
                         systemPrompt = baseSettings.systemPrompt + autonomousDirective + memoryStore.formatForSystemPrompt()
                     )
-                    val resp = llmClient.complete(effectiveSettings, history.toList(), toolRegistry.specs)
+                    val requestMessages = buildLlmWindow(history.toList(), maxMessages = 40, maxImages = 2)
+                    val resp = llmClient.complete(effectiveSettings, requestMessages, toolRegistry.specs)
 
                     history.add(ConversationMessage.Assistant(resp.text, resp.toolCalls))
                     if (resp.text.isNotBlank()) {
@@ -238,12 +243,12 @@ class AgentRunner(
                     persistActiveSession()
 
                     if (resp.toolCalls.isEmpty()) {
-                        if (baseSettings.autonomousMode && autoNudges < 3 && looksLikePrematureCheckIn(resp.text)) {
+                        if (baseSettings.autonomousMode && autoNudges < 10 && looksLikePrematureCheckIn(resp.text)) {
                             autoNudges++
-                            _statusText.value = "Continuing autonomously..."
+                            _statusText.value = "Continuing autonomously ($autoNudges)..."
                             history.add(
                                 ConversationMessage.User(
-                                    "[Auto-Continue] Do not stop to ask for confirmation or wait for a reply. Immediately execute the next required tool call(s) to finish the task completely."
+                                    "[Auto-Continue] Do not stop with a status update or ask for confirmation. Keep the serial port open if needed and immediately call the next tool(s) to continue working toward the goal."
                                 )
                             )
                             continue
@@ -310,6 +315,82 @@ class AgentRunner(
         _chatEntries.value = _chatEntries.value + entry
     }
 
+    private fun buildLlmWindow(
+        allMessages: List<ConversationMessage>,
+        maxMessages: Int,
+        maxImages: Int,
+    ): List<ConversationMessage> {
+        val sliced = if (allMessages.size <= maxMessages) {
+            allMessages
+        } else {
+            var startIdx = (allMessages.size - maxMessages).coerceAtLeast(0)
+            // Align start on a User message so we never split an Assistant(toolCalls) -> ToolResults pair
+            while (startIdx < allMessages.size - 1 && allMessages[startIdx] !is ConversationMessage.User) {
+                startIdx++
+            }
+            allMessages.subList(startIdx, allMessages.size)
+        }
+        return trimImagesInMessages(sliced, maxImages)
+    }
+
+    private fun trimImagesInMessages(
+        messages: List<ConversationMessage>,
+        maxImages: Int,
+    ): List<ConversationMessage> {
+        var remainingImages = maxImages
+        val reversed = ArrayList<ConversationMessage>(messages.size)
+        for (i in messages.indices.reversed()) {
+            val m = messages[i]
+            val cleaned = when (m) {
+                is ConversationMessage.User -> {
+                    if (m.imageBase64Jpeg != null) {
+                        if (remainingImages > 0) {
+                            remainingImages--
+                            m
+                        } else {
+                            m.copy(imageBase64Jpeg = null)
+                        }
+                    } else m
+                }
+                is ConversationMessage.ToolResults -> {
+                    val newResults = m.results.reversed().map { r ->
+                        if (r.imageBase64Jpeg != null) {
+                            if (remainingImages > 0) {
+                                remainingImages--
+                                r
+                            } else {
+                                r.copy(imageBase64Jpeg = null)
+                            }
+                        } else r
+                    }.reversed()
+                    m.copy(results = newResults)
+                }
+                is ConversationMessage.Assistant -> m
+            }
+            reversed.add(cleaned)
+        }
+        return reversed.reversed()
+    }
+
+    private fun trimImagesInEntries(entries: List<ChatEntry>, maxImages: Int): List<ChatEntry> {
+        var remaining = maxImages
+        val reversed = ArrayList<ChatEntry>(entries.size)
+        for (i in entries.indices.reversed()) {
+            val e = entries[i]
+            if (e.imageBase64Jpeg != null) {
+                if (remaining > 0) {
+                    remaining--
+                    reversed.add(e)
+                } else {
+                    reversed.add(e.copy(imageBase64Jpeg = null))
+                }
+            } else {
+                reversed.add(e)
+            }
+        }
+        return reversed.reversed()
+    }
+
     private fun looksLikePrematureCheckIn(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
@@ -318,11 +399,15 @@ class AgentRunner(
             "続けますか", "続けましょうか", "よろしいでしょうか", "よろしいですか",
             "実行しますか", "実行しても", "進めても", "進めましょうか", "操作しますか",
             "試してみますか", "確認しますか", "どうしますか", "いかがでしょうか",
-            "次へ進みます", "これから実行します"
+            "次へ進みます", "これから実行します",
+            // Mid-task progress / future-intent declarations where the model forgot to call the next tool
+            "続けます", "探します", "接近させます", "探索を続け", "スキャンを続け",
+            "進めます", "試します", "調整します", "移行します", "開始します", "向かいます"
         )
         val enPatterns = listOf(
             "shall i ", "should i ", "would you like me to ", "do you want me to ",
-            "let me know if you want me to", "ready to proceed"
+            "let me know if you want me to", "ready to proceed",
+            "i will now ", "next, i will ", "continuing to ", "i'll continue "
         )
         return jpPatterns.any { t.contains(it) } || enPatterns.any { lower.contains(it) }
     }
