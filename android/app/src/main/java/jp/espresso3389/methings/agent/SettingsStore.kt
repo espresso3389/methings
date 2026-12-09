@@ -46,6 +46,12 @@ val DEFAULT_LLM_PRESETS = listOf(
         model = "gpt-4.1",
     ),
     LlmPreset(
+        label = "Gemini 3.1 Pro",
+        provider = LlmProvider.OPENAI_COMPAT,
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+        model = "gemini-3.1-pro-preview",
+    ),
+    LlmPreset(
         label = "Gemini Flash",
         provider = LlmProvider.OPENAI_COMPAT,
         baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
