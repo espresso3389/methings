@@ -401,6 +401,7 @@ class ArCoreSlamEngine(
             var baselineZ = 0.0
             var baselineZInitialized = false
             var poseUnreliableFlag = false
+            var cleanTrackingStreak = 0
             var wasTracking = false
 
             while (running.get()) {
@@ -544,9 +545,18 @@ class ArCoreSlamEngine(
                     if (tipped) {
                         lastTippedMs = now
                         poseUnreliableFlag = true
+                        cleanTrackingStreak = 0
                         leftDepthHist.clear()
                         centerDepthHist.clear()
                         rightDepthHist.clear()
+                    } else if (poseUnreliableFlag && !zDriftExceeded && (now - lastPoseJumpMs) >= 1200L) {
+                        cleanTrackingStreak++
+                        if (cleanTrackingStreak >= 15) {
+                            poseUnreliableFlag = false
+                            cleanTrackingStreak = 0
+                        }
+                    } else if (!poseUnreliableFlag) {
+                        cleanTrackingStreak = 0
                     }
                     val poseJumpedActive = (now - lastPoseJumpMs) < 1200L
                     // Freeze 2D map writes during tip-over, recovery, pose jump, or Z-drift so broken ARCore frames NEVER double-map!
