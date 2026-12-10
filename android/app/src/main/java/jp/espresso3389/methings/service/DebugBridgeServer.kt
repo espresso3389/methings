@@ -1,11 +1,25 @@
 package jp.espresso3389.methings.service
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Base64
+import androidx.core.content.ContextCompat
+import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
+import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.program.AgentProgram
 import jp.espresso3389.methings.program.ProgramTrigger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,6 +60,7 @@ class DebugBridgeServer(
 ) {
     private val running = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
 
     fun start() {
@@ -131,6 +146,25 @@ class DebugBridgeServer(
     private fun route(method: String, path: String, query: Map<String, String>, body: String): HttpResp {
         return try {
             when {
+                method == "GET" && (path == "/" || path == "/index.html") -> {
+                    val bytes = app.assets.open("www/index.html").use { it.readBytes() }
+                    HttpResp(200, "text/html; charset=utf-8", bytes)
+                }
+
+                method == "GET" && path.startsWith("/icons/") -> {
+                    val name = path.removePrefix("/icons/")
+                    if (name.contains("/") || name.contains("..")) {
+                        return jsonResp(400, JSONObject().put("error", "invalid_icon").toString())
+                    }
+                    val bytes = app.assets.open("www/icons/$name").use { it.readBytes() }
+                    HttpResp(200, "image/png", bytes)
+                }
+
+                method == "GET" && path == "/ui/slam_map.jpg" -> {
+                    val (_, b64) = app.toolRegistry.slamEngine.renderMapJpeg(app.cacheDir, 640)
+                    HttpResp(200, "image/jpeg", Base64.decode(b64, Base64.DEFAULT))
+                }
+
                 method == "GET" && path == "/entry/image" -> {
                     val id = query["id"]?.toLongOrNull()
                         ?: return jsonResp(400, JSONObject().put("error", "id query param required").toString())
@@ -394,6 +428,142 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).put("started", id).toString()
                 }
 
+                method == "POST" && path == "/programs/stop" -> {
+                    val id = JSONObject(body).getString("id")
+                    app.programEngine.stopProgram(id)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/programs/toggle" -> {
+                    val req = JSONObject(body)
+                    app.programEngine.setEnabled(req.getString("id"), req.getBoolean("enabled"))
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "DELETE" && path == "/programs" -> {
+                    val id = query["id"] ?: return 400 to JSONObject().put("error", "id required").toString()
+                    app.programEngine.delete(id)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/chat/clear" -> {
+                    app.agentRunner.clearHistory()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
+
+                method == "POST" && path == "/ui/cli/select" -> {
+                    val req = JSONObject(body)
+                    val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
+                        ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                    app.termuxBootstrap.selectActiveCli(cli)
+                    if (req.has("model")) {
+                        app.termuxBootstrap.selectModelForCli(cli, req.optString("model", ""))
+                    }
+                    if (cli == CliHarness.ANTIGRAVITY) {
+                        app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
+                    }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/install" -> {
+                    val cli = CliHarness.entries.firstOrNull { it.id == JSONObject(body).optString("cli") }
+                        ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                    val r = app.termuxBootstrap.installCli(cli)
+                    200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/update" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    if (req.optBoolean("all", false)) {
+                        app.termuxBootstrap.updateAllPendingClis()
+                        200 to JSONObject().put("ok", true).toString()
+                    } else {
+                        val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
+                            ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                        val r = app.termuxBootstrap.updateCli(cli)
+                        200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
+                    }
+                }
+
+                method == "POST" && path == "/ui/cli/check_updates" -> {
+                    app.termuxBootstrap.checkCliUpdatesIfDue(force = true)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/health" -> {
+                    val cli = CliHarness.entries.firstOrNull { it.id == JSONObject(body).optString("cli") }
+                        ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                    val r = app.termuxBootstrap.healthCheckCli(cli)
+                    200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/signin" -> {
+                    val req = JSONObject(body)
+                    val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
+                        ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                    val mode = req.optString("mode", "oauth")
+                    val r = if (mode == "apikey") {
+                        app.termuxBootstrap.signInWithApiKey(cli, req.optString("api_key", ""))
+                    } else {
+                        app.termuxBootstrap.authenticateCli(cli)
+                    }
+                    200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/submit_code" -> {
+                    val req = JSONObject(body)
+                    val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
+                        ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                    val r = app.termuxBootstrap.submitAuthCode(cli, req.optString("code", ""))
+                    200 to JSONObject().put("ok", r.isSuccess).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/signout" -> {
+                    val cli = CliHarness.entries.firstOrNull { it.id == JSONObject(body).optString("cli") }
+                        ?: return 400 to JSONObject().put("error", "unknown cli").toString()
+                    app.termuxBootstrap.signOutCli(cli)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/cancel_auth" -> {
+                    app.termuxBootstrap.cancelAuthState()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/cancel_job" -> {
+                    app.termuxBootstrap.cancelRunningJobState()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/termux/install_base" -> {
+                    val r = app.termuxBootstrap.installBaseUbuntu()
+                    200 to JSONObject().put("ok", r.isSuccess).toString()
+                }
+
+                method == "POST" && path == "/ui/termux/verify_external_apps" -> {
+                    app.termuxBootstrap.markExternalAppsReadyManually()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/termux/mark_external_apps" -> {
+                    app.termuxBootstrap.markExternalAppsReadyManually()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/termux/download_apk" -> {
+                    bgScope.launch { app.termuxBootstrap.downloadAndInstallTermux() }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/termux/sync" -> {
+                    app.termuxBootstrap.refreshStatus()
+                    app.termuxBootstrap.syncRealCliStates(force = true)
+                    app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 method == "POST" && path == "/mcp" -> handleMcpJsonRpc(body)
                 method == "GET" && path == "/mcp" -> 405 to JSONObject().put("error", "Use POST for MCP Streamable HTTP").toString()
                 method == "DELETE" && path == "/mcp" -> 200 to JSONObject().put("ok", true).toString()
@@ -562,6 +732,84 @@ class DebugBridgeServer(
             .put("reply", lastAssistantText)
             .put("new_entries_count", arr.length())
             .put("entries", arr)
+    }
+
+    private fun buildUiStateJson(): JSONObject {
+        val t = app.termuxBootstrap.status.value
+        val ar = app.toolRegistry.arCoreSlam.liveState.value
+        val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val perms = JSONObject().apply {
+            put("accessibility", AgentAccessibilityService.instance.value != null)
+            put("notifications", AgentNotificationListener.instance.value != null)
+            put("battery", pm.isIgnoringBatteryOptimizations(app.packageName))
+            put(
+                "post_notifications",
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                } else true
+            )
+            put("camera", ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            put("location", ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            put("overlay", Settings.canDrawOverlays(app))
+        }
+        val termuxObj = JSONObject().apply {
+            put("stage", t.stage.name)
+            put("termux_installed", t.termuxInstalled)
+            put("run_command_granted", t.runCommandGranted)
+            put("external_apps_ready", t.externalAppsReady)
+            put("base_ubuntu_ready", t.baseUbuntuReady)
+            put("installed_clis", JSONArray(t.installedClis.map { it.id }))
+            put("authenticated_clis", JSONArray(t.authenticatedClis.map { it.id }))
+            put("selected_cli", t.selectedCli.id)
+            put("selected_models", JSONObject().apply {
+                for ((k, v) in t.selectedModels) put(k.id, v)
+            })
+            put("available_agy_models", JSONArray().apply {
+                for ((id, label) in t.availableAgyModels) {
+                    put(JSONObject().put("id", id).put("label", label))
+                }
+            })
+            put("cli_versions", JSONObject().apply {
+                for ((k, v) in t.cliVersions) put(k.id, v)
+            })
+            put("cli_updates", JSONObject().apply {
+                for ((k, u) in t.cliUpdates) {
+                    put(
+                        k.id,
+                        JSONObject()
+                            .put("current", u.currentVersion)
+                            .put("latest", u.latestVersion)
+                            .put("has_update", u.hasUpdate)
+                    )
+                }
+            })
+            put("health_results", JSONObject().apply {
+                for ((k, h) in t.healthResults) {
+                    put(k.id, JSONObject().put("ok", h.first).put("message", h.second))
+                }
+            })
+            put("installing_cli", t.installingCli?.id ?: JSONObject.NULL)
+            put("checking_cli", t.checkingCli?.id ?: JSONObject.NULL)
+            put("checking_updates", t.checkingUpdates)
+            put("authenticating_cli", t.authenticatingCli?.id ?: JSONObject.NULL)
+            put("pending_auth_url", t.pendingAuthUrl ?: JSONObject.NULL)
+            put("job_progress", t.jobProgress)
+            put("running_job_label", t.runningJobLabel ?: JSONObject.NULL)
+            put("status_text", t.statusText)
+            put("error_text", t.errorText ?: JSONObject.NULL)
+            put("download_progress", t.downloadProgress ?: JSONObject.NULL)
+            put("enable_cmd", TermuxBootstrapManager.ENABLE_EXTERNAL_APPS_CMD)
+        }
+        return JSONObject().apply {
+            put("status", buildStatusJson().apply {
+                put("app_version", BuildConfig.VERSION_NAME)
+                put("app_version_code", BuildConfig.VERSION_CODE)
+                put("update_server_url", app.settingsStore.settings.value.updateServerUrl)
+            })
+            put("termux", termuxObj)
+            put("permissions", perms)
+            put("slam", ar.toJson())
+        }
     }
 
     private fun buildStatusJson(): JSONObject {

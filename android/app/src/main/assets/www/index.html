@@ -1,0 +1,1663 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>me.things</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0e0e10;
+      --bg-raised: #16161a;
+      --bg-overlay: #1e1e24;
+      --surface: #222229;
+      --surface-hover: #2a2a33;
+      --border: #2c2c35;
+      --border-strong: #3d3d4a;
+      --ink: #ececf1;
+      --ink-secondary: #a1a1aa;
+      --ink-muted: #71717a;
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.14);
+      --accent-border: rgba(99, 102, 241, 0.45);
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(34, 211, 238, 0.12);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      font-size: 14.5px;
+      line-height: 1.55;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+    }
+
+    /* TopBar */
+    .topbar {
+      flex-shrink: 0;
+      height: 54px;
+      padding: 0 10px 0 8px;
+      background: var(--bg-raised);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .brand-title {
+      font-weight: 700;
+      font-size: 16.5px;
+      letter-spacing: -0.3px;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      flex-shrink: 0;
+    }
+    .status-dot.busy {
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .status-label {
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 140px;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, transform 80ms ease;
+    }
+    .icon-btn:active { transform: scale(0.94); }
+    .icon-btn.ghost { background: transparent; border-color: transparent; }
+    .icon-btn.agent-btn {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      padding: 4px;
+    }
+    .icon-btn.agent-btn img {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      object-fit: cover;
+      display: block;
+    }
+    .icon-btn.amber { border-color: rgba(245, 158, 11, 0.45); color: var(--amber); }
+    .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
+    .icon-btn svg { width: 18px; height: 18px; }
+
+    /* Pages */
+    .pages { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+    .page { display: none; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
+    .page.active { display: flex; }
+    .scroll-page {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    /* Live SLAM HUD Strip */
+    .slam-hud {
+      flex-shrink: 0;
+      margin: 8px 12px 0;
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: #121722;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .slam-hud.visible { display: flex; }
+    .slam-hud-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--cyan);
+      cursor: pointer;
+    }
+    .slam-map-img {
+      width: 100%;
+      max-height: 200px;
+      object-fit: contain;
+      border-radius: 8px;
+      background: #090c12;
+      display: none;
+    }
+    .slam-hud.expanded .slam-map-img { display: block; }
+
+    /* Chat Timeline */
+    .chat-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .empty-hero {
+      margin: auto 0;
+      text-align: center;
+      padding: 28px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .empty-hero h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+    .empty-hero p { font-size: 13px; color: var(--ink-secondary); max-width: 300px; }
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .chip {
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-raised);
+      color: var(--ink);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .chip:active { background: var(--surface-hover); }
+
+    /* Messages */
+    .msg-row { display: flex; flex-direction: column; gap: 6px; }
+    .msg-row.user { align-items: flex-end; }
+    .msg-row.assistant { align-items: flex-start; }
+    .msg-row.error { align-items: stretch; }
+
+    .bubble-user {
+      max-width: 86%;
+      padding: 10px 14px;
+      border-radius: 16px 16px 4px 16px;
+      background: #25274a;
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .bubble-assistant {
+      width: 100%;
+      color: var(--ink);
+      padding: 2px 2px;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .bubble-error {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--red-soft);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+      font-size: 13px;
+      white-space: pre-wrap;
+    }
+
+    /* Markdown inside assistant */
+    .md h1, .md h2, .md h3 { font-weight: 700; margin: 10px 0 4px; line-height: 1.35; }
+    .md h1 { font-size: 17px; }
+    .md h2 { font-size: 15.5px; }
+    .md h3 { font-size: 14.5px; color: var(--cyan); }
+    .md p { margin: 5px 0; }
+    .md ul, .md ol { padding-left: 20px; margin: 5px 0; }
+    .md li { margin: 2px 0; }
+    .md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+    .md code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: #c7d2fe;
+    }
+    .md pre {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #090a0f;
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      position: relative;
+    }
+    .md pre code { background: none; padding: 0; color: #e2e8f0; font-size: 12px; line-height: 1.45; }
+    .md strong { font-weight: 700; color: #fff; }
+    .md a { color: var(--cyan); text-decoration: none; }
+
+    /* Tool Call Pill */
+    .tool-card {
+      width: 100%;
+      border-radius: 10px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .tool-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      cursor: pointer;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+    .tool-head-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .tool-name {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tool-body {
+      display: none;
+      padding: 8px 10px;
+      border-top: 1px solid var(--border);
+      background: #0a0b0f;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .tool-card.open .tool-body { display: block; }
+    .tool-img {
+      display: block;
+      width: 100%;
+      max-height: 240px;
+      object-fit: cover;
+      border-top: 1px solid var(--border);
+      cursor: pointer;
+      background: #000;
+    }
+    .msg-img {
+      display: block;
+      max-width: 240px;
+      max-height: 220px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      object-fit: cover;
+      cursor: pointer;
+    }
+
+    /* Composer */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 8px 10px 10px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .attach-preview {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--accent-border);
+      font-size: 12px;
+    }
+    .attach-preview.visible { display: flex; }
+    .composer-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 6px 6px 6px 10px;
+    }
+    .composer-box:focus-within { border-color: var(--accent); }
+    .composer-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--ink);
+      font: inherit;
+      font-size: 14.5px;
+      line-height: 1.45;
+      resize: none;
+      max-height: 120px;
+      padding: 6px 0;
+    }
+    .composer-input::placeholder { color: var(--ink-muted); }
+    .send-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .send-btn.stop { background: var(--red); }
+    .send-btn:disabled { opacity: 0.4; }
+    .send-btn svg { width: 18px; height: 18px; }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      flex-shrink: 0;
+      height: 58px;
+      background: #111115;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .nav-item {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 10.5px;
+      font-weight: 500;
+      cursor: pointer;
+      position: relative;
+    }
+    .nav-item.active { color: var(--cyan); font-weight: 600; }
+    .nav-item svg { width: 20px; height: 20px; }
+    .nav-badge {
+      position: absolute;
+      top: 6px;
+      right: calc(50% - 18px);
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--amber);
+      color: #1a1202;
+      font-size: 10px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .nav-badge.visible { display: inline-flex; }
+
+    /* Cards & Controls (Programs / USB / Settings) */
+    .card {
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+    .card-title { font-size: 15px; font-weight: 600; }
+    .muted { font-size: 12.5px; color: var(--ink-secondary); }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .pill.ok { background: var(--green-soft); color: var(--green); }
+    .pill.warn { background: var(--amber-soft); color: var(--amber); }
+    .pill.info { background: var(--cyan-soft); color: var(--cyan); }
+
+    .btn {
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; pointer-events: none; }
+    .btn.primary { background: var(--accent); color: #fff; }
+    .btn.emerald { background: var(--green); color: #041a10; }
+    .btn.cyan { background: var(--cyan); color: #04131d; }
+    .btn.amber { background: var(--amber); color: #1a1202; }
+    .btn.outline { background: transparent; border-color: var(--border-strong); color: var(--ink); }
+    .btn.full { width: 100%; }
+    .btn-row { display: flex; align-items: center; gap: 8px; }
+    .btn-row .grow { flex: 1; }
+
+    .cli-item {
+      background: #111218;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .cli-item.ready { border-color: rgba(34, 197, 94, 0.35); }
+    .cli-top { display: flex; align-items: center; gap: 10px; }
+    .cli-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .cli-info { flex: 1; min-width: 0; }
+    .cli-name-row { display: flex; align-items: center; gap: 6px; }
+    .cli-name { font-weight: 600; font-size: 14px; }
+    .cli-ver { font-size: 11.5px; color: var(--ink-secondary); font-family: var(--font-mono); }
+    .cli-sub { font-size: 12px; color: var(--ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .progress-bar {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--green);
+      transition: width 220ms ease;
+    }
+
+    .perm-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: #111218;
+      border: 1px solid var(--border);
+    }
+    .perm-row.ok { border-color: rgba(34, 197, 94, 0.3); }
+
+    .terminal {
+      background: #090a0f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #d4d4d8;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .field {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: #0a0b0f;
+      color: var(--ink);
+      font: inherit;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .field:focus { border-color: var(--accent); }
+
+    /* Drawer & Modal */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      z-index: 40;
+    }
+    .overlay.open { display: flex; }
+    .drawer {
+      width: 82%;
+      max-width: 310px;
+      height: 100%;
+      background: var(--bg-raised);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 10px;
+    }
+    .drawer-list {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sess-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .sess-item.active { border-color: var(--accent); background: var(--accent-soft); }
+    .sess-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
+    .modal-wrap {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 50;
+    }
+    .modal-wrap.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 380px;
+      max-height: 84vh;
+      overflow-y: auto;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal h3 { font-size: 16px; font-weight: 700; }
+    .picker-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: #111218;
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .picker-item.selected { border-color: var(--cyan); background: var(--cyan-soft); }
+    .picker-item.disabled { opacity: 0.45; pointer-events: none; }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.92);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 60;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 100%; max-height: 100%; border-radius: 10px; object-fit: contain; }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- TopBar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn ghost" id="btnDrawer" title="Sessions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+      </button>
+      <span class="brand-title">me.things</span>
+      <span class="status-dot" id="statusDot"></span>
+      <span class="status-label" id="statusLabel">READY</span>
+    </div>
+    <div class="topbar-actions" id="chatTopActions">
+      <button class="icon-btn agent-btn" id="btnAgentPicker" title="エージェント / モデル切替">
+        <img id="activeAgentIcon" src="/icons/agy.png" alt="agent" />
+      </button>
+      <button class="icon-btn" id="btnNewChat" title="新規チャット">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button class="icon-btn" id="btnClearChat" title="チャット履歴をクリア">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="pages">
+    <!-- TAB 0: AGENT CHAT -->
+    <section class="page active" id="page-agent">
+      <div class="slam-hud" id="slamHud">
+        <div class="slam-hud-row" id="slamHudToggle">
+          <span id="slamHudText">SLAM ACTIVE</span>
+          <span id="slamHudChevron">▾ MAP</span>
+        </div>
+        <img class="slam-map-img" id="slamMapImg" alt="Live SLAM Map" />
+      </div>
+
+      <div class="chat-list" id="chatList"></div>
+
+      <div class="composer-wrap">
+        <div class="attach-preview" id="attachPreview">
+          <span id="attachName"></span>
+          <button class="icon-btn ghost" style="width:26px;height:26px" id="btnClearAttach">✕</button>
+        </div>
+        <div class="composer-box">
+          <button class="icon-btn ghost" style="width:34px;height:34px" id="btnAttach" title="画像・ファイルを添付">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
+          <textarea class="composer-input" id="chatInput" rows="1" placeholder="メッセージを入力..."></textarea>
+          <button class="send-btn" id="btnSend" title="送信">
+            <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: PROGRAMS -->
+    <section class="page" id="page-programs">
+      <div class="scroll-page" id="programsContent"></div>
+    </section>
+
+    <!-- TAB 2: USB / M5 -->
+    <section class="page" id="page-usb">
+      <div class="scroll-page" id="usbContent"></div>
+    </section>
+
+    <!-- TAB 3: SETTINGS & SETUP -->
+    <section class="page" id="page-settings">
+      <div class="scroll-page" id="settingsContent"></div>
+    </section>
+  </main>
+
+  <!-- Bottom Navigation -->
+  <nav class="bottom-nav">
+    <button class="nav-item active" data-tab="agent">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Agent</span>
+    </button>
+    <button class="nav-item" data-tab="programs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+      <span>Programs</span>
+    </button>
+    <button class="nav-item" data-tab="usb">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+      <span>USB/M5</span>
+    </button>
+    <button class="nav-item" data-tab="settings">
+      <span class="nav-badge" id="settingsBadge"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+</div>
+
+<!-- Sessions Drawer -->
+<div class="overlay" id="drawerOverlay">
+  <div class="drawer" id="drawerPanel">
+    <div class="card-header">
+      <span class="card-title">チャット履歴</span>
+      <button class="btn primary" style="padding:6px 10px;font-size:12px" id="btnDrawerNew">＋ 新規</button>
+    </div>
+    <div class="drawer-list" id="sessionsList"></div>
+  </div>
+</div>
+
+<!-- Reusable Modal -->
+<div class="modal-wrap" id="modalWrap">
+  <div class="modal" id="modalBox"></div>
+</div>
+
+<!-- Image Lightbox -->
+<div class="lightbox" id="lightbox">
+  <img id="lightboxImg" alt="preview" />
+</div>
+
+<script>
+(() => {
+  const CLIS = [
+    { id: 'agy', name: 'Antigravity CLI', short: 'Antigravity', icon: '/icons/agy.png' },
+    { id: 'claude', name: 'Claude Code', short: 'Claude', icon: '/icons/claude.png' },
+    { id: 'codex', name: 'OpenAI Codex', short: 'Codex', icon: '/icons/codex.png' },
+  ];
+
+  let activeTab = 'agent';
+  let uiState = null;
+  let lastEntriesSig = '';
+  let lastSettingsSig = '';
+  let lastProgramsSig = '';
+  let pendingAttachment = null;
+  let slamExpanded = false;
+  let lastSlamMapFetch = 0;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const bridge = () => window.MethingsBridge || null;
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts,
+    });
+    return res.json();
+  }
+
+  /* Simple, clean Markdown renderer */
+  function renderMd(raw) {
+    let text = String(raw || '');
+    const codeBlocks = [];
+    text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+      return `\u0000CB${idx}\u0000`;
+    });
+    const lines = text.split('\n');
+    let html = '';
+    let inUl = false;
+    let inOl = false;
+    const closeLists = () => {
+      if (inUl) { html += '</ul>'; inUl = false; }
+      if (inOl) { html += '</ol>'; inOl = false; }
+    };
+    const inline = (s) => esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+
+    for (const line of lines) {
+      if (/^\u0000CB\d+\u0000$/.test(line.trim())) {
+        closeLists();
+        html += line.trim();
+      } else if (/^---+$/.test(line.trim())) {
+        closeLists();
+        html += '<hr />';
+      } else if (/^###\s+(.+)/.test(line)) {
+        closeLists();
+        html += `<h3>${inline(line.replace(/^###\s+/, ''))}</h3>`;
+      } else if (/^##\s+(.+)/.test(line)) {
+        closeLists();
+        html += `<h2>${inline(line.replace(/^##\s+/, ''))}</h2>`;
+      } else if (/^#\s+(.+)/.test(line)) {
+        closeLists();
+        html += `<h1>${inline(line.replace(/^#\s+/, ''))}</h1>`;
+      } else if (/^\s*[-*•]\s+(.+)/.test(line)) {
+        if (inOl) { html += '</ol>'; inOl = false; }
+        if (!inUl) { html += '<ul>'; inUl = true; }
+        html += `<li>${inline(line.replace(/^\s*[-*•]\s+/, ''))}</li>`;
+      } else if (/^\s*\d+\.\s+(.+)/.test(line)) {
+        if (inUl) { html += '</ul>'; inUl = false; }
+        if (!inOl) { html += '<ol>'; inOl = true; }
+        html += `<li>${inline(line.replace(/^\s*\d+\.\s+/, ''))}</li>`;
+      } else if (line.trim() === '') {
+        closeLists();
+      } else {
+        closeLists();
+        html += `<p>${inline(line)}</p>`;
+      }
+    }
+    closeLists();
+    return html.replace(/\u0000CB(\d+)\u0000/g, (_, i) => codeBlocks[Number(i)]);
+  }
+
+  /* Modal helpers */
+  function openModal(html) {
+    $('modalBox').innerHTML = html;
+    $('modalWrap').classList.add('open');
+  }
+  function closeModal() {
+    $('modalWrap').classList.remove('open');
+  }
+  $('modalWrap').addEventListener('click', (e) => {
+    if (e.target === $('modalWrap')) closeModal();
+  });
+
+  function showLightbox(src) {
+    $('lightboxImg').src = src;
+    $('lightbox').classList.add('open');
+  }
+  $('lightbox').addEventListener('click', () => $('lightbox').classList.remove('open'));
+
+  /* Tabs */
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
+    $('page-' + tab).classList.add('active');
+    document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
+    $('chatTopActions').style.display = tab === 'agent' ? 'flex' : 'none';
+    if (tab === 'programs') loadPrograms(true);
+    if (tab === 'usb') renderUsb();
+    if (tab === 'settings') {
+      api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
+      if (uiState) renderSettings(uiState, true);
+    }
+  }
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  /* Drawer (Sessions) */
+  async function openDrawer() {
+    $('drawerOverlay').classList.add('open');
+    const data = await api('/sessions');
+    const activeId = uiState?.status?.active_session_id || '';
+    const list = $('sessionsList');
+    list.innerHTML = (data.sessions || []).map((s) => `
+      <div class="sess-item ${s.id === activeId ? 'active' : ''}" data-id="${esc(s.id)}">
+        <span class="sess-title">${esc(s.title || 'New Chat')}</span>
+        <button class="icon-btn ghost" style="width:28px;height:28px" data-del="${esc(s.id)}">✕</button>
+      </div>
+    `).join('') || '<p class="muted">履歴はありません</p>';
+    list.querySelectorAll('.sess-item').forEach((el) => {
+      el.addEventListener('click', async (e) => {
+        if (e.target.dataset.del) {
+          e.stopPropagation();
+          await api(`/sessions?id=${encodeURIComponent(e.target.dataset.del)}`, { method: 'DELETE' });
+          openDrawer();
+          return;
+        }
+        await api('/sessions/switch', { method: 'POST', body: JSON.stringify({ id: el.dataset.id }) });
+        $('drawerOverlay').classList.remove('open');
+        lastEntriesSig = '';
+        pollOnce();
+      });
+    });
+  }
+  $('btnDrawer').addEventListener('click', openDrawer);
+  $('drawerOverlay').addEventListener('click', (e) => {
+    if (e.target === $('drawerOverlay')) $('drawerOverlay').classList.remove('open');
+  });
+  $('btnDrawerNew').addEventListener('click', async () => {
+    await api('/sessions/new', { method: 'POST' });
+    $('drawerOverlay').classList.remove('open');
+    lastEntriesSig = '';
+    pollOnce();
+  });
+
+  /* TopBar Actions */
+  $('btnNewChat').addEventListener('click', async () => {
+    await api('/sessions/new', { method: 'POST' });
+    lastEntriesSig = '';
+    pollOnce();
+  });
+  $('btnClearChat').addEventListener('click', () => {
+    openModal(`
+      <h3>チャット履歴をクリア</h3>
+      <p class="muted">現在のチャット履歴と会話コンテキストを消去しますか？</p>
+      <div class="btn-row">
+        <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+        <button class="btn amber grow" id="confirmClearBtn">クリア</button>
+      </div>
+    `);
+    $('confirmClearBtn').onclick = async () => {
+      closeModal();
+      await api('/chat/clear', { method: 'POST' });
+      lastEntriesSig = '';
+      pollOnce();
+    };
+  });
+  window._closeModal = closeModal;
+
+  /* Agent & Model Picker Modal */
+  function openAgentPicker() {
+    if (!uiState) return;
+    const t = uiState.termux;
+    const authed = new Set(t.authenticated_clis || []);
+    let selCli = t.selected_cli || 'agy';
+    const renderPicker = () => {
+      const curModel = (t.selected_models && t.selected_models[selCli]) || '';
+      const models = selCli === 'agy'
+        ? [{ id: '', label: 'デフォルト (CLI設定)' }, ...((t.available_agy_models && t.available_agy_models.length) ? t.available_agy_models : [
+            { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+            { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
+            { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
+            { id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
+            { id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
+          ])]
+        : selCli === 'claude'
+        ? [
+            { id: '', label: 'デフォルト (CLI設定)' },
+            { id: 'opus', label: 'Claude Opus (最新)' },
+            { id: 'sonnet', label: 'Claude Sonnet (最新)' },
+            { id: 'haiku', label: 'Claude Haiku (高速)' },
+          ]
+        : [
+            { id: '', label: 'デフォルト (CLI設定)' },
+            { id: 'gpt-5.4', label: 'GPT-5.4' },
+            { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
+            { id: 'gpt-5.2-codex', label: 'GPT-5.2 Codex' },
+            { id: 'gpt-5-mini', label: 'GPT-5 Mini (高速)' },
+            { id: 'o3', label: 'o3' },
+          ];
+
+      openModal(`
+        <h3>エージェント / モデル選択</h3>
+        <div class="section-label">エージェント</div>
+        ${CLIS.map((c) => {
+          const ok = authed.has(c.id);
+          const m = (t.selected_models && t.selected_models[c.id]) || 'デフォルトモデル';
+          return `
+            <div class="picker-item ${selCli === c.id ? 'selected' : ''} ${ok ? '' : 'disabled'}" data-pick-cli="${c.id}">
+              <img class="cli-icon" style="width:24px;height:24px" src="${c.icon}" />
+              <div class="cli-info">
+                <div class="cli-name">${c.name}</div>
+                <div class="cli-sub">${ok ? esc(m) : '未サインイン (Settingsで設定)'}</div>
+              </div>
+              ${selCli === c.id ? '<span style="color:var(--cyan)">✓</span>' : ''}
+            </div>
+          `;
+        }).join('')}
+        <div class="section-label" style="margin-top:4px">モデル (${CLIS.find(x => x.id === selCli)?.name || selCli})</div>
+        ${models.map((m) => `
+          <div class="picker-item ${curModel === m.id ? 'selected' : ''}" data-pick-model="${esc(m.id)}">
+            <div class="cli-info">
+              <div class="cli-name" style="font-size:13px">${esc(m.label)}</div>
+              ${m.id && m.id !== m.label ? `<div class="cli-ver">${esc(m.id)}</div>` : ''}
+            </div>
+            ${curModel === m.id ? '<span style="color:var(--cyan)">✓</span>' : ''}
+          </div>
+        `).join('')}
+        <input class="field" id="customModelInput" value="${esc(curModel)}" placeholder="カスタムモデル名（空欄でデフォルト）" />
+        <div class="btn-row">
+          <button class="btn primary full" id="btnClosePicker">閉じる</button>
+        </div>
+      `);
+
+      $('modalBox').querySelectorAll('[data-pick-cli]').forEach((el) => {
+        el.onclick = async () => {
+          selCli = el.dataset.pickCli;
+          t.selected_cli = selCli;
+          await api('/ui/cli/select', { method: 'POST', body: JSON.stringify({ cli: selCli }) });
+          renderPicker();
+        };
+      });
+      $('modalBox').querySelectorAll('[data-pick-model]').forEach((el) => {
+        el.onclick = async () => {
+          const mid = el.dataset.pickModel;
+          t.selected_models = t.selected_models || {};
+          t.selected_models[selCli] = mid;
+          await api('/ui/cli/select', { method: 'POST', body: JSON.stringify({ cli: selCli, model: mid }) });
+          renderPicker();
+        };
+      });
+      $('btnClosePicker').onclick = async () => {
+        const custom = $('customModelInput').value.trim();
+        if (custom !== curModel) {
+          await api('/ui/cli/select', { method: 'POST', body: JSON.stringify({ cli: selCli, model: custom }) });
+        }
+        closeModal();
+        pollOnce();
+      };
+    };
+    renderPicker();
+  }
+  $('btnAgentPicker').addEventListener('click', openAgentPicker);
+
+  /* Live SLAM HUD toggle */
+  $('slamHudToggle').addEventListener('click', () => {
+    slamExpanded = !slamExpanded;
+    $('slamHud').classList.toggle('expanded', slamExpanded);
+    $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
+    if (slamExpanded) {
+      $('slamMapImg').src = `/ui/slam_map.jpg?t=${Date.now()}`;
+    }
+  });
+  $('slamMapImg').addEventListener('click', () => showLightbox($('slamMapImg').src));
+
+  /* Chat rendering */
+  function renderChatEntries(entries) {
+    const sig = entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
+    if (sig === lastEntriesSig) return;
+    lastEntriesSig = sig;
+
+    const list = $('chatList');
+    const nearBottom = (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
+
+    if (!entries.length) {
+      list.innerHTML = `
+        <div class="empty-hero">
+          <h2>me.things</h2>
+          <p>Antigravity / Claude Code / Codex から Android のカメラ・センサー・SLAM・M5Stack を直接操れます。</p>
+          <div class="quick-chips">
+            <button class="chip" data-qp="背面カメラで今の周囲を撮って状況を教えて">📷 周囲を確認</button>
+            <button class="chip" data-qp="接続されているUSBデバイスとセンサー値を確認して">🔌 USB・センサー確認</button>
+            <button class="chip" data-qp="部屋の中を広域にマッピングしながら、ミッキーマウスのぬいぐるみを探してください。">🤖 ミッキー探索</button>
+          </div>
+        </div>
+      `;
+      list.querySelectorAll('[data-qp]').forEach((b) => {
+        b.onclick = () => sendPrompt(b.dataset.qp);
+      });
+      return;
+    }
+
+    list.innerHTML = entries.map((e) => {
+      if (e.role === 'USER') {
+        const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
+        return `<div class="msg-row user">${imgHtml}${e.text ? `<div class="bubble-user">${esc(e.text)}</div>` : ''}</div>`;
+      }
+      if (e.role === 'ASSISTANT') {
+        return `<div class="msg-row assistant"><div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
+      }
+      if (e.role === 'ERROR') {
+        return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}</div></div>`;
+      }
+      // TOOL
+      const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
+      return `
+        <div class="tool-card">
+          <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
+            <div class="tool-head-left">
+              <span class="tool-name">${esc(e.title || 'Tool')}</span>
+            </div>
+            <span style="font-size:11px;color:var(--ink-muted)">詳細 ▾</span>
+          </div>
+          <div class="tool-body">${esc(e.text || '')}</div>
+          ${imgHtml}
+        </div>
+      `;
+    }).join('');
+
+    list.querySelectorAll('[data-lb]').forEach((img) => {
+      img.onclick = () => showLightbox(img.dataset.lb);
+    });
+    if (nearBottom) {
+      list.scrollTop = list.scrollHeight;
+    }
+  }
+
+  /* Composer & Attachments */
+  const chatInput = $('chatInput');
+  chatInput.addEventListener('input', () => {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+  });
+  $('btnAttach').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    if (file.type.startsWith('image/')) {
+      reader.onload = () => {
+        const b64 = String(reader.result || '').split(',')[1] || '';
+        pendingAttachment = { name: file.name, image_base64: b64 };
+        $('attachName').textContent = `🖼 ${file.name}`;
+        $('attachPreview').classList.add('visible');
+      };
+      reader.readAsDataURL(file);
+    } else {
+      reader.onload = () => {
+        pendingAttachment = { name: file.name, text: String(reader.result || '').slice(0, 12000) };
+        $('attachName').textContent = `📄 ${file.name}`;
+        $('attachPreview').classList.add('visible');
+      };
+      reader.readAsText(file);
+    }
+    e.target.value = '';
+  });
+  $('btnClearAttach').addEventListener('click', () => {
+    pendingAttachment = null;
+    $('attachPreview').classList.remove('visible');
+  });
+
+  async function sendPrompt(overrideText) {
+    if (uiState?.status?.running && !overrideText) {
+      await api('/cancel', { method: 'POST' });
+      pollOnce();
+      return;
+    }
+    const text = (overrideText ?? chatInput.value).trim();
+    if (!text && !pendingAttachment) return;
+    if (!overrideText) {
+      chatInput.value = '';
+      chatInput.style.height = 'auto';
+    }
+    const payload = { prompt: text, wait: false };
+    if (pendingAttachment?.image_base64) {
+      payload.image_base64 = pendingAttachment.image_base64;
+      payload.image_name = pendingAttachment.name;
+    } else if (pendingAttachment?.text) {
+      payload.prompt = `${text}\n\nAttached file \`${pendingAttachment.name}\`:\n\`\`\`\n${pendingAttachment.text}\n\`\`\``;
+    }
+    pendingAttachment = null;
+    $('attachPreview').classList.remove('visible');
+    await api('/chat', { method: 'POST', body: JSON.stringify(payload) });
+    pollOnce();
+  }
+  $('btnSend').addEventListener('click', () => sendPrompt());
+
+  /* Programs Tab */
+  async function loadPrograms(force = false) {
+    const data = await api('/programs');
+    const progs = data.programs || [];
+    const sig = JSON.stringify(progs);
+    if (!force && sig === lastProgramsSig) return;
+    lastProgramsSig = sig;
+
+    const wrap = $('programsContent');
+    wrap.innerHTML = `
+      <div class="card-header">
+        <div>
+          <div class="section-label">Autonomous Programs</div>
+          <div class="card-title">定期・ワンショット実行</div>
+        </div>
+        <button class="btn primary" style="padding:7px 12px;font-size:12px" id="btnAddProg">＋ 追加</button>
+      </div>
+      ${progs.map((p) => `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">${esc(p.name)}</div>
+              <div class="muted">${p.trigger === 'periodic' ? `定期 (${p.interval_sec}秒ごと)` : '手動 (1回実行)'}${p.last_run_at ? ` ・最終: ${esc(p.last_run_at)}` : ''}</div>
+            </div>
+            <span class="pill ${p.is_running ? 'info' : (p.enabled ? 'ok' : 'warn')}">${p.is_running ? '実行中' : (p.trigger === 'periodic' ? (p.enabled ? 'ON' : 'OFF') : '待機')}</span>
+          </div>
+          <div class="muted">${esc(p.prompt)}</div>
+          ${p.last_output ? `<div class="terminal">${esc(p.last_output)}</div>` : ''}
+          <div class="btn-row">
+            ${p.is_running
+              ? `<button class="btn amber grow" data-pstop="${esc(p.id)}">停止</button>`
+              : `<button class="btn emerald grow" data-prun="${esc(p.id)}">今すぐ実行</button>`}
+            ${p.trigger === 'periodic' ? `<button class="btn outline" data-ptog="${esc(p.id)}" data-pen="${!p.enabled}">${p.enabled ? '自動停止' : '自動ON'}</button>` : ''}
+            <button class="icon-btn" data-pdel="${esc(p.id)}" title="削除">✕</button>
+          </div>
+        </div>
+      `).join('')}
+    `;
+
+    $('btnAddProg').onclick = () => {
+      openModal(`
+        <h3>プログラムを作成</h3>
+        <input class="field" id="npName" placeholder="名前（例: 部屋の見守りスキャン）" />
+        <textarea class="field" id="npPrompt" rows="4" placeholder="実行する指示プロンプト"></textarea>
+        <div class="btn-row">
+          <select class="field" id="npTrig">
+            <option value="manual">手動 (1回実行)</option>
+            <option value="periodic">定期ループ</option>
+          </select>
+          <input class="field" id="npInt" type="number" value="60" style="width:100px" placeholder="秒" />
+        </div>
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+          <button class="btn primary grow" id="npSave">保存</button>
+        </div>
+      `);
+      $('npSave').onclick = async () => {
+        const name = $('npName').value.trim();
+        const prompt = $('npPrompt').value.trim();
+        if (!name || !prompt) return;
+        await api('/programs', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            prompt,
+            trigger: $('npTrig').value,
+            interval_sec: Number($('npInt').value) || 60,
+            enabled: false,
+          }),
+        });
+        closeModal();
+        loadPrograms(true);
+      };
+    };
+    wrap.querySelectorAll('[data-prun]').forEach((b) => b.onclick = async () => { await api('/programs/run', { method: 'POST', body: JSON.stringify({ id: b.dataset.prun }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-pstop]').forEach((b) => b.onclick = async () => { await api('/programs/stop', { method: 'POST', body: JSON.stringify({ id: b.dataset.pstop }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-ptog]').forEach((b) => b.onclick = async () => { await api('/programs/toggle', { method: 'POST', body: JSON.stringify({ id: b.dataset.ptog, enabled: b.dataset.pen === 'true' }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-pdel]').forEach((b) => b.onclick = async () => { await api(`/programs?id=${encodeURIComponent(b.dataset.pdel)}`, { method: 'DELETE' }); loadPrograms(true); });
+  }
+
+  /* USB / M5 Tab */
+  let usbOutput = 'USB デバイスを確認してください。';
+  async function renderUsb() {
+    const wrap = $('usbContent');
+    const isOpen = !!uiState?.status?.usb_open;
+    const count = uiState?.status?.usb_devices || 0;
+    wrap.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">USB Serial / M5Stack</div>
+            <div class="card-title">ハードウェア接続</div>
+          </div>
+          <span class="pill ${isOpen ? 'ok' : 'warn'}">${isOpen ? 'OPEN' : `検出: ${count}`}</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn outline grow" id="uScan">スキャン</button>
+          <button class="btn ${isOpen ? 'amber' : 'emerald'} grow" id="uToggle">${isOpen ? '切断' : '115200bps 接続'}</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-label">MicroPython REPL</div>
+        <textarea class="field" id="mpyCode" rows="3" style="font-family:var(--font-mono);font-size:12.5px">import sys; print(sys.implementation)</textarea>
+        <button class="btn cyan full" id="uRunMpy">MicroPython 実行</button>
+        <div class="terminal" id="usbTerm">${esc(usbOutput)}</div>
+      </div>
+    `;
+    $('uScan').onclick = async () => {
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'serial_list', arguments: {} }) });
+      usbOutput = r.text || JSON.stringify(r);
+      $('usbTerm').textContent = usbOutput;
+    };
+    $('uToggle').onclick = async () => {
+      const name = isOpen ? 'serial_close' : 'serial_open';
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name, arguments: isOpen ? {} : { baud_rate: 115200 } }) });
+      usbOutput = r.text || JSON.stringify(r);
+      pollOnce();
+      renderUsb();
+    };
+    $('uRunMpy').onclick = async () => {
+      const code = $('mpyCode').value;
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'mpy_exec', arguments: { code } }) });
+      usbOutput = r.text || JSON.stringify(r);
+      $('usbTerm').textContent = usbOutput;
+    };
+  }
+
+  /* Settings & Setup Tab */
+  function renderSettings(st, force = false) {
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, v: st.status.app_version });
+    if (!force && sig === lastSettingsSig) return;
+    lastSettingsSig = sig;
+
+    const t = st.termux;
+    const p = st.permissions;
+    const inst = new Set(t.installed_clis || []);
+    const auth = new Set(t.authenticated_clis || []);
+    const anyBusy = !!(t.installing_cli || t.checking_cli);
+    const updates = Object.entries(t.cli_updates || {}).filter(([, u]) => u.has_update);
+
+    let harnessHtml = '';
+    if (t.stage === 'NEED_TERMUX') {
+      harnessHtml = `
+        <p class="muted">まず CLI 実行の土台となる Termux (GitHub arm64版) を導入します。</p>
+        ${t.download_progress != null ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.download_progress}%"></div></div>` : ''}
+        <button class="btn cyan full" id="tDlApk">Termux をダウンロードして導入</button>
+      `;
+    } else if (t.stage === 'NEED_RUN_COMMAND_PERMISSION') {
+      harnessHtml = `
+        <p class="muted">me.things から Termux を自動実行するための権限を許可してください。</p>
+        <button class="btn cyan full" id="tGrantRun">Termux 実行権限を許可</button>
+      `;
+    } else if (t.stage === 'NEED_EXTERNAL_APPS') {
+      harnessHtml = `
+        <p class="muted">初回のみ、Termux に以下のコマンドを貼り付けて実行してください（完了すると自動で戻ります）。</p>
+        <div class="terminal">${esc(t.enable_cmd)}</div>
+        <button class="btn cyan full" id="tCopyOpen">コマンドをコピーして Termux を開く</button>
+        <button class="btn outline full" id="tMarkExt">すでに設定済み → 次へ進む</button>
+      `;
+    } else if (t.stage === 'NEED_BASE_UBUNTU') {
+      harnessHtml = `
+        <p class="muted">最小限のベース環境（Ubuntu arm64）を構築します（約1〜2分）。</p>
+        <button class="btn emerald full" id="tInstallBase">ベース環境 (Ubuntu) を構築する</button>
+      `;
+    } else if (t.stage === 'BOOTSTRAPPING') {
+      harnessHtml = `
+        <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(t.running_job_label || '処理中...')}</span><strong style="color:var(--green)">${t.job_progress}%</strong></div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>
+        <button class="btn outline full" id="tCancelJob">キャンセル</button>
+      `;
+    } else {
+      const updateBanner = updates.length ? `
+        <div class="cli-item" style="border-color:rgba(245,158,11,0.5);background:var(--amber-soft)">
+          <div class="card-header">
+            <strong style="color:var(--amber);font-size:13px">CLI アップデートあり (${updates.length}件)</strong>
+            <button class="btn amber" style="padding:5px 10px;font-size:12px" id="tUpdAll" ${anyBusy ? 'disabled' : ''}>すべて更新</button>
+          </div>
+          ${updates.map(([id, u]) => `
+            <div class="card-header">
+              <span style="font-size:12.5px">${CLIS.find(c => c.id === id)?.name || id} (v${esc(u.current)} → v${esc(u.latest)})</span>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px;border-color:var(--amber);color:var(--amber)" data-upd="${id}" ${anyBusy ? 'disabled' : ''}>更新</button>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+
+      harnessHtml = `
+        ${updateBanner}
+        ${CLIS.map((c) => {
+          const isInst = inst.has(c.id);
+          const isAuth = auth.has(c.id);
+          const isInstNow = t.installing_cli === c.id;
+          const isChkNow = t.checking_cli === c.id;
+          const ver = (t.cli_versions && t.cli_versions[c.id]) || (t.cli_updates?.[c.id]?.current) || '';
+          const upd = t.cli_updates?.[c.id];
+          const hlth = t.health_results?.[c.id];
+          let sub = '';
+          let subColor = 'var(--ink-secondary)';
+          if (isInstNow) { sub = t.running_job_label || '処理中...'; subColor = 'var(--cyan)'; }
+          else if (isChkNow) { sub = 'MCP & LLM 疎通確認中...'; subColor = 'var(--cyan)'; }
+          else if (hlth) { sub = hlth.message; subColor = hlth.ok ? 'var(--green)' : 'var(--amber)'; }
+          else if (upd?.has_update) { sub = `更新あり: v${upd.current} → v${upd.latest}`; subColor = 'var(--amber)'; }
+          else if (isAuth) { sub = 'MCP接続OK'; subColor = 'var(--green)'; }
+          else if (isInst) { sub = 'サインインが必要です'; subColor = 'var(--amber)'; }
+          else { sub = '未導入'; }
+
+          return `
+            <div class="cli-item ${isAuth ? 'ready' : ''}">
+              <div class="cli-top">
+                <img class="cli-icon" src="${c.icon}" alt="${c.name}" />
+                <div class="cli-info">
+                  <div class="cli-name-row">
+                    <span class="cli-name">${c.name}</span>
+                    ${isInst && ver ? `<span class="cli-ver">v${esc(ver)}</span>` : ''}
+                  </div>
+                  <div class="cli-sub" style="color:${subColor}">${esc(sub)}</div>
+                </div>
+                ${isInstNow
+                  ? `<strong style="color:var(--green);font-size:13px">${t.job_progress}%</strong>`
+                  : !isInst
+                  ? `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-inst="${c.id}" ${anyBusy ? 'disabled' : ''}>導入</button>`
+                  : `<span class="pill ${isAuth ? 'ok' : 'warn'}">${isAuth ? '準備完了' : '未サインイン'}</span>`}
+              </div>
+              ${isInst && !isInstNow ? `
+                <div class="btn-row">
+                  ${!isAuth
+                    ? `<button class="btn cyan grow" data-signin="${c.id}" ${anyBusy ? 'disabled' : ''}>サインイン</button>`
+                    : `<button class="btn emerald grow" data-health="${c.id}" ${anyBusy ? 'disabled' : ''}>${isChkNow ? '確認中...' : '疎通確認'}</button>
+                       <button class="icon-btn" data-signin="${c.id}" title="再サインイン" ${anyBusy ? 'disabled' : ''}>
+                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                       </button>`}
+                  <button class="icon-btn ${upd?.has_update ? 'amber' : ''}" data-upd-ask="${c.id}" title="アップデート" ${anyBusy ? 'disabled' : ''}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                  ${isAuth ? `
+                    <button class="icon-btn amber" data-signout="${c.id}" title="サインアウト" ${anyBusy ? 'disabled' : ''}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    </button>` : ''}
+                </div>
+              ` : ''}
+              ${isInstNow ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>` : ''}
+            </div>
+          `;
+        }).join('')}
+      `;
+    }
+
+    const permItems = [
+      { key: 'accessibility', label: 'ユーザー補助 (画面操作)', ok: p.accessibility, fn: 'openAccessibilitySettings' },
+      { key: 'notifications', label: '通知アクセス', ok: p.notifications, fn: 'openNotificationListenerSettings' },
+      { key: 'camera', label: 'カメラ権限 (Camera2 / SLAM)', ok: p.camera, fn: 'requestCameraPermission' },
+      { key: 'location', label: '位置情報権限 (GPS)', ok: p.location, fn: 'requestLocationPermission' },
+      { key: 'battery', label: 'バッテリー最適化の除外', ok: p.battery, fn: 'requestIgnoreBatteryOptimizations' },
+      { key: 'post_notifications', label: '通知権限 (常駐サービス)', ok: p.post_notifications, fn: 'requestPostNotificationsPermission' },
+      { key: 'overlay', label: '他のアプリの上に重ねて表示', ok: p.overlay, fn: 'openOverlaySettings' },
+    ];
+
+    const wrap = $('settingsContent');
+    wrap.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div class="section-label">External CLI Harness</div>
+          ${t.stage === 'READY' ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="tCheckUpd" ${anyBusy || t.checking_updates ? 'disabled' : ''}>${t.checking_updates ? '確認中...' : '更新確認'}</button>` : ''}
+        </div>
+        ${harnessHtml}
+      </div>
+
+      <div class="card">
+        <div class="section-label">Android Permissions</div>
+        ${permItems.map((it) => `
+          <div class="perm-row ${it.ok ? 'ok' : ''}">
+            <span style="font-size:13px">${it.label}</span>
+            ${it.ok
+              ? '<span class="pill ok">OK</span>'
+              : `<button class="btn outline" style="padding:5px 10px;font-size:12px" data-bridge="${it.fn}">許可</button>`}
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">App & Setup Guide</div>
+            <div class="card-title">me.things v${esc(st.status.app_version || '2.0')}</div>
+          </div>
+          <span class="pill info">v${esc(st.status.app_version || '2.0')}</span>
+        </div>
+        <p class="muted">PC (ADB) からの一発セットアップ手順は Web ガイドをご覧ください。</p>
+        <div class="btn-row">
+          <button class="btn outline grow" id="btnWebGuide">Web セットアップガイド</button>
+          <button class="btn outline" data-bridge="openInstallPermission">不明なアプリ許可</button>
+        </div>
+      </div>
+    `;
+
+    // Bind Settings actions
+    if ($('tDlApk')) $('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
+    if ($('tGrantRun')) $('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
+    if ($('tCopyOpen')) $('tCopyOpen').onclick = () => {
+      navigator.clipboard?.writeText(t.enable_cmd).catch(() => {});
+      bridge()?.copyAndOpenTermux(t.enable_cmd);
+    };
+    if ($('tMarkExt')) $('tMarkExt').onclick = () => api('/ui/termux/mark_external_apps', { method: 'POST' });
+    if ($('tInstallBase')) $('tInstallBase').onclick = () => api('/ui/termux/install_base', { method: 'POST' });
+    if ($('tCancelJob')) $('tCancelJob').onclick = () => api('/ui/cli/cancel_job', { method: 'POST' });
+    if ($('tCheckUpd')) $('tCheckUpd').onclick = () => api('/ui/cli/check_updates', { method: 'POST' });
+    if ($('tUpdAll')) $('tUpdAll').onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) });
+    if ($('btnWebGuide')) $('btnWebGuide').onclick = () => bridge()?.openUrl('https://github.com/espresso3389/methings/tree/v2');
+
+    wrap.querySelectorAll('[data-bridge]').forEach((b) => {
+      b.onclick = () => bridge()?.[b.dataset.bridge]?.();
+    });
+    wrap.querySelectorAll('[data-inst]').forEach((b) => {
+      b.onclick = () => api('/ui/cli/install', { method: 'POST', body: JSON.stringify({ cli: b.dataset.inst }) });
+    });
+    wrap.querySelectorAll('[data-health]').forEach((b) => {
+      b.onclick = () => api('/ui/cli/health', { method: 'POST', body: JSON.stringify({ cli: b.dataset.health }) });
+    });
+    wrap.querySelectorAll('[data-upd]').forEach((b) => {
+      b.onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ cli: b.dataset.upd }) });
+    });
+    wrap.querySelectorAll('[data-upd-ask]').forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.updAsk;
+        const cname = CLIS.find(x => x.id === cid)?.name || cid;
+        const ver = t.cli_versions?.[cid];
+        openModal(`
+          <h3>${cname} をアップデート</h3>
+          <p class="muted">${ver ? `現在 v${esc(ver)} です。` : ''}最新版を確認し、更新がある場合のみアップデートします。実行しますか？</p>
+          <div class="btn-row">
+            <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+            <button class="btn cyan grow" id="cfUpd">アップデート</button>
+          </div>
+        `);
+        $('cfUpd').onclick = () => { closeModal(); api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ cli: cid }) }); };
+      };
+    });
+    wrap.querySelectorAll('[data-signout]').forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.signout;
+        const cname = CLIS.find(x => x.id === cid)?.name || cid;
+        openModal(`
+          <h3>${cname} からサインアウト</h3>
+          <p class="muted">保存されているサインイン情報を削除します。よろしいですか？</p>
+          <div class="btn-row">
+            <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+            <button class="btn amber grow" id="cfOut">サインアウト</button>
+          </div>
+        `);
+        $('cfOut').onclick = () => { closeModal(); api('/ui/cli/signout', { method: 'POST', body: JSON.stringify({ cli: cid }) }); };
+      };
+    });
+    wrap.querySelectorAll('[data-signin]').forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.signin;
+        const cname = CLIS.find(x => x.id === cid)?.name || cid;
+        const isRe = auth.has(cid);
+        openModal(`
+          <h3>${cname} に${isRe ? '再' : ''}サインイン</h3>
+          <p class="muted">${isRe ? '現在サインイン済みです。再サインインすると認証情報が上書きされます。' : 'サインイン方法を選んでください。'}</p>
+          <button class="btn cyan full" id="siOauth">ブラウザでサインイン (OAuth)</button>
+          <button class="btn outline full" id="siKeyMode">APIキーでサインイン</button>
+          <div id="siKeyWrap" style="display:none;flex-direction:column;gap:8px">
+            <input class="field" id="siKeyVal" placeholder="APIキーを入力..." />
+            <button class="btn emerald full" id="siKeySave">保存してサインイン</button>
+          </div>
+          <button class="btn outline full" onclick="window._closeModal()">キャンセル</button>
+        `);
+        $('siOauth').onclick = () => { closeModal(); api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'oauth' }) }); };
+        $('siKeyMode').onclick = () => { $('siKeyWrap').style.display = 'flex'; };
+        $('siKeySave').onclick = () => {
+          const k = $('siKeyVal').value.trim();
+          if (!k) return;
+          closeModal();
+          api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'apikey', api_key: k }) });
+        };
+      };
+    });
+  }
+
+  /* Main Polling Loop (fast loopback 750ms) */
+  async function pollOnce() {
+    try {
+      const [st, ent] = await Promise.all([
+        api('/ui/state'),
+        activeTab === 'agent' ? api('/entries?last=120') : Promise.resolve(null),
+      ]);
+      uiState = st;
+
+      // TopBar status + active agent icon
+      const running = !!st.status.running;
+      $('statusDot').classList.toggle('busy', running);
+      $('statusLabel').textContent = running ? (st.status.status_text || '実行中...') : 'READY';
+      const cliObj = CLIS.find((c) => c.id === st.termux.selected_cli) || CLIS[0];
+      $('activeAgentIcon').src = cliObj.icon;
+
+      // Send / Stop button
+      const sendBtn = $('btnSend');
+      sendBtn.classList.toggle('stop', running);
+      $('sendIcon').innerHTML = running
+        ? '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>'
+        : '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>';
+
+      // Settings badge
+      const p = st.permissions;
+      const missing = [p.accessibility, p.notifications, p.camera, p.location, p.battery, p.post_notifications, p.overlay, (st.termux.base_ubuntu_ready && (st.termux.authenticated_clis || []).length > 0)].filter(x => !x).length;
+      const badge = $('settingsBadge');
+      badge.textContent = String(missing);
+      badge.classList.toggle('visible', missing > 0);
+
+      // Live SLAM HUD
+      const slam = st.slam || {};
+      const hud = $('slamHud');
+      if (slam.running) {
+        hud.classList.add('visible');
+        const pose = slam.pose || {};
+        const clr = slam.clearance || {};
+        $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}`;
+        if (slamExpanded && Date.now() - lastSlamMapFetch > 1200) {
+          lastSlamMapFetch = Date.now();
+          $('slamMapImg').src = `/ui/slam_map.jpg?t=${lastSlamMapFetch}`;
+        }
+      } else {
+        hud.classList.remove('visible');
+      }
+
+      if (ent) renderChatEntries(ent.entries || []);
+      if (activeTab === 'settings') renderSettings(st, false);
+      if (activeTab === 'programs') loadPrograms(false);
+    } catch (e) {
+      // Loopback server warming up
+    }
+  }
+
+  api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
+  pollOnce();
+  setInterval(pollOnce, 750);
+})();
+</script>
+</body>
+</html>
