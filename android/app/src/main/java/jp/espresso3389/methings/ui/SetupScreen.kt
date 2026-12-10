@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -531,6 +533,34 @@ private fun TermuxCliHarnessCard(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val termuxState by app.termuxBootstrap.status.collectAsState()
+    var pendingSignOutCli by remember { mutableStateOf<CliHarness?>(null) }
+
+    pendingSignOutCli?.let { targetCli ->
+        AlertDialog(
+            onDismissRequest = { pendingSignOutCli = null },
+            title = { Text("${targetCli.displayName} からサインアウト") },
+            text = {
+                Text("保存されている認証情報を削除します。再度利用するにはログインが必要になります。よろしいですか？")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MethingsColors.Amber,
+                        contentColor = Color(0xFF1A1202),
+                    ),
+                    onClick = {
+                        app.termuxBootstrap.signOutCli(targetCli)
+                        pendingSignOutCli = null
+                    },
+                ) { Text("サインアウト", fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSignOutCli = null }) {
+                    Text("キャンセル")
+                }
+            },
+        )
+    }
 
     LaunchedEffect(Unit) {
         app.termuxBootstrap.refreshStatus()
@@ -1076,7 +1106,7 @@ private fun TermuxCliHarnessCard(
                                             enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
                                             border = BorderStroke(1.dp, MethingsColors.Amber.copy(alpha = 0.55f)),
-                                            onClick = { app.termuxBootstrap.signOutCli(cli) },
+                                            onClick = { pendingSignOutCli = cli },
                                         ) {
                                             Text("サインアウト", fontSize = 11.sp, color = MethingsColors.Amber)
                                         }

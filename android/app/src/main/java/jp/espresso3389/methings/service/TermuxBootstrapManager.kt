@@ -238,8 +238,21 @@ class TermuxBootstrapManager(private val context: Context) {
                 pendingAuthUrl = null,
                 pendingDeviceCode = null,
                 errorText = null,
-                statusText = "${matched?.displayName ?: "CLI"} の認証が完了しました！",
+                statusText = "${matched?.displayName ?: "CLI"} のサインインが完了しました！",
             )
+            // Automatically bring me.things back to the foreground after browser OAuth finishes!
+            Handler(Looper.getMainLooper()).post {
+                runCatching {
+                    val backIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        )
+                    }
+                    if (backIntent != null) context.startActivity(backIntent)
+                }
+            }
             return
         }
         if (event == "health_result") {
@@ -929,9 +942,9 @@ EOF
             statusText = "${cli.displayName} の疎通確認を実行中...",
         )
         val probeCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "timeout 35 /root/.local/bin/agy -p 'Reply with exactly: OK' --print-timeout 30s"
-            CliHarness.CLAUDE -> "timeout 35 claude -p 'Reply with exactly: OK'"
-            CliHarness.CODEX -> "timeout 35 codex exec 'Reply with exactly: OK'"
+            CliHarness.ANTIGRAVITY -> "timeout 35 /root/.local/bin/agy -p 'Reply with exactly: OK' --print-timeout 30s </dev/null"
+            CliHarness.CLAUDE -> "timeout 35 claude -p 'Reply with exactly: OK' </dev/null"
+            CliHarness.CODEX -> "timeout 35 codex exec --skip-git-repo-check 'Reply with exactly: OK' </dev/null"
         }
         val inner = """
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
