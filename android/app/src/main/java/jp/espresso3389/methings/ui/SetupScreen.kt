@@ -745,12 +745,14 @@ private fun TermuxCliHarnessCard(
 
     LaunchedEffect(Unit) {
         app.termuxBootstrap.refreshStatus()
+        app.termuxBootstrap.syncRealCliStates(force = true)
         app.termuxBootstrap.checkCliUpdatesIfDue(force = false)
     }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 app.termuxBootstrap.refreshStatus()
+                app.termuxBootstrap.syncRealCliStates(force = false)
                 app.termuxBootstrap.checkCliUpdatesIfDue(force = false)
             }
         }

@@ -131,6 +131,41 @@ class TermuxBootstrapManager(private val context: Context) {
 
     private var lastOpenedUrl: String = ""
     private var lastOpenedAtMs: Long = 0L
+    private var lastStateSyncMs: Long = 0L
+
+    /**
+     * Queries ground-truth installed & signed-in status directly from Ubuntu's filesystem
+     * (binary presence + actual OAuth token / credentials files / ~/.methings_env).
+     */
+    fun syncRealCliStates(force: Boolean = false) {
+        val st = _status.value
+        if (!st.termuxInstalled || !st.runCommandGranted || !st.externalAppsReady) return
+        if (st.installingCli != null || st.authenticatingCli != null) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastStateSyncMs) < 8_000L) return
+        lastStateSyncMs = now
+
+        val inner = """
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            INST=""; AUTH=""
+            add_i() { [ -n "${'$'}INST" ] && INST="${'$'}INST,"; INST="${'$'}INST\"${'$'}1\""; }
+            add_a() { [ -n "${'$'}AUTH" ] && AUTH="${'$'}AUTH,"; AUTH="${'$'}AUTH\"${'$'}1\""; }
+            if [ -x /root/.local/bin/agy ]; then add_i agy; fi
+            if command -v claude >/dev/null 2>&1; then add_i claude; fi
+            if command -v codex >/dev/null 2>&1; then add_i codex; fi
+            if [ -s /root/.gemini/antigravity-cli/antigravity-oauth-token ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a agy; fi
+            if [ -s /root/.claude/.credentials.json ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
+            if [ -s /root/.codex/auth.json ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
+            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+              -d "{\"event\":\"state_sync\",\"base\":true,\"installed\":[${'$'}INST],\"authed\":[${'$'}AUTH]}" >/dev/null 2>&1 || true
+        """.trimIndent()
+        val script = """
+            if [ -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
+              proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+            fi
+        """.trimIndent()
+        runTermuxBash(script, _status.value.statusText, background = true)
+    }
 
     private fun loadPersistedStatus(): TermuxStatus {
         val rawSet = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
@@ -224,6 +259,38 @@ class TermuxBootstrapManager(private val context: Context) {
                 externalAppsReady = true,
                 errorText = null,
                 statusText = "外部実行の許可を確認しました！",
+            )
+            return
+        }
+        if (event == "state_sync") {
+            val baseReady = json.optBoolean("base", _status.value.baseUbuntuReady)
+            val instArr = json.optJSONArray("installed")
+            val authArr = json.optJSONArray("authed")
+            val instSet = mutableSetOf<CliHarness>()
+            val authSet = mutableSetOf<CliHarness>()
+            if (instArr != null) {
+                for (i in 0 until instArr.length()) {
+                    val id = instArr.optString(i)
+                    CliHarness.entries.firstOrNull { it.id == id }?.let { instSet.add(it) }
+                }
+            }
+            if (authArr != null) {
+                for (i in 0 until authArr.length()) {
+                    val id = authArr.optString(i)
+                    CliHarness.entries.firstOrNull { it.id == id }?.let { authSet.add(it) }
+                }
+            }
+            prefs.edit()
+                .putBoolean(KEY_EXTERNAL_APPS_READY, true)
+                .putBoolean(KEY_BASE_UBUNTU_READY, baseReady)
+                .putStringSet(KEY_INSTALLED_CLIS, instSet.map { it.id }.toSet())
+                .putStringSet(KEY_AUTH_CLIS, authSet.map { it.id }.toSet())
+                .apply()
+            _status.value = _status.value.copy(
+                externalAppsReady = true,
+                baseUbuntuReady = baseReady,
+                installedClis = instSet,
+                authenticatedClis = authSet,
             )
             return
         }
@@ -971,7 +1038,7 @@ EOF
             statusText = "${cli.displayName} からサインアウトしました",
         )
         val clearCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf /root/.gemini/antigravity-cli/oauth* /root/.gemini/antigravity-cli/credentials* /root/.config/antigravity* 2>/dev/null || true"
+            CliHarness.ANTIGRAVITY -> "sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf /root/.gemini/antigravity-cli/antigravity-oauth-token /root/.gemini/antigravity-cli/oauth* /root/.gemini/antigravity-cli/credentials* 2>/dev/null || true"
             CliHarness.CLAUDE -> "sed -i '/^export ANTHROPIC_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (claude auth logout 2>/dev/null || true); rm -rf /root/.claude/.credentials.json /root/.claude/auth* 2>/dev/null || true"
             CliHarness.CODEX -> "sed -i '/^export OPENAI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (codex logout 2>/dev/null || true); rm -rf /root/.codex/auth.json 2>/dev/null || true"
         }
