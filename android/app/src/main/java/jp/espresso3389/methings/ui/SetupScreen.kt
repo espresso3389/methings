@@ -652,6 +652,97 @@ private fun TermuxCliHarnessCard(
         )
     }
 
+    // Clean modal popup while launching browser OAuth (auto-dismisses when auth_done fires)
+    termuxState.authenticatingCli?.let { authCli ->
+        var oauthCodeInput by remember(authCli) { mutableStateOf("") }
+        val browserOpened = termuxState.pendingAuthUrl != null
+        AlertDialog(
+            onDismissRequest = { app.termuxBootstrap.cancelAuthState() },
+            title = { Text("${authCli.displayName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!browserOpened) {
+                        Text(
+                            text = "ブラウザを起動しています...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MethingsColors.Cyan,
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = MethingsColors.Cyan,
+                            trackColor = MethingsColors.Border,
+                        )
+                    } else {
+                        Text(
+                            text = if (authCli == CliHarness.ANTIGRAVITY) {
+                                "ブラウザでサインイン後、表示されたコードを貼り付けてください。"
+                            } else {
+                                "ブラウザでサインインを完了してください。完了すると自動でこの画面に戻ります。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MethingsColors.TextSecondary,
+                        )
+                        if (authCli == CliHarness.ANTIGRAVITY) {
+                            OutlinedTextField(
+                                value = oauthCodeInput,
+                                onValueChange = { oauthCodeInput = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                placeholder = { Text("コードを貼り付け", fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    if (termuxState.pendingDeviceCode != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "コード: ${termuxState.pendingDeviceCode}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MethingsColors.Emerald,
+                            )
+                            OutlinedButton(
+                                shape = RoundedCornerShape(8.dp),
+                                onClick = {
+                                    copyToClipboard(context, "device_code", termuxState.pendingDeviceCode!!)
+                                    Toast.makeText(context, "コピーしました", Toast.LENGTH_SHORT).show()
+                                },
+                            ) { Text("コピー", fontSize = 11.sp) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (browserOpened && authCli == CliHarness.ANTIGRAVITY) {
+                    Button(
+                        enabled = oauthCodeInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MethingsColors.Emerald,
+                            contentColor = Color(0xFF041A13),
+                        ),
+                        onClick = {
+                            app.termuxBootstrap.submitAuthCode(authCli, oauthCodeInput)
+                            oauthCodeInput = ""
+                        },
+                    ) { Text("送信", fontWeight = FontWeight.SemiBold) }
+                } else if (browserOpened && termuxState.pendingAuthUrl != null) {
+                    TextButton(
+                        onClick = { app.termuxBootstrap.onOpenUrlRequest(termuxState.pendingAuthUrl!!) },
+                    ) { Text("ブラウザを再度開く") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { app.termuxBootstrap.cancelAuthState() }) {
+                    Text("キャンセル")
+                }
+            },
+        )
+    }
+
     LaunchedEffect(Unit) {
         app.termuxBootstrap.refreshStatus()
         app.termuxBootstrap.checkCliUpdatesIfDue(force = false)
@@ -961,90 +1052,6 @@ private fun TermuxCliHarnessCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MethingsColors.Amber,
                     )
-                }
-                if (termuxState.authenticatingCli != null) {
-                    val authCli = termuxState.authenticatingCli!!
-                    var authCodeInput by remember(authCli) { mutableStateOf("") }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MethingsColors.Cyan.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MethingsColors.Cyan.copy(alpha = 0.4f)),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "${authCli.displayName} にサインイン中...",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MethingsColors.Cyan,
-                            )
-                            Text(
-                                text = "ブラウザでログイン後にコード／キーが表示された場合は、コピーして下に貼り付けて「送信」を押してください。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MethingsColors.TextSecondary,
-                            )
-                            if (termuxState.pendingDeviceCode != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = "サインインコード: ${termuxState.pendingDeviceCode}",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MethingsColors.Emerald,
-                                    )
-                                    OutlinedButton(
-                                        shape = RoundedCornerShape(8.dp),
-                                        onClick = {
-                                            copyToClipboard(context, "device_code", termuxState.pendingDeviceCode!!)
-                                            Toast.makeText(context, "サインインコードをコピーしました", Toast.LENGTH_SHORT).show()
-                                        },
-                                    ) { Text("コピー", fontSize = 11.sp) }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OutlinedTextField(
-                                    value = authCodeInput,
-                                    onValueChange = { authCodeInput = it },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                    placeholder = { Text("サインインコードを貼り付け", fontSize = 12.sp) },
-                                )
-                                Button(
-                                    enabled = authCodeInput.isNotBlank(),
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MethingsColors.Emerald,
-                                        contentColor = Color(0xFF041A13),
-                                    ),
-                                    onClick = {
-                                        app.termuxBootstrap.submitAuthCode(authCli, authCodeInput)
-                                        authCodeInput = ""
-                                    },
-                                ) { Text("送信", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (termuxState.pendingAuthUrl != null) {
-                                    OutlinedButton(
-                                        shape = RoundedCornerShape(8.dp),
-                                        onClick = {
-                                            app.termuxBootstrap.onOpenUrlRequest(termuxState.pendingAuthUrl!!)
-                                        },
-                                    ) { Text("ブラウザを再度開く", fontSize = 11.sp) }
-                                }
-                                OutlinedButton(
-                                    shape = RoundedCornerShape(8.dp),
-                                    onClick = { app.termuxBootstrap.cancelAuthState() },
-                                ) { Text("閉じる", fontSize = 11.sp) }
-                            }
-                        }
-                    }
                 }
                 CliHarness.entries.forEach { cli ->
                     val installed = cli in termuxState.installedClis
