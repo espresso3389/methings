@@ -232,6 +232,8 @@ class MiniSlamEngine(
         robotY = root.optDouble("robot_y", 0.0)
         robotYawDeg = normalizeYaw(root.optDouble("robot_yaw_deg", 0.0))
         photoKeyframeSeq = root.optInt("photo_keyframe_seq", 0)
+        val savedCellSize = root.optDouble("cell_size_m", cellSizeM)
+        val cellScale = if (savedCellSize > 0.01 && abs(savedCellSize - cellSizeM) > 0.005) savedCellSize / cellSizeM else 1.0
         val states = CellState.entries
         val gridArr = root.optJSONArray("grid")
         if (gridArr != null) {
@@ -239,7 +241,9 @@ class MiniSlamEngine(
                 val item = gridArr.optJSONArray(i) ?: continue
                 if (item.length() >= 3) {
                     val ord = item.optInt(2, 0).coerceIn(0, states.lastIndex)
-                    grid[GridCell(item.optInt(0), item.optInt(1))] = states[ord]
+                    val gx = round(item.optInt(0) * cellScale).toInt()
+                    val gy = round(item.optInt(1) * cellScale).toInt()
+                    grid[GridCell(gx, gy)] = states[ord]
                 }
             }
         }
@@ -510,6 +514,27 @@ class MiniSlamEngine(
      * - Obstacle endpoints increment votes (+2) and require >= 3 votes (>= 2 consistent hits)
      *   before turning a cell red, preventing single-frame glare/wire artifacts from creating phantom walls.
      */
+    /**
+     * Projects an 11-beam virtual LiDAR horizontal depth fan (-27.5 deg .. +27.5 deg in 5.5 deg steps)
+     * directly into the 12cm occupancy grid for crisp room walls, furniture outlines, and doorways.
+     */
+    fun markDepthFan(centerYawDeg: Double, fanDistances: DoubleArray) {
+        val n = fanDistances.size
+        if (n == 0) return
+        val halfSpan = 27.5
+        val step = if (n > 1) (halfSpan * 2.0) / (n - 1) else 0.0
+        for (i in 0 until n) {
+            val d = fanDistances[i]
+            if (d.isNaN() || d < 0.34) continue
+            val relDeg = -halfSpan + i * step
+            val rayYaw = centerYawDeg + relDeg
+            when {
+                d <= 2.1 -> markDepthRay(rayYaw, d, isObstacle = true)
+                d > 2.1 -> markDepthRay(rayYaw, min(d - 0.25, 2.3), isObstacle = false)
+            }
+        }
+    }
+
     fun markDepthRay(
         yawDeg: Double,
         distanceM: Double,
@@ -1110,7 +1135,7 @@ class MiniSlamEngine(
         parent[start] = start
 
         var expanded = 0
-        while (queue.isNotEmpty() && expanded < 900) {
+        while (queue.isNotEmpty() && expanded < 2400) {
             val cur = queue.removeFirst()
             expanded++
             for ((dx, dy) in dirs) {
@@ -1138,6 +1163,67 @@ class MiniSlamEngine(
             }
         }
         return null
+    }
+
+    /**
+     * Exports structured JSON for the interactive HTML5 Canvas floorplan & photo-pin viewer (`GET /ui/slam_map.json`).
+     */
+    fun exportMapJson(): JSONObject = synchronized(lock) {
+        val freeArr = JSONArray()
+        val visArr = JSONArray()
+        val obsArr = JSONArray()
+        for ((c, st) in grid) {
+            when (st) {
+                CellState.FREE -> freeArr.put(JSONArray().put(c.gx).put(c.gy))
+                CellState.VISITED -> visArr.put(JSONArray().put(c.gx).put(c.gy))
+                CellState.OBSTACLE -> obsArr.put(JSONArray().put(c.gx).put(c.gy))
+                CellState.UNKNOWN -> {}
+            }
+        }
+        val trailArr = JSONArray()
+        for ((tx, ty) in trail.takeLast(260)) {
+            trailArr.put(JSONArray().put(round2(tx)).put(round2(ty)))
+        }
+        val lmArr = JSONArray()
+        for (lm in landmarks) {
+            lmArr.put(
+                JSONObject()
+                    .put("label", lm.label)
+                    .put("x", lm.x)
+                    .put("y", lm.y)
+                    .put("yaw_deg", lm.yawDeg)
+            )
+        }
+        val photoArr = JSONArray()
+        for (kf in photoKeyframes) {
+            val fname = File(kf.path).name
+            photoArr.put(
+                JSONObject().apply {
+                    put("id", kf.id)
+                    put("x", round2(kf.x))
+                    put("y", round2(kf.y))
+                    put("yaw_deg", round1(kf.yawDeg))
+                    if (!kf.tag.isNullOrBlank()) put("tag", kf.tag)
+                    if (kf.ocrSummary.isNotBlank()) put("ocr", kf.ocrSummary.take(60))
+                    if (fname.endsWith(".jpg")) put("url", "/captures/$fname")
+                }
+            )
+        }
+        JSONObject().apply {
+            put("cell_size_m", cellSizeM)
+            put("pose", poseJsonLocked())
+            put("free", freeArr)
+            put("visited", visArr)
+            put("obstacles", obsArr)
+            put("trail", trailArr)
+            put("landmarks", lmArr)
+            put("photos", photoArr)
+            lastSuggestion?.let { s ->
+                if (s.hasFrontier) {
+                    put("goal", JSONObject().put("x", s.targetX).put("y", s.targetY).put("reason", s.reason))
+                }
+            }
+        }
     }
 
     fun getStatus(): JSONObject = synchronized(lock) {

@@ -49,7 +49,7 @@ class ToolRegistry(
     @Volatile private var latestAttachmentText: String? = null
     @Volatile private var latestAttachmentName: String? = null
     @Volatile var fastVisionFallback: (suspend (prompt: String, imageBase64Jpeg: String?) -> String)? = null
-    val slamEngine = MiniSlamEngine(stateFile = File(context.filesDir, "slam_map_state.json"))
+    val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
 
     fun setReferenceImage(base64Jpeg: String?, name: String? = null) {

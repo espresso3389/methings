@@ -146,6 +146,7 @@ class ArCoreSlamEngine(
     private val pendingReanchor = AtomicReference<Triple<Double, Double, Double>?>(null)
     private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
     private val egoMask = EgoMaskTracker()
+    private val lastFanBeams = DoubleArray(11) { Double.NaN }
     private val bumpLock = Any()
     private val bumpDetector = BumpDetector()
 
@@ -592,14 +593,18 @@ class ArCoreSlamEngine(
                     }
                     val (leftM, centerM, rightM) = bands
 
-                    // Feed true metric pose & depth rays into MiniSlamEngine at ~4 Hz
-                    // Freeze map writes while tipped over or within 1.2s of recovery so tilted frames never pollute the 2D grid!
+                    // Feed true metric pose & 11-beam virtual LiDAR depth fan into MiniSlamEngine at ~4 Hz
+                    // Freeze map writes while tipped over, pose-jumped, or Z-drifted so broken frames never double-map!
                     if (!mapFrozen && now - lastMapFeedMs >= 250L) {
                         lastMapFeedMs = now
                         slamEngine.updateTruePose(mx, my, yawDeg)
-                        feedDepthToSlam(yawDeg - 22.0, leftM)
-                        feedDepthToSlam(yawDeg, centerM)
-                        feedDepthToSlam(yawDeg + 22.0, rightM)
+                        if (lastFanBeams.any { !it.isNaN() }) {
+                            slamEngine.markDepthFan(yawDeg, lastFanBeams)
+                        } else {
+                            feedDepthToSlam(yawDeg - 22.0, leftM)
+                            feedDepthToSlam(yawDeg, centerM)
+                            feedDepthToSlam(yawDeg + 22.0, rightM)
+                        }
                     }
 
                     val activeBump = if (mapFrozen) null else synchronized(bumpLock) {
@@ -711,6 +716,8 @@ class ArCoreSlamEngine(
                 val leftPts = mutableListOf<Double>()
                 val centerPts = mutableListOf<Double>()
                 val rightPts = mutableListOf<Double>()
+                val fanBins = Array(11) { mutableListOf<Double>() }
+                lastFanBeams.fill(Double.NaN)
                 while (buf.remaining() >= 4) {
                     val px = buf.get().toDouble()
                     val py = buf.get().toDouble()
@@ -726,11 +733,18 @@ class ArCoreSlamEngine(
                     if (dist < 0.34 || dist > 3.5) continue
                     val ptYaw = ((Math.toDegrees(atan2(dx, dy)) % 360.0) + 360.0) % 360.0
                     val rel = ((ptYaw - yawDeg + 540.0) % 360.0) - 180.0
+                    if (rel in -30.0..30.0) {
+                        val bIdx = (((rel + 30.0) / 60.0) * 11.0).toInt().coerceIn(0, 10)
+                        fanBins[bIdx].add(dist)
+                    }
                     when {
                         rel in -35.0..-12.0 -> leftPts.add(dist)
                         rel in -12.0..12.0 -> centerPts.add(dist)
                         rel in 12.0..35.0 -> rightPts.add(dist)
                     }
+                }
+                for (i in 0 until 11) {
+                    percentileWithMin(fanBins[i], 0.25, minCount = 3)?.let { lastFanBeams[i] = it }
                 }
                 val totalPts = leftPts.size + centerPts.size + rightPts.size
                 Triple(
@@ -796,9 +810,14 @@ class ArCoreSlamEngine(
         val leftVals = mutableListOf<Double>()
         val centerVals = mutableListOf<Double>()
         val rightVals = mutableListOf<Double>()
+        val fanBins = Array(11) { mutableListOf<Double>() }
+        lastFanBeams.fill(Double.NaN)
+        val ySpan = (sy4 - sy1).coerceAtLeast(1)
 
         var sy = sy1
         while (sy < sy4) {
+            // Portrait sensor Y goes Right (sy1, +27.5 deg) -> Left (sy4, -27.5 deg)
+            val fanIdx = (10 - (((sy - sy1) * 11) / ySpan)).coerceIn(0, 10)
             var sx = sxStart
             while (sx < sxEnd) {
                 if (!egoMask.isMasked(sx, sy, w, h)) {
@@ -808,6 +827,7 @@ class ArCoreSlamEngine(
                         val mm = sample and 0x1FFF
                         if (mm in 340..5000) {
                             val m = mm / 1000.0
+                            fanBins[fanIdx].add(m)
                             when {
                                 sy < sy2 -> rightVals.add(m)
                                 sy < sy3 -> centerVals.add(m)
@@ -819,6 +839,9 @@ class ArCoreSlamEngine(
                 sx += stepX
             }
             sy += stepY
+        }
+        for (i in 0 until 11) {
+            percentileWithMin(fanBins[i], 0.20, minCount = 4)?.let { lastFanBeams[i] = it }
         }
 
         // Use 15th percentile with minimum cluster threshold (>= 8 valid depth samples) to reject isolated wire/floor noise

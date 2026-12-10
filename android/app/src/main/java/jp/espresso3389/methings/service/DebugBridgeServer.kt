@@ -160,6 +160,10 @@ class DebugBridgeServer(
                     HttpResp(200, "image/png", bytes)
                 }
 
+                method == "GET" && path == "/ui/slam_map.json" -> {
+                    jsonResp(200, app.toolRegistry.slamEngine.exportMapJson().toString())
+                }
+
                 method == "GET" && path == "/ui/slam_map.jpg" -> {
                     val (b64, pathSaved) = app.toolRegistry.slamEngine.renderMapJpeg(app.cacheDir, 480)
                     runCatching { File(pathSaved).delete() }

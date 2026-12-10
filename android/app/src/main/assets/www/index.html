@@ -173,15 +173,50 @@
       color: var(--cyan);
       cursor: pointer;
     }
-    .slam-map-img {
-      width: 100%;
-      max-height: 200px;
-      object-fit: contain;
-      border-radius: 8px;
-      background: #090c12;
+    .slam-canvas-wrap {
       display: none;
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #090d16;
+      border: 1px solid rgba(34, 211, 238, 0.22);
     }
-    .slam-hud.expanded .slam-map-img { display: block; }
+    .slam-hud.expanded .slam-canvas-wrap { display: block; }
+    .slam-canvas {
+      width: 100%;
+      height: 220px;
+      display: block;
+      touch-action: none;
+      cursor: pointer;
+    }
+    .slam-canvas-bar {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      display: flex;
+      gap: 4px;
+      z-index: 2;
+    }
+    .slam-mini-btn {
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(11, 15, 24, 0.82);
+      color: var(--ink);
+      border-radius: 7px;
+      padding: 3px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .slam-legend {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 8px;
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      background: rgba(9, 13, 22, 0.9);
+      border-top: 1px solid rgba(255,255,255,0.06);
+    }
 
     /* Chat Timeline */
     .chat-list {
@@ -910,6 +945,9 @@
       <span class="status-label" id="statusLabel">READY</span>
     </div>
     <div class="topbar-actions" id="chatTopActions">
+      <button class="icon-btn" id="btnOpenMapModal" title="部屋マップ（SLAM & 写真ピン）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+      </button>
       <button class="icon-btn agent-btn" id="btnAgentPicker" title="エージェント / モデル切替">
         <img id="activeAgentIcon" src="/icons/agy.png" alt="agent" />
       </button>
@@ -928,9 +966,20 @@
       <div class="slam-hud" id="slamHud">
         <div class="slam-hud-row" id="slamHudToggle">
           <span id="slamHudText">SLAM ACTIVE</span>
-          <span id="slamHudChevron">▾ MAP</span>
+          <span id="slamHudChevron">▴ MAP</span>
         </div>
-        <img class="slam-map-img" id="slamMapImg" alt="Live SLAM Map" />
+        <div class="slam-canvas-wrap">
+          <div class="slam-canvas-bar">
+            <button class="slam-mini-btn" id="btnSlamZoomIn" title="拡大">＋</button>
+            <button class="slam-mini-btn" id="btnSlamZoomOut" title="縮小">－</button>
+            <button class="slam-mini-btn" id="btnSlamFull" title="全画面で開く">⛶ 拡大</button>
+          </div>
+          <canvas class="slam-canvas" id="slamCanvas"></canvas>
+          <div class="slam-legend">
+            <span>🟦床 🟥壁 📷写真ピン(タップで表示) 🟢目印</span>
+            <span id="slamPhotoCount">0枚</span>
+          </div>
+        </div>
       </div>
 
       <div class="chat-list" id="chatList"></div>
@@ -1319,16 +1368,322 @@
   }
   $('btnAgentPicker').addEventListener('click', openAgentPicker);
 
-  /* Live SLAM HUD toggle */
+  /* Interactive Roborock + Photo-Pin Floorplan Renderer */
+  let slamMapData = null;
+  let slamZoom = 1.0;
+  let slamMapView = null; // { minX, maxX, minY, maxY, scale, ox, oy, w, h }
+
+  function renderInteractiveSlamCanvas(canvas, data, zoomFactor = 1.0) {
+    if (!canvas || !data) return null;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(240, Math.round(rect.width || 340));
+    const cssH = Math.max(180, Math.round(rect.height || 220));
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Background
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const cs = data.cell_size_m || 0.12;
+    const pose = data.pose || { x: 0, y: 0, yaw_deg: 0 };
+    const free = data.free || [];
+    const visited = data.visited || [];
+    const obstacles = data.obstacles || [];
+    const trail = data.trail || [];
+    const landmarks = data.landmarks || [];
+    const photos = data.photos || [];
+
+    // Compute world bounding box
+    let minX = pose.x - 1.2, maxX = pose.x + 1.2, minY = pose.y - 1.2, maxY = pose.y + 1.2;
+    const expandCell = (arr) => {
+      for (let i = 0; i < arr.length; i++) {
+        const wx = arr[i][0] * cs, wy = arr[i][1] * cs;
+        if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+        if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+      }
+    };
+    expandCell(free); expandCell(visited); expandCell(obstacles);
+    for (const p of photos) {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+    }
+    for (const lm of landmarks) {
+      if (lm.x < minX) minX = lm.x; if (lm.x > maxX) maxX = lm.x;
+      if (lm.y < minY) minY = lm.y; if (lm.y > maxY) maxY = lm.y;
+    }
+    const padM = 0.5;
+    minX -= padM; maxX += padM; minY -= padM; maxY += padM;
+    const spanX = Math.max(2.0, maxX - minX);
+    const spanY = Math.max(2.0, maxY - minY);
+    const baseScale = Math.min((cssW - 24) / spanX, (cssH - 24) / spanY);
+    const scale = baseScale * zoomFactor;
+    const cxWorld = (minX + maxX) * 0.5;
+    const cyWorld = (minY + maxY) * 0.5;
+    const toPx = (wx, wy) => [
+      cssW * 0.5 + (wx - cxWorld) * scale,
+      cssH * 0.5 - (wy - cyWorld) * scale,
+    ];
+    const fromPx = (px, py) => [
+      cxWorld + (px - cssW * 0.5) / scale,
+      cyWorld - (py - cssH * 0.5) / scale,
+    ];
+
+    // 1m metric grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.10)';
+    ctx.lineWidth = 1;
+    const gx0 = Math.floor(minX - 2), gx1 = Math.ceil(maxX + 2);
+    const gy0 = Math.floor(minY - 2), gy1 = Math.ceil(maxY + 2);
+    for (let x = gx0; x <= gx1; x++) {
+      const [px] = toPx(x, 0);
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, cssH); ctx.stroke();
+    }
+    for (let y = gy0; y <= gy1; y++) {
+      const [, py] = toPx(0, y);
+      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(cssW, py); ctx.stroke();
+    }
+
+    // Connected floor tiles (Roborock-style seamless fill)
+    const tilePx = Math.max(2.5, cs * scale + 0.9);
+    const drawCells = (arr, color, inset = 0) => {
+      ctx.fillStyle = color;
+      const sz = Math.max(2, tilePx - inset * 2);
+      const half = sz * 0.5;
+      for (let i = 0; i < arr.length; i++) {
+        const [px, py] = toPx(arr[i][0] * cs, arr[i][1] * cs);
+        ctx.fillRect(px - half, py - half, sz, sz);
+      }
+    };
+    drawCells(free, '#162338', 0);
+    drawCells(visited, '#1e3c4c', 0);
+    // Crisp solid walls & furniture
+    drawCells(obstacles, 'rgba(248, 113, 113, 0.28)', -1.2);
+    drawCells(obstacles, '#f87171', 0.4);
+
+    // Jump-filtered smooth trail (breaks lines on > 0.55m jumps so no spaghetti!)
+    if (trail.length >= 2) {
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      for (let i = 1; i < trail.length; i++) {
+        const [x0, y0] = trail[i - 1], [x1, y1] = trail[i];
+        if (Math.hypot(x1 - x0, y1 - y0) > 0.55) continue;
+        const alpha = 0.18 + 0.72 * (i / trail.length);
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+        const [p0x, p0y] = toPx(x0, y0);
+        const [p1x, p1y] = toPx(x1, y1);
+        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke();
+      }
+    }
+
+    // Active goal ring
+    if (data.goal) {
+      const [gx, gy] = toPx(data.goal.x, data.goal.y);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(gx, gy, 8, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Photo keyframe pins (clickable cyan camera cones + dots)
+    const photoPins = [];
+    for (const p of photos) {
+      const [px, py] = toPx(p.x, p.y);
+      const rad = (p.yaw_deg || 0) * Math.PI / 180;
+      const fx = Math.sin(rad), fy = -Math.cos(rad);
+      ctx.fillStyle = p.tag ? 'rgba(52, 211, 153, 0.22)' : 'rgba(34, 211, 238, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.arc(px, py, 16, Math.atan2(fy, fx) - 0.42, Math.atan2(fy, fx) + 0.42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = p.tag ? '#34d399' : '#22d3ee';
+      ctx.beginPath(); ctx.arc(px, py, p.tag ? 4.8 : 3.6, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.2; ctx.stroke();
+      if (p.tag) {
+        ctx.font = 'bold 10px sans-serif';
+        const tw = ctx.measureText(p.tag).width;
+        ctx.fillStyle = 'rgba(6, 78, 59, 0.88)';
+        ctx.fillRect(px + 6, py - 14, tw + 8, 15);
+        ctx.fillStyle = '#a7f3d0';
+        ctx.fillText(p.tag, px + 10, py - 3);
+      }
+      photoPins.push({ px, py, photo: p });
+    }
+
+    // Landmark pills
+    const lmPins = [];
+    for (const lm of landmarks) {
+      const [lx, ly] = toPx(lm.x, lm.y);
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold 11px sans-serif';
+      const tw = ctx.measureText(lm.label).width;
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
+      ctx.fillRect(lx - tw * 0.5 - 5, ly - 22, tw + 10, 16);
+      ctx.fillStyle = '#052e16';
+      ctx.fillText(lm.label, lx - tw * 0.5, ly - 10);
+      lmPins.push({ px: lx, py: ly, lm });
+    }
+
+    // Robot avatar + 60 deg live camera FOV cone
+    const [rx, ry] = toPx(pose.x, pose.y);
+    const rRad = (pose.yaw_deg || 0) * Math.PI / 180;
+    const rAng = Math.atan2(-Math.cos(rRad), Math.sin(rRad));
+    ctx.fillStyle = 'rgba(129, 140, 248, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.arc(rx, ry, 28, rAng - 0.52, rAng + 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(rRad);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -10); ctx.lineTo(7, 7); ctx.lineTo(0, 4); ctx.lineTo(-7, 7); ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Scale bar (1.0m) + N compass
+    const barPx = Math.max(24, Math.min(100, scale));
+    const barLabel = barPx >= scale * 0.95 ? '1.0m' : `${(barPx / scale).toFixed(1)}m`;
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(10, cssH - 12); ctx.lineTo(10 + barPx, cssH - 12);
+    ctx.moveTo(10, cssH - 16); ctx.lineTo(10, cssH - 8);
+    ctx.moveTo(10 + barPx, cssH - 16); ctx.lineTo(10 + barPx, cssH - 8);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.font = '10px monospace';
+    ctx.fillText(barLabel, 14 + barPx, cssH - 9);
+    ctx.fillText('N ↑', 10, 15);
+
+    return { fromPx, photoPins, lmPins };
+  }
+
+  function handleSlamCanvasTap(canvas, view, ev) {
+    if (!view) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+
+    // 1. Hit-test photo pins first (22px radius)
+    let bestPin = null, bestD = 22;
+    for (const item of view.photoPins) {
+      const d = Math.hypot(item.px - x, item.py - y);
+      if (d < bestD) { bestD = d; bestPin = item; }
+    }
+    if (bestPin) {
+      const p = bestPin.photo;
+      const title = p.tag ? `📷 ${esc(p.tag)} (#${esc(p.id)})` : `📷 撮影ポイント #${esc(p.id)}`;
+      openModal(`
+        <h3>${title}</h3>
+        <div class="muted" style="font-family:var(--font-mono)">📍 (${p.x}m, ${p.y}m) · 向き ${p.yaw_deg}°</div>
+        ${p.url ? `<img src="${p.url}" style="width:100%;max-height:280px;object-fit:contain;border-radius:10px;background:#000" />` : '<p class="muted">画像ファイルなし</p>'}
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">閉じる</button>
+          <button class="btn cyan grow" id="btnMapGoPin">🧭 ここへ行く</button>
+        </div>
+      `);
+      $('btnMapGoPin').onclick = () => {
+        closeModal();
+        sendPrompt(`SLAMマップ上の写真 #${p.id}（座標 x=${p.x}m, y=${p.y}m, yaw=${p.yaw_deg}°）の場所へ slam_navigate_to を使って移動し、同じ向きでカメラ確認してください。`, { interrupt: true });
+      };
+      return;
+    }
+
+    // 2. Hit-test landmarks
+    for (const item of view.lmPins) {
+      if (Math.hypot(item.px - x, item.py - y) < 24) {
+        const lm = item.lm;
+        openModal(`
+          <h3>🟢 ${esc(lm.label)}</h3>
+          <div class="muted" style="font-family:var(--font-mono)">📍 (${lm.x}m, ${lm.y}m) · ${lm.yaw_deg}°</div>
+          <div class="btn-row">
+            <button class="btn outline grow" onclick="window._closeModal()">閉じる</button>
+            <button class="btn cyan grow" id="btnMapGoLm">🧭 ここへ行く</button>
+          </div>
+        `);
+        $('btnMapGoLm').onclick = () => {
+          closeModal();
+          sendPrompt(`ランドマーク「${lm.label}」（x=${lm.x}m, y=${lm.y}m）へ slam_navigate_to を使って移動してください。`, { interrupt: true });
+        };
+        return;
+      }
+    }
+
+    // 3. Empty floor tap -> offer "Go here"
+    const [wx, wy] = view.fromPx(x, y);
+    const rx = wx.toFixed(2), ry = wy.toFixed(2);
+    openModal(`
+      <h3>📍 マップ上の地点</h3>
+      <div class="muted" style="font-family:var(--font-mono)">座標: (${rx}m, ${ry}m)</div>
+      <div class="btn-row">
+        <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+        <button class="btn cyan grow" id="btnMapGoPt">🧭 ここへ移動</button>
+      </div>
+    `);
+    $('btnMapGoPt').onclick = () => {
+      closeModal();
+      sendPrompt(`SLAM座標 (x=${rx}m, y=${ry}m) へ slam_navigate_to を使って移動し、周囲を撮影して確認してください。`, { interrupt: true });
+    };
+  }
+
+  async function fetchAndDrawSlamMap() {
+    try {
+      const data = await api('/ui/slam_map.json');
+      slamMapData = data;
+      $('slamPhotoCount').textContent = `${(data.photos || []).length}枚`;
+      slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), data, slamZoom);
+    } catch (_) {}
+  }
+
+  async function openFullScreenMapModal() {
+    try { slamMapData = await api('/ui/slam_map.json'); } catch (_) {}
+    openModal(`
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3>🗺 部屋マップ (${(slamMapData?.photos || []).length}枚の写真ピン)</h3>
+        <button class="icon-btn ghost" style="width:30px;height:30px" onclick="window._closeModal()">✕</button>
+      </div>
+      <div class="muted" style="font-size:11.5px">📷 シアンのピンをタップするとその場所の写真が見れます。床をタップするとそこへ移動できます。</div>
+      <canvas id="fullSlamCanvas" style="width:100%;height:360px;border-radius:10px;background:#090d16;border:1px solid rgba(34,211,238,0.25);display:block"></canvas>
+      <div class="btn-row">
+        <button class="btn outline" id="fmZOut">－</button>
+        <button class="btn outline" id="fmZIn">＋</button>
+        <button class="btn outline grow" id="fmReset">マップ初期化</button>
+        <button class="btn primary grow" onclick="window._closeModal()">閉じる</button>
+      </div>
+    `);
+    let fz = 1.0;
+    let fView = renderInteractiveSlamCanvas($('fullSlamCanvas'), slamMapData, fz);
+    $('fullSlamCanvas').onclick = (ev) => handleSlamCanvasTap($('fullSlamCanvas'), fView, ev);
+    $('fmZIn').onclick = () => { fz = Math.min(3.5, fz * 1.3); fView = renderInteractiveSlamCanvas($('fullSlamCanvas'), slamMapData, fz); };
+    $('fmZOut').onclick = () => { fz = Math.max(0.5, fz / 1.3); fView = renderInteractiveSlamCanvas($('fullSlamCanvas'), slamMapData, fz); };
+    $('fmReset').onclick = async () => {
+      await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'slam_reset', arguments: {} }) });
+      slamMapData = await api('/ui/slam_map.json');
+      fView = renderInteractiveSlamCanvas($('fullSlamCanvas'), slamMapData, fz);
+      slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamZoom);
+    };
+  }
+
+  /* Live SLAM HUD toggle & interactive buttons */
   $('slamHudToggle').addEventListener('click', () => {
     slamExpanded = !slamExpanded;
     $('slamHud').classList.toggle('expanded', slamExpanded);
     $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
-    if (slamExpanded) {
-      $('slamMapImg').src = `/ui/slam_map.jpg?t=${Date.now()}`;
-    }
+    if (slamExpanded) fetchAndDrawSlamMap();
   });
-  $('slamMapImg').addEventListener('click', () => showLightbox($('slamMapImg').src));
+  $('slamCanvas').addEventListener('click', (ev) => handleSlamCanvasTap($('slamCanvas'), slamMapView, ev));
+  $('btnSlamZoomIn').addEventListener('click', (e) => { e.stopPropagation(); slamZoom = Math.min(3.5, slamZoom * 1.3); slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamZoom); });
+  $('btnSlamZoomOut').addEventListener('click', (e) => { e.stopPropagation(); slamZoom = Math.max(0.5, slamZoom / 1.3); slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamZoom); });
+  $('btnSlamFull').addEventListener('click', (e) => { e.stopPropagation(); openFullScreenMapModal(); });
+  $('btnOpenMapModal').addEventListener('click', openFullScreenMapModal);
 
   /* Chat rendering */
   function renderChatEntries(entries) {
@@ -2068,9 +2423,9 @@
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
         $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}`;
-        if (slamExpanded && Date.now() - lastSlamMapFetch > 1200) {
+        if (slamExpanded && Date.now() - lastSlamMapFetch > 1000) {
           lastSlamMapFetch = Date.now();
-          $('slamMapImg').src = `/ui/slam_map.jpg?t=${lastSlamMapFetch}`;
+          fetchAndDrawSlamMap();
         }
       } else {
         hud.classList.remove('visible');
