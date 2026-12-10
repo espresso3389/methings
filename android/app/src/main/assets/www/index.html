@@ -955,7 +955,7 @@
           <button class="icon-btn ghost" style="width:34px;height:34px" id="btnMentionAt" title="メンション (@)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
           </button>
-          <button class="icon-btn ghost" style="width:34px;height:34px;color:var(--cyan)" id="btnSnapNow" title="今見ている映像を即座に撮影して送信（実行中なら割り込み停止）">
+          <button class="icon-btn ghost" style="width:34px;height:34px;color:var(--cyan);display:none" id="btnSnapNow" title="今見ている映像を即座に撮影して送信（SLAM実行中のみ表示）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
           <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
@@ -2044,6 +2044,7 @@
 
       // Live SLAM HUD (expanded by default when SLAM is running!)
       const slam = st.slam || {};
+      $('btnSnapNow').style.display = slam.running ? 'inline-flex' : 'none';
       const hud = $('slamHud');
       if (slam.running) {
         hud.classList.add('visible');
