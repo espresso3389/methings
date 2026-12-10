@@ -1166,12 +1166,28 @@ class MiniSlamEngine(
         }
     }
 
+    private fun isObstacleAdjacentLocked(cell: GridCell): Boolean {
+        val dirs = arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+        for ((dx, dy) in dirs) {
+            if (grid[GridCell(cell.gx + dx, cell.gy + dy)] == CellState.OBSTACLE) return true
+        }
+        return false
+    }
+
     /**
      * 4-connected BFS shortest path on the occupancy grid avoiding OBSTACLE cells.
-     * Bounded to 900 expanded cells so it runs in <0.3ms on device.
+     * Prefers a 1-cell clearance margin (robot half-width) around obstacles when cellSizeM <= 0.15m,
+     * falling back to raw non-obstacle BFS if no wide path exists.
      */
     private fun findBfsPathLocked(start: GridCell, goal: GridCell): List<GridCell>? {
         if (start == goal) return listOf(start)
+        if (cellSizeM <= 0.16) {
+            findBfsPathCoreLocked(start, goal, inflateMargin = true)?.let { return it }
+        }
+        return findBfsPathCoreLocked(start, goal, inflateMargin = false)
+    }
+
+    private fun findBfsPathCoreLocked(start: GridCell, goal: GridCell, inflateMargin: Boolean): List<GridCell>? {
         val dirs = arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
         val queue = ArrayDeque<GridCell>()
         val parent = HashMap<GridCell, GridCell>()
@@ -1199,6 +1215,7 @@ class MiniSlamEngine(
                 }
                 val st = grid[nxt]
                 if (st == CellState.OBSTACLE) continue
+                if (inflateMargin && isObstacleAdjacentLocked(nxt)) continue
                 // Only traverse known non-obstacle cells (FREE/VISITED) to stay inside safe mapped space
                 if (st == CellState.FREE || st == CellState.VISITED) {
                     parent[nxt] = cur

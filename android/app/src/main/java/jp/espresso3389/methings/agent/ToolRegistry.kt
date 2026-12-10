@@ -1630,7 +1630,7 @@ class ToolRegistry(
         val hasNavTarget = (navX != null && navY != null) || navLm != null || navKf != null
         val captureIntervalMs = args.optLong("capture_interval_ms", 950L).coerceIn(450L, 4_000L)
         val includeRef = args.optBoolean("include_reference", false)
-        val maxDodges = if (askTarget != null) 14 else 5
+        val maxDodges = if (askTarget != null) 14 else if (hasNavTarget) 10 else 6
 
         suspend fun mpy(cmd: String) {
             runCatching { withTimeoutOrNull(900L) { microPython.exec(cmd, timeoutMs = 800L) } }
@@ -1670,6 +1670,7 @@ class ToolRegistry(
         val t0 = System.currentTimeMillis()
         var launchTicks = 0
         var lowSpeedTicks = 0
+        var detourUntilMs = 0L
         try {
             while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
                 val snap = arCoreSlam.getCurrentPose()
@@ -1752,8 +1753,8 @@ class ToolRegistry(
                     }
                 }
 
-                // Update navigation heading dynamically when navigating to a goal
-                if (hasNavTarget) {
+                // Update navigation heading dynamically when navigating to a goal (unless holding a post-dodge detour)
+                if (hasNavTarget && System.currentTimeMillis() >= detourUntilMs) {
                     val nav = slamEngine.navigateTo(navX, navY, null, navLm, navKf)
                     if (nav.optBoolean("goal_reached", false)) {
                         mpy("stop()")
@@ -1778,17 +1779,19 @@ class ToolRegistry(
                     mpy("drv(-0.52,-0.52)"); delay(160L)
                     mpy("drv(-0.64,-0.64)"); delay(240L)
                     mpy("stop()"); delay(140L)
-                    // Choose open turn direction (frontier or wider clearance side)
+                    // Choose open turn direction: sidestep toward wider side & hold detour for 1.5s so we clear corners!
+                    val lv = lMin ?: 1.0
+                    val rv = rMin ?: 1.0
+                    val openSign = if (rv >= lv) 1.0 else -1.0
                     desiredYaw = if (hasNavTarget) {
-                        slamEngine.navigateTo(navX, navY, null, navLm, navKf).optDouble("target_heading_deg", normYaw(snap.yawDeg + 75.0))
+                        detourUntilMs = System.currentTimeMillis() + 1500L
+                        normYaw(snap.yawDeg + openSign * 65.0)
                     } else {
                         val fr = slamEngine.suggestFrontier(far = true, forceNew = dodgeCount >= 2)
-                        val lv = lMin ?: 1.0
-                        val rv = rMin ?: 1.0
                         if (fr.optBoolean("has_frontier", false)) {
-                            fr.optDouble("target_yaw_deg", normYaw(snap.yawDeg + if (rv >= lv) 75.0 else -75.0))
+                            fr.optDouble("target_yaw_deg", normYaw(snap.yawDeg + openSign * 75.0))
                         } else {
-                            normYaw(snap.yawDeg + if (rv >= lv) 75.0 else -75.0)
+                            normYaw(snap.yawDeg + openSign * 75.0)
                         }
                     }
                     launchTicks = 0
