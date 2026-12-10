@@ -50,6 +50,10 @@ class ToolRegistry(
     @Volatile private var referenceImageName: String? = null
     @Volatile private var latestAttachmentText: String? = null
     @Volatile private var latestAttachmentName: String? = null
+    @Volatile private var pinLeftFwd: Int = 22
+    @Volatile private var pinLeftRev: Int = 19
+    @Volatile private var pinRightFwd: Int = 33
+    @Volatile private var pinRightRev: Int = 23
     @Volatile var fastVisionFallback: (suspend (prompt: String, imageBase64Jpeg: String?) -> String)? = null
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
@@ -195,10 +199,16 @@ class ToolRegistry(
         ),
         tool(
             "robot_init",
-            "ONE-CALL fast robot initialization (~1.5s): opens USB serial to M5Stack, uploads the verified G21 MicroPython motor driver (drv/stop + 950ms watchdog), and starts ARCore 6-DoF SLAM (preserving persistent map & pose by default). Use this instead of calling serial_open + mpy_exec + ar_slam_start separately!",
+            "ONE-CALL fast robot initialization (~1.5s): opens USB serial to M5Stack, uploads the MicroPython motor driver (drv/stop + 950ms watchdog), and starts ARCore 6-DoF SLAM (preserving persistent map & pose by default). Set auto_calibrate=true with pins=[33,23,19,22] to automatically discover which pin is left_fwd/left_rev/right_fwd/right_rev via SLAM!",
             obj(
                 "reset_map" to prop("boolean", "Whether to clear the persistent 2D SLAM map & keyframes (default false to keep room memory!)."),
                 "baud_rate" to prop("integer", "USB serial baud rate (default 115200)."),
+                "auto_calibrate" to prop("boolean", "Probe all 4 motor pins via ARCore SLAM (~4s) to auto-detect left_fwd/left_rev/right_fwd/right_rev (default false)."),
+                "pins" to prop("array", "Optional 4 GPIO pin numbers for auto_calibrate (default [33, 23, 19, 22])."),
+                "left_fwd" to prop("integer", "Optional explicit GPIO for left forward (default 22)."),
+                "left_rev" to prop("integer", "Optional explicit GPIO for left reverse (default 19)."),
+                "right_fwd" to prop("integer", "Optional explicit GPIO for right forward (default 33)."),
+                "right_rev" to prop("integer", "Optional explicit GPIO for right reverse (default 23)."),
             ),
         ),
         tool(
@@ -705,14 +715,38 @@ class ToolRegistry(
                 "robot_init" -> {
                     val resetMap = args.optBoolean("reset_map", false)
                     val baud = args.optInt("baud_rate", 115200)
+                    val autoCal = args.optBoolean("auto_calibrate", false)
+                    if (args.has("left_fwd")) pinLeftFwd = args.optInt("left_fwd", pinLeftFwd)
+                    if (args.has("left_rev")) pinLeftRev = args.optInt("left_rev", pinLeftRev)
+                    if (args.has("right_fwd")) pinRightFwd = args.optInt("right_fwd", pinRightFwd)
+                    if (args.has("right_rev")) pinRightRev = args.optInt("right_rev", pinRightRev)
+
                     val serialErr = if (!usbSerial.isOpen) {
                         usbSerial.open(deviceId = null, baudRate = baud, dtr = false, rts = false).exceptionOrNull()?.message
                     } else null
+                    val slamRes = arCoreSlam.start(resetMap = resetMap, waitLockMs = 3_000L)
+
+                    var calReport: JSONObject? = null
+                    if (autoCal && usbSerial.isOpen && arCoreSlam.isRunning) {
+                        val candPins = mutableListOf<Int>()
+                        args.optJSONArray("pins")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                val p = arr.optInt(i, -1)
+                                if (p >= 0 && p !in candPins) candPins.add(p)
+                            }
+                        }
+                        if (candPins.size != 4) {
+                            candPins.clear()
+                            candPins.addAll(listOf(33, 23, 19, 22))
+                        }
+                        calReport = autoCalibrateFourPins(candPins)
+                    }
+
                     val mpyDriverCode = """
                         from machine import Pin, PWM, Timer
                         _wd = Timer(0)
-                        _lf = PWM(Pin(21), freq=500); _lr = PWM(Pin(19), freq=500)
-                        _rf = PWM(Pin(23), freq=500); _rr = PWM(Pin(33), freq=500)
+                        _lf = PWM(Pin($pinLeftFwd), freq=500); _lr = PWM(Pin($pinLeftRev), freq=500)
+                        _rf = PWM(Pin($pinRightFwd), freq=500); _rr = PWM(Pin($pinRightRev), freq=500)
                         def stop(_=None):
                             for p in (_lf, _lr, _rf, _rr): p.duty_u16(0)
                         def drv(l, r, wd_ms=950):
@@ -726,12 +760,20 @@ class ToolRegistry(
                     val mpyRes = if (usbSerial.isOpen) {
                         runCatching { microPython.exec(mpyDriverCode, timeoutMs = 4_000L) }.getOrNull()
                     } else null
-                    val slamRes = arCoreSlam.start(resetMap = resetMap, waitLockMs = 3_000L)
                     val out = JSONObject().apply {
                         put("ok", usbSerial.isOpen && slamRes.isSuccess)
                         put("serial_open", usbSerial.isOpen)
                         if (serialErr != null) put("serial_error", serialErr)
                         put("mpy_driver_ready", mpyRes?.stdout?.contains("ROBOT_READY") == true)
+                        put(
+                            "pins",
+                            JSONObject()
+                                .put("left_fwd", pinLeftFwd)
+                                .put("left_rev", pinLeftRev)
+                                .put("right_fwd", pinRightFwd)
+                                .put("right_rev", pinRightRev)
+                        )
+                        if (calReport != null) put("calibration", calReport)
                         put("slam_running", arCoreSlam.isRunning)
                         slamRes.getOrNull()?.let { put("slam", it) }
                         slamRes.exceptionOrNull()?.let { put("slam_error", it.message) }
@@ -2040,6 +2082,65 @@ class ToolRegistry(
             .put("yaw_deg", matched.yawDeg)
     }
 
+    /**
+     * Automatically probes 4 arbitrary GPIO pins via short 300ms pulses and ARCore SLAM (dyaw, fwd)
+     * to classify left_fwd, left_rev, right_fwd, and right_rev with zero manual wiring lookup!
+     */
+    private suspend fun autoCalibrateFourPins(candPins: List<Int>): JSONObject {
+        val pinTuple = candPins.joinToString(",")
+        val setup = """
+            from machine import Pin, PWM
+            import time
+            _CP = {p: PWM(Pin(p), freq=500, duty_u16=0) for p in ($pinTuple)}
+            def _cstop():
+                for pwm in _CP.values(): pwm.duty_u16(0)
+            def _cpulse(p, d=0.84, ms=300):
+                _cstop(); _CP[p].duty_u16(int(d*65535)); time.sleep_ms(ms); _cstop()
+            _cstop()
+        """.trimIndent()
+        runCatching { withTimeoutOrNull(3_000L) { microPython.exec(setup, timeoutMs = 2_500L) } }
+
+        data class Probe(val pin: Int, val dyaw: Double, val fwd: Double)
+        val probes = mutableListOf<Probe>()
+        val arr = JSONArray()
+        for (p in candPins) {
+            val s0 = arCoreSlam.getCurrentPose()
+            runCatching { withTimeoutOrNull(1_800L) { microPython.exec("_cpulse($p)", timeoutMs = 1_500L) } }
+            delay(240L)
+            val s1 = arCoreSlam.getCurrentPose()
+            val dyaw = (((s1.yawDeg - s0.yawDeg + 540.0) % 360.0) - 180.0)
+            val dx = s1.x - s0.x
+            val dy = s1.y - s0.y
+            val rad = Math.toRadians(s0.yawDeg)
+            val fwd = dx * kotlin.math.sin(rad) + dy * kotlin.math.cos(rad)
+            probes.add(Probe(p, dyaw, fwd))
+            arr.put(
+                JSONObject()
+                    .put("pin", p)
+                    .put("delta_yaw_deg", kotlin.math.round(dyaw * 10.0) / 10.0)
+                    .put("fwd_m", kotlin.math.round(fwd * 1000.0) / 1000.0)
+            )
+        }
+
+        val pos = probes.filter { it.dyaw > 0 }.sortedByDescending { it.fwd }
+        val neg = probes.filter { it.dyaw <= 0 }.sortedByDescending { it.fwd }
+        var matched = false
+        if (pos.size == 2 && neg.size == 2) {
+            pinLeftFwd = pos[0].pin
+            pinRightRev = pos[1].pin
+            pinRightFwd = neg[0].pin
+            pinLeftRev = neg[1].pin
+            matched = true
+        }
+        return JSONObject()
+            .put("ok", matched)
+            .put("left_fwd", pinLeftFwd)
+            .put("left_rev", pinLeftRev)
+            .put("right_fwd", pinRightFwd)
+            .put("right_rev", pinRightRev)
+            .put("probes", arr)
+    }
+
     private suspend fun executeRobotSelfTest(call: ToolCall, args: JSONObject): ToolResult {
         val speakAlert = args.optBoolean("speak_alert", true)
         if (!usbSerial.isOpen) {
@@ -2086,10 +2187,10 @@ class ToolRegistry(
         val rrOk = abs(dRR) >= 3.5
 
         val deadPins = mutableListOf<String>()
-        if (!lfOk) deadPins.add("G21(left_fwd)")
-        if (!lrOk) deadPins.add("G19(left_rev)")
-        if (!rfOk) deadPins.add("G23(right_fwd)")
-        if (!rrOk) deadPins.add("G33(right_rev)")
+        if (!lfOk) deadPins.add("G$pinLeftFwd(left_fwd)")
+        if (!lrOk) deadPins.add("G$pinLeftRev(left_rev)")
+        if (!rfOk) deadPins.add("G$pinRightFwd(right_fwd)")
+        if (!rrOk) deadPins.add("G$pinRightRev(right_rev)")
 
         val mode = when {
             lfOk && lrOk && rfOk && rrOk -> "FULL_4CH"
@@ -2123,10 +2224,10 @@ class ToolRegistry(
             put("mode", mode)
             put("can_drive", mode == "FULL_4CH" || mode == "REVERSE_CRUISE_MODE" || mode == "FORWARD_ONLY_MODE")
             put("channels", JSONObject().apply {
-                put("left_fwd_G21", JSONObject().put("ok", lfOk).put("delta_yaw_deg", dLF))
-                put("left_rev_G19", JSONObject().put("ok", lrOk).put("delta_yaw_deg", dLR))
-                put("right_fwd_G23", JSONObject().put("ok", rfOk).put("delta_yaw_deg", dRF))
-                put("right_rev_G33", JSONObject().put("ok", rrOk).put("delta_yaw_deg", dRR))
+                put("left_fwd_G$pinLeftFwd", JSONObject().put("ok", lfOk).put("delta_yaw_deg", dLF))
+                put("left_rev_G$pinLeftRev", JSONObject().put("ok", lrOk).put("delta_yaw_deg", dLR))
+                put("right_fwd_G$pinRightFwd", JSONObject().put("ok", rfOk).put("delta_yaw_deg", dRF))
+                put("right_rev_G$pinRightRev", JSONObject().put("ok", rrOk).put("delta_yaw_deg", dRR))
             })
             put("dead_pins", JSONArray(deadPins))
             put("recommendation", recommendation)

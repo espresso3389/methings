@@ -105,8 +105,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-9"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-9 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-10"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-10 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -137,7 +137,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 ## Verified Robot Hardware Profile (M5Stack Atom Matrix + TC1508A, G21 Revision)
 - USB Serial: `115200` baud; **always use `mpy_exec`** (never `serial_write`).
 - **PWM Frequency**: `500 Hz` (`duty_u16(0..65535)`). Watchdog `Timer(0)` `ONE_SHOT` `950ms` calling `stop()`.
-- **Motor Pins** (`G22` is dead; moved to `G21`): Left `19=REV, 21=FWD`; Right `33=REV, 23=FWD`.
+- **Motor Pins** (current verified wiring; auto-detectable via `robot_init({ auto_calibrate: true, pins: [33,23,19,22] })`): Left `22=FWD, 19=REV`; Right `33=FWD, 23=REV`.
 - **Forward**: `drv(+l, +r)` moves toward rear camera (`fwd_speed_mps > 0`). Soft-launch `0.62 -> 0.84`, soft-brake `stop() 160ms -> rev` (never slam forward to reverse!).
 
 ## Persistent SLAM & Spatial Photo Memory
