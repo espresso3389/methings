@@ -930,6 +930,76 @@
     }
     .lightbox.open { display: flex; }
     .lightbox img { max-width: 100%; max-height: 100%; border-radius: 10px; object-fit: contain; }
+
+    /* Remote Access QR Box */
+    .qr-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+      border-radius: 12px;
+      background: #0d1017;
+      border: 1px solid rgba(34, 211, 238, 0.28);
+    }
+    .qr-img {
+      width: 184px;
+      height: 184px;
+      border-radius: 12px;
+      background: #ffffff;
+      padding: 6px;
+      display: block;
+    }
+    .url-box {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: #090a0f;
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--cyan);
+      word-break: break-all;
+      text-align: center;
+      user-select: all;
+      -webkit-user-select: all;
+    }
+
+    /* PC / Tablet 2-Pane Responsive Dashboard */
+    @media (min-width: 860px) {
+      #page-agent.active {
+        display: grid;
+        grid-template-columns: minmax(380px, 1fr) minmax(360px, 44%);
+        grid-template-rows: 1fr auto auto;
+      }
+      #page-agent .chat-list { grid-column: 1; grid-row: 1; }
+      #page-agent .thinking-bar { grid-column: 1; grid-row: 2; }
+      #page-agent .composer-wrap { grid-column: 1; grid-row: 3; }
+      #page-agent #slamHud {
+        display: flex !important;
+        grid-column: 2;
+        grid-row: 1 / 4;
+        margin: 0;
+        border-radius: 0;
+        border: none;
+        border-left: 1px solid var(--border);
+        padding: 12px;
+        height: 100%;
+      }
+      #page-agent #slamHud .slam-canvas-wrap {
+        display: flex !important;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+      }
+      #page-agent #slamHud .slam-canvas {
+        flex: 1;
+        height: 100%;
+        min-height: 280px;
+      }
+      #page-agent #slamHudChevron { display: none; }
+      .scroll-page { max-width: 780px; margin: 0 auto; width: 100%; }
+    }
   </style>
 </head>
 <body>
@@ -1201,7 +1271,13 @@
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {
-      api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
+      window.addEventListener('resize', () => {
+    if (slamMapData && ($('slamHud').classList.contains('visible') || window.innerWidth >= 860)) {
+      slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamZoom);
+    }
+  });
+
+  api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
       if (uiState) renderSettings(uiState, true);
     }
   }
@@ -2120,7 +2196,8 @@
 
   /* Settings & Setup Tab */
   function renderSettings(st, force = false) {
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, v: st.status.app_version });
+    const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, v: st.status.app_version });
     if (!force && sig === lastSettingsSig) return;
     lastSettingsSig = sig;
 
@@ -2248,8 +2325,38 @@
       { key: 'overlay', label: '他のアプリの上に重ねて表示', ok: p.overlay, fn: 'openOverlaySettings' },
     ];
 
+    const remoteCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">Remote Web UI (LAN / QR)</div>
+            <div class="card-title">PC・スマホからリモート操作</div>
+          </div>
+          <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'LAN ON' : 'ローカルのみ'}</span>
+        </div>
+        ${r.enabled ? (r.lan_ip ? `
+          <div class="qr-box">
+            <img class="qr-img" src="/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}" alt="Remote QR" />
+            <div class="url-box" id="remoteUrlText">${esc(r.url)}</div>
+            <div class="btn-row" style="width:100%">
+              <button class="btn cyan grow" id="btnCopyRemoteUrl">URLをコピー</button>
+              <button class="btn outline" id="btnRotateToken" title="アクセストークンを再発行">🔄 再発行</button>
+            </div>
+          </div>
+          <p class="muted">同じ Wi-Fi 上の PC やスマホで QR コードを読み取ると、そのままチャットと 2ペイン部屋マップを操作できます。</p>
+        ` : `<p class="muted" style="color:var(--amber)">Wi-Fi IP が取得できません。Wi-Fi に接続した状態で再度ご確認ください。</p>`) : `
+          <p class="muted">通常は端末内 (127.0.0.1) のみ待受します。ON にすると同一 Wi-Fi からブラウザで操作でき、QR コードが表示されます。</p>
+        `}
+        <button class="btn ${r.enabled ? 'outline' : 'emerald'} full" id="btnToggleRemote">
+          ${r.enabled ? 'LAN リモートアクセスを OFF にする' : 'LAN リモートアクセスを ON にする'}
+        </button>
+      </div>
+    `;
+
     const wrap = $('settingsContent');
     wrap.innerHTML = `
+      ${remoteCardHtml}
+
       <div class="card">
         <div class="card-header">
           <div class="section-label">External CLI Harness</div>
@@ -2285,6 +2392,38 @@
         </div>
       </div>
     `;
+
+    // Bind Remote Access actions
+    if ($('btnToggleRemote')) $('btnToggleRemote').onclick = async () => {
+      $('btnToggleRemote').disabled = true;
+      await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: !r.enabled }) });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnRotateToken')) $('btnRotateToken').onclick = () => {
+      openModal(`
+        <h3>アクセストークンを再発行</h3>
+        <p class="muted">新しいトークンと QR コードを発行します。現在リモート接続中のブラウザは再認証が必要になります。</p>
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+          <button class="btn amber grow" id="cfRotTok">再発行</button>
+        </div>
+      `);
+      $('cfRotTok').onclick = async () => {
+        closeModal();
+        await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ rotate_token: true }) });
+        lastSettingsSig = '';
+        pollOnce();
+      };
+    };
+    if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').onclick = () => {
+      if (r.url) {
+        navigator.clipboard?.writeText(r.url).catch(() => {});
+        const btn = $('btnCopyRemoteUrl');
+        btn.textContent = '✓ コピーしました';
+        setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = 'URLをコピー'; }, 1500);
+      }
+    };
 
     // Bind Settings actions
     if ($('tDlApk')) $('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
@@ -2412,18 +2551,27 @@
       badge.textContent = String(missing);
       badge.classList.toggle('visible', missing > 0);
 
-      // Live SLAM HUD (expanded by default when SLAM is running!)
+      // Live SLAM HUD (expanded by default when SLAM is running, always visible on wide PC/Tablet!)
       const slam = st.slam || {};
+      const isWide = window.innerWidth >= 860;
       $('btnSnapNow').style.display = slam.running ? 'inline-flex' : 'none';
       const hud = $('slamHud');
       if (slam.running) {
         hud.classList.add('visible');
-        hud.classList.toggle('expanded', slamExpanded);
+        hud.classList.toggle('expanded', slamExpanded || isWide);
         $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
         $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}`;
-        if (slamExpanded && Date.now() - lastSlamMapFetch > 1000) {
+        if ((slamExpanded || isWide) && Date.now() - lastSlamMapFetch > 1000) {
+          lastSlamMapFetch = Date.now();
+          fetchAndDrawSlamMap();
+        }
+      } else if (isWide) {
+        hud.classList.add('visible');
+        hud.classList.add('expanded');
+        $('slamHudText').textContent = '🗺 ROOM MAP (SLAM 待機中)';
+        if (Date.now() - lastSlamMapFetch > 2500) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
         }
@@ -2438,6 +2586,12 @@
       // Loopback server warming up
     }
   }
+
+  window.addEventListener('resize', () => {
+    if (slamMapData && ($('slamHud').classList.contains('visible') || window.innerWidth >= 860)) {
+      slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamZoom);
+    }
+  });
 
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   pollOnce();

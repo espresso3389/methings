@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 98
-        versionName = "2.0.0-alpha98"
+        versionCode = 99
+        versionName = "2.0.0-alpha99"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -71,6 +71,9 @@ dependencies {
 
     // Embedded QuickJS (ES2023 + native async/await & Promises) for autonomous control scripts (run_script)
     implementation("io.github.dokar3:quickjs-kt:1.0.0-alpha13")
+
+    // Offline QR code generation for LAN remote UI access
+    implementation("com.google.zxing:core:3.5.3")
 
     // Unit tests
     testImplementation("junit:junit:4.13.2")

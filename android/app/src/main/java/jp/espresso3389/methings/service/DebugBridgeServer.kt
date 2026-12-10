@@ -23,14 +23,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,20 +67,67 @@ class DebugBridgeServer(
     private val running = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var serverSocket: ServerSocket? = null
+    private val prefs = app.getSharedPreferences("remote_access_prefs", Context.MODE_PRIVATE)
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var lanEnabled: Boolean = prefs.getBoolean("lan_enabled", false)
+    @Volatile private var accessToken: String = prefs.getString("access_token", null)?.takeIf { it.length >= 6 }
+        ?: generateToken().also { prefs.edit().putString("access_token", it).apply() }
+
+    private fun generateToken(): String {
+        val chars = "abcdefghjkmnpqrstuvwxyz23456789"
+        val rnd = SecureRandom()
+        return buildString(8) { repeat(8) { append(chars[rnd.nextInt(chars.length)]) } }
+    }
+
+    fun getLanIpAddress(): String? {
+        return runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+            var fallback: String? = null
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (addr in ni.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (ni.name.startsWith("wlan") || ni.name.startsWith("eth")) return@runCatching ip
+                        if (fallback == null) fallback = ip
+                    }
+                }
+            }
+            fallback
+        }.getOrNull()
+    }
+
+    fun getRemoteUrl(): String? {
+        val ip = getLanIpAddress() ?: return null
+        return "http://$ip:$port/?token=$accessToken"
+    }
+
+    private fun rebindServer() {
+        val old = serverSocket
+        serverSocket = null
+        runCatching { old?.close() }
+        if (running.get()) {
+            startAcceptLoop()
+        }
+    }
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
+        startAcceptLoop()
+    }
+
+    private fun startAcceptLoop() {
         executor.execute {
             try {
-                val ss = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
+                val bindHost = if (lanEnabled) "0.0.0.0" else "127.0.0.1"
+                val ss = ServerSocket(port, 32, InetAddress.getByName(bindHost))
                 serverSocket = ss
-                while (running.get()) {
+                while (running.get() && serverSocket === ss) {
                     val client = ss.accept()
                     executor.execute { handleClient(client) }
                 }
             } catch (_: Exception) {
-                // Socket closed on stop
+                // Socket closed on stop or rebind
             }
         }
     }
@@ -101,10 +154,18 @@ class DebugBridgeServer(
             val query = parseQuery(fullPath.substringAfter('?', ""))
 
             var contentLength = 0
+            var cookieHeader = ""
+            var authHeader = ""
             for (line in lines.drop(1)) {
                 val idx = line.indexOf(':')
-                if (idx > 0 && line.substring(0, idx).trim().equals("content-length", ignoreCase = true)) {
-                    contentLength = line.substring(idx + 1).trim().toIntOrNull() ?: 0
+                if (idx > 0) {
+                    val key = line.substring(0, idx).trim().lowercase()
+                    val v = line.substring(idx + 1).trim()
+                    when (key) {
+                        "content-length" -> contentLength = v.toIntOrNull() ?: 0
+                        "cookie" -> cookieHeader = v
+                        "authorization" -> authHeader = v
+                    }
                 }
             }
 
@@ -119,11 +180,39 @@ class DebugBridgeServer(
                 String(buf, 0, read, StandardCharsets.UTF_8)
             } else ""
 
-            val resp = route(method, path, query, bodyStr)
+            val isLocal = sock.inetAddress?.isLoopbackAddress == true
+            val tok = accessToken
+            val qTok = query["token"]
+            val cookieTok = cookieHeader.split(';').map { it.trim() }
+                .firstOrNull { it.startsWith("methings_tok=") }?.removePrefix("methings_tok=")
+            val bearerTok = authHeader.removePrefix("Bearer ").takeIf { authHeader.startsWith("Bearer ") }
+            val authed = isLocal || qTok == tok || cookieTok == tok || bearerTok == tok
+            val shouldSetCookie = !isLocal && qTok == tok && cookieTok != tok
+
+            val resp = if (!authed) {
+                if (method == "GET" && (path == "/" || path == "/index.html")) {
+                    val html = """<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>me.things Remote</title><style>body{background:#0b0d14;color:#e5e7eb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}form{background:#141824;border:1px solid #263043;border-radius:14px;padding:24px;width:min(340px,90vw);display:flex;flex-direction:column;gap:12px}h2{margin:0;font-size:18px}input{padding:10px 12px;border-radius:9px;border:1px solid #334155;background:#0b0f18;color:#fff;font-size:15px}button{padding:10px;border-radius:9px;border:none;background:#6366f1;color:#fff;font-weight:700;font-size:14px;cursor:pointer}</style></head><body><form method="GET" action="/"><h2>me.things リモート認証</h2><input name="token" placeholder="アクセストークンを入力" autofocus required /><button type="submit">接続する</button></form></body></html>"""
+                    HttpResp(401, "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8))
+                } else {
+                    jsonResp(401, JSONObject().put("error", "unauthorized").toString())
+                }
+            } else {
+                route(method, path, query, bodyStr)
+            }
+            val statusText = when (resp.status) {
+                200 -> "OK"
+                400 -> "Bad Request"
+                401 -> "Unauthorized"
+                404 -> "Not Found"
+                else -> "Error"
+            }
             val httpResp = buildString {
-                append("HTTP/1.1 ${resp.status} OK\r\n")
+                append("HTTP/1.1 ${resp.status} $statusText\r\n")
                 append("Content-Type: ${resp.contentType}\r\n")
                 append("Content-Length: ${resp.body.size}\r\n")
+                if (shouldSetCookie) {
+                    append("Set-Cookie: methings_tok=$tok; Path=/; HttpOnly; SameSite=Lax\r\n")
+                }
                 append("Connection: close\r\n\r\n")
             }.toByteArray(StandardCharsets.UTF_8)
 
@@ -158,6 +247,12 @@ class DebugBridgeServer(
                     }
                     val bytes = app.assets.open("www/icons/$name").use { it.readBytes() }
                     HttpResp(200, "image/png", bytes)
+                }
+
+                method == "GET" && path == "/ui/remote_qr.svg" -> {
+                    val targetUrl = getRemoteUrl() ?: "http://127.0.0.1:$port/"
+                    val svg = renderQrSvg(targetUrl)
+                    HttpResp(200, "image/svg+xml; charset=utf-8", svg.toByteArray(StandardCharsets.UTF_8))
                 }
 
                 method == "GET" && path == "/ui/slam_map.json" -> {
@@ -508,6 +603,30 @@ class DebugBridgeServer(
                 method == "POST" && path == "/chat/clear" -> {
                     app.agentRunner.clearHistory()
                     200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/remote/config" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    var changedBind = false
+                    if (req.has("enabled")) {
+                        val next = req.getBoolean("enabled")
+                        if (next != lanEnabled) {
+                            lanEnabled = next
+                            prefs.edit().putBoolean("lan_enabled", next).apply()
+                            changedBind = true
+                        }
+                    }
+                    if (req.optBoolean("rotate_token", false)) {
+                        accessToken = generateToken()
+                        prefs.edit().putString("access_token", accessToken).apply()
+                    }
+                    if (changedBind) {
+                        bgScope.launch {
+                            kotlinx.coroutines.delay(150L)
+                            rebindServer()
+                        }
+                    }
+                    200 to buildRemoteJson().toString()
                 }
 
                 method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
@@ -876,7 +995,36 @@ class DebugBridgeServer(
             put("termux", termuxObj)
             put("permissions", perms)
             put("slam", ar.toJson())
+            put("remote", buildRemoteJson())
         }
+    }
+
+    private fun buildRemoteJson(): JSONObject = JSONObject().apply {
+        put("enabled", lanEnabled)
+        put("port", port)
+        put("lan_ip", getLanIpAddress() ?: JSONObject.NULL)
+        put("token", accessToken)
+        put("url", getRemoteUrl() ?: JSONObject.NULL)
+    }
+
+    private fun renderQrSvg(content: String): String {
+        val hints = mapOf(EncodeHintType.MARGIN to 2)
+        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, hints)
+        val w = matrix.width
+        val h = matrix.height
+        val sb = StringBuilder()
+        sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\" shape-rendering=\"crispEdges\">")
+        sb.append("<rect width=\"$w\" height=\"$h\" fill=\"#ffffff\"/>")
+        sb.append("<path fill=\"#0b0d14\" d=\"")
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                if (matrix.get(x, y)) {
+                    sb.append("M${x},${y}h1v1h-1z")
+                }
+            }
+        }
+        sb.append("\"/></svg>")
+        return sb.toString()
     }
 
     private fun buildStatusJson(): JSONObject {
