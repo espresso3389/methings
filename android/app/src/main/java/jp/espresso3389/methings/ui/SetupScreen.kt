@@ -848,75 +848,115 @@ private fun TermuxCliHarnessCard(
                         }
                     }
                 }
+                val anyInstalling = termuxState.installingCli != null
                 CliHarness.entries.forEach { cli ->
                     val installed = cli in termuxState.installedClis
                     val authed = cli in termuxState.authenticatedClis
+                    val isThisInstalling = termuxState.installingCli == cli
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF0E131D),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (installed) MethingsColors.Emerald.copy(alpha = 0.4f) else MethingsColors.Border,
+                            when {
+                                isThisInstalling -> MethingsColors.Cyan.copy(alpha = 0.6f)
+                                installed -> MethingsColors.Emerald.copy(alpha = 0.4f)
+                                else -> MethingsColors.Border
+                            },
                         ),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = cli.displayName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MethingsColors.TextPrimary,
-                                )
-                                Text(
-                                    text = when {
-                                        authed -> "認証済み・MCP接続OK"
-                                        installed -> "導入済み（未認証）"
-                                        else -> cli.subtitle
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = when {
-                                        authed -> MethingsColors.Emerald
-                                        installed -> MethingsColors.Cyan
-                                        else -> MethingsColors.TextSecondary
-                                    },
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            if (!installed) {
-                                Button(
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MethingsColors.Cyan,
-                                        contentColor = Color(0xFF04131D),
-                                    ),
-                                    onClick = { app.termuxBootstrap.installCli(cli) },
-                                ) {
-                                    Text("導入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cli.displayName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MethingsColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = when {
+                                            isThisInstalling -> termuxState.runningJobLabel ?: "導入中..."
+                                            authed -> "認証済み・MCP接続OK"
+                                            installed -> "導入済み（未認証）"
+                                            else -> cli.subtitle
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = when {
+                                            isThisInstalling -> MethingsColors.Cyan
+                                            authed -> MethingsColors.Emerald
+                                            installed -> MethingsColors.Cyan
+                                            else -> MethingsColors.TextSecondary
+                                        },
+                                    )
                                 }
-                            } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedButton(
-                                        shape = RoundedCornerShape(8.dp),
-                                        onClick = { app.termuxBootstrap.authenticateCli(cli) },
-                                    ) {
-                                        Text(if (authed) "再認証" else "認証", fontSize = 12.sp)
-                                    }
+                                Spacer(Modifier.width(8.dp))
+                                if (isThisInstalling) {
+                                    Text(
+                                        text = "${termuxState.jobProgress.coerceIn(0, 100)}%",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MethingsColors.Emerald,
+                                    )
+                                } else if (!installed) {
                                     Button(
+                                        enabled = !anyInstalling,
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = MethingsColors.Emerald,
-                                            contentColor = Color(0xFF041A13),
+                                            containerColor = MethingsColors.Cyan,
+                                            contentColor = Color(0xFF04131D),
                                         ),
-                                        onClick = { app.termuxBootstrap.launchCli(cli) },
+                                        onClick = { app.termuxBootstrap.installCli(cli) },
                                     ) {
-                                        Text("起動", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("導入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(
+                                            enabled = !anyInstalling,
+                                            shape = RoundedCornerShape(8.dp),
+                                            onClick = { app.termuxBootstrap.authenticateCli(cli) },
+                                        ) {
+                                            Text(if (authed) "再認証" else "認証", fontSize = 12.sp)
+                                        }
+                                        Button(
+                                            enabled = !anyInstalling,
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MethingsColors.Emerald,
+                                                contentColor = Color(0xFF041A13),
+                                            ),
+                                            onClick = { app.termuxBootstrap.launchCli(cli) },
+                                        ) {
+                                            Text("起動", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                            if (isThisInstalling) {
+                                LinearProgressIndicator(
+                                    progress = { termuxState.jobProgress.coerceIn(0, 100) / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = MethingsColors.Emerald,
+                                    trackColor = MethingsColors.Border,
+                                )
+                                OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    onClick = { app.termuxBootstrap.cancelRunningJobState() },
+                                ) {
+                                    Text("キャンセル", fontSize = 11.sp, color = MethingsColors.TextSecondary)
                                 }
                             }
                         }

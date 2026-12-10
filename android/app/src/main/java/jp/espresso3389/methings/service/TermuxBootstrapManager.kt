@@ -46,6 +46,7 @@ data class TermuxStatus(
     val installedClis: Set<CliHarness> = emptySet(),
     val authenticatedClis: Set<CliHarness> = emptySet(),
     val authenticatingCli: CliHarness? = null,
+    val installingCli: CliHarness? = null,
     val pendingAuthUrl: String? = null,
     val pendingDeviceCode: String? = null,
     val runningJobLabel: String? = null,
@@ -60,7 +61,7 @@ data class TermuxStatus(
             !termuxInstalled -> TermuxSetupStage.NEED_TERMUX
             !runCommandGranted -> TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION
             !externalAppsReady -> TermuxSetupStage.NEED_EXTERNAL_APPS
-            runningJobLabel != null -> TermuxSetupStage.BOOTSTRAPPING
+            !baseUbuntuReady && runningJobLabel != null -> TermuxSetupStage.BOOTSTRAPPING
             !baseUbuntuReady -> TermuxSetupStage.NEED_BASE_UBUNTU
             else -> TermuxSetupStage.READY
         }
@@ -236,6 +237,7 @@ class TermuxBootstrapManager(private val context: Context) {
 
         if (err != null) {
             _status.value = _status.value.copy(
+                installingCli = null,
                 runningJobLabel = null,
                 errorText = err,
                 statusText = "エラー: $err",
@@ -264,6 +266,7 @@ class TermuxBootstrapManager(private val context: Context) {
                 externalAppsReady = true,
                 baseUbuntuReady = nextBase,
                 installedClis = nextClis,
+                installingCli = null,
                 runningJobLabel = null,
                 jobProgress = 100,
                 errorText = null,
@@ -271,8 +274,10 @@ class TermuxBootstrapManager(private val context: Context) {
             )
         } else {
             prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
+            val matchedCli = CliHarness.entries.firstOrNull { it.id == cliId }
             _status.value = _status.value.copy(
                 externalAppsReady = true,
+                installingCli = matchedCli ?: _status.value.installingCli,
                 runningJobLabel = label.ifBlank { "処理中..." },
                 jobProgress = pct,
                 errorText = null,
@@ -292,6 +297,7 @@ class TermuxBootstrapManager(private val context: Context) {
 
     fun cancelRunningJobState() {
         _status.value = _status.value.copy(
+            installingCli = null,
             runningJobLabel = null,
             jobProgress = 0,
             errorText = null,
@@ -478,7 +484,11 @@ class TermuxBootstrapManager(private val context: Context) {
      * plus automatic registration of http://127.0.0.1:33390/mcp.
      */
     fun installCli(cli: CliHarness): Result<Unit> {
+        if (_status.value.installingCli != null) {
+            return Result.failure(IllegalStateException("Another CLI installation is already running"))
+        }
         _status.value = _status.value.copy(
+            installingCli = cli,
             runningJobLabel = "${cli.displayName} を導入中...",
             jobProgress = 12,
             errorText = null,
@@ -564,7 +574,7 @@ EOF
         """.trimIndent()
 
         val res = runTermuxBash(script, "${cli.displayName} を導入中...", background = true)
-        if (res.isFailure) _status.value = _status.value.copy(runningJobLabel = null)
+        if (res.isFailure) _status.value = _status.value.copy(installingCli = null, runningJobLabel = null)
         return res
     }
 
