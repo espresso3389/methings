@@ -49,6 +49,20 @@ class MiniSlamEngine(
         val label: String,
     )
 
+    data class SpatialPhotoKeyframe(
+        val id: String,
+        val path: String,
+        val x: Double,
+        val y: Double,
+        val z: Double,
+        val yawDeg: Double,
+        val pitchDeg: Double,
+        val clearanceCenterM: Double?,
+        val ocrSummary: String,
+        val tag: String? = null,
+        val timestampMs: Long = System.currentTimeMillis(),
+    )
+
     data class FrontierSuggestion(
         val hasFrontier: Boolean,
         val targetX: Double,
@@ -76,6 +90,8 @@ class MiniSlamEngine(
     private val obsVotes = HashMap<GridCell, Int>()
     private val trail = mutableListOf<Pair<Double, Double>>()
     private val landmarks = mutableListOf<Landmark>()
+    private val photoKeyframes = mutableListOf<SpatialPhotoKeyframe>()
+    private var photoKeyframeSeq: Int = 0
     private var revisionCounter: Long = 0L
     private val _liveMap = MutableStateFlow(LiveMapSnapshot(cellSizeM = cellSizeM))
     val liveMap: StateFlow<LiveMapSnapshot> = _liveMap.asStateFlow()
@@ -115,6 +131,8 @@ class MiniSlamEngine(
         obsVotes.clear()
         trail.clear()
         landmarks.clear()
+        photoKeyframes.clear()
+        photoKeyframeSeq = 0
         robotX = 0.0
         robotY = 0.0
         robotYawDeg = normalizeYaw(initialYawDeg)
@@ -387,6 +405,118 @@ class MiniSlamEngine(
         if (landmarks.size > 40) landmarks.removeAt(0)
         publishLiveLocked()
         statusJsonLocked()
+    }
+
+    /**
+     * Records a geo-tagged camera photo keyframe into the SLAM spatial memory index.
+     */
+    fun recordPhotoKeyframe(
+        path: String,
+        x: Double = robotX,
+        y: Double = robotY,
+        z: Double = 0.0,
+        yawDeg: Double = robotYawDeg,
+        pitchDeg: Double = 0.0,
+        clearanceCenterM: Double? = null,
+        ocrSummary: String = "",
+        tag: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String = synchronized(lock) {
+        photoKeyframeSeq++
+        val id = "pkf_$photoKeyframeSeq"
+        photoKeyframes.add(
+            SpatialPhotoKeyframe(
+                id = id,
+                path = path,
+                x = round3(x),
+                y = round3(y),
+                z = round3(z),
+                yawDeg = round1(normalizeYaw(yawDeg)),
+                pitchDeg = round1(pitchDeg),
+                clearanceCenterM = clearanceCenterM?.let { round2(it) },
+                ocrSummary = ocrSummary.take(180),
+                tag = tag?.take(48),
+                timestampMs = nowMs,
+            )
+        )
+        if (photoKeyframes.size > 120) photoKeyframes.removeAt(0)
+        publishLiveLocked()
+        id
+    }
+
+    fun tagPhotoKeyframe(id: String, tag: String): JSONObject = synchronized(lock) {
+        val idx = photoKeyframes.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized JSONObject().put("ok", false).put("error", "keyframe_not_found")
+        val updated = photoKeyframes[idx].copy(tag = tag.trim().take(48))
+        photoKeyframes[idx] = updated
+        publishLiveLocked()
+        JSONObject()
+            .put("ok", true)
+            .put("id", updated.id)
+            .put("tag", updated.tag)
+            .put("x", updated.x)
+            .put("y", updated.y)
+            .put("yaw_deg", updated.yawDeg)
+    }
+
+    /**
+     * Queries geo-tagged photos by spatial proximity, viewing heading, and/or tag/OCR text.
+     */
+    fun queryPhotos(
+        x: Double? = null,
+        y: Double? = null,
+        radiusM: Double? = null,
+        yawDeg: Double? = null,
+        yawToleranceDeg: Double = 45.0,
+        queryText: String? = null,
+        limit: Int = 12,
+        nowMs: Long = System.currentTimeMillis(),
+    ): JSONObject = synchronized(lock) {
+        val qx = x ?: robotX
+        val qy = y ?: robotY
+        val needle = queryText?.trim()?.lowercase().orEmpty()
+        val hasSpatial = x != null || y != null || radiusM != null
+
+        val matched = photoKeyframes.mapNotNull { kf ->
+            val dist = hypot(kf.x - qx, kf.y - qy)
+            if (radiusM != null && dist > radiusM) return@mapNotNull null
+            if (yawDeg != null) {
+                val dyaw = abs(shortestAngleDelta(yawDeg, kf.yawDeg))
+                if (dyaw > yawToleranceDeg) return@mapNotNull null
+            }
+            if (needle.isNotEmpty()) {
+                val hitTag = kf.tag?.lowercase()?.contains(needle) == true
+                val hitOcr = kf.ocrSummary.lowercase().contains(needle)
+                if (!hitTag && !hitOcr) return@mapNotNull null
+            }
+            kf to dist
+        }.let { list ->
+            if (hasSpatial) list.sortedBy { it.second } else list.sortedByDescending { it.first.timestampMs }
+        }.take(limit.coerceIn(1, 50))
+
+        val arr = JSONArray()
+        for ((kf, dist) in matched) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", kf.id)
+                    put("path", kf.path)
+                    put("x", kf.x)
+                    put("y", kf.y)
+                    put("z", kf.z)
+                    put("yaw_deg", kf.yawDeg)
+                    put("pitch_deg", kf.pitchDeg)
+                    put("dist_m", round2(dist))
+                    if (kf.clearanceCenterM != null) put("clearance_center_m", kf.clearanceCenterM)
+                    if (kf.ocrSummary.isNotEmpty()) put("ocr", kf.ocrSummary)
+                    if (!kf.tag.isNullOrBlank()) put("tag", kf.tag)
+                    put("age_sec", ((nowMs - kf.timestampMs).coerceAtLeast(0L) / 1000L))
+                }
+            )
+        }
+        JSONObject()
+            .put("total_keyframes", photoKeyframes.size)
+            .put("count", arr.length())
+            .put("photos", arr)
     }
 
     /**
@@ -796,6 +926,26 @@ class MiniSlamEngine(
                 canvas.drawText(lm.label, lx + 9f, ly + 6f, lmText)
             }
 
+            // Draw geo-tagged photo keyframe camera-direction ticks (cyan dots + view ray)
+            val camDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
+            val camRayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(145, 56, 189, 248)
+                strokeWidth = 2f
+            }
+            for (kf in photoKeyframes) {
+                val (kx, ky) = worldToPx(kf.x, kf.y)
+                val kRad = Math.toRadians(kf.yawDeg)
+                val rayLen = (cellPx * 0.42f).coerceIn(8f, 16f)
+                canvas.drawLine(
+                    kx,
+                    ky,
+                    kx + (sin(kRad) * rayLen).toFloat(),
+                    ky - (cos(kRad) * rayLen).toFloat(),
+                    camRayPaint,
+                )
+                canvas.drawCircle(kx, ky, 3f, camDotPaint)
+            }
+
             // Draw robot pose arrow
             val (rx, ry) = worldToPx(robotX, robotY)
             val rad = Math.toRadians(robotYawDeg)
@@ -829,7 +979,7 @@ class MiniSlamEngine(
             )
             canvas.drawText("N(0)", dim - 62f, 26f, hudPaint)
             canvas.drawText(
-                "Teal=Visited  Red=Obstacle  Amber=Frontier  Green=Landmark",
+                "Teal=Visited  Red=Obstacle  Cyan=PhotoView  Green=Landmark",
                 16f,
                 dim - 14f,
                 hudPaint,
@@ -941,6 +1091,7 @@ class MiniSlamEngine(
             .put("visited_cells", visited)
             .put("free_cells", free)
             .put("obstacle_cells", obstacles)
+            .put("photo_keyframes_count", photoKeyframes.size)
             .put("landmarks", lmArr)
     }
 
@@ -954,4 +1105,5 @@ class MiniSlamEngine(
 
     private fun round1(v: Double): Double = round(v * 10.0) / 10.0
     private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+    private fun round3(v: Double): Double = round(v * 1000.0) / 1000.0
 }

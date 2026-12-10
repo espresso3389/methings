@@ -323,6 +323,28 @@ class ToolRegistry(
             ),
         ),
         tool(
+            "slam_query_photos",
+            "Query geo-tagged photos captured during SLAM by location (x, y, radius_m), viewing angle (yaw_deg ± yaw_tolerance_deg), or tag/OCR text.",
+            obj(
+                "x" to prop("number", "Optional target X coordinate in meters (defaults to current robot X if radius_m is given)."),
+                "y" to prop("number", "Optional target Y coordinate in meters (defaults to current robot Y if radius_m is given)."),
+                "radius_m" to prop("number", "Optional search radius in meters."),
+                "yaw_deg" to prop("number", "Optional viewing heading angle filter (0..360 deg)."),
+                "yaw_tolerance_deg" to prop("number", "Heading angle tolerance in degrees (default 45)."),
+                "query" to prop("string", "Optional substring filter matching photo tag or OCR text."),
+                "limit" to prop("integer", "Max results to return (default 12)."),
+            ),
+        ),
+        tool(
+            "slam_tag_photo",
+            "Attach a semantic label/tag (e.g. 'mickey_plush', 'sofa_corridor') to a geo-tagged SLAM photo keyframe ID (e.g. 'pkf_3') for later spatial recall.",
+            obj(
+                "keyframe_id" to prop("string", "Photo keyframe ID returned by camera_capture (photo_keyframe_id) or slam_query_photos."),
+                "tag" to prop("string", "Short descriptive tag."),
+            ),
+            required = listOf("keyframe_id", "tag"),
+        ),
+        tool(
             "slam_map",
             "Render the current 2D top-down SLAM occupancy map (visited cells, red obstacles, robot trail, frontier ring, landmarks) as a JPEG image for the user and AI.",
             obj(
@@ -768,6 +790,28 @@ class ToolRegistry(
                                 json.put("clearance", arPose.toJson().getJSONObject("clearance"))
                                 json.put("tipped_over", arPose.tippedOver)
                             }
+                            if (photo.savedPath != null) {
+                                val ocrSummary = photo.ocrTexts.joinToString(" | ") { it.text }.take(160)
+                                val pkfId = if (arPose != null && arPose.trackingState == "TRACKING") {
+                                    slamEngine.recordPhotoKeyframe(
+                                        path = photo.savedPath,
+                                        x = arPose.x,
+                                        y = arPose.y,
+                                        z = arPose.z,
+                                        yawDeg = arPose.yawDeg,
+                                        pitchDeg = arPose.pitchDeg,
+                                        clearanceCenterM = arPose.centerMinM,
+                                        ocrSummary = ocrSummary,
+                                    )
+                                } else {
+                                    slamEngine.recordPhotoKeyframe(
+                                        path = photo.savedPath,
+                                        yawDeg = yawDeg ?: 0.0,
+                                        ocrSummary = ocrSummary,
+                                    )
+                                }
+                                json.put("photo_keyframe_id", pkfId)
+                            }
                             ToolResult(
                                 toolCallId = call.id,
                                 toolName = call.name,
@@ -918,6 +962,23 @@ class ToolRegistry(
                     val forceNew = args.optBoolean("force_new", false)
                     val far = !mode.equals("local", ignoreCase = true)
                     ok(call, slamEngine.suggestFrontier(far = far, forceNew = forceNew).toString())
+                }
+
+                "slam_query_photos" -> {
+                    val x = if (args.has("x")) args.getDouble("x") else null
+                    val y = if (args.has("y")) args.getDouble("y") else null
+                    val radius = if (args.has("radius_m")) args.getDouble("radius_m") else null
+                    val yaw = if (args.has("yaw_deg")) args.getDouble("yaw_deg") else null
+                    val yawTol = args.optDouble("yaw_tolerance_deg", 45.0)
+                    val query = args.optString("query", "").takeIf { it.isNotBlank() }
+                    val limit = args.optInt("limit", 12)
+                    ok(call, slamEngine.queryPhotos(x, y, radius, yaw, yawTol, query, limit).toString())
+                }
+
+                "slam_tag_photo" -> {
+                    val kfId = args.getString("keyframe_id")
+                    val tag = args.getString("tag")
+                    ok(call, slamEngine.tagPhotoKeyframe(kfId, tag).toString())
                 }
 
                 "slam_map" -> {
