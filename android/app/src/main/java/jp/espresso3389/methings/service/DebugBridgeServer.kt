@@ -309,6 +309,7 @@ class DebugBridgeServer(
                         arr.put(JSONObject().apply {
                             put("id", e.id)
                             put("role", e.role.name)
+                            if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
                             put("text", e.text)
                             put("has_image", e.imageBase64Jpeg != null)
@@ -321,6 +322,8 @@ class DebugBridgeServer(
                 method == "POST" && path == "/chat" -> {
                     val json = JSONObject(body)
                     val prompt = json.optString("prompt", "").trim()
+                    val sender = json.optString("sender", "@user").trim().ifEmpty { "@user" }
+                    val triggerCli = if (json.has("trigger_cli")) json.optBoolean("trigger_cli") else null
                     val imgB64 = json.optString("image_base64", "").trim().takeIf { it.isNotEmpty() }
                     val imgName = json.optString("image_name", "reference.jpg").trim().ifEmpty { "reference.jpg" }
                     if (prompt.isEmpty() && imgB64 == null) {
@@ -336,12 +339,38 @@ class DebugBridgeServer(
                             imageBase64Jpeg = it,
                         )
                     }
-                    app.agentRunner.sendUserMessage(prompt, attachment = attachment)
+                    app.agentRunner.sendUserMessage(
+                        prompt = prompt,
+                        attachment = attachment,
+                        sender = sender,
+                        triggerCli = triggerCli,
+                    )
                     if (!wait) {
-                        200 to JSONObject().put("ok", true).put("sent", prompt).put("has_image", imgB64 != null).toString()
+                        200 to JSONObject().put("ok", true).put("sender", sender).put("sent", prompt).put("has_image", imgB64 != null).toString()
                     } else {
                         val replyObj = waitForAgentTurn(beforeCount, timeoutMs)
                         200 to replyObj.toString(2)
+                    }
+                }
+
+                method == "GET" && path == "/chat/wait_mention" -> {
+                    val target = query["target"]?.trim()?.ifEmpty { "@dev" } ?: "@dev"
+                    val afterId = query["after_id"]?.toLongOrNull()
+                        ?: (app.agentRunner.chatEntries.value.lastOrNull()?.id ?: 0L)
+                    val timeoutMs = query["timeout_ms"]?.toLongOrNull() ?: 55_000L
+                    val hit = app.agentRunner.waitForMention(target, afterId, timeoutMs)
+                    val lastId = app.agentRunner.chatEntries.value.lastOrNull()?.id ?: afterId
+                    if (hit != null) {
+                        val entryObj = JSONObject().apply {
+                            put("id", hit.id)
+                            put("role", hit.role.name)
+                            if (hit.sender != null) put("sender", hit.sender)
+                            put("text", hit.text)
+                            put("has_image", hit.imageBase64Jpeg != null)
+                        }
+                        200 to JSONObject().put("ok", true).put("matched", true).put("last_id", hit.id).put("entry", entryObj).toString()
+                    } else {
+                        200 to JSONObject().put("ok", true).put("matched", false).put("last_id", lastId).toString()
                     }
                 }
 

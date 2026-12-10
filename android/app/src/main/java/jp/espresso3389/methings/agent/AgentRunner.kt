@@ -19,6 +19,7 @@ enum class ChatRole { USER, ASSISTANT, TOOL, ERROR }
 data class ChatEntry(
     val id: Long = System.nanoTime(),
     val role: ChatRole,
+    val sender: String? = null,
     val title: String? = null,
     val text: String,
     val imageBase64Jpeg: String? = null,
@@ -45,9 +46,11 @@ class AgentRunner(
     private val history = mutableListOf<ConversationMessage>()
     private val cliSessionIds = mutableMapOf<String, String>()
     private val streamLock = Any()
+    private val mentionLock = Object()
     private var activeRunId: String? = null
     private var activeStreamEntryId: Long? = null
     private var activeRunEmittedAssistant: Boolean = false
+    private var activeRunSenderLabel: String = "Assistant"
 
     private val _sessions = MutableStateFlow<List<ChatSessionSummary>>(emptyList())
     val sessions: StateFlow<List<ChatSessionSummary>> = _sessions.asStateFlow()
@@ -172,9 +175,21 @@ class AgentRunner(
         prompt: String,
         attachment: PendingAttachment? = null,
         maxSteps: Int = 60,
+        sender: String = "@user",
+        triggerCli: Boolean? = null,
     ) {
         val trimmed = prompt.trim()
-        if ((trimmed.isEmpty() && attachment == null) || _isRunning.value) return
+        if (trimmed.isEmpty() && attachment == null) return
+        val normalizedSender = sender.trim().ifEmpty { "@user" }
+        val lower = trimmed.lowercase()
+
+        // Smart @mention routing:
+        // - Messages explicitly addressed to external agents (@dev / @pc / @ext) without addressing an on-device CLI
+        //   are recorded and wake up waiting external listeners without unnecessarily firing the local CLI.
+        val targetsExternalOnly = (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
+            !lower.contains("@agy") && !lower.contains("@claude") && !lower.contains("@codex") && !lower.contains("@all")
+        val shouldTriggerCli = triggerCli ?: !targetsExternalOnly
+        if (shouldTriggerCli && _isRunning.value) return
 
         // Auto-title session from the first user prompt
         if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
@@ -219,18 +234,28 @@ class AgentRunner(
         appendEntry(
             ChatEntry(
                 role = ChatRole.USER,
+                sender = normalizedSender,
                 text = displayText,
                 imageBase64Jpeg = attachment?.imageBase64Jpeg,
                 attachmentName = attachment?.name,
             )
         )
         persistActiveSession()
+        notifyMentionWaiters()
+
+        if (!shouldTriggerCli) return
 
         // Primary execution path: External CLI Harness (Antigravity / Claude Code / OpenAI Codex) via Termux + MCP
         val bootstrap = termuxBootstrap
         if (bootstrap != null) {
             val st = bootstrap.status.value
-            val chosenCli = when {
+            val mentionedCli = when {
+                lower.contains("@agy") && CliHarness.ANTIGRAVITY in st.authenticatedClis -> CliHarness.ANTIGRAVITY
+                lower.contains("@claude") && CliHarness.CLAUDE in st.authenticatedClis -> CliHarness.CLAUDE
+                lower.contains("@codex") && CliHarness.CODEX in st.authenticatedClis -> CliHarness.CODEX
+                else -> null
+            }
+            val chosenCli = mentionedCli ?: when {
                 st.selectedCli in st.authenticatedClis -> st.selectedCli
                 st.authenticatedClis.isNotEmpty() -> st.authenticatedClis.first()
                 st.selectedCli in st.installedClis -> st.selectedCli
@@ -242,7 +267,7 @@ class AgentRunner(
                     ChatEntry(
                         role = ChatRole.ERROR,
                         title = "External CLI Harness 未設定",
-                        text = "Setup タブで External CLI Harness（Antigravity / Claude Code / Codex）を導入＆サインインしてください。",
+                        text = "Settings タブで External CLI Harness（Antigravity / Claude Code / Codex）を導入＆サインインしてください。",
                     )
                 )
                 persistActiveSession()
@@ -252,20 +277,27 @@ class AgentRunner(
                 bootstrap.selectActiveCli(chosenCli)
             }
             val runId = UUID.randomUUID().toString().replace("-", "").take(12)
+            val senderTag = when (chosenCli) {
+                CliHarness.ANTIGRAVITY -> "Antigravity"
+                CliHarness.CLAUDE -> "Claude"
+                CliHarness.CODEX -> "Codex"
+            }
             synchronized(streamLock) {
                 activeRunId = runId
                 activeStreamEntryId = null
                 activeRunEmittedAssistant = false
+                activeRunSenderLabel = senderTag
             }
             _isRunning.value = true
             _statusText.value = "${chosenCli.displayName} 実行中..."
 
             val existingCliSession = cliSessionIds[chosenCli.id]
+            val taggedInput = "[From: $normalizedSender]\n$llmText"
             val promptForCli = if (existingCliSession.isNullOrBlank()) {
                 val mem = memoryStore.formatForSystemPrompt().trim()
-                if (mem.isNotEmpty()) "$mem\n\n$llmText" else llmText
+                if (mem.isNotEmpty()) "$mem\n\n$taggedInput" else taggedInput
             } else {
-                llmText
+                taggedInput
             }
             val res = bootstrap.runCliChatTurn(
                 cli = chosenCli,
@@ -443,6 +475,7 @@ class AgentRunner(
                 _isRunning.value = false
                 _statusText.value = "Idle"
                 persistActiveSession()
+                notifyMentionWaiters()
                 return
             }
 
@@ -486,7 +519,7 @@ class AgentRunner(
                         val resObj = json.optJSONObject("result")
                         val finalResp = resObj?.optString("response", "").orEmpty().trim()
                         if (!activeRunEmittedAssistant && finalResp.isNotEmpty()) {
-                            appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = finalResp))
+                            appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = finalResp))
                             activeRunEmittedAssistant = true
                         }
                         persistActiveSession()
@@ -517,7 +550,7 @@ class AgentRunner(
                                 val txt = block.optString("text", "").trim()
                                 if (txt.isNotEmpty()) {
                                     activeStreamEntryId = null
-                                    appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = txt))
+                                    appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = txt))
                                     activeRunEmittedAssistant = true
                                 }
                             }
@@ -556,7 +589,7 @@ class AgentRunner(
                             val txt = item.optString("text", "").trim()
                             if (txt.isNotEmpty()) {
                                 activeStreamEntryId = null
-                                appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = txt))
+                                appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = txt))
                                 activeRunEmittedAssistant = true
                                 persistActiveSession()
                             }
@@ -588,7 +621,7 @@ class AgentRunner(
                     if (isErr && resText.isNotEmpty()) {
                         appendEntry(ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = resText))
                     } else if (!activeRunEmittedAssistant && resText.isNotEmpty()) {
-                        appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = resText))
+                        appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = resText))
                         activeRunEmittedAssistant = true
                     }
                     persistActiveSession()
@@ -638,10 +671,44 @@ class AgentRunner(
                 return
             }
         }
-        val fresh = ChatEntry(role = ChatRole.ASSISTANT, text = delta)
+        val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = delta)
         activeStreamEntryId = fresh.id
         activeRunEmittedAssistant = true
         _chatEntries.value = list + fresh
+    }
+
+    private fun notifyMentionWaiters() {
+        synchronized(mentionLock) {
+            mentionLock.notifyAll()
+        }
+    }
+
+    /**
+     * Long-poll helper for external agents (e.g. PC dev agent listening for `@dev` mentions).
+     * Wakes up immediately when any USER or ASSISTANT entry with id > [afterId] contains [target].
+     */
+    fun waitForMention(target: String, afterId: Long, timeoutMs: Long = 55_000L): ChatEntry? {
+        val needle = target.trim().lowercase().ifEmpty { "@dev" }
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(1_000L, 120_000L)
+        fun findMatch(): ChatEntry? = _chatEntries.value.firstOrNull { e ->
+            e.id > afterId &&
+                (e.role == ChatRole.USER || e.role == ChatRole.ASSISTANT) &&
+                !e.sender.equals(needle, ignoreCase = true) &&
+                e.text.lowercase().contains(needle)
+        }
+        findMatch()?.let { return it }
+        synchronized(mentionLock) {
+            while (true) {
+                findMatch()?.let { return it }
+                val rem = deadline - System.currentTimeMillis()
+                if (rem <= 0L) return null
+                try {
+                    mentionLock.wait(rem.coerceAtMost(2_000L))
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+        }
     }
 
     fun compactNow() {

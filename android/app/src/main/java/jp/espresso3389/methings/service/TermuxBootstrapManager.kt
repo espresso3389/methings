@@ -101,11 +101,16 @@ class TermuxBootstrapManager(private val context: Context) {
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-3"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-3 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-4"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-4 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
+
+## Multi-Participant Chat & @Mentions
+- Messages arrive prefixed with `[From: @user]` (the human on Android) or `[From: @dev]` (the external PC developer agent).
+- Always be aware of who is speaking and address them clearly (`@user` or `@dev`).
+- If you discover an Android-side bug or want SLAM/app code tuned by the PC developer agent, include `@dev` in your message so `@dev` is notified!
 
 ## Core Rules
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.

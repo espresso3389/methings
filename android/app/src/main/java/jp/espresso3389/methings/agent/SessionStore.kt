@@ -47,6 +47,7 @@ class SessionStore(context: Context) {
                         put(JSONObject().apply {
                             put("id", e.id)
                             put("role", e.role.name)
+                            if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
                             put("text", e.text)
                             if (e.imageBase64Jpeg != null) put("imageBase64Jpeg", e.imageBase64Jpeg)
@@ -114,6 +115,7 @@ class SessionStore(context: Context) {
                         ChatEntry(
                             id = o.optLong("id", System.nanoTime() + i),
                             role = role,
+                            sender = o.optString("sender").takeIf { it.isNotEmpty() },
                             title = o.optString("title").takeIf { it.isNotEmpty() },
                             text = o.optString("text", ""),
                             imageBase64Jpeg = o.optString("imageBase64Jpeg").takeIf { it.isNotEmpty() },

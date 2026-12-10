@@ -240,6 +240,42 @@
       user-select: text;
       -webkit-user-select: text;
     }
+    .bubble-ext {
+      max-width: 90%;
+      padding: 10px 13px;
+      border-radius: 4px 16px 16px 16px;
+      background: #122126;
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .sender-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-bottom: 2px;
+    }
+    .sender-tag.ext { background: var(--cyan-soft); color: var(--cyan); }
+    .sender-tag.ai { background: var(--surface); color: var(--ink-secondary); }
+    .mention-pill {
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      background: var(--cyan-soft);
+      color: var(--cyan);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      cursor: pointer;
+    }
     .bubble-assistant {
       width: 100%;
       color: var(--ink);
@@ -828,6 +864,7 @@
           <button class="icon-btn ghost" style="width:34px;height:34px" id="btnAttach" title="画像・ファイルを添付">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
+          <button class="mention-pill" id="btnMentionDev" title="PC側エージェント(@dev)へメンション">@dev</button>
           <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
           <textarea class="composer-input" id="chatInput" rows="1" placeholder="メッセージを入力..."></textarea>
           <button class="send-btn" id="btnSend" title="送信">
@@ -1274,10 +1311,15 @@
       const e = b.entry;
       if (e.role === 'USER') {
         const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
+        const isExt = e.sender && e.sender !== '@user';
+        if (isExt) {
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${imgHtml}${e.text ? `<div class="bubble-ext">${esc(e.text)}</div>` : ''}</div>`;
+        }
         return `<div class="msg-row user">${imgHtml}${e.text ? `<div class="bubble-user">${esc(e.text)}</div>` : ''}</div>`;
       }
       if (e.role === 'ASSISTANT') {
-        return `<div class="msg-row assistant"><div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
+        const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
+        return `<div class="msg-row assistant">${tag}<div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
       }
       if (e.role === 'ERROR') {
         return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}</div></div>`;
@@ -1300,6 +1342,11 @@
     chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
   });
   $('btnAttach').addEventListener('click', () => $('fileInput').click());
+  $('btnMentionDev').addEventListener('click', () => {
+    const v = chatInput.value;
+    chatInput.value = v.startsWith('@dev ') ? v : `@dev ${v}`;
+    chatInput.focus();
+  });
   $('fileInput').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1351,7 +1398,7 @@
       chatInput.value = '';
       chatInput.style.height = 'auto';
     }
-    const payload = { prompt: text, wait: false };
+    const payload = { prompt: text, sender: '@user', wait: false };
     if (pendingAttachment?.image_base64) {
       payload.image_base64 = pendingAttachment.image_base64;
       payload.image_name = pendingAttachment.name;
