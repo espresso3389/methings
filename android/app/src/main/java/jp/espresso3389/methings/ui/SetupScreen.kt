@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -763,6 +765,8 @@ private fun TermuxCliHarnessCard(
                     )
                 }
                 if (termuxState.authenticatingCli != null) {
+                    val authCli = termuxState.authenticatingCli!!
+                    var authCodeInput by remember(authCli) { mutableStateOf("") }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = MethingsColors.Cyan.copy(alpha = 0.12f),
@@ -774,12 +778,12 @@ private fun TermuxCliHarnessCard(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "${termuxState.authenticatingCli!!.displayName} にサインイン中...",
+                                text = "${authCli.displayName} にサインイン中...",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MethingsColors.Cyan,
                             )
                             Text(
-                                text = "ブラウザが開いたらログインを許可し、完了後にこの画面へ戻ってください。",
+                                text = "ブラウザでログイン後にコード／キーが表示された場合は、コピーして下に貼り付けて「送信」を押してください。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MethingsColors.TextSecondary,
                             )
@@ -802,18 +806,39 @@ private fun TermuxCliHarnessCard(
                                     ) { Text("コピー", fontSize = 11.sp) }
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = authCodeInput,
+                                    onValueChange = { authCodeInput = it },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    placeholder = { Text("認証コード / キーを貼り付け", fontSize = 12.sp) },
+                                )
+                                Button(
+                                    enabled = authCodeInput.isNotBlank(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MethingsColors.Emerald,
+                                        contentColor = Color(0xFF041A13),
+                                    ),
+                                    onClick = {
+                                        app.termuxBootstrap.submitAuthCode(authCli, authCodeInput)
+                                        authCodeInput = ""
+                                    },
+                                ) { Text("送信", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (termuxState.pendingAuthUrl != null) {
-                                    Button(
+                                    OutlinedButton(
                                         shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MethingsColors.Cyan,
-                                            contentColor = Color(0xFF04131D),
-                                        ),
                                         onClick = {
                                             app.termuxBootstrap.onOpenUrlRequest(termuxState.pendingAuthUrl!!)
                                         },
-                                    ) { Text("ブラウザを開く", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                    ) { Text("ブラウザを再度開く", fontSize = 11.sp) }
                                 }
                                 OutlinedButton(
                                     shape = RoundedCornerShape(8.dp),

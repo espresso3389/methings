@@ -581,12 +581,19 @@ EOF
             errorText = null,
             statusText = "${cli.displayName} のサインインページを準備中...",
         )
-        // Each CLI is run inside a real PTY (`script -qfc`) with our xdg-open/BROWSER hook
-        // so OAuth URLs are intercepted cleanly and opened in Android's browser directly from me.things.
-        val ptyCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "(sleep 2; printf '\\r'; sleep 180) | timeout 185 script -qfc /root/.local/bin/agy /dev/null"
-            CliHarness.CLAUDE -> "(sleep 2; printf '\\r'; sleep 180) | timeout 185 script -qfc 'claude auth login' /dev/null"
-            CliHarness.CODEX -> "timeout 185 script -qfc 'codex login' /dev/null"
+        // Run CLI inside a real PTY fed by a named FIFO (/tmp/methings_auth_in_<cli>)
+        // so OAuth URLs open directly in Android's browser AND any pasted auth code/key
+        // from me.things is piped straight into the waiting CLI with zero Termux UI!
+        val fifo = "/tmp/methings_auth_in_${cli.id}"
+        val targetCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "/root/.local/bin/agy"
+            CliHarness.CLAUDE -> "claude auth login"
+            CliHarness.CODEX -> "codex login"
+        }
+        val autoEnter = if (cli == CliHarness.ANTIGRAVITY || cli == CliHarness.CLAUDE) {
+            "(sleep 2; printf '\\r' > $fifo) &"
+        } else {
+            ""
         }
         val inner = """
             set -e
@@ -603,7 +610,13 @@ EOF
             export BROWSER=/usr/local/bin/methings-open
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export TERM=xterm-256color
-            $ptyCmd >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
+            rm -f $fifo
+            mkfifo $fifo
+            exec 3<> $fifo
+            $autoEnter
+            timeout 240 script -qfc '$targetCmd' /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
+            exec 3>&-
+            rm -f $fifo
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
               -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
         """.trimIndent()
@@ -626,6 +639,32 @@ EOF
             label = "${cli.displayName} のサインインページを開いています...",
             background = true,
         )
+    }
+
+    /**
+     * Pipes a copied OAuth code / API key from the browser directly into the waiting CLI's PTY FIFO,
+     * then sends Ctrl+D after a short delay to cleanly finish interactive login and mark auth_done.
+     */
+    fun submitAuthCode(cli: CliHarness, code: String): Result<Unit> {
+        val clean = code.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty code"))
+        val b64 = android.util.Base64.encodeToString(
+            (clean + "\r").toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP,
+        )
+        val fifo = "/tmp/methings_auth_in_${cli.id}"
+        val inner = """
+            if [ -p $fifo ]; then
+              printf '%s' '$b64' | base64 -d > $fifo
+              sleep 4
+              printf '\004\004' > $fifo 2>/dev/null || true
+            fi
+        """.trimIndent()
+        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
+        _status.value = _status.value.copy(
+            statusText = "認証コードを送信しました。完了を確認中...",
+        )
+        return runTermuxBash(script, "認証コードを送信中...", background = true)
     }
 
     fun cancelAuthState() {
