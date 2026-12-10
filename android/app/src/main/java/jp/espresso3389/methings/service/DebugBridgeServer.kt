@@ -395,6 +395,8 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/mcp" -> handleMcpJsonRpc(body)
+                method == "GET" && path == "/mcp" -> 405 to JSONObject().put("error", "Use POST for MCP Streamable HTTP").toString()
+                method == "DELETE" && path == "/mcp" -> 200 to JSONObject().put("ok", true).toString()
 
                 else -> 404 to JSONObject().put("error", "not_found").toString()
             }
@@ -416,15 +418,17 @@ class DebugBridgeServer(
             200 to JSONObject().put("jsonrpc", "2.0").put("id", id)
                 .put("error", JSONObject().put("code", code).put("message", message)).toString()
 
-        return when (method) {
-            "initialize" -> okRpc(
+        return when {
+            method.startsWith("notifications/") -> 202 to ""
+            method == "ping" -> okRpc(JSONObject())
+            method == "initialize" -> okRpc(
                 JSONObject()
                     .put("protocolVersion", "2024-11-05")
                     .put("capabilities", JSONObject().put("tools", JSONObject()))
                     .put("serverInfo", JSONObject().put("name", "methings-v2-android").put("version", "2.0"))
             )
 
-            "tools/list" -> {
+            method == "tools/list" -> {
                 val arr = JSONArray()
                 // Include meta-control tools + all ToolRegistry device tools
                 arr.put(mcpToolDef("agent_status", "Get current in-phone agent status, model, USB state, and session info.", JSONObject().put("type", "object").put("properties", JSONObject())))
@@ -450,7 +454,7 @@ class DebugBridgeServer(
                 okRpc(JSONObject().put("tools", arr))
             }
 
-            "tools/call" -> {
+            method == "tools/call" -> {
                 val name = params.getString("name")
                 val args = params.optJSONObject("arguments") ?: JSONObject()
                 when (name) {

@@ -40,11 +40,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import jp.espresso3389.methings.service.TermuxBootstrapManager
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -363,6 +367,14 @@ fun SetupScreen(
             onAction = onGoToSettings,
         )
 
+        // External CLI Harness (Termux + Claude Code / Codex + me.things MCP)
+        TermuxCliHarnessCard(
+            app = app,
+            onRequestRunCommandPermission = {
+                onRequestRuntimePermissions(arrayOf(TermuxBootstrapManager.PERM_RUN_COMMAND))
+            },
+        )
+
         // Unverified developer helper
         PanelCard {
             SectionLabel("Install Protection")
@@ -498,4 +510,185 @@ private fun SetupItemCard(
 private fun copyToClipboard(context: Context, label: String, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+@Composable
+private fun TermuxCliHarnessCard(
+    app: MethingsApp,
+    onRequestRunCommandPermission: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val termuxState by app.termuxBootstrap.status.collectAsState()
+
+    LaunchedEffect(Unit) {
+        app.termuxBootstrap.refreshStatus()
+    }
+
+    PanelCard {
+        SectionLabel("External CLI Harness (MCP)")
+        Text(
+            text = "Termux + Claude Code / Codex 自動構築",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MethingsColors.TextPrimary,
+        )
+        Text(
+            text = "出来合いの CLI ハーネス（Claude Code / Codex）を Termux (Ubuntu arm64) に自動導入し、" +
+                "me.things の MCP サーバー（${TermuxBootstrapManager.MCP_URL}）へ接続します。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MethingsColors.TextSecondary,
+        )
+
+        // Status chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val termuxText = if (termuxState.termuxInstalled) {
+                "Termux: ${termuxState.termuxVersion ?: "OK"}"
+            } else {
+                "Termux: 未導入"
+            }
+            Surface(
+                color = if (termuxState.termuxInstalled) MethingsColors.Emerald.copy(alpha = 0.14f) else MethingsColors.AmberDim,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = termuxText,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    fontSize = 11.sp,
+                    color = if (termuxState.termuxInstalled) MethingsColors.Emerald else MethingsColors.Amber,
+                )
+            }
+            Surface(
+                color = if (termuxState.runCommandGranted) MethingsColors.Emerald.copy(alpha = 0.14f) else MethingsColors.AmberDim,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = if (termuxState.runCommandGranted) "RUN_COMMAND: 許可済" else "RUN_COMMAND: 未許可",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    fontSize = 11.sp,
+                    color = if (termuxState.runCommandGranted) MethingsColors.Emerald else MethingsColors.Amber,
+                )
+            }
+        }
+
+        if (termuxState.downloadProgress != null) {
+            LinearProgressIndicator(
+                progress = { (termuxState.downloadProgress ?: 0) / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MethingsColors.Cyan,
+                trackColor = MethingsColors.Border,
+            )
+        }
+
+        if (termuxState.statusText.isNotBlank()) {
+            Text(
+                text = termuxState.statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MethingsColors.Cyan,
+            )
+        }
+
+        // Step 1 & 2 buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                modifier = Modifier.weight(1f),
+                enabled = !termuxState.busy,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (termuxState.termuxInstalled) MethingsColors.Border else MethingsColors.Cyan,
+                    contentColor = if (termuxState.termuxInstalled) MethingsColors.TextPrimary else Color(0xFF04131D),
+                ),
+                onClick = {
+                    scope.launch {
+                        app.termuxBootstrap.downloadAndInstallTermux()
+                    }
+                },
+            ) {
+                Text(
+                    text = if (termuxState.termuxInstalled) "① Termux再導入" else "① Termux導入",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            OutlinedButton(
+                modifier = Modifier.weight(1f),
+                enabled = termuxState.termuxInstalled && !termuxState.busy,
+                shape = RoundedCornerShape(10.dp),
+                onClick = {
+                    if (!termuxState.runCommandGranted) {
+                        onRequestRunCommandPermission()
+                    }
+                    app.termuxBootstrap.copyEnableExternalAppsAndOpenTermux()
+                    Toast.makeText(
+                        context,
+                        "許可コマンドをコピーしました。Termuxで貼り付けてEnterを押してください",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                },
+            ) {
+                Text("② 外部実行を許可", fontSize = 12.sp)
+            }
+        }
+
+        // Step 3: Full automated Ubuntu + Claude + Codex + MCP bootstrap
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            enabled = termuxState.termuxInstalled && !termuxState.busy,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MethingsColors.Emerald,
+                contentColor = Color(0xFF041A13),
+            ),
+            onClick = {
+                app.termuxBootstrap.refreshStatus()
+                if (!app.termuxBootstrap.status.value.runCommandGranted) {
+                    onRequestRunCommandPermission()
+                    Toast.makeText(context, "まず RUN_COMMAND 権限を許可してください", Toast.LENGTH_SHORT).show()
+                } else {
+                    app.termuxBootstrap.runBootstrapInTermux(installClaude = true, installCodex = true)
+                }
+            },
+        ) {
+            Text(
+                text = "③ Ubuntu + Claude / Codex + MCP を全自動構築",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        // Step 4: Launchers
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                modifier = Modifier.weight(1f),
+                enabled = termuxState.termuxInstalled && !termuxState.busy,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MethingsColors.Cyan.copy(alpha = 0.5f)),
+                onClick = { app.termuxBootstrap.launchClaudeInTermux() },
+            ) {
+                Text("Claude 起動", color = MethingsColors.Cyan, fontSize = 12.sp)
+            }
+            OutlinedButton(
+                modifier = Modifier.weight(1f),
+                enabled = termuxState.termuxInstalled && !termuxState.busy,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MethingsColors.Cyan.copy(alpha = 0.5f)),
+                onClick = { app.termuxBootstrap.launchCodexInTermux() },
+            ) {
+                Text("Codex 起動", color = MethingsColors.Cyan, fontSize = 12.sp)
+            }
+        }
+    }
 }

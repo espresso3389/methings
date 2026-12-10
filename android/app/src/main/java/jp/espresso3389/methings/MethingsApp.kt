@@ -10,6 +10,7 @@ import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.program.ProgramEngine
+import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
@@ -40,6 +41,8 @@ class MethingsApp : Application() {
         private set
     lateinit var appUpdater: AppUpdater
         private set
+    lateinit var termuxBootstrap: TermuxBootstrapManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -64,5 +67,6 @@ class MethingsApp : Application() {
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore)
         programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore)
         appUpdater = AppUpdater(this)
+        termuxBootstrap = TermuxBootstrapManager(this)
     }
 }
