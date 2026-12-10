@@ -161,7 +161,8 @@ class DebugBridgeServer(
                 }
 
                 method == "GET" && path == "/ui/slam_map.jpg" -> {
-                    val (_, b64) = app.toolRegistry.slamEngine.renderMapJpeg(app.cacheDir, 640)
+                    val (b64, pathSaved) = app.toolRegistry.slamEngine.renderMapJpeg(app.cacheDir, 480)
+                    runCatching { File(pathSaved).delete() }
                     HttpResp(200, "image/jpeg", Base64.decode(b64, Base64.DEFAULT))
                 }
 

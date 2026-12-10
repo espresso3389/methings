@@ -265,22 +265,60 @@
     }
     .sender-tag.ext { background: var(--cyan-soft); color: var(--cyan); }
     .sender-tag.ai { background: var(--surface); color: var(--ink-secondary); }
-    .mention-pill {
-      height: 28px;
-      margin-bottom: 5px;
-      padding: 0 9px;
-      border-radius: 999px;
-      border: 1px solid rgba(34, 211, 238, 0.4);
+    /* Floating @mention autocomplete popup */
+    .mention-popup {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px;
+      border-radius: 12px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.45);
+      max-height: 210px;
+      overflow-y: auto;
+    }
+    .mention-popup.visible { display: flex; }
+    .mention-opt {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    .mention-opt:active, .mention-opt:hover { background: var(--surface-hover); }
+    .mention-opt img {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .mention-opt-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
       background: var(--cyan-soft);
       color: var(--cyan);
-      font-size: 11.5px;
-      font-weight: 600;
       font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      cursor: pointer;
+    }
+    .mention-opt-handle {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .mention-opt-desc {
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      margin-left: auto;
     }
     .bubble-assistant {
       width: 100%;
@@ -862,6 +900,7 @@
       </div>
 
       <div class="composer-wrap">
+        <div class="mention-popup" id="mentionPopup"></div>
         <div class="attach-preview" id="attachPreview">
           <span id="attachName"></span>
           <button class="icon-btn ghost" style="width:26px;height:26px" id="btnClearAttach">✕</button>
@@ -870,7 +909,9 @@
           <button class="icon-btn ghost" style="width:34px;height:34px" id="btnAttach" title="画像・ファイルを添付">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
-          <button class="mention-pill" id="btnMentionDev" title="PC側エージェント(@dev)へメンション">@dev</button>
+          <button class="icon-btn ghost" style="width:34px;height:34px" id="btnMentionAt" title="メンション (@)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
+          </button>
           <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
           <textarea class="composer-input" id="chatInput" rows="1" placeholder="メッセージを入力..."></textarea>
           <button class="send-btn" id="btnSend" title="送信">
@@ -953,7 +994,7 @@
   let lastSettingsSig = '';
   let lastProgramsSig = '';
   let pendingAttachment = null;
-  let slamExpanded = false;
+  let slamExpanded = true;
   let lastSlamMapFetch = 0;
   let runStartedAt = 0;
 
@@ -1341,16 +1382,84 @@
     }
   }
 
-  /* Composer & Attachments */
+  /* Composer, @Mention Popup & Attachments */
+  const MENTIONS = [
+    { handle: '@dev', desc: 'PC 開発エージェント', icon: null },
+    { handle: '@agy', desc: 'Antigravity CLI', icon: '/icons/agy.png' },
+    { handle: '@claude', desc: 'Claude Code', icon: '/icons/claude.png' },
+    { handle: '@codex', desc: 'OpenAI Codex', icon: '/icons/codex.png' },
+    { handle: '@all', desc: '全員へ送信', icon: null },
+  ];
   const chatInput = $('chatInput');
+  const mentionPopup = $('mentionPopup');
+  let mentionTriggerStart = -1;
+
+  function hideMentionPopup() {
+    mentionPopup.classList.remove('visible');
+    mentionTriggerStart = -1;
+  }
+
+  function showMentionPopup(queryText) {
+    const q = (queryText || '').toLowerCase();
+    const matched = MENTIONS.filter((m) => m.handle.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q));
+    if (!matched.length) { hideMentionPopup(); return; }
+    mentionPopup.innerHTML = matched.map((m) => `
+      <div class="mention-opt" data-mh="${m.handle}">
+        ${m.icon ? `<img src="${m.icon}" alt="" />` : `<span class="mention-opt-badge">@</span>`}
+        <span class="mention-opt-handle">${m.handle}</span>
+        <span class="mention-opt-desc">${m.desc}</span>
+      </div>
+    `).join('');
+    mentionPopup.classList.add('visible');
+    mentionPopup.querySelectorAll('[data-mh]').forEach((el) => {
+      el.onclick = () => {
+        const handle = el.dataset.mh;
+        const val = chatInput.value;
+        const pos = chatInput.selectionStart ?? val.length;
+        if (mentionTriggerStart >= 0) {
+          const before = val.slice(0, mentionTriggerStart);
+          const after = val.slice(pos);
+          chatInput.value = `${before}${handle} ${after}`;
+          const nextPos = before.length + handle.length + 1;
+          chatInput.setSelectionRange(nextPos, nextPos);
+        } else {
+          const prefix = val.length && !val.endsWith(' ') ? ' ' : '';
+          chatInput.value = `${val}${prefix}${handle} `;
+        }
+        hideMentionPopup();
+        chatInput.focus();
+      };
+    });
+  }
+
   chatInput.addEventListener('input', () => {
     chatInput.style.height = 'auto';
     chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    const pos = chatInput.selectionStart ?? chatInput.value.length;
+    const before = chatInput.value.slice(0, pos);
+    const m = before.match(/(^|\s)(@[a-zA-Z0-9_-]*)$/);
+    if (m) {
+      mentionTriggerStart = pos - m[2].length;
+      showMentionPopup(m[2]);
+    } else {
+      hideMentionPopup();
+    }
   });
   $('btnAttach').addEventListener('click', () => $('fileInput').click());
-  $('btnMentionDev').addEventListener('click', () => {
-    const v = chatInput.value;
-    chatInput.value = v.startsWith('@dev ') ? v : `@dev ${v}`;
+  $('btnMentionAt').addEventListener('click', () => {
+    if (mentionPopup.classList.contains('visible')) {
+      hideMentionPopup();
+      return;
+    }
+    const pos = chatInput.selectionStart ?? chatInput.value.length;
+    const val = chatInput.value;
+    const needSpace = pos > 0 && !/\s/.test(val[pos - 1]);
+    const ins = needSpace ? ' @' : '@';
+    chatInput.value = val.slice(0, pos) + ins + val.slice(pos);
+    const newPos = pos + ins.length;
+    chatInput.setSelectionRange(newPos, newPos);
+    mentionTriggerStart = newPos - 1;
+    showMentionPopup('@');
     chatInput.focus();
   });
   $('fileInput').addEventListener('change', (e) => {
@@ -1840,11 +1949,13 @@
       badge.textContent = String(missing);
       badge.classList.toggle('visible', missing > 0);
 
-      // Live SLAM HUD
+      // Live SLAM HUD (expanded by default when SLAM is running!)
       const slam = st.slam || {};
       const hud = $('slamHud');
       if (slam.running) {
         hud.classList.add('visible');
+        hud.classList.toggle('expanded', slamExpanded);
+        $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
         $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}`;
