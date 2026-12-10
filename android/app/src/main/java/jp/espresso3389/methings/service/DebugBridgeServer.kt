@@ -201,6 +201,23 @@ class DebugBridgeServer(
                     HttpResp(200, "image/jpeg", f.readBytes())
                 }
 
+                method == "GET" && path.startsWith("/attachments/") -> {
+                    val name = path.removePrefix("/attachments/")
+                    if (name.isBlank() || name.contains("/") || name.contains("..")) {
+                        return jsonResp(400, JSONObject().put("error", "invalid_filename").toString())
+                    }
+                    val f = File(File(app.cacheDir, "attachments"), name)
+                    if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
+                    val mime = when {
+                        name.endsWith(".jpg", true) || name.endsWith(".jpeg", true) -> "image/jpeg"
+                        name.endsWith(".png", true) -> "image/png"
+                        name.endsWith(".txt", true) || name.endsWith(".md", true) -> "text/plain; charset=utf-8"
+                        name.endsWith(".json", true) -> "application/json; charset=utf-8"
+                        else -> "application/octet-stream"
+                    }
+                    HttpResp(200, mime, f.readBytes())
+                }
+
                 else -> {
                     val (status, respJson) = routeJson(method, path, query, body)
                     jsonResp(status, respJson)

@@ -100,6 +100,7 @@ class TermuxBootstrapManager(private val context: Context) {
         const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
+        const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
         private const val WORKSPACE_GUIDE_VERSION = "v2-robot-2"
         private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-2 -->
 # me.things Android Robot & Device Agent Guide
@@ -299,25 +300,43 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         attachmentText: String? = null,
     ): Result<Unit> {
         val safeRunId = runId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24).ifEmpty { "run" }
-        val promptB64 = android.util.Base64.encodeToString(
-            prompt.toByteArray(Charsets.UTF_8),
-            android.util.Base64.NO_WRAP,
-        )
-        val attachSetup = buildString {
-            val safeName = (attachmentName ?: "attachment").replace(Regex("[^A-Za-z0-9._-]"), "_").take(48)
-            val attachPath = "/tmp/methings_attach_${safeRunId}_$safeName"
+        val attachDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+
+        // Save prompt & any attached image/file to local cache and fetch over 127.0.0.1:33390/attachments
+        // so the Termux RUN_COMMAND Intent stays tiny (< 2KB) and NEVER hits Android's 1MB Binder TransactionTooLargeException!
+        val promptFileName = "prompt_${safeRunId}.txt"
+        val promptSb = StringBuilder(prompt)
+        var attachFetchCmd = ""
+        if (!attachmentBase64.isNullOrBlank() || !attachmentText.isNullOrBlank()) {
+            val safeName = (attachmentName ?: if (!attachmentBase64.isNullOrBlank()) "image.jpg" else "file.txt")
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .take(48)
+            val storedName = "att_${safeRunId}_$safeName"
+            val outFile = File(attachDir, storedName)
             if (!attachmentBase64.isNullOrBlank()) {
-                appendLine("printf '%s' '$attachmentBase64' | base64 -d > '$attachPath'")
-                appendLine("printf '\\n\\n[Attached file saved at: %s]' '$attachPath' >> /tmp/methings_prompt_${safeRunId}.txt")
+                val rawBytes = android.util.Base64.decode(attachmentBase64, android.util.Base64.DEFAULT)
+                outFile.writeBytes(rawBytes)
             } else if (!attachmentText.isNullOrBlank()) {
-                val txtB64 = android.util.Base64.encodeToString(
-                    attachmentText.toByteArray(Charsets.UTF_8),
-                    android.util.Base64.NO_WRAP,
-                )
-                appendLine("printf '%s' '$txtB64' | base64 -d > '$attachPath'")
-                appendLine("printf '\\n\\n[Attached text file saved at: %s]' '$attachPath' >> /tmp/methings_prompt_${safeRunId}.txt")
+                outFile.writeText(attachmentText, Charsets.UTF_8)
             }
+            val ubuntuPath = "/root/workspace/attachments/$storedName"
+            attachFetchCmd = """
+                mkdir -p /root/workspace/attachments
+                curl -fsSL "$ATTACHMENTS_BASE_URL/$storedName" -o "$ubuntuPath"
+            """.trimIndent()
+            if (promptSb.isNotEmpty()) promptSb.append("\n\n")
+            promptSb.append("[Attached file saved in workspace: $ubuntuPath — inspect it directly using your file/image reading tool]")
         }
+        File(attachDir, promptFileName).writeText(promptSb.toString(), Charsets.UTF_8)
+
+        // Prune old attachment cache files (keep latest 30)
+        runCatching {
+            attachDir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(30)
+                ?.forEach { it.delete() }
+        }
+
         val safeSessId = cliSessionId?.replace(Regex("[^A-Za-z0-9_-]"), "")?.take(96).orEmpty()
         val safeModel = _status.value.selectedModels[cli]
             ?.replace(Regex("[^A-Za-z0-9._:/-]"), "")
@@ -355,8 +374,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
               printf '%s' '$guideB64' | base64 -d > /root/workspace/AGENTS.md
               cp /root/workspace/AGENTS.md /root/workspace/CLAUDE.md
             fi
-            printf '%s' '$promptB64' | base64 -d > /tmp/methings_prompt_${safeRunId}.txt
-            $attachSetup
+            $attachFetchCmd
+            curl -fsSL "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
             rm -f /tmp/methings_prompt_${safeRunId}.txt /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_${safeRunId}.pipe
             mkfifo /tmp/methings_chat_${safeRunId}.pipe
