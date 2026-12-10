@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -57,6 +58,7 @@ class ScriptEngine {
     suspend fun execute(
         code: String,
         timeoutMs: Long = 120_000L,
+        cacheDir: File? = null,
         onToolCall: suspend (ToolCall) -> ToolResult,
         onAskAi: suspend (prompt: String, imageBase64Jpeg: String?, includeReferenceImage: Boolean) -> String,
     ): ScriptExecutionResult {
@@ -172,6 +174,16 @@ class ScriptEngine {
                             delay(ms)
                         }
                     }
+
+                    // Fast native Android Bitmap image processing (img.*)
+                    function("imgOp") { args ->
+                        if (!isActive) throw CancellationException("Script cancelled")
+                        val dir = cacheDir ?: throw IllegalStateException("img.* requires Android cacheDir")
+                        val op = args.getOrNull(0)?.toString()?.trim().orEmpty()
+                        val rawArgs = args.getOrNull(1)?.toString().orEmpty()
+                        val ops = QuickJsImageOps(dir) { b64 -> lastImage.set(b64) }
+                        ops.dispatch(op, rawArgs)
+                    }
                 }
 
                 // Bootstrap global helper functions
@@ -193,6 +205,19 @@ class ScriptEngine {
                         return __host.sleep(Number(ms) || 0);
                     };
                     globalThis.delay = globalThis.sleep;
+                    globalThis.img = {
+                        _call: function(op, args) {
+                            const raw = __host.imgOp(String(op), JSON.stringify(args || {}));
+                            try { return JSON.parse(raw); } catch (_) { return raw; }
+                        },
+                        info: function(path) { return this._call("info", { path }); },
+                        crop: function(path, opts) { return this._call("crop", Object.assign({ path }, opts || {})); },
+                        resize: function(path, opts) { return this._call("resize", Object.assign({ path }, opts || {})); },
+                        find_color: function(path, opts) { return this._call("find_color", Object.assign({ path }, opts || {})); },
+                        diff: function(path_a, path_b, opts) { return this._call("diff", Object.assign({ path_a, path_b }, opts || {})); },
+                        histogram_sim: function(path_a, path_b) { return this._call("histogram_sim", { path_a, path_b }); },
+                        draw: function(path, shapes, opts) { return this._call("draw", Object.assign({ path: path || "", shapes: shapes || [] }, opts || {})); },
+                    };
                     """.trimIndent()
                 )
 

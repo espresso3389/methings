@@ -285,6 +285,15 @@
       position: relative;
     }
     .md pre code { background: none; padding: 0; color: #e2e8f0; font-size: 12px; line-height: 1.45; }
+    .md .svg-card {
+      margin: 8px 0;
+      padding: 10px;
+      border-radius: 12px;
+      background: #0b0c12;
+      border: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .md .svg-card svg { width: 100%; height: auto; display: block; }
     .md strong { font-weight: 700; color: #fff; }
     .md a { color: var(--cyan); text-decoration: none; }
 
@@ -842,7 +851,14 @@
     const codeBlocks = [];
     text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
-      codeBlocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+      if (String(lang).toLowerCase() === 'svg' && /<svg[\s>]/i.test(code)) {
+        const safeSvg = code
+          .replace(/<script[\s\S]*?<\/script>/gi, '')
+          .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '');
+        codeBlocks.push(`<div class="svg-card">${safeSvg}</div>`);
+      } else {
+        codeBlocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+      }
       return `\u0000CB${idx}\u0000`;
     });
     const lines = text.split('\n');

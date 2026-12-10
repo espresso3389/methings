@@ -399,6 +399,14 @@ class ToolRegistry(
                 "tool(name, argsObj) -> calls any device/camera/serial/UI tool and returns parsed JSON object (works with or without await); " +
                 "ask_ai(prompt, includeLastImage, includeReferenceImage?) -> ASYNC (returns Promise<string>; uses fast model like gemini-flash-latest automatically). Snapshots latest photo immediately and runs in parallel on a background thread so you can turn/move the robot WHILE recognition is running! Set 3rd arg includeReferenceImage=true when searching for a user-attached photo target to compare [TARGET REFERENCE] vs [LIVE CAMERA] side-by-side!; " +
                 "sleep(ms) / delay(ms) -> async non-blocking delay (use `await sleep(ms)`); " +
+                "img -> fast native Android Bitmap CV primitives: " +
+                "img.info(path) (width/height/brightness/sharpness/mean_rgb), " +
+                "img.crop(path, {x,y,w,h,out?,show?}), " +
+                "img.resize(path, {max_edge,out?,show?}), " +
+                "img.find_color(path, {h_min,h_max,s_min?,v_min?,min_pixels?}) (HSV blob centroid cx/cy/zone/bbox), " +
+                "img.diff(pathA, pathB, {threshold?}) (motion/stall changed_ratio/cx/cy), " +
+                "img.histogram_sim(pathA, pathB) (HSV cosine similarity 0..1), " +
+                "img.draw(pathOrEmpty, shapes[{type:'rect'|'circle'|'line'|'text',...}], {width?,height?,bg?,out?,show?}); " +
                 "log(msg) / console.log(msg) -> append output log.",
             obj(
                 "code" to prop("string", "JavaScript (ES2023+ with top-level await) body to execute."),
@@ -1013,6 +1021,7 @@ class ToolRegistry(
                     val res = scriptEngine.execute(
                         code = code,
                         timeoutMs = timeoutMs,
+                        cacheDir = context.cacheDir,
                         onToolCall = { innerCall -> execute(innerCall) },
                         onAskAi = { prompt, imgBase64, includeRef ->
                             val base = settingsStore.settings.value

@@ -100,8 +100,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-1"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-1 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-2"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-2 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -128,6 +128,15 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - Poll `ar_slam_state()` (`pose`, `clearance.{left_m,center_m,right_m}`, `fwd_speed_mps`, `bump_detected`, `tipped_over`).
 - Use `slam_next_frontier({ mode: "far", force_new: false })` on obstacle bounce (`REVERSE -> TURN`), not mid-cruise.
 - For visual target search (e.g., finding a plushie/object): capture `camera_capture({ max_edge: 640 })` every ~0.9s, stitch 4 frames via `camera_stitch({ columns: 2, max_edge: 1280 })`, and run crisp `1024px` confirmation when spotted.
+
+## On-Device Image Processing (`img.*` inside `run_script`) & Vector Charts
+- Inside `run_script`, you have fast native Android Bitmap CV globals (`5-30ms`, zero LLM calls):
+  - `img.info(path)` -> `{width, height, brightness, sharpness, mean_r, mean_g, mean_b}`
+  - `img.find_color(path, {h_min, h_max, s_min, v_min, min_pixels})` -> `{found, ratio, cx, cy, zone, bbox}` (handles red hue wrap-around e.g. `h_min: 345, h_max: 15`)
+  - `img.diff(pathA, pathB, {threshold})` -> `{changed_ratio, cx, cy, zone}` (motion / stall check)
+  - `img.histogram_sim(pathA, pathB)` -> `{similarity}` (`0..1` HSV cosine similarity)
+  - `img.crop(path, {x, y, w, h})`, `img.resize(path, {max_edge})`, `img.draw(pathOrEmpty, shapes)` (overlay `rect`/`circle`/`line`/`text` and display directly in chat!)
+- For **charts, plots, and diagrams** in chat replies, output a fenced ` ```svg ... ``` ` block — the me.things WebView renders inline SVG vector graphics directly inside your message!
 """
 
         const val ENABLE_EXTERNAL_APPS_CMD =
