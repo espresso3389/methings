@@ -417,7 +417,11 @@ class DebugBridgeServer(
                     val cliId = query["cli"].orEmpty()
                     val json = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
                     if (json != null) {
-                        app.agentRunner.onCliStreamEvent(runId, cliId, json)
+                        if (runId.startsWith("prog_")) {
+                            app.programEngine.onCliStreamEvent(runId, cliId, json)
+                        } else {
+                            app.agentRunner.onCliStreamEvent(runId, cliId, json)
+                        }
                     }
                     200 to JSONObject().put("ok", true).toString()
                 }
@@ -508,6 +512,7 @@ class DebugBridgeServer(
                         val call = ToolCall("mcp_${UUID.randomUUID().toString().take(8)}", name, args)
                         val res = runBlocking { app.toolRegistry.execute(call) }
                         app.agentRunner.onMcpToolExecuted(name, res)
+                        app.programEngine.onMcpToolExecuted(name, res)
                         val content = JSONArray().apply {
                             put(JSONObject().put("type", "text").put("text", res.text))
                             if (res.imageBase64Jpeg != null) {
