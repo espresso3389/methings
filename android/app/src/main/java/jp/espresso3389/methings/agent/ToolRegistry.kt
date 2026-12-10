@@ -21,11 +21,15 @@ import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
+import kotlin.math.abs
+import kotlin.math.hypot
 
 class ToolRegistry(
     private val context: Context,
@@ -44,6 +48,7 @@ class ToolRegistry(
     @Volatile private var referenceImageName: String? = null
     @Volatile private var latestAttachmentText: String? = null
     @Volatile private var latestAttachmentName: String? = null
+    @Volatile var fastVisionFallback: (suspend (prompt: String, imageBase64Jpeg: String?) -> String)? = null
     val slamEngine = MiniSlamEngine(stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
 
@@ -170,6 +175,30 @@ class ToolRegistry(
     }
 
     val specs: List<ToolSpec> = listOf(
+        tool(
+            "robot_init",
+            "ONE-CALL fast robot initialization (~1.5s): opens USB serial to M5Stack, uploads the verified G21 MicroPython motor driver (drv/stop + 950ms watchdog), and starts ARCore 6-DoF SLAM (preserving persistent map & pose by default). Use this instead of calling serial_open + mpy_exec + ar_slam_start separately!",
+            obj(
+                "reset_map" to prop("boolean", "Whether to clear the persistent 2D SLAM map & keyframes (default false to keep room memory!)."),
+                "baud_rate" to prop("integer", "USB serial baud rate (default 115200)."),
+            ),
+        ),
+        tool(
+            "robot_drive_leg",
+            "Fast native 20Hz continuous driving + smooth heading steering + auto obstacle dodge + periodic geo-tagged 640px keyframe capture + stitched contact sheet returned directly as an MCP image! Supports free exploration (auto-frontier), point-to-point SLAM navigation (target_x/y, landmark_name, photo_keyframe_id), and optional pipelined fast vision target spotting (ask_target).",
+            obj(
+                "distance_m" to prop("number", "Target travel distance for this leg in meters (default 2.2, max 6.0)."),
+                "max_duration_s" to prop("number", "Max leg duration in seconds (default 11, max 30)."),
+                "target_yaw_deg" to prop("number", "Optional fixed heading to hold in degrees."),
+                "target_x" to prop("number", "Optional SLAM destination X in meters (uses BFS obstacle-avoiding navigation)."),
+                "target_y" to prop("number", "Optional SLAM destination Y in meters."),
+                "landmark_name" to prop("string", "Optional SLAM landmark or photo tag to navigate to."),
+                "photo_keyframe_id" to prop("string", "Optional photo keyframe ID (e.g. 'pkf_12') to return to."),
+                "capture_interval_ms" to prop("integer", "Interval between 640px keyframe snapshots while driving (default 950ms)."),
+                "ask_target" to prop("string", "Optional target description (e.g. 'yellow rabbit plushie') for pipelined background fast-vision spotting; stops immediately if spotted!"),
+                "include_reference" to prop("boolean", "When ask_target is set, compare side-by-side with the user's attached reference image (default false)."),
+            ),
+        ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
             "serial_list",
@@ -642,6 +671,50 @@ class ToolRegistry(
         val args = call.arguments
         return try {
             when (call.name) {
+                "robot_init" -> {
+                    val resetMap = args.optBoolean("reset_map", false)
+                    val baud = args.optInt("baud_rate", 115200)
+                    val serialErr = if (!usbSerial.isOpen) {
+                        usbSerial.open(deviceId = null, baudRate = baud, dtr = false, rts = false).exceptionOrNull()?.message
+                    } else null
+                    val mpyDriverCode = """
+                        from machine import Pin, PWM, Timer
+                        _wd = Timer(0)
+                        _lf = PWM(Pin(21), freq=500); _lr = PWM(Pin(19), freq=500)
+                        _rf = PWM(Pin(23), freq=500); _rr = PWM(Pin(33), freq=500)
+                        def stop(_=None):
+                            for p in (_lf, _lr, _rf, _rr): p.duty_u16(0)
+                        def drv(l, r, wd_ms=950):
+                            l = max(-1.0, min(1.0, float(l))); r = max(-1.0, min(1.0, float(r)))
+                            _lf.duty_u16(int(l*65535) if l>0 else 0); _lr.duty_u16(int(-l*65535) if l<0 else 0)
+                            _rf.duty_u16(int(r*65535) if r>0 else 0); _rr.duty_u16(int(-r*65535) if r<0 else 0)
+                            _wd.init(period=int(wd_ms), mode=Timer.ONE_SHOT, callback=stop)
+                        stop()
+                        print("ROBOT_READY")
+                    """.trimIndent()
+                    val mpyRes = if (usbSerial.isOpen) {
+                        runCatching { microPython.exec(mpyDriverCode, timeoutMs = 4_000L) }.getOrNull()
+                    } else null
+                    val slamRes = arCoreSlam.start(resetMap = resetMap, waitLockMs = 3_000L)
+                    val out = JSONObject().apply {
+                        put("ok", usbSerial.isOpen && slamRes.isSuccess)
+                        put("serial_open", usbSerial.isOpen)
+                        if (serialErr != null) put("serial_error", serialErr)
+                        put("mpy_driver_ready", mpyRes?.stdout?.contains("ROBOT_READY") == true)
+                        put("slam_running", arCoreSlam.isRunning)
+                        slamRes.getOrNull()?.let { put("slam", it) }
+                        slamRes.exceptionOrNull()?.let { put("slam_error", it.message) }
+                        val st = slamEngine.getStatus()
+                        put("photo_keyframes_count", st.optInt("photo_keyframes_count", 0))
+                        put("landmarks", st.optJSONArray("landmarks") ?: JSONArray())
+                    }
+                    ok(call, out.toString())
+                }
+
+                "robot_drive_leg" -> {
+                    executeRobotDriveLeg(call, args)
+                }
+
                 "serial_list" -> {
                     val devices = usbSerial.listDevices()
                     val arr = JSONArray()
@@ -1345,24 +1418,7 @@ class ToolRegistry(
                         cacheDir = context.cacheDir,
                         onToolCall = { innerCall -> execute(innerCall) },
                         onAskAi = { prompt, imgBase64, includeRef ->
-                            val base = settingsStore.settings.value
-                            val refB64 = if (includeRef) referenceImageBase64 else null
-                            val finalImage = when {
-                                refB64 != null && imgBase64 != null ->
-                                    cameraController.composeSideBySideComparison(refB64, imgBase64) ?: imgBase64
-                                refB64 != null -> refB64
-                                else -> imgBase64
-                            }
-                            val callbackSettings = base.copy(
-                                model = base.resolvedFastModel(),
-                                systemPrompt = "You are a fast, concise vision/decision helper called from inside an autonomous robot/device script via ask_ai(). Answer directly and concisely (follow JSON format if requested). If the image shows [TARGET REFERENCE] on the left and [LIVE CAMERA] on the right, compare them carefully to check whether the exact target object appears in [LIVE CAMERA]. Do not call tools."
-                            )
-                            val llmResp = llmClient.complete(
-                                settings = callbackSettings,
-                                messages = listOf(ConversationMessage.User(prompt, finalImage)),
-                                tools = emptyList(),
-                            )
-                            llmResp.text
+                            askFastVision(prompt, imgBase64, includeRef)
                         },
                     )
                     val out = JSONObject().apply {
@@ -1511,6 +1567,267 @@ class ToolRegistry(
                 if (photo.revisitSimilarity != null) put("revisit_similarity", photo.revisitSimilarity)
                 if (photo.matchedKeyframeId != null) put("matched_keyframe_id", photo.matchedKeyframeId)
             }
+    }
+
+    private suspend fun askFastVision(
+        prompt: String,
+        imgBase64: String?,
+        includeRef: Boolean = false,
+    ): String {
+        val base = settingsStore.settings.value
+        val refB64 = if (includeRef) referenceImageBase64 else null
+        val finalImage = when {
+            refB64 != null && imgBase64 != null ->
+                cameraController.composeSideBySideComparison(refB64, imgBase64) ?: imgBase64
+            refB64 != null -> refB64
+            else -> imgBase64
+        }
+        if (base.apiKey.isNotBlank()) {
+            val callbackSettings = base.copy(
+                model = base.resolvedFastModel(),
+                systemPrompt = "You are a fast, concise vision/decision helper called from inside an autonomous robot/device script. Answer directly and concisely (follow JSON format if requested). If the image shows [TARGET REFERENCE] on the left and [LIVE CAMERA] on the right, compare them carefully. Do not call tools."
+            )
+            return llmClient.complete(
+                settings = callbackSettings,
+                messages = listOf(ConversationMessage.User(prompt, finalImage)),
+                tools = emptyList(),
+            ).text
+        }
+        val fb = fastVisionFallback
+        if (fb != null) {
+            return fb(prompt, finalImage)
+        }
+        return ""
+    }
+
+    private suspend fun executeRobotDriveLeg(call: ToolCall, args: JSONObject): ToolResult = coroutineScope {
+        if (!usbSerial.isOpen) return@coroutineScope err(call, "USB serial not open; call robot_init first.")
+        if (!arCoreSlam.isRunning) return@coroutineScope err(call, "ARCore SLAM not running; call robot_init first.")
+
+        val targetDistM = args.optDouble("distance_m", 2.2).coerceIn(0.2, 6.0)
+        val maxDurMs = (args.optDouble("max_duration_s", 11.0).coerceIn(2.0, 30.0) * 1000.0).toLong()
+        val fixedYaw = if (args.has("target_yaw_deg")) args.optDouble("target_yaw_deg") else null
+        val navX = if (args.has("target_x")) args.optDouble("target_x") else null
+        val navY = if (args.has("target_y")) args.optDouble("target_y") else null
+        val navLm = args.optString("landmark_name", "").takeIf { it.isNotBlank() }
+        val navKf = args.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
+        val hasNavTarget = (navX != null && navY != null) || navLm != null || navKf != null
+        val captureIntervalMs = args.optLong("capture_interval_ms", 950L).coerceIn(450L, 4_000L)
+        val askTarget = args.optString("ask_target", "").trim().takeIf { it.isNotEmpty() }
+        val includeRef = args.optBoolean("include_reference", false)
+
+        suspend fun mpy(cmd: String) {
+            runCatching { withTimeoutOrNull(900L) { microPython.exec(cmd, timeoutMs = 800L) } }
+        }
+        fun normYaw(d: Double): Double = ((d % 360.0) + 360.0) % 360.0
+        fun angDelta(from: Double, to: Double): Double = ((to - from + 540.0) % 360.0) - 180.0
+
+        val startPose = arCoreSlam.getCurrentPose()
+        var prevX = startPose.x
+        var prevY = startPose.y
+        var distAccum = 0.0
+        var stopReason = "time"
+        var dodgeCount = 0
+        var goalReached = false
+        var spottedResult: String? = null
+        var visionJob: kotlinx.coroutines.Deferred<String>? = null
+        var lastVisionIdx = 0
+
+        val framePaths = mutableListOf<String>()
+        val frameLabels = mutableListOf<String>()
+        val frameMeta = JSONArray()
+        var lastCapMs = 0L
+
+        // Resolve initial desired heading
+        var desiredYaw: Double = fixedYaw ?: if (hasNavTarget) {
+            val nav = slamEngine.navigateTo(navX, navY, null, navLm, navKf)
+            if (nav.optBoolean("goal_reached", false)) {
+                goalReached = true
+                stopReason = "goal_reached"
+            }
+            nav.optDouble("target_heading_deg", startPose.yawDeg)
+        } else {
+            val fr = slamEngine.suggestFrontier(far = true, forceNew = false)
+            fr.optDouble("target_yaw_deg", startPose.yawDeg)
+        }
+
+        val t0 = System.currentTimeMillis()
+        var launched = false
+        try {
+            while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
+                val snap = arCoreSlam.getCurrentPose()
+                if (snap.tippedOver) {
+                    mpy("stop()")
+                    stopReason = "tipped_over"
+                    break
+                }
+
+                // Accumulate distance
+                val stepD = hypot(snap.x - prevX, snap.y - prevY)
+                if (stepD in 0.002..0.35) distAccum += stepD
+                prevX = snap.x; prevY = snap.y
+
+                // Check background fast-vision result if completed
+                val vj = visionJob
+                if (vj != null && vj.isCompleted) {
+                    val ans = runCatching { vj.await() }.getOrDefault("")
+                    visionJob = null
+                    if (ans.contains("\"found\":true", true) || ans.contains("\"found\": true", true) || ans.uppercase().startsWith("FOUND")) {
+                        mpy("stop()")
+                        spottedResult = ans
+                        stopReason = "target_spotted"
+                        break
+                    }
+                }
+
+                // Periodic fast 640px keyframe capture from live ARCore stream (~40ms)
+                val now = System.currentTimeMillis()
+                if (now - lastCapMs >= captureIntervalMs && framePaths.size < 6) {
+                    lastCapMs = now
+                    arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
+                        cameraController.processExternalBitmap(bmp, "back", "arcore", maxEdge = 640, annotateOcr = false).getOrNull()?.let { ph ->
+                            if (ph.savedPath.isNotBlank()) {
+                                val kfId = slamEngine.recordPhotoKeyframe(
+                                    path = ph.savedPath,
+                                    x = snap.x, y = snap.y, z = snap.z,
+                                    yawDeg = snap.yawDeg, pitchDeg = snap.pitchDeg,
+                                    clearanceCenterM = snap.centerMinM,
+                                )
+                                val idx = framePaths.size + 1
+                                framePaths.add(ph.savedPath)
+                                val clrStr = snap.centerMinM?.let { "${"%.1f".format(it)}m" } ?: "-"
+                                frameLabels.add("#$idx ${Math.round(snap.yawDeg)}d $clrStr")
+                                frameMeta.put(JSONObject().apply {
+                                    put("idx", idx)
+                                    put("keyframe_id", kfId)
+                                    put("path", ph.savedPath)
+                                    put("x", kotlin.math.round(snap.x * 100.0) / 100.0)
+                                    put("y", kotlin.math.round(snap.y * 100.0) / 100.0)
+                                    put("yaw_deg", kotlin.math.round(snap.yawDeg * 10.0) / 10.0)
+                                })
+                            }
+                        }
+                    }
+                    // Fire pipelined background vision check every 3 new frames if ask_target is requested
+                    if (askTarget != null && visionJob == null && framePaths.size - lastVisionIdx >= 3) {
+                        val batchPaths = framePaths.subList(lastVisionIdx, framePaths.size).toList()
+                        val batchLabels = frameLabels.subList(lastVisionIdx, frameLabels.size).toList()
+                        lastVisionIdx = framePaths.size
+                        val stitchB64 = cameraController.stitchPhotos(batchPaths, batchLabels, columns = 2, maxEdge = 1024)
+                            .getOrNull()?.jpegBase64
+                        if (stitchB64 != null) {
+                            visionJob = async {
+                                askFastVision(
+                                    "Look at this contact sheet. Is the target '$askTarget' visible in any tile? Reply ONLY JSON: {\"found\":true/false,\"tile\":\"#N\",\"note\":\"short\"}",
+                                    stitchB64,
+                                    includeRef,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Update navigation heading dynamically when navigating to a goal
+                if (hasNavTarget) {
+                    val nav = slamEngine.navigateTo(navX, navY, null, navLm, navKf)
+                    if (nav.optBoolean("goal_reached", false)) {
+                        mpy("stop()")
+                        goalReached = true
+                        stopReason = "goal_reached"
+                        break
+                    }
+                    desiredYaw = nav.optDouble("target_heading_deg", desiredYaw)
+                }
+
+                // Obstacle / bump avoidance with anti-tip soft-brake
+                val cMin = snap.centerMinM
+                val bumped = snap.bumpDetected
+                if (bumped || (cMin != null && cMin < 0.42)) {
+                    dodgeCount++
+                    mpy("stop()"); delay(150L)
+                    mpy("drv(-0.56,-0.56)"); delay(150L)
+                    mpy("drv(-0.70,-0.70)"); delay(250L)
+                    mpy("stop()"); delay(120L)
+                    // Choose open turn direction (frontier or wider clearance side)
+                    desiredYaw = if (hasNavTarget) {
+                        slamEngine.navigateTo(navX, navY, null, navLm, navKf).optDouble("target_heading_deg", normYaw(snap.yawDeg + 75.0))
+                    } else {
+                        val fr = slamEngine.suggestFrontier(far = true, forceNew = dodgeCount >= 2)
+                        val lMin = snap.leftMinM ?: 1.0
+                        val rMin = snap.rightMinM ?: 1.0
+                        if (fr.optBoolean("has_frontier", false)) {
+                            fr.optDouble("target_yaw_deg", normYaw(snap.yawDeg + if (rMin >= lMin) 75.0 else -75.0))
+                        } else {
+                            normYaw(snap.yawDeg + if (rMin >= lMin) 75.0 else -75.0)
+                        }
+                    }
+                    launched = false
+                    if (dodgeCount >= 4) {
+                        stopReason = "obstacles"
+                        break
+                    }
+                    continue
+                }
+
+                // Smooth proportional steering
+                val errDeg = angDelta(snap.yawDeg, desiredYaw)
+                if (abs(errDeg) > 32.0) {
+                    val turnDir = if (errDeg > 0) 1.0 else -1.0
+                    mpy("drv(${"%.2f".format(0.76 * turnDir)},${"%.2f".format(-0.76 * turnDir)})")
+                    launched = false
+                    delay(120L)
+                } else {
+                    val basePwm = when {
+                        !launched -> { launched = true; 0.62 }
+                        cMin != null && cMin < 0.95 -> 0.68
+                        else -> 0.82
+                    }
+                    val steer = (errDeg / 45.0).coerceIn(-0.22, 0.22)
+                    val lPwm = (basePwm + steer).coerceIn(0.45, 0.92)
+                    val rPwm = (basePwm - steer).coerceIn(0.45, 0.92)
+                    mpy("drv(${"%.2f".format(lPwm)},${"%.2f".format(rPwm)})")
+                    delay(140L)
+                }
+            }
+            if (distAccum >= targetDistM && stopReason == "time") stopReason = "distance_reached"
+        } finally {
+            mpy("stop()")
+        }
+
+        // Wait briefly if a background vision check is almost done
+        if (spottedResult == null && visionJob != null) {
+            val ans = withTimeoutOrNull(4_000L) { visionJob.await() }
+            if (ans != null) spottedResult = ans
+        }
+
+        val endPose = arCoreSlam.getCurrentPose()
+        val stitched = if (framePaths.size >= 2) {
+            cameraController.stitchPhotos(framePaths, frameLabels, columns = 2, maxEdge = 1280).getOrNull()
+        } else if (framePaths.size == 1) {
+            val bmp = runCatching { BitmapFactory.decodeFile(framePaths[0]) }.getOrNull()
+            bmp?.let { cameraController.processExternalBitmap(it, "back", "arcore", maxEdge = 1024, annotateOcr = false).getOrNull() }
+        } else null
+
+        val out = JSONObject().apply {
+            put("ok", true)
+            put("stop_reason", stopReason)
+            put("goal_reached", goalReached)
+            put("distance_moved_m", kotlin.math.round(distAccum * 100.0) / 100.0)
+            put("duration_s", kotlin.math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0)
+            put("dodge_count", dodgeCount)
+            put("pose", endPose.toJson().getJSONObject("pose"))
+            put("clearance", endPose.toJson().getJSONObject("clearance"))
+            put("frames_count", framePaths.size)
+            put("frames", frameMeta)
+            if (stitched != null) put("contact_sheet_path", stitched.savedPath)
+            if (spottedResult != null) put("fast_vision_result", spottedResult)
+        }
+        ToolResult(
+            toolCallId = call.id,
+            toolName = call.name,
+            text = out.toString(),
+            imageBase64Jpeg = stitched?.jpegBase64,
+        )
     }
 
     private fun computeVisualSimilarity(liveBmp: Bitmap, kfPath: String): Double {

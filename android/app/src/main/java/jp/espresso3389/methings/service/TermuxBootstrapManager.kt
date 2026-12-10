@@ -11,8 +11,11 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
@@ -100,9 +103,10 @@ class TermuxBootstrapManager(private val context: Context) {
         const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
+        const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-5"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-5 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-6"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-6 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -112,45 +116,38 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - Always be aware of who is speaking and address them clearly (`@user` or `@dev`).
 - If you discover an Android-side bug or want SLAM/app code tuned by the PC developer agent, include `@dev` in your message so `@dev` is notified!
 
-## Core Rules
+## Core Rules (Speed & Efficiency First!)
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
+- **NEVER call `read_file` on images already returned by MCP tools!** Tools like `camera_capture`, `camera_stitch`, `robot_drive_leg`, `slam_map`, and `attachment_get` ALREADY deliver the JPEG image directly inside the MCP response. Calling `read_file` on `saved_path` wastes 20–45 seconds per turn!
+- **Skip intermediate `update_steps` calls** during active robot search/driving — keep driving continuously and report once finished.
 - **File & Image Exchange via MCP ONLY**:
-  - When the user attaches an image or file in chat, call the `methings` MCP tool `attachment_get` to inspect it directly!
+  - When the user attaches an image or file in chat, call `attachment_get` to inspect it directly!
   - NEVER ask the user to place files in `/root/workspace/`, NEVER write temp user files into `/root/workspace/`, and NEVER include `file:///` links in your replies.
 - **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
-- For repeated loops (room exploration, visual servoing, motor control), write a concise async JS script and run it via `run_script` (QuickJS) so control runs at 20Hz instead of 1 slow LLM turn per step.
+
+## Fast Native Robot Tools (PREFER THESE over writing long JS loops!)
+1. **`robot_init({ reset_map: false })`** — **ONE single call (~1.5s)** opens USB Serial, uploads the verified M5Stack G21 motor driver (`drv`, `stop`), and starts ARCore 6-DoF SLAM (preserving the persistent room map & pose!). Never waste 4 separate turns calling `serial_open` + `mpy_exec` + `ar_slam_start`!
+2. **`robot_drive_leg({ distance_m: 2.5, max_duration_s: 12, ... })`** — Native 20Hz continuous cruise + smooth heading steering + auto obstacle bounce/dodge + tip-over safety + periodic 640px geo-tagged keyframe capture + **auto-stitched contact sheet JPEG returned directly in MCP**!
+   - Free exploration: omit target args (auto-follows `slam_next_frontier({ far: true })`).
+   - Return to a known spot/toy: pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` (auto-follows `slam_navigate_to` BFS path!).
+   - Pipelined visual target search: pass `ask_target: "description of target"` (and `include_reference: true` if user attached a reference photo) to run fast background vision checks while driving and halt immediately when spotted!
+3. **`run_script` (QuickJS)** — Use for custom visual servoing, fine final approach, or `img.*` CV filtering when you need custom logic beyond `robot_drive_leg`. `ask_ai(prompt, true)` works asynchronously inside `run_script` using the fast model!
 
 ## Verified Robot Hardware Profile (M5Stack Atom Matrix + TC1508A, G21 Revision)
 - USB Serial: `115200` baud; **always use `mpy_exec`** (never `serial_write`).
-- **PWM Frequency**: `500 Hz` (`duty_u16(0..65535)`). Never use 20kHz.
-- **Watchdog**: `Timer(0)` `ONE_SHOT` `950ms` calling `stop()`.
-- **Motor Pins** (`G22` is dead; moved to `G21`):
-  - Left (`l`): `Pin 19` = REV, `Pin 21` = FWD
-  - Right (`r`): `Pin 33` = REV, `Pin 23` = FWD
-- **Forward**: `drv(+l, +r)` moves toward the rear camera (`fwd_speed_mps > 0`).
-- **Soft-Launch**: `0.62` (220ms) -> `0.84` cruise (`0.68` when `center_m < 0.95m`).
-- **Anti-Tip Soft-Brake**: Never jump directly from forward to reverse! `stop()` 160ms -> reverse `-0.56` (160ms) -> `-0.72` (300ms) -> `stop()` 120ms -> turn `±0.78`.
-- **Auto Tip-Over Resume**: Pause motors when `st.tipped_over === true`, speak via `tts_speak`, auto-resume after upright for `1.2s`.
+- **PWM Frequency**: `500 Hz` (`duty_u16(0..65535)`). Watchdog `Timer(0)` `ONE_SHOT` `950ms` calling `stop()`.
+- **Motor Pins** (`G22` is dead; moved to `G21`): Left `19=REV, 21=FWD`; Right `33=REV, 23=FWD`.
+- **Forward**: `drv(+l, +r)` moves toward rear camera (`fwd_speed_mps > 0`). Soft-launch `0.62 -> 0.84`, soft-brake `stop() 160ms -> rev` (never slam forward to reverse!).
 
-## ARCore SLAM & Visual Search Best Practices
-- Call `ar_slam_start({ reset_map: true })` (and `ar_slam_stop()` in `finally`).
-- Poll `ar_slam_state()` (`pose`, `clearance.{left_m,center_m,right_m}`, `fwd_speed_mps`, `bump_detected`, `tipped_over`).
-- Use `slam_next_frontier({ mode: "far", force_new: false })` on obstacle bounce (`REVERSE -> TURN`), not mid-cruise.
-- For visual target search (e.g., finding a plushie/object): capture `camera_capture({ max_edge: 640 })` every ~0.9s, stitch 4 frames via `camera_stitch({ columns: 2, max_edge: 1280 })`, and run crisp `1024px` confirmation when spotted.
-- **Spatial Photo Memory & Persistent SLAM Navigation**:
-  - Every `camera_capture` automatically records a geo-tagged keyframe (`photo_keyframe_id`, `(x, y, yaw_deg)`, OCR) in SLAM and renders cyan camera-view markers on `slam_map`. Use `slam_query_photos` to recall photos by location/angle/tag and `slam_tag_photo` / `slam_add_landmark` to label discoveries!
-  - **Pose Continuity Across Missions**: The 2D occupancy map, landmarks, and photo keyframes persist automatically across `ar_slam_stop()` and app restarts. Calling `ar_slam_start({ reset_map: false })` preserves the exact previous `(x, y, yaw_deg)` map coordinate frame (`T_map_from_arcore` offset)! Only pass `reset_map: true` when starting a brand-new room map.
-  - **Point-to-Point SLAM Navigation (`slam_navigate_to`)**: Pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` to get obstacle-avoiding BFS waypoints (`waypoint_x/y`, `turn_delta_deg`, `distance_m`, `goal_reached`) — works even around corners out of camera sight!
-  - **Relocalization (`slam_relocalize`)**: After a tip-over/pose jump or if the robot was moved while stopped, call `slam_relocalize()` (auto visual match against `photo_keyframes`) or `slam_relocalize({ keyframe_id })` / `{ x, y, yaw_deg }` to snap `T_map_from_arcore` back onto the map!
+## Persistent SLAM & Spatial Photo Memory
+- Every `camera_capture` and `robot_drive_leg` frame automatically records a geo-tagged keyframe (`photo_keyframe_id`, `(x, y, yaw_deg)`, OCR) and persists to disk across `ar_slam_stop()` and app restarts.
+- Before searching a room from scratch, check `slam_query_photos` / `slam_state` — if the target was seen before, navigate straight there with `robot_drive_leg({ landmark_name / photo_keyframe_id })`!
+- Use `slam_tag_photo` / `slam_add_landmark` when you find something important.
+- After a tip-over/pose jump or if moved while stopped, call `slam_relocalize()` (auto visual match) or `slam_relocalize({ keyframe_id })` to re-align `T_map_from_arcore`.
 
 ## On-Device Image Processing (`img.*` inside `run_script`) & Vector Charts
-- Inside `run_script`, you have fast native Android Bitmap CV globals (`5-30ms`, zero LLM calls):
-  - `img.info(path)` -> `{width, height, brightness, sharpness, mean_r, mean_g, mean_b}`
-  - `img.find_color(path, {h_min, h_max, s_min, v_min, min_pixels})` -> `{found, ratio, cx, cy, zone, bbox}` (handles red hue wrap-around e.g. `h_min: 345, h_max: 15`)
-  - `img.diff(pathA, pathB, {threshold})` -> `{changed_ratio, cx, cy, zone}` (motion / stall check)
-  - `img.histogram_sim(pathA, pathB)` -> `{similarity}` (`0..1` HSV cosine similarity)
-  - `img.crop(path, {x, y, w, h})`, `img.resize(path, {max_edge})`, `img.draw(pathOrEmpty, shapes)` (overlay `rect`/`circle`/`line`/`text` and display directly in chat!)
-- For **charts, plots, and diagrams** in chat replies, output a fenced ` ```svg ... ``` ` block — the me.things WebView renders inline SVG vector graphics directly inside your message!
+- Fast native Android Bitmap CV globals (`5-30ms`, zero LLM calls): `img.info`, `img.find_color`, `img.diff`, `img.histogram_sim`, `img.crop`, `img.resize`, `img.draw`.
+- For charts/diagrams in chat replies, output a fenced ` ```svg ... ``` ` block — rendered inline in WebView!
 """
 
         const val ENABLE_EXTERNAL_APPS_CMD =
@@ -297,6 +294,80 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         """.trimIndent()
         val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
         runTermuxBash(script, _status.value.statusText, background = true)
+    }
+
+    private val pendingFastVision = ConcurrentHashMap<String, CompletableDeferred<String>>()
+
+    fun onFastVisionResult(reqId: String, text: String) {
+        pendingFastVision.remove(reqId)?.complete(text.trim())
+    }
+
+    /**
+     * Lightweight one-shot fast vision query via the user's already-authenticated Termux CLI
+     * (Antigravity Gemini Flash or Claude Haiku), used by `ask_ai()` inside `run_script` and
+     * `ask_target` inside `robot_drive_leg` when no direct API key is configured.
+     */
+    suspend fun runFastVisionCheck(
+        prompt: String,
+        imageBase64Jpeg: String?,
+        timeoutMs: Long = 22_000L,
+    ): String? {
+        val st = _status.value
+        if (!st.baseUbuntuReady || st.authenticatedClis.isEmpty()) return null
+        val cli = when {
+            CliHarness.ANTIGRAVITY in st.authenticatedClis -> CliHarness.ANTIGRAVITY
+            CliHarness.CLAUDE in st.authenticatedClis -> CliHarness.CLAUDE
+            else -> st.authenticatedClis.first()
+        }
+        val reqId = java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+        val attachDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+        val promptFile = "fv_p_${reqId}.txt"
+        val imgFile = if (!imageBase64Jpeg.isNullOrBlank()) "fv_i_${reqId}.jpg" else null
+        File(attachDir, promptFile).writeText(prompt, Charsets.UTF_8)
+        if (imgFile != null && imageBase64Jpeg != null) {
+            runCatching {
+                val bytes = android.util.Base64.decode(imageBase64Jpeg, android.util.Base64.DEFAULT)
+                File(attachDir, imgFile).writeBytes(bytes)
+            }
+        }
+
+        val deferred = CompletableDeferred<String>()
+        pendingFastVision[reqId] = deferred
+
+        val imgFetchLine = if (imgFile != null) {
+            "curl -fsS \"$ATTACHMENTS_BASE_URL/$imgFile\" -o /tmp/$imgFile 2>/dev/null || true"
+        } else ""
+        val imgHint = if (imgFile != null) {
+            "Inspect the image at /tmp/$imgFile carefully. "
+        } else ""
+        val runCmd = when (cli) {
+            CliHarness.ANTIGRAVITY ->
+                "timeout 20 /root/.local/bin/agy -p \"${'$'}FULL_PROMPT\" --model gemini-2.5-flash --print-timeout 18s </dev/null 2>/dev/null"
+            CliHarness.CLAUDE ->
+                "timeout 20 claude -p \"${'$'}FULL_PROMPT\" --model haiku </dev/null 2>/dev/null"
+            CliHarness.CODEX ->
+                "timeout 20 codex exec --skip-git-repo-check \"${'$'}FULL_PROMPT\" </dev/null 2>/dev/null"
+        }
+        val inner = """
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            [ -f ~/.methings_env ] && source ~/.methings_env
+            $imgFetchLine
+            PROMPT_BODY=${'$'}(curl -fsS "$ATTACHMENTS_BASE_URL/$promptFile" 2>/dev/null || true)
+            FULL_PROMPT="$imgHint${'$'}PROMPT_BODY"
+            OUT=${'$'}($runCmd || true)
+            curl -sS -X POST "$FAST_VISION_URL?req_id=$reqId" -H 'Content-Type: text/plain; charset=utf-8' --data-binary "${'$'}OUT" >/dev/null 2>&1 || true
+            rm -f /tmp/$imgFile 2>/dev/null || true
+        """.trimIndent()
+        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
+        runTermuxBash(script, _status.value.statusText, background = true)
+
+        return try {
+            withTimeoutOrNull(timeoutMs.coerceIn(5_000L, 35_000L)) { deferred.await() }
+        } finally {
+            pendingFastVision.remove(reqId)
+            runCatching { File(attachDir, promptFile).delete() }
+            if (imgFile != null) runCatching { File(attachDir, imgFile).delete() }
+        }
     }
 
     /**

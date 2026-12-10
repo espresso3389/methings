@@ -65,6 +65,9 @@ class MethingsApp : Application() {
             llmClient,
         )
         termuxBootstrap = TermuxBootstrapManager(this)
+        toolRegistry.fastVisionFallback = { prompt, imgB64 ->
+            termuxBootstrap.runFastVisionCheck(prompt, imgB64) ?: ""
+        }
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
         programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore, termuxBootstrap)
         appUpdater = AppUpdater(this)

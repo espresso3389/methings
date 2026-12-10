@@ -637,6 +637,14 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", opened).put("url", url).toString()
                 }
 
+                method == "POST" && path == "/termux/fast_vision_result" -> {
+                    val reqId = query["req_id"].orEmpty()
+                    if (reqId.isNotBlank()) {
+                        app.termuxBootstrap.onFastVisionResult(reqId, body)
+                    }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 method == "POST" && path == "/termux/chat_event" -> {
                     val runId = query["run_id"].orEmpty()
                     val cliId = query["cli"].orEmpty()
