@@ -398,6 +398,12 @@ class DebugBridgeServer(
                 method == "GET" && path == "/mcp" -> 405 to JSONObject().put("error", "Use POST for MCP Streamable HTTP").toString()
                 method == "DELETE" && path == "/mcp" -> 200 to JSONObject().put("ok", true).toString()
 
+                method == "POST" && path == "/termux/progress" -> {
+                    val json = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    app.termuxBootstrap.onProgressReport(json)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 else -> 404 to JSONObject().put("error", "not_found").toString()
             }
         } catch (e: Exception) {

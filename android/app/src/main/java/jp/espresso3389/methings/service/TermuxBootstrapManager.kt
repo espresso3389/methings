@@ -19,19 +19,45 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+enum class TermuxSetupStage {
+    NEED_TERMUX,
+    NEED_RUN_COMMAND_PERMISSION,
+    NEED_EXTERNAL_APPS,
+    READY_TO_BOOTSTRAP,
+    BOOTSTRAPPING,
+    READY_TO_LAUNCH,
+}
+
 data class TermuxStatus(
     val termuxInstalled: Boolean = false,
     val termuxVersion: String? = null,
     val runCommandGranted: Boolean = false,
+    val externalAppsReady: Boolean = false,
+    val bootstrapCompleted: Boolean = false,
+    val bootstrapRunning: Boolean = false,
+    val bootstrapProgress: Int = 0,
+    val bootstrapStepLabel: String = "",
     val busy: Boolean = false,
     val statusText: String = "",
+    val errorText: String? = null,
     val downloadProgress: Int? = null,
-)
+) {
+    val stage: TermuxSetupStage
+        get() = when {
+            !termuxInstalled -> TermuxSetupStage.NEED_TERMUX
+            !runCommandGranted -> TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION
+            !externalAppsReady -> TermuxSetupStage.NEED_EXTERNAL_APPS
+            bootstrapRunning -> TermuxSetupStage.BOOTSTRAPPING
+            !bootstrapCompleted -> TermuxSetupStage.READY_TO_BOOTSTRAP
+            else -> TermuxSetupStage.READY_TO_LAUNCH
+        }
+}
 
 /**
  * Automates installing Termux (GitHub arm64 build) and bootstrapping
  * Ubuntu (proot-distro) + Claude Code / OpenAI Codex CLI pre-wired to
- * me.things's local Streamable-HTTP MCP server (http://127.0.0.1:33390/mcp).
+ * me.things's local Streamable-HTTP MCP server (http://127.0.0.1:33390/mcp),
+ * with live progress callbacks via POST http://127.0.0.1:33390/termux/progress.
  */
 class TermuxBootstrapManager(private val context: Context) {
 
@@ -41,9 +67,18 @@ class TermuxBootstrapManager(private val context: Context) {
         const val ACTION_RUN_COMMAND = "com.termux.RUN_COMMAND"
         const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
         const val MCP_URL = "http://127.0.0.1:33390/mcp"
+        const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
 
         const val ENABLE_EXTERNAL_APPS_CMD =
-            "mkdir -p ~/.termux && (grep -qxF 'allow-external-apps=true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && termux-reload-settings && echo 'OK: allow-external-apps enabled!'"
+            "mkdir -p ~/.termux && " +
+                "(grep -qxF 'allow-external-apps=true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && " +
+                "termux-reload-settings && " +
+                "(curl -sS -X POST $PROGRESS_URL -H 'Content-Type: application/json' -d '{\"event\":\"external_apps_ready\"}' >/dev/null 2>&1 || true) && " +
+                "echo 'OK! me.things に戻ってください'"
+
+        private const val PREFS_NAME = "termux_bootstrap_prefs"
+        private const val KEY_EXTERNAL_APPS_READY = "external_apps_ready"
+        private const val KEY_BOOTSTRAP_COMPLETED = "bootstrap_completed"
 
         private const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/termux/termux-app/releases/latest"
@@ -51,13 +86,20 @@ class TermuxBootstrapManager(private val context: Context) {
             "https://github.com/termux/termux-app/releases/download/v0.118.1/termux-app_v0.118.1+github-debug_arm64-v8a.apk"
     }
 
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
-    private val _status = MutableStateFlow(TermuxStatus())
+    private val _status = MutableStateFlow(
+        TermuxStatus(
+            externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
+            bootstrapCompleted = prefs.getBoolean(KEY_BOOTSTRAP_COMPLETED, false),
+        )
+    )
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
 
     fun refreshStatus(): TermuxStatus {
@@ -74,15 +116,104 @@ class TermuxBootstrapManager(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+        val installed = pkgInfo != null
         val granted = ContextCompat.checkSelfPermission(context, PERM_RUN_COMMAND) ==
             PackageManager.PERMISSION_GRANTED
+
+        // If Termux was uninstalled, reset persisted flags cleanly
+        if (!installed && (prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false) || prefs.getBoolean(KEY_BOOTSTRAP_COMPLETED, false))) {
+            prefs.edit()
+                .putBoolean(KEY_EXTERNAL_APPS_READY, false)
+                .putBoolean(KEY_BOOTSTRAP_COMPLETED, false)
+                .apply()
+        }
+
         val next = _status.value.copy(
-            termuxInstalled = pkgInfo != null,
+            termuxInstalled = installed,
             termuxVersion = pkgInfo?.versionName,
             runCommandGranted = granted,
+            externalAppsReady = installed && prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
+            bootstrapCompleted = installed && prefs.getBoolean(KEY_BOOTSTRAP_COMPLETED, false),
         )
         _status.value = next
         return next
+    }
+
+    /**
+     * Called by DebugBridgeServer when Termux posts live progress to POST /termux/progress.
+     */
+    fun onProgressReport(json: JSONObject) {
+        val event = json.optString("event", "")
+        if (event == "external_apps_ready") {
+            prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
+            _status.value = _status.value.copy(
+                externalAppsReady = true,
+                errorText = null,
+                statusText = "外部実行の許可を確認しました！次のステップへ進めます。",
+            )
+            return
+        }
+
+        val pct = json.optInt("pct", _status.value.bootstrapProgress).coerceIn(0, 100)
+        val label = json.optString("label", _status.value.bootstrapStepLabel)
+        val done = json.optBoolean("done", false)
+        val err = json.optString("error", "").takeIf { it.isNotBlank() }
+
+        if (err != null) {
+            _status.value = _status.value.copy(
+                bootstrapRunning = false,
+                errorText = err,
+                statusText = "構築エラー: $err",
+            )
+            return
+        }
+
+        if (done) {
+            prefs.edit()
+                .putBoolean(KEY_EXTERNAL_APPS_READY, true)
+                .putBoolean(KEY_BOOTSTRAP_COMPLETED, true)
+                .apply()
+            _status.value = _status.value.copy(
+                externalAppsReady = true,
+                bootstrapCompleted = true,
+                bootstrapRunning = false,
+                bootstrapProgress = 100,
+                bootstrapStepLabel = label.ifBlank { "セットアップ完了！" },
+                errorText = null,
+                statusText = "Ubuntu + Claude Code / Codex + MCP の構築が完了しました！",
+            )
+        } else {
+            prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
+            _status.value = _status.value.copy(
+                externalAppsReady = true,
+                bootstrapRunning = true,
+                bootstrapProgress = pct,
+                bootstrapStepLabel = label,
+                errorText = null,
+                statusText = label,
+            )
+        }
+    }
+
+    fun markExternalAppsReadyManually() {
+        prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
+        _status.value = _status.value.copy(
+            externalAppsReady = true,
+            errorText = null,
+            statusText = "設定完了として次へ進みます。",
+        )
+    }
+
+    fun resetBootstrapForRebuild() {
+        prefs.edit().putBoolean(KEY_BOOTSTRAP_COMPLETED, false).apply()
+        _status.value = _status.value.copy(
+            bootstrapCompleted = false,
+            bootstrapRunning = false,
+            bootstrapProgress = 0,
+            bootstrapStepLabel = "",
+            errorText = null,
+            statusText = "",
+        )
     }
 
     /**
@@ -93,12 +224,13 @@ class TermuxBootstrapManager(private val context: Context) {
         if (_status.value.busy) return@withContext Result.failure(IllegalStateException("Busy"))
         _status.value = _status.value.copy(
             busy = true,
-            statusText = "Resolving latest Termux arm64 APK...",
+            errorText = null,
+            statusText = "最新の Termux (arm64) を確認中...",
             downloadProgress = 0,
         )
         try {
             val apkUrl = resolveLatestArm64ApkUrl()
-            _status.value = _status.value.copy(statusText = "Downloading Termux APK...")
+            _status.value = _status.value.copy(statusText = "Termux APK をダウンロード中...")
 
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val outFile = File(updatesDir, "termux-app-arm64.apk")
@@ -124,7 +256,7 @@ class TermuxBootstrapManager(private val context: Context) {
                                 val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
                                 _status.value = _status.value.copy(
                                     downloadProgress = pct,
-                                    statusText = "Downloading Termux ($pct%)...",
+                                    statusText = "Termux をダウンロード中 ($pct%)...",
                                 )
                             }
                         }
@@ -146,14 +278,15 @@ class TermuxBootstrapManager(private val context: Context) {
             _status.value = _status.value.copy(
                 busy = false,
                 downloadProgress = null,
-                statusText = "Installer opened. Tap Install, then return here.",
+                statusText = "インストーラを開きました。「インストール」完了後にこの画面へ戻ってください。",
             )
             Result.success(Unit)
         } catch (e: Exception) {
             _status.value = _status.value.copy(
                 busy = false,
                 downloadProgress = null,
-                statusText = "Download failed: ${e.message}",
+                errorText = e.message,
+                statusText = "ダウンロード失敗: ${e.message}",
             )
             Result.failure(e)
         }
@@ -196,39 +329,59 @@ class TermuxBootstrapManager(private val context: Context) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)
             _status.value = _status.value.copy(
-                statusText = "Copied setup command! Paste & press Enter in Termux, then come back.",
+                errorText = null,
+                statusText = "コマンドをコピーしました。Termux画面を長押し→貼り付け→Enter を押して戻ってください。",
             )
             Result.success(Unit)
         } catch (e: Exception) {
-            _status.value = _status.value.copy(statusText = "Open Termux failed: ${e.message}")
+            _status.value = _status.value.copy(errorText = e.message, statusText = "Termux起動失敗: ${e.message}")
             Result.failure(e)
         }
     }
 
     /**
-     * Runs an automated bootstrap inside Termux via RUN_COMMAND Intent:
-     * installs proot-distro + Ubuntu arm64 + Node.js + Claude Code & Codex CLI,
-     * and wires http://127.0.0.1:33390/mcp into both CLIs automatically.
+     * Runs automated bootstrap inside Termux via RUN_COMMAND Intent with live progress reporting.
      */
-    fun runBootstrapInTermux(installClaude: Boolean = true, installCodex: Boolean = true): Result<Unit> {
-        val script = buildBootstrapScript(installClaude, installCodex)
-        return runTermuxBash(
-            bashCommand = script,
-            label = "Bootstrapping Ubuntu + CLI + me.things MCP",
+    fun runBootstrapInTermux(
+        installClaude: Boolean = true,
+        installCodex: Boolean = true,
+        background: Boolean = true,
+    ): Result<Unit> {
+        _status.value = _status.value.copy(
+            bootstrapRunning = true,
+            bootstrapProgress = 5,
+            bootstrapStepLabel = "[1/5] Termux に構築ジョブを送信中...",
+            errorText = null,
+            statusText = "[1/5] Termux に構築ジョブを送信中...",
         )
+        val script = buildBootstrapScript(installClaude, installCodex)
+        val res = runTermuxBash(
+            bashCommand = script,
+            label = "[1/5] Termux パッケージを準備中...",
+            background = background,
+        )
+        if (res.isFailure) {
+            _status.value = _status.value.copy(
+                bootstrapRunning = false,
+                errorText = res.exceptionOrNull()?.message,
+            )
+        }
+        return res
     }
 
     fun launchClaudeInTermux(): Result<Unit> = runTermuxBash(
         bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc 'claude'",
-        label = "Launching Claude Code in Termux",
+        label = "Claude Code を起動しました",
+        background = false,
     )
 
     fun launchCodexInTermux(): Result<Unit> = runTermuxBash(
         bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc 'codex --no-daemon'",
-        label = "Launching Codex CLI in Termux",
+        label = "Codex CLI を起動しました",
+        background = false,
     )
 
-    fun runTermuxBash(bashCommand: String, label: String): Result<Unit> {
+    fun runTermuxBash(bashCommand: String, label: String, background: Boolean = false): Result<Unit> {
         refreshStatus()
         if (!_status.value.termuxInstalled) {
             return Result.failure(IllegalStateException("Termux is not installed"))
@@ -239,7 +392,7 @@ class TermuxBootstrapManager(private val context: Context) {
                 putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
                 putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", bashCommand))
                 putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
-                putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
                 putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -247,11 +400,12 @@ class TermuxBootstrapManager(private val context: Context) {
             } else {
                 context.startService(intent)
             }
-            _status.value = _status.value.copy(statusText = "$label (check Termux window)")
+            _status.value = _status.value.copy(statusText = label)
             Result.success(Unit)
         } catch (e: Exception) {
             _status.value = _status.value.copy(
-                statusText = "RUN_COMMAND failed: ${e.message}. Make sure allow-external-apps=true is set.",
+                errorText = e.message,
+                statusText = "実行に失敗しました: ${e.message}",
             )
             Result.failure(e)
         }
@@ -260,13 +414,13 @@ class TermuxBootstrapManager(private val context: Context) {
     internal fun buildBootstrapScript(installClaude: Boolean, installCodex: Boolean): String {
         val cliSteps = buildString {
             if (installClaude) {
-                appendLine("echo '>>> Installing Claude Code...'")
+                appendLine("""report 70 "[4/5] Claude Code をインストール中..." false""")
                 appendLine("npm install -g @anthropic-ai/claude-code")
                 appendLine("claude mcp remove methings 2>/dev/null || true")
                 appendLine("claude mcp add --transport http methings $MCP_URL || true")
             }
             if (installCodex) {
-                appendLine("echo '>>> Installing OpenAI Codex CLI...'")
+                appendLine("""report 88 "[5/5] OpenAI Codex CLI と MCP を設定中..." false""")
                 appendLine("npm install -g @openai/codex")
                 appendLine("mkdir -p ~/.codex")
                 appendLine(
@@ -278,40 +432,41 @@ class TermuxBootstrapManager(private val context: Context) {
 
         val innerUbuntuScript = """
             set -e
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            trap 'curl -sS -X POST "$PROGRESS_URL" -H "Content-Type: application/json" -d "{\"error\":\"Ubuntu setup failed at line ${'$'}LINENO\"}" >/dev/null 2>&1 || true' ERR
             export DEBIAN_FRONTEND=noninteractive
-            echo '>>> Updating Ubuntu packages...'
+            report 45 "[3/5] Ubuntu パッケージと Node.js 22 を導入中..." false
             apt-get update -y
             apt-get install -y curl git ripgrep ca-certificates gnupg
             if ! command -v node >/dev/null 2>&1 || [ "${'$'}(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
-              echo '>>> Installing Node.js 22 LTS...'
               curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
               apt-get install -y nodejs
             fi
             $cliSteps
-            echo ''
-            echo '=============================================='
-            echo ' DONE! me.things MCP registered at:'
-            echo '   $MCP_URL'
-            echo ' Next: run  claude  or  codex --no-daemon'
-            echo '=============================================='
+            report 100 "セットアップ完了！" true
         """.trimIndent()
 
         return """
             set -e
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            trap 'curl -sS -X POST "$PROGRESS_URL" -H "Content-Type: application/json" -d "{\"error\":\"Termux setup failed at line ${'$'}LINENO\"}" >/dev/null 2>&1 || true' ERR
             termux-wake-lock 2>/dev/null || true
-            echo '>>> [1/3] Installing proot-distro in Termux...'
+            report 12 "[1/5] Termux に proot-distro を導入中..." false
             pkg update -y
             pkg install -y proot-distro curl git
             if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-              echo '>>> [2/3] Installing Ubuntu arm64 rootfs...'
+              report 28 "[2/5] Ubuntu arm64 をダウンロード＆展開中..." false
               proot-distro install ubuntu
             else
-              echo '>>> [2/3] Ubuntu rootfs already installed.'
+              report 35 "[2/5] Ubuntu arm64 は導入済み" false
             fi
-            echo '>>> [3/3] Bootstrapping Node + CLI + me.things MCP inside Ubuntu...'
             proot-distro login ubuntu -- bash -lc '${innerUbuntuScript.replace("'", "'\"'\"'")}'
-            echo 'Press Enter to keep shell open...'
-            exec bash
         """.trimIndent()
     }
 }
