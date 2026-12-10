@@ -37,6 +37,13 @@ enum class TermuxSetupStage {
     READY,
 }
 
+data class CliUpdateInfo(
+    val cli: CliHarness,
+    val currentVersion: String,
+    val latestVersion: String,
+    val hasUpdate: Boolean,
+)
+
 data class TermuxStatus(
     val termuxInstalled: Boolean = false,
     val termuxVersion: String? = null,
@@ -48,6 +55,9 @@ data class TermuxStatus(
     val authenticatingCli: CliHarness? = null,
     val installingCli: CliHarness? = null,
     val checkingCli: CliHarness? = null,
+    val checkingUpdates: Boolean = false,
+    val cliUpdates: Map<CliHarness, CliUpdateInfo> = emptyMap(),
+    val updatingQueue: List<CliHarness> = emptyList(),
     val healthResults: Map<CliHarness, Pair<Boolean, String>> = emptyMap(),
     val pendingAuthUrl: String? = null,
     val pendingDeviceCode: String? = null,
@@ -99,6 +109,8 @@ class TermuxBootstrapManager(private val context: Context) {
         private const val KEY_BASE_UBUNTU_READY = "base_ubuntu_ready"
         private const val KEY_INSTALLED_CLIS = "installed_clis"
         private const val KEY_AUTH_CLIS = "authenticated_clis"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_cli_update_check_ms"
+        private const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
 
         private const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/termux/termux-app/releases/latest"
@@ -255,6 +267,29 @@ class TermuxBootstrapManager(private val context: Context) {
             )
             return
         }
+        if (event == "update_check_result") {
+            val items = json.optJSONArray("items")
+            val map = _status.value.cliUpdates.toMutableMap()
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    val cli = CliHarness.entries.firstOrNull { it.id == obj.optString("cli") } ?: continue
+                    val cur = obj.optString("current", "").trim()
+                    val lat = obj.optString("latest", "").trim()
+                    val hasUpd = obj.optBoolean("has_update", false) ||
+                        (cur.isNotEmpty() && lat.isNotEmpty() && cur != lat)
+                    map[cli] = CliUpdateInfo(cli, cur.ifEmpty { "?" }, lat.ifEmpty { cur.ifEmpty { "?" } }, hasUpd)
+                }
+            }
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
+            val availCount = map.values.count { it.hasUpdate }
+            _status.value = _status.value.copy(
+                checkingUpdates = false,
+                cliUpdates = map,
+                statusText = if (availCount > 0) "${availCount}件の CLI アップデートがあります" else "すべての CLI は最新です",
+            )
+            return
+        }
 
         val pct = json.optInt("pct", _status.value.jobProgress).coerceIn(0, 100)
         val label = json.optString("label", _status.value.runningJobLabel ?: "")
@@ -289,16 +324,37 @@ class TermuxBootstrapManager(private val context: Context) {
             }
             edit.apply()
 
+            // Clear update badge for the CLI that just finished installing/updating
+            val nextUpdates = if (matchedCli != null) {
+                val existing = _status.value.cliUpdates[matchedCli]
+                if (existing != null) {
+                    _status.value.cliUpdates + (matchedCli to existing.copy(currentVersion = existing.latestVersion, hasUpdate = false))
+                } else {
+                    _status.value.cliUpdates
+                }
+            } else {
+                _status.value.cliUpdates
+            }
+            val remainingQueue = _status.value.updatingQueue.filterNot { it == matchedCli }
+
             _status.value = _status.value.copy(
                 externalAppsReady = true,
                 baseUbuntuReady = nextBase,
                 installedClis = nextClis,
+                cliUpdates = nextUpdates,
+                updatingQueue = remainingQueue,
                 installingCli = null,
                 runningJobLabel = null,
                 jobProgress = 100,
                 errorText = null,
                 statusText = label.ifBlank { "完了しました！" },
             )
+            // If a batch "Update All" queue still has CLIs waiting, automatically start the next one!
+            if (remainingQueue.isNotEmpty()) {
+                Handler(Looper.getMainLooper()).post {
+                    updateCli(remainingQueue.first())
+                }
+            }
         } else {
             prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
             val matchedCli = CliHarness.entries.firstOrNull { it.id == cliId }
@@ -325,11 +381,140 @@ class TermuxBootstrapManager(private val context: Context) {
     fun cancelRunningJobState() {
         _status.value = _status.value.copy(
             installingCli = null,
+            checkingUpdates = false,
+            updatingQueue = emptyList(),
             runningJobLabel = null,
             jobProgress = 0,
             errorText = null,
             statusText = "",
         )
+    }
+
+    /**
+     * Periodically (every 6h) or manually checks installed vs latest versions for all installed CLIs.
+     */
+    fun checkCliUpdatesIfDue(force: Boolean = false) {
+        val st = _status.value
+        if (!st.baseUbuntuReady || st.installedClis.isEmpty()) return
+        if (st.checkingUpdates || st.installingCli != null) return
+        val lastMs = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        if (!force && (System.currentTimeMillis() - lastMs) < UPDATE_CHECK_INTERVAL_MS) return
+
+        _status.value = st.copy(checkingUpdates = true, errorText = null)
+        val checks = buildString {
+            appendLine("ITEMS=\"\"")
+            appendLine("add_item() { [ -n \"\$ITEMS\" ] && ITEMS=\"\$ITEMS,\"; ITEMS=\"\$ITEMS{\\\"cli\\\":\\\"\$1\\\",\\\"current\\\":\\\"\$2\\\",\\\"latest\\\":\\\"\$3\\\",\\\"has_update\\\":\$4}\"; }")
+            if (CliHarness.ANTIGRAVITY in st.installedClis) {
+                appendLine(
+                    """
+                    CUR=${'$'}(/root/.local/bin/agy --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    LAT=${'$'}(curl -fsSL https://antigravity.google/cli/install.sh 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    [ -z "${'$'}LAT" ] && LAT="${'$'}CUR"
+                    UPD=false; [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" != "${'$'}LAT" ] && UPD=true
+                    add_item agy "${'$'}CUR" "${'$'}LAT" "${'$'}UPD"
+                    """.trimIndent()
+                )
+            }
+            if (CliHarness.CLAUDE in st.installedClis) {
+                appendLine(
+                    """
+                    CUR=${'$'}(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    LAT=${'$'}(npm view @anthropic-ai/claude-code version 2>/dev/null | tr -d '\r\n' || true)
+                    [ -z "${'$'}LAT" ] && LAT="${'$'}CUR"
+                    UPD=false; [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" != "${'$'}LAT" ] && UPD=true
+                    add_item claude "${'$'}CUR" "${'$'}LAT" "${'$'}UPD"
+                    """.trimIndent()
+                )
+            }
+            if (CliHarness.CODEX in st.installedClis) {
+                appendLine(
+                    """
+                    CUR=${'$'}(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    LAT=${'$'}(npm view @openai/codex version 2>/dev/null | tr -d '\r\n' || true)
+                    [ -z "${'$'}LAT" ] && LAT="${'$'}CUR"
+                    UPD=false; [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" != "${'$'}LAT" ] && UPD=true
+                    add_item codex "${'$'}CUR" "${'$'}LAT" "${'$'}UPD"
+                    """.trimIndent()
+                )
+            }
+        }
+        val inner = """
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            $checks
+            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+              -d "{\"event\":\"update_check_result\",\"items\":[${'$'}ITEMS]}" >/dev/null 2>&1 || true
+        """.trimIndent()
+        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
+        val res = runTermuxBash(script, "CLI のアップデートを確認中...", background = true)
+        if (res.isFailure) _status.value = _status.value.copy(checkingUpdates = false)
+    }
+
+    /**
+     * Updates a single CLI in place with inline progress bar reporting.
+     */
+    fun updateCli(cli: CliHarness): Result<Unit> {
+        if (_status.value.installingCli != null) {
+            return Result.failure(IllegalStateException("Another CLI job is running"))
+        }
+        _status.value = _status.value.copy(
+            installingCli = cli,
+            runningJobLabel = "${cli.displayName} をアップデート中...",
+            jobProgress = 18,
+            errorText = null,
+        )
+        val updateCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> """
+                report 45 "Antigravity CLI (agy) を最新版へ更新中..." false
+                /root/.local/bin/agy update || (curl -fsSL https://antigravity.google/cli/install.sh | bash)
+            """.trimIndent()
+            CliHarness.CLAUDE -> """
+                report 45 "Claude Code を最新版へ更新中..." false
+                npm install -g @anthropic-ai/claude-code@latest
+            """.trimIndent()
+            CliHarness.CODEX -> """
+                report 45 "OpenAI Codex CLI を最新版へ更新中..." false
+                npm install -g @openai/codex@latest
+            """.trimIndent()
+        }
+        val inner = """
+            set -eE
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            $updateCmd
+        """.trimIndent()
+        val script = """
+            exec > "${'$'}HOME/methings_update_${cli.id}.log" 2>&1
+            set -eE
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            on_err() {
+              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_update_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"update ${cli.id}: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err' ERR
+            termux-wake-lock 2>/dev/null || true
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+            report 100 "${cli.displayName} を最新版へアップデートしました！" true
+        """.trimIndent()
+        val res = runTermuxBash(script, "${cli.displayName} をアップデート中...", background = true)
+        if (res.isFailure) _status.value = _status.value.copy(installingCli = null, runningJobLabel = null)
+        return res
+    }
+
+    /**
+     * Sequentially updates all CLIs that currently have an available update.
+     */
+    fun updateAllPendingClis() {
+        val pending = _status.value.cliUpdates.values.filter { it.hasUpdate }.map { it.cli }
+        if (pending.isEmpty() || _status.value.installingCli != null) return
+        _status.value = _status.value.copy(updatingQueue = pending)
+        updateCli(pending.first())
     }
 
     suspend fun downloadAndInstallTermux(): Result<Unit> = withContext(Dispatchers.IO) {

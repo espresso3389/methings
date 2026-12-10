@@ -528,11 +528,13 @@ private fun TermuxCliHarnessCard(
 
     LaunchedEffect(Unit) {
         app.termuxBootstrap.refreshStatus()
+        app.termuxBootstrap.checkCliUpdatesIfDue(force = false)
     }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 app.termuxBootstrap.refreshStatus()
+                app.termuxBootstrap.checkCliUpdatesIfDue(force = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -752,11 +754,104 @@ private fun TermuxCliHarnessCard(
             }
 
             TermuxSetupStage.READY -> {
-                Text(
-                    text = "使いたい CLI を選んで導入・認証してください（MCP ${TermuxBootstrapManager.MCP_URL} は自動登録されます）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MethingsColors.TextSecondary,
-                )
+                val anyBusy = termuxState.installingCli != null || termuxState.checkingCli != null
+                val availableUpdates = termuxState.cliUpdates.values.filter { it.hasUpdate }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "使いたい CLI を選んで導入・認証してください。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MethingsColors.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (termuxState.installedClis.isNotEmpty()) {
+                        OutlinedButton(
+                            enabled = !anyBusy && !termuxState.checkingUpdates,
+                            shape = RoundedCornerShape(8.dp),
+                            onClick = { app.termuxBootstrap.checkCliUpdatesIfDue(force = true) },
+                        ) {
+                            Text(
+                                text = if (termuxState.checkingUpdates) "確認中..." else "更新確認",
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+
+                // Unified Multi-CLI Update Banner (Update All + Individual Update buttons)
+                if (availableUpdates.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MethingsColors.AmberDim,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MethingsColors.Amber.copy(alpha = 0.55f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "CLI アップデートがあります (${availableUpdates.size}件)",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MethingsColors.Amber,
+                                )
+                                Button(
+                                    enabled = !anyBusy,
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MethingsColors.Amber,
+                                        contentColor = Color(0xFF1A1202),
+                                    ),
+                                    onClick = { app.termuxBootstrap.updateAllPendingClis() },
+                                ) {
+                                    Text(
+                                        text = "すべて更新",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            availableUpdates.forEach { upd ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = upd.cli.displayName,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MethingsColors.TextPrimary,
+                                        )
+                                        Text(
+                                            text = "v${upd.currentVersion} → v${upd.latestVersion}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MethingsColors.Amber,
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        enabled = !anyBusy,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, MethingsColors.Amber.copy(alpha = 0.6f)),
+                                        onClick = { app.termuxBootstrap.updateCli(upd.cli) },
+                                    ) {
+                                        Text("更新", fontSize = 11.sp, color = MethingsColors.Amber)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (termuxState.errorText != null) {
                     Text(
                         text = "エラー: ${termuxState.errorText}",
@@ -848,13 +943,13 @@ private fun TermuxCliHarnessCard(
                         }
                     }
                 }
-                val anyBusy = termuxState.installingCli != null || termuxState.checkingCli != null
                 CliHarness.entries.forEach { cli ->
                     val installed = cli in termuxState.installedClis
                     val authed = cli in termuxState.authenticatedClis
                     val isThisInstalling = termuxState.installingCli == cli
                     val isThisChecking = termuxState.checkingCli == cli
                     val health = termuxState.healthResults[cli]
+                    val updInfo = termuxState.cliUpdates[cli]
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF0E131D),
@@ -892,8 +987,9 @@ private fun TermuxCliHarnessCard(
                                             isThisInstalling -> termuxState.runningJobLabel ?: "導入中..."
                                             isThisChecking -> "MCP & LLM 疎通確認中..."
                                             health != null -> health.second
-                                            authed -> "認証済み・MCP接続OK"
-                                            installed -> "導入済み（未認証）"
+                                            updInfo?.hasUpdate == true -> "更新あり: v${updInfo.currentVersion} → v${updInfo.latestVersion}"
+                                            authed -> "認証済み" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
+                                            installed -> "導入済み（未認証）" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
                                             else -> cli.subtitle
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -927,13 +1023,20 @@ private fun TermuxCliHarnessCard(
                                         Text("導入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         OutlinedButton(
                                             enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
                                             onClick = { app.termuxBootstrap.authenticateCli(cli) },
                                         ) {
-                                            Text(if (authed) "再認証" else "認証", fontSize = 12.sp)
+                                            Text(if (authed) "再認証" else "認証", fontSize = 11.sp)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !anyBusy,
+                                            shape = RoundedCornerShape(8.dp),
+                                            onClick = { app.termuxBootstrap.updateCli(cli) },
+                                        ) {
+                                            Text("更新", fontSize = 11.sp)
                                         }
                                         Button(
                                             enabled = !anyBusy,
@@ -944,7 +1047,7 @@ private fun TermuxCliHarnessCard(
                                             ),
                                             onClick = { app.termuxBootstrap.healthCheckCli(cli) },
                                         ) {
-                                            Text(if (isThisChecking) "確認中" else "疎通確認", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(if (isThisChecking) "確認中" else "確認", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
