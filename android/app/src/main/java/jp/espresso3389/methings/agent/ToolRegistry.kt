@@ -1262,9 +1262,15 @@ class ToolRegistry(
                             if (liveBmp == null) {
                                 err(call, "Failed to capture live camera frame for relocalization")
                             } else {
-                                val minScore = args.optDouble("min_score", 0.62).coerceIn(0.2, 0.99)
+                                val minScore = args.optDouble("min_score", 0.74).coerceIn(0.3, 0.99)
+                                val curYaw = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose().yawDeg else null
+                                val maxYawDiff = args.optDouble("max_yaw_diff_deg", 75.0).coerceIn(15.0, 180.0)
                                 val scored = try {
                                     kfs.mapNotNull { kf ->
+                                        if (curYaw != null && maxYawDiff < 180.0) {
+                                            val dy = abs(((kf.yawDeg - curYaw + 540.0) % 360.0) - 180.0)
+                                            if (dy > maxYawDiff) return@mapNotNull null
+                                        }
                                         val s = computeVisualSimilarity(liveBmp, kf.path)
                                         if (s >= 0.0) kf to s else null
                                     }.sortedByDescending { it.second }
@@ -1275,6 +1281,8 @@ class ToolRegistry(
                                 val didApply = apply && best != null && best.second >= minScore
                                 if (didApply && best != null) {
                                     arCoreSlam.reanchorMapPose(best.first.x, best.first.y, best.first.yawDeg)
+                                    // Wait briefly (~90ms) so ARCore thread consumes pendingReanchor before returning
+                                    if (arCoreSlam.isRunning) delay(90L)
                                 }
                                 val topArr = JSONArray()
                                 for ((kf, sc) in scored.take(5)) {
@@ -1869,6 +1877,9 @@ class ToolRegistry(
         var bestKf: MiniSlamEngine.SpatialPhotoKeyframe? = null
         var bestScore = -1.0
         for (kf in kfs) {
+            // Yaw gate: reject 180-deg opposite false matches on visually similar floors/walls
+            val dy = abs(((kf.yawDeg - snap.yawDeg + 540.0) % 360.0) - 180.0)
+            if (dy > 65.0) continue
             val sc = computeVisualSimilarity(liveBmp, kf.path)
             if (sc > bestScore) {
                 bestScore = sc

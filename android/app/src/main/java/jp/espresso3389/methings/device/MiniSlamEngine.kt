@@ -234,6 +234,7 @@ class MiniSlamEngine(
         photoKeyframeSeq = root.optInt("photo_keyframe_seq", 0)
         val savedCellSize = root.optDouble("cell_size_m", cellSizeM)
         val cellScale = if (savedCellSize > 0.01 && abs(savedCellSize - cellSizeM) > 0.005) savedCellSize / cellSizeM else 1.0
+        val expandRadius = if (cellScale >= 1.6) 1 else 0
         val states = CellState.entries
         val gridArr = root.optJSONArray("grid")
         if (gridArr != null) {
@@ -243,7 +244,16 @@ class MiniSlamEngine(
                     val ord = item.optInt(2, 0).coerceIn(0, states.lastIndex)
                     val gx = round(item.optInt(0) * cellScale).toInt()
                     val gy = round(item.optInt(1) * cellScale).toInt()
-                    grid[GridCell(gx, gy)] = states[ord]
+                    val st = states[ord]
+                    if (expandRadius > 0 && st != CellState.OBSTACLE) {
+                        for (ox in 0..expandRadius) {
+                            for (oy in 0..expandRadius) {
+                                grid[GridCell(gx + ox, gy + oy)] = st
+                            }
+                        }
+                    } else {
+                        grid[GridCell(gx, gy)] = st
+                    }
                 }
             }
         }
@@ -627,16 +637,45 @@ class MiniSlamEngine(
         tag: String? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): String = synchronized(lock) {
+        val normYaw = round1(normalizeYaw(yawDeg))
+        val rx = round3(x)
+        val ry = round3(y)
+        // Spatial deduplication: if an untagged keyframe already exists within 0.35m and 35 deg,
+        // update it in place so photo pins stay cleanly spread across the room instead of clumping!
+        if (tag.isNullOrBlank()) {
+            val dupIdx = photoKeyframes.indexOfLast { kf ->
+                kf.tag.isNullOrBlank() &&
+                    hypot(kf.x - rx, kf.y - ry) <= 0.35 &&
+                    abs(shortestAngleDelta(kf.yawDeg, normYaw)) <= 35.0
+            }
+            if (dupIdx >= 0) {
+                val old = photoKeyframes[dupIdx]
+                photoKeyframes[dupIdx] = old.copy(
+                    path = path,
+                    x = rx,
+                    y = ry,
+                    z = round3(z),
+                    yawDeg = normYaw,
+                    pitchDeg = round1(pitchDeg),
+                    clearanceCenterM = clearanceCenterM?.let { round2(it) },
+                    ocrSummary = ocrSummary.take(180),
+                    timestampMs = nowMs,
+                )
+                publishLiveLocked()
+                saveToFileLocked()
+                return@synchronized old.id
+            }
+        }
         photoKeyframeSeq++
         val id = "pkf_$photoKeyframeSeq"
         photoKeyframes.add(
             SpatialPhotoKeyframe(
                 id = id,
                 path = path,
-                x = round3(x),
-                y = round3(y),
+                x = rx,
+                y = ry,
                 z = round3(z),
-                yawDeg = round1(normalizeYaw(yawDeg)),
+                yawDeg = normYaw,
                 pitchDeg = round1(pitchDeg),
                 clearanceCenterM = clearanceCenterM?.let { round2(it) },
                 ocrSummary = ocrSummary.take(180),

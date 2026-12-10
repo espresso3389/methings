@@ -480,9 +480,19 @@ class ArCoreSlamEngine(
 
                         val relockedAfterLoss = !wasTracking
                         val maxJump = (1.0 * dtSec).coerceIn(0.12, 0.35)
-                        if (relockedAfterLoss || stepXY > 0.50 || stepZ > 0.25) {
+                        if (relockedAfterLoss) {
+                            // Seamless relock: absorb raw ARCore origin jump into lastRaw & baselineZ
+                            // without corrupting (mx, my) or permanently locking poseUnreliable!
                             lastPoseJumpMs = now
-                            if (relockedAfterLoss || stepXY > 0.50 || stepZ > 0.25) {
+                            baselineZ = rawZ
+                            baselineZInitialized = true
+                        } else if (stepXY > 0.50 || stepZ > 0.25) {
+                            lastPoseJumpMs = now
+                            if (stepZ > 0.25 && !tipped) {
+                                // Absorb sudden vertical glitch into baselineZ while keeping map pose intact
+                                baselineZ = rawZ
+                            }
+                            if (stepXY > 0.50) {
                                 poseUnreliableFlag = true
                             }
                         }
@@ -523,12 +533,13 @@ class ArCoreSlamEngine(
 
                     val mz = rawZ
                     val zDrift = if (baselineZInitialized) abs(rawZ - baselineZ) else 0.0
-                    val zDriftExceeded = zDrift > 0.25
-                    if (zDriftExceeded) {
-                        poseUnreliableFlag = true
+                    val zDriftExceeded = zDrift > 0.35
+                    if (zDriftExceeded && !tipped) {
+                        // Re-baseline Z cleanly after freezing this frame so Z-drift never permanently stalls mapping
+                        baselineZ = rawZ
                     } else if (!tipped && !poseUnreliableFlag && abs(pitchDeg) < 20.0 && abs(rollDeg) < 20.0) {
-                        // Gently track slow floor slope only when upright & reliable
-                        baselineZ = baselineZ * 0.99 + rawZ * 0.01
+                        // Gently track slow floor slope when upright & reliable
+                        baselineZ = baselineZ * 0.96 + rawZ * 0.04
                     }
                     if (tipped) {
                         lastTippedMs = now
@@ -537,7 +548,7 @@ class ArCoreSlamEngine(
                         centerDepthHist.clear()
                         rightDepthHist.clear()
                     }
-                    val poseJumpedActive = (now - lastPoseJumpMs) < 1500L
+                    val poseJumpedActive = (now - lastPoseJumpMs) < 1200L
                     // Freeze 2D map writes during tip-over, recovery, pose jump, or Z-drift so broken ARCore frames NEVER double-map!
                     val mapFrozen = tipped || (now - lastTippedMs) < 1500L || poseJumpedActive || zDriftExceeded
 
