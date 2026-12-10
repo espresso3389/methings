@@ -80,7 +80,8 @@ class TermuxBootstrapManager(private val context: Context) {
                 "(grep -qxF 'allow-external-apps=true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && " +
                 "termux-reload-settings && " +
                 "(curl -sS -X POST $PROGRESS_URL -H 'Content-Type: application/json' -d '{\"event\":\"external_apps_ready\"}' >/dev/null 2>&1 || true) && " +
-                "echo 'OK! me.things に戻ってください'"
+                "echo 'OK! me.things へ自動で戻ります...' && " +
+                "am start -n jp.espresso3389.methings.v2/jp.espresso3389.methings.ui.MainActivity >/dev/null 2>&1"
 
         private const val PREFS_NAME = "termux_bootstrap_prefs"
         private const val KEY_EXTERNAL_APPS_READY = "external_apps_ready"

@@ -645,7 +645,7 @@ private fun TermuxCliHarnessCard(
                     text = "初回だけ Termux 側の外部実行を許可します：\n" +
                         "1. 下のボタンをタップ（コマンド自動コピー＋Termux起動）\n" +
                         "2. 黒い画面を【長押し → Paste（貼り付け）→ Enter】\n" +
-                        "3.「OK! me.things に戻ってください」と出たら戻る",
+                        "3. 設定完了と同時に自動で me.things に戻ります！",
                     style = MaterialTheme.typography.bodySmall,
                     color = MethingsColors.TextSecondary,
                 )
