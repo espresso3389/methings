@@ -187,6 +187,13 @@ class ToolRegistry(
             ),
         ),
         tool(
+            "robot_self_test",
+            "Run a fast (~2.5s) 4-channel H-bridge motor self-test (left_fwd=G21, left_rev=G19, right_fwd=G23, right_rev=G33) using ARCore/IMU yaw response. Pinpoints loose wires/dead pins, alerts via sound+TTS on fault, and recommends degraded drive mode (e.g. REVERSE_CRUISE_MODE using reverse + front camera!).",
+            obj(
+                "speak_alert" to prop("boolean", "Speak and beep if a motor channel fault is detected (default true)."),
+            ),
+        ),
+        tool(
             "robot_init",
             "ONE-CALL fast robot initialization (~1.5s): opens USB serial to M5Stack, uploads the verified G21 MicroPython motor driver (drv/stop + 950ms watchdog), and starts ARCore 6-DoF SLAM (preserving persistent map & pose by default). Use this instead of calling serial_open + mpy_exec + ar_slam_start separately!",
             obj(
@@ -208,6 +215,7 @@ class ToolRegistry(
                 "capture_interval_ms" to prop("integer", "Interval between 640px keyframe snapshots while driving (default 950ms)."),
                 "ask_target" to prop("string", "Optional target description (e.g. 'yellow rabbit plushie') for pipelined background fast-vision spotting; stops immediately if spotted!"),
                 "include_reference" to prop("boolean", "When ask_target is set, compare side-by-side with the user's attached reference image (default false)."),
+                "reverse_cruise" to prop("boolean", "Degraded-mode driving: cruise in reverse using working REV channels (for REVERSE_CRUISE_MODE when a FWD pin is dead; default false)."),
             ),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
@@ -688,6 +696,10 @@ class ToolRegistry(
                     val vol = args.optInt("volume", 90).coerceIn(10, 100)
                     playAlertTone(kind, repeat, vol)
                     ok(call, JSONObject().put("ok", true).put("kind", kind).put("repeat", repeat).put("volume", vol).toString())
+                }
+
+                "robot_self_test" -> {
+                    executeRobotSelfTest(call, args)
                 }
 
                 "robot_init" -> {
@@ -1649,6 +1661,8 @@ class ToolRegistry(
         val hasNavTarget = (navX != null && navY != null) || navLm != null || navKf != null
         val captureIntervalMs = args.optLong("capture_interval_ms", 950L).coerceIn(450L, 4_000L)
         val includeRef = args.optBoolean("include_reference", false)
+        val reverseCruise = args.optBoolean("reverse_cruise", false)
+        val driveSign = if (reverseCruise) -1.0 else 1.0
         val maxDodges = if (askTarget != null) 14 else if (hasNavTarget) 10 else 6
 
         suspend fun mpy(cmd: String) {
@@ -1930,8 +1944,8 @@ class ToolRegistry(
                         else -> 0.72
                     }
                     val steer = (errDeg / 45.0).coerceIn(-0.18, 0.18)
-                    val lPwm = (basePwm + steer).coerceIn(0.45, 0.80)
-                    val rPwm = (basePwm - steer).coerceIn(0.45, 0.80)
+                    val lPwm = ((basePwm + steer * driveSign).coerceIn(0.45, 0.80)) * driveSign
+                    val rPwm = ((basePwm - steer * driveSign).coerceIn(0.45, 0.80)) * driveSign
                     mpy("drv(${"%.2f".format(lPwm)},${"%.2f".format(rPwm)})")
                     delay(140L)
                 }
@@ -2024,6 +2038,100 @@ class ToolRegistry(
             .put("x", matched.x)
             .put("y", matched.y)
             .put("yaw_deg", matched.yawDeg)
+    }
+
+    private suspend fun executeRobotSelfTest(call: ToolCall, args: JSONObject): ToolResult {
+        val speakAlert = args.optBoolean("speak_alert", true)
+        if (!usbSerial.isOpen) {
+            usbSerial.open(deviceId = null, baudRate = 115200, dtr = false, rts = false)
+        }
+        if (!usbSerial.isOpen) return err(call, "USB serial not open")
+        val startedSlamHere = !arCoreSlam.isRunning
+        if (startedSlamHere) {
+            arCoreSlam.start(resetMap = false, waitLockMs = 2_500L)
+        }
+        suspend fun readYaw(): Double {
+            return if (arCoreSlam.isRunning && arCoreSlam.getCurrentPose().trackingState == "TRACKING") {
+                arCoreSlam.getCurrentPose().yawDeg
+            } else {
+                sensorController.readHeadingYawDeg() ?: 0.0
+            }
+        }
+        suspend fun pulseChannel(l: Double, r: Double): Double {
+            val y0 = readYaw()
+            runCatching {
+                withTimeoutOrNull(1_500L) {
+                    microPython.exec("drv(${"%.2f".format(l)},${"%.2f".format(r)}); import time; time.sleep_ms(280); stop()", timeoutMs = 1_400L)
+                }
+            }
+            delay(220L)
+            val y1 = readYaw()
+            return kotlin.math.round((((y1 - y0 + 540.0) % 360.0) - 180.0) * 10.0) / 10.0
+        }
+
+        // Ensure driver is loaded
+        runCatching {
+            withTimeoutOrNull(2_000L) {
+                microPython.exec("stop()", timeoutMs = 1_200L)
+            }
+        }
+        val dLF = pulseChannel(0.84, 0.0)
+        val dLR = pulseChannel(-0.84, 0.0)
+        val dRF = pulseChannel(0.0, 0.84)
+        val dRR = pulseChannel(0.0, -0.84)
+
+        val lfOk = abs(dLF) >= 3.5
+        val lrOk = abs(dLR) >= 3.5
+        val rfOk = abs(dRF) >= 3.5
+        val rrOk = abs(dRR) >= 3.5
+
+        val deadPins = mutableListOf<String>()
+        if (!lfOk) deadPins.add("G21(left_fwd)")
+        if (!lrOk) deadPins.add("G19(left_rev)")
+        if (!rfOk) deadPins.add("G23(right_fwd)")
+        if (!rrOk) deadPins.add("G33(right_rev)")
+
+        val mode = when {
+            lfOk && lrOk && rfOk && rrOk -> "FULL_4CH"
+            !lfOk && !lrOk && !rfOk && !rrOk -> "ALL_MOTORS_DEAD"
+            lrOk && rrOk && (!lfOk || !rfOk) -> "REVERSE_CRUISE_MODE"
+            lfOk && rfOk && (!lrOk || !rrOk) -> "FORWARD_ONLY_MODE"
+            else -> "SINGLE_MOTOR_DEGRADED"
+        }
+        val recommendation = when (mode) {
+            "FULL_4CH" -> "All 4 motor channels healthy."
+            "REVERSE_CRUISE_MODE" -> "Forward pin(s) dead ($deadPins), but BOTH reverse channels work! You can drive in reverse (`robot_drive_leg({ reverse_cruise: true })`) and use the front camera (`camera_capture({ lens: 'front' })`) as your forward eye!"
+            "FORWARD_ONLY_MODE" -> "Reverse pin(s) dead ($deadPins), but both forward channels work! Avoid reverse maneuvers."
+            "SINGLE_MOTOR_DEGRADED" -> "One entire motor side is non-responsive ($deadPins). Check wiring/pins!"
+            else -> "No motor channels responded. Check motor battery/power switch!"
+        }
+        if (speakAlert && mode != "FULL_4CH") {
+            playAlertTone("emergency", repeat = 2, volume = 90)
+            val jaMsg = when (mode) {
+                "ALL_MOTORS_DEAD" -> "モーターが全く動きません。モーター電源を確認してください。"
+                "REVERSE_CRUISE_MODE" -> "前進側の配線に異常がありますが、バック両輪は正常です。バック走行モードで続行できます。"
+                "FORWARD_ONLY_MODE" -> "後退側の配線に異常がありますが、前進は正常です。"
+                else -> "片側のモーターが反応しません。配線ピンを確認してください。"
+            }
+            runCatching { speakText(jaMsg) }
+        }
+        if (startedSlamHere) {
+            runCatching { arCoreSlam.stop() }
+        }
+        val out = JSONObject().apply {
+            put("ok", mode == "FULL_4CH")
+            put("mode", mode)
+            put("can_drive", mode == "FULL_4CH" || mode == "REVERSE_CRUISE_MODE" || mode == "FORWARD_ONLY_MODE")
+            put("channels", JSONObject().apply {
+                put("left_fwd_G21", JSONObject().put("ok", lfOk).put("delta_yaw_deg", dLF))
+                put("left_rev_G19", JSONObject().put("ok", lrOk).put("delta_yaw_deg", dLR))
+                put("right_fwd_G23", JSONObject().put("ok", rfOk).put("delta_yaw_deg", dRF))
+                put("right_rev_G33", JSONObject().put("ok", rrOk).put("delta_yaw_deg", dRR))
+            })
+            put("dead_pins", JSONArray(deadPins))
+            put("recommendation", recommendation)
+        }
+        return ok(call, out.toString())
     }
 
     private suspend fun playAlertTone(kind: String = "emergency", repeat: Int = 2, volume: Int = 90) {
