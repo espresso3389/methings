@@ -1212,7 +1212,8 @@ class ToolRegistry(
                 }
 
                 "slam_reset" -> {
-                    val yaw = sensorController.readHeadingYawDeg() ?: 0.0
+                    val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
+                    val yaw = if (arPose != null && arPose.trackingState == "TRACKING") arPose.yawDeg else 0.0
                     slamEngine.reset(yaw)
                     val cleared = cameraController.resetVisualMemory()
                     lastCaptureYawDeg = yaw
@@ -1224,8 +1225,12 @@ class ToolRegistry(
                     val blocked = args.optBoolean("blocked", false)
                     val motionScore = if (args.has("motion_score") && !args.isNull("motion_score")) args.optDouble("motion_score") else null
                     val yawDelta = if (args.has("yaw_delta_deg") && !args.isNull("yaw_delta_deg")) args.optDouble("yaw_delta_deg") else null
-                    val yaw = if (args.has("yaw_deg")) args.optDouble("yaw_deg")
-                    else sensorController.readHeadingYawDeg() ?: lastCaptureYawDeg
+                    val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
+                    val yaw = when {
+                        args.has("yaw_deg") -> args.optDouble("yaw_deg")
+                        arPose != null && arPose.trackingState == "TRACKING" -> arPose.yawDeg
+                        else -> lastCaptureYawDeg ?: sensorController.readHeadingYawDeg()
+                    }
                     ok(
                         call,
                         slamEngine.recordMove(
@@ -1253,7 +1258,12 @@ class ToolRegistry(
                 }
 
                 "slam_next_frontier" -> {
-                    sensorController.readHeadingYawDeg()?.let { slamEngine.updateHeading(it) }
+                    if (arCoreSlam.isRunning) {
+                        val arPose = arCoreSlam.getCurrentPose()
+                        if (arPose.trackingState == "TRACKING" && !arPose.poseJumped) {
+                            slamEngine.updateHeading(arPose.yawDeg)
+                        }
+                    }
                     val mode = args.optString("mode", "far")
                     val forceNew = args.optBoolean("force_new", false)
                     val far = !mode.equals("local", ignoreCase = true)
@@ -1392,7 +1402,12 @@ class ToolRegistry(
                 }
 
                 "slam_map" -> {
-                    sensorController.readHeadingYawDeg()?.let { slamEngine.updateHeading(it) }
+                    if (arCoreSlam.isRunning) {
+                        val arPose = arCoreSlam.getCurrentPose()
+                        if (arPose.trackingState == "TRACKING" && !arPose.poseJumped) {
+                            slamEngine.updateHeading(arPose.yawDeg)
+                        }
+                    }
                     val sizePx = args.optInt("size_px", 640)
                     val (b64, path) = slamEngine.renderMapJpeg(context.cacheDir, sizePx)
                     val out = slamEngine.getStatus().put("saved_path", path)

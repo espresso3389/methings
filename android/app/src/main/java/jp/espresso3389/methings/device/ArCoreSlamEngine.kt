@@ -403,6 +403,10 @@ class ArCoreSlamEngine(
             var poseUnreliableFlag = false
             var cleanTrackingStreak = 0
             var wasTracking = false
+            var spikeStreak = 0
+            var tippedStreak = 0
+            var lastGoodPitch = 0.0
+            var lastGoodRoll = 0.0
 
             while (running.get()) {
                 val frame: Frame = try {
@@ -468,6 +472,8 @@ class ArCoreSlamEngine(
                         lastRawY = rawY
                         lastRawZ = rawZ
                         lastRawYawDeg = rawYawDeg
+                        lastGoodPitch = pitchDeg
+                        lastGoodRoll = rollDeg
                         lastTrackMs = now
                         wasTracking = true
                     } else {
@@ -478,40 +484,69 @@ class ArCoreSlamEngine(
                         val stepZ = abs(rawZ - lastRawZ)
                         val dyaw = abs(((rawYawDeg - lastRawYawDeg + 540.0) % 360.0) - 180.0)
                         val yawRateDps = dyaw / dtSec
+                        val dpitch = abs(pitchDeg - lastGoodPitch)
+                        val droll = abs(((rollDeg - lastGoodRoll + 540.0) % 360.0) - 180.0)
 
                         val relockedAfterLoss = !wasTracking
                         val maxJump = (1.0 * dtSec).coerceIn(0.12, 0.35)
-                        if (relockedAfterLoss) {
-                            // Seamless relock: absorb raw ARCore origin jump into lastRaw & baselineZ
-                            // without corrupting (mx, my) or permanently locking poseUnreliable!
+                        val isPoseSpike = !relockedAfterLoss && (
+                            stepXY > 0.45 ||
+                                stepZ > 0.25 ||
+                                (dtSec < 0.25 && (dpitch > 35.0 || droll > 35.0))
+                            )
+                        if (isPoseSpike) {
+                            spikeStreak++
                             lastPoseJumpMs = now
-                            baselineZ = rawZ
-                            baselineZInitialized = true
-                        } else if (stepXY > 0.50 || stepZ > 0.25) {
-                            lastPoseJumpMs = now
-                            if (stepZ > 0.25 && !tipped) {
-                                // Absorb sudden vertical glitch into baselineZ while keeping map pose intact
+                            if (spikeStreak < 4) {
+                                // Drop transient 1-3 frame ARCore vision spikes BEFORE corrupting
+                                // lastRaw*, (mx, my), slamEngine, or tippedOver!
+                                _liveState.value = _liveState.value.copy(
+                                    running = true,
+                                    trackingState = "TRACKING",
+                                    poseJumped = true,
+                                    frameCount = frameCount,
+                                )
+                                Thread.sleep(45L)
+                                continue
+                            } else {
+                                // New pose persisted >= 4 frames (~200ms): absorb ARCore origin shift cleanly
+                                spikeStreak = 0
                                 baselineZ = rawZ
+                                baselineZInitialized = true
+                                lastGoodPitch = pitchDeg
+                                lastGoodRoll = rollDeg
+                                if (stepXY > 0.50) {
+                                    poseUnreliableFlag = true
+                                }
                             }
-                            if (stepXY > 0.50) {
-                                poseUnreliableFlag = true
-                            }
-                        }
-                        if (!relockedAfterLoss && stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
-                            // Project ARCore raw displacement onto raw robot heading (frame-invariant forward step)
-                            val rawYawRad = Math.toRadians(rawYawDeg)
-                            val rawFwd = rawDx * kotlin.math.sin(rawYawRad) + rawDy * kotlin.math.cos(rawYawRad)
+                        } else {
+                            spikeStreak = 0
+                            if (relockedAfterLoss) {
+                                // Seamless relock: absorb raw ARCore origin jump into lastRaw & baselineZ
+                                // without corrupting (mx, my) or permanently locking poseUnreliable!
+                                lastPoseJumpMs = now
+                                baselineZ = rawZ
+                                baselineZInitialized = true
+                                lastGoodPitch = pitchDeg
+                                lastGoodRoll = rollDeg
+                            } else if (stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
+                                // Project ARCore raw displacement onto raw robot heading (frame-invariant forward step)
+                                val rawYawRad = Math.toRadians(rawYawDeg)
+                                val rawFwd = rawDx * kotlin.math.sin(rawYawRad) + rawDy * kotlin.math.cos(rawYawRad)
 
-                            // Spin-lock: suppress IMU centripetal drift only during fast in-place spinning (> 95 deg/s)
-                            val maxSpeedMps = if (yawRateDps > 95.0) 0.04 else 0.42
-                            val maxStep = maxSpeedMps * dtSec
-                            val clampedFwd = rawFwd.coerceIn(-maxStep, maxStep)
+                                // Spin-lock: suppress IMU centripetal drift only during fast in-place spinning (> 95 deg/s)
+                                val maxSpeedMps = if (yawRateDps > 95.0) 0.04 else 0.42
+                                val maxStep = maxSpeedMps * dtSec
+                                val clampedFwd = rawFwd.coerceIn(-maxStep, maxStep)
 
-                            if (abs(clampedFwd) >= 0.0005) {
-                                val mapYawRad = Math.toRadians(((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0)
-                                mx += kotlin.math.sin(mapYawRad) * clampedFwd
-                                my += kotlin.math.cos(mapYawRad) * clampedFwd
+                                if (abs(clampedFwd) >= 0.0005) {
+                                    val mapYawRad = Math.toRadians(((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0)
+                                    mx += kotlin.math.sin(mapYawRad) * clampedFwd
+                                    my += kotlin.math.cos(mapYawRad) * clampedFwd
+                                }
                             }
+                            lastGoodPitch = pitchDeg
+                            lastGoodRoll = rollDeg
                         }
                         lastRawX = rawX
                         lastRawY = rawY
@@ -542,14 +577,16 @@ class ArCoreSlamEngine(
                         // Gently track slow floor slope when upright & reliable
                         baselineZ = baselineZ * 0.96 + rawZ * 0.04
                     }
-                    if (tipped) {
+                    tippedStreak = if (tipped) tippedStreak + 1 else 0
+                    val confirmedTipped = tippedStreak >= 3
+                    if (confirmedTipped) {
                         lastTippedMs = now
                         poseUnreliableFlag = true
                         cleanTrackingStreak = 0
                         leftDepthHist.clear()
                         centerDepthHist.clear()
                         rightDepthHist.clear()
-                    } else if (poseUnreliableFlag && !zDriftExceeded && (now - lastPoseJumpMs) >= 1200L) {
+                    } else if (!tipped && poseUnreliableFlag && !zDriftExceeded && (now - lastPoseJumpMs) >= 1200L) {
                         cleanTrackingStreak++
                         if (cleanTrackingStreak >= 15) {
                             poseUnreliableFlag = false
@@ -560,7 +597,7 @@ class ArCoreSlamEngine(
                     }
                     val poseJumpedActive = (now - lastPoseJumpMs) < 1200L
                     // Freeze 2D map writes during tip-over, recovery, pose jump, or Z-drift so broken ARCore frames NEVER double-map!
-                    val mapFrozen = tipped || (now - lastTippedMs) < 1500L || poseJumpedActive || zDriftExceeded
+                    val mapFrozen = tipped || confirmedTipped || (now - lastTippedMs) < 1500L || poseJumpedActive || zDriftExceeded
 
                     // Trigger Ego-Mask self-body learning ONLY during pure rotation (>= 8 deg) before it freezes
                     var shouldUpdateEgo = false
@@ -642,7 +679,7 @@ class ArCoreSlamEngine(
                         yawDeg = yawDeg,
                         pitchDeg = pitchDeg,
                         rollDeg = rollDeg,
-                        tippedOver = tipped,
+                        tippedOver = confirmedTipped,
                         poseJumped = poseJumpedActive,
                         poseUnreliable = poseUnreliableFlag,
                         zDriftM = zDrift,
