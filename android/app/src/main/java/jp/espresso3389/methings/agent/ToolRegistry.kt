@@ -515,6 +515,13 @@ class ToolRegistry(
             required = listOf("keyframe_id", "tag"),
         ),
         tool(
+            "slam_auto_label_photos",
+            "Automatically label untagged SLAM photo keyframes with short Japanese place/furniture names (e.g. 'ソファ', 'テレビ', 'トランポリン') in ONE fast-vision batch call so the interactive room map becomes human-readable at a glance.",
+            obj(
+                "max_photos" to prop("integer", "Max untagged photos to label in one batch (default 6, max 9)."),
+            ),
+        ),
+        tool(
             "slam_navigate_to",
             "BFS obstacle-avoiding path guidance on the 2D SLAM occupancy map to return to a target coordinate (target_x, target_y), landmark_name, or photo_keyframe_id — works even around corners out of camera sight!",
             obj(
@@ -1271,6 +1278,52 @@ class ToolRegistry(
                     ok(call, slamEngine.tagPhotoKeyframe(kfId, tag).toString())
                 }
 
+                "slam_auto_label_photos" -> {
+                    val maxN = args.optInt("max_photos", 6).coerceIn(1, 9)
+                    val untagged = slamEngine.getPhotoKeyframes()
+                        .filter { it.tag.isNullOrBlank() && File(it.path).exists() }
+                        .takeLast(maxN)
+                    if (untagged.isEmpty()) {
+                        ok(call, JSONObject().put("ok", true).put("labeled", 0).put("message", "No untagged keyframes").toString())
+                    } else {
+                        val paths = untagged.map { it.path }
+                        val labels = untagged.mapIndexed { idx, kf -> "#${idx + 1} ${kf.id}" }
+                        val stitched = cameraController.stitchPhotos(paths, labels, columns = if (paths.size <= 4) 2 else 3, maxEdge = 1280).getOrNull()
+                        if (stitched == null) {
+                            err(call, "Failed to stitch keyframes for auto-labeling")
+                        } else {
+                            val prompt = "This image is a contact sheet of room photos labeled #1..#${paths.size}. For each tile, give a very short Japanese furniture/landmark label (2-6 chars, e.g. ソファ, テレビ, ゴミ箱, ランドセル, 棚, 廊下, テーブル, イス). Reply ONLY valid JSON object mapping tile number to label, e.g. {\"#1\":\"ソファ\",\"#2\":\"棚\"}."
+                            val raw = runCatching { askFastVision(prompt, stitched.jpegBase64, false) }.getOrDefault("")
+                            val jsonStr = Regex("\\{[\\s\\S]*\\}").find(raw)?.value
+                            val labeledArr = JSONArray()
+                            if (jsonStr != null) {
+                                runCatching {
+                                    val mapObj = JSONObject(jsonStr)
+                                    for ((idx, kf) in untagged.withIndex()) {
+                                        val key = "#${idx + 1}"
+                                        val lbl = mapObj.optString(key, "").trim()
+                                            .ifEmpty { mapObj.optString("${idx + 1}", "").trim() }
+                                            .take(16)
+                                        if (lbl.isNotEmpty()) {
+                                            slamEngine.tagPhotoKeyframe(kf.id, lbl)
+                                            labeledArr.put(JSONObject().put("id", kf.id).put("tag", lbl).put("x", kf.x).put("y", kf.y))
+                                        }
+                                    }
+                                }
+                            }
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("ok", labeledArr.length() > 0)
+                                    .put("labeled_count", labeledArr.length())
+                                    .put("labeled", labeledArr)
+                                    .put("raw_response", raw.take(300))
+                                    .toString()
+                            )
+                        }
+                    }
+                }
+
                 "slam_navigate_to" -> {
                     val tx = if (args.has("target_x")) args.optDouble("target_x") else null
                     val ty = if (args.has("target_y")) args.optDouble("target_y") else null
@@ -1749,6 +1802,7 @@ class ToolRegistry(
         var wasTurning = false
         var turnTicks = 0
         var turnStartYaw = startPose.yawDeg
+        var steerTrim = 0.0
         var tipRecoveries = 0
         try {
             while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
@@ -1979,15 +2033,19 @@ class ToolRegistry(
                     }
                     launchTicks++
                     if (snap.fwdSpeedMps < 0.04) lowSpeedTicks++ else lowSpeedTicks = 0
+                    // PI heading controller: learn left/right motor imbalance automatically within ~0.5s!
+                    if (abs(errDeg) > 3.0) {
+                        steerTrim = (steerTrim + errDeg * 0.0055).coerceIn(-0.45, 0.45)
+                    }
                     val basePwm = when {
-                        launchTicks <= 2 -> 0.54
-                        launchTicks <= 4 -> 0.64
-                        cMin != null && cMin < 1.0 -> 0.60
+                        launchTicks <= 2 -> 0.56
+                        launchTicks <= 4 -> 0.66
+                        cMin != null && cMin < 1.0 -> 0.62
                         else -> 0.72
                     }
-                    val steer = (errDeg / 45.0).coerceIn(-0.18, 0.18)
-                    val lPwm = ((basePwm + steer * driveSign).coerceIn(0.45, 0.80)) * driveSign
-                    val rPwm = ((basePwm - steer * driveSign).coerceIn(0.45, 0.80)) * driveSign
+                    val steer = (errDeg / 35.0 + steerTrim).coerceIn(-0.55, 0.55)
+                    val lPwm = ((basePwm + steer * driveSign).coerceIn(0.0, 0.96)) * driveSign
+                    val rPwm = ((basePwm - steer * driveSign).coerceIn(0.0, 0.96)) * driveSign
                     mpy("drv(${"%.2f".format(lPwm)},${"%.2f".format(rPwm)})")
                     delay(140L)
                 }
