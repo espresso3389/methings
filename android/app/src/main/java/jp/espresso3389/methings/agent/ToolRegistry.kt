@@ -972,8 +972,8 @@ class ToolRegistry(
                         arCoreSlam.captureLiveBitmap().fold(
                             onSuccess = { bmp ->
                                 val snap = arCoreSlam.getCurrentPose()
-                                if (snap.trackingState == "TRACKING") {
-                                    loopClosureJson = tryAutoLoopClosure(bmp, snap, minScore = if (snap.poseUnreliable) 0.68 else 0.84)
+                                if (snap.trackingState == "TRACKING" && snap.poseUnreliable) {
+                                    loopClosureJson = tryAutoLoopClosure(bmp, snap, minScore = 0.85)
                                 }
                                 cameraController.processExternalBitmap(
                                     srcBitmap = bmp,
@@ -1771,9 +1771,10 @@ class ToolRegistry(
                 if (now - lastCapMs >= captureIntervalMs && framePaths.size < maxFrames) {
                     lastCapMs = now
                     arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
-                        // Automatic loop-closure & post-jump self-healing relocalization!
-                        val lcMin = if (snap.poseUnreliable) 0.68 else 0.84
-                        tryAutoLoopClosure(bmp, snap, minScore = lcMin)
+                        // Only run automatic visual loop-closure when ARCore pose is explicitly unreliable
+                        if (snap.poseUnreliable) {
+                            tryAutoLoopClosure(bmp, snap, minScore = 0.85)
+                        }
                         val freshSnap = arCoreSlam.getCurrentPose()
                         cameraController.processExternalBitmap(bmp, "back", "arcore", maxEdge = 640, annotateOcr = false).getOrNull()?.let { ph ->
                             if (ph.savedPath.isNotBlank()) {
@@ -2013,6 +2014,7 @@ class ToolRegistry(
         if (bestScore < minScore) return null
         val driftM = hypot(matched.x - snap.x, matched.y - snap.y)
         if (!snap.poseUnreliable && driftM < 0.35) return null
+        if (driftM > 1.5) return null
         arCoreSlam.reanchorMapPose(matched.x, matched.y, matched.yawDeg)
         return JSONObject()
             .put("loop_closed", true)
