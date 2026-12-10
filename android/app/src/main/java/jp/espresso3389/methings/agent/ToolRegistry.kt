@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
@@ -175,6 +177,15 @@ class ToolRegistry(
     }
 
     val specs: List<ToolSpec> = listOf(
+        tool(
+            "alert_sound",
+            "Play an immediate audible alert sound on Android STREAM_ALARM (works even if silent/vibrate). Use for emergency/tip-over alerts, target-found chimes, or status beeps.",
+            obj(
+                "kind" to prop("string", "Sound preset: 'tip_over', 'emergency', 'found', or 'beep' (default 'emergency')."),
+                "repeat" to prop("integer", "Repeat count (default 2, max 6)."),
+                "volume" to prop("integer", "Volume 10..100 (default 90)."),
+            ),
+        ),
         tool(
             "robot_init",
             "ONE-CALL fast robot initialization (~1.5s): opens USB serial to M5Stack, uploads the verified G21 MicroPython motor driver (drv/stop + 950ms watchdog), and starts ARCore 6-DoF SLAM (preserving persistent map & pose by default). Use this instead of calling serial_open + mpy_exec + ar_slam_start separately!",
@@ -671,6 +682,14 @@ class ToolRegistry(
         val args = call.arguments
         return try {
             when (call.name) {
+                "alert_sound" -> {
+                    val kind = args.optString("kind", "emergency").trim().lowercase()
+                    val repeat = args.optInt("repeat", 2).coerceIn(1, 6)
+                    val vol = args.optInt("volume", 90).coerceIn(10, 100)
+                    playAlertTone(kind, repeat, vol)
+                    ok(call, JSONObject().put("ok", true).put("kind", kind).put("repeat", repeat).put("volume", vol).toString())
+                }
+
                 "robot_init" -> {
                     val resetMap = args.optBoolean("reset_map", false)
                     val baud = args.optInt("baud_rate", 115200)
@@ -1667,17 +1686,50 @@ class ToolRegistry(
             fr.optDouble("target_yaw_deg", startPose.yawDeg)
         }
 
-        val t0 = System.currentTimeMillis()
+        var t0 = System.currentTimeMillis()
         var launchTicks = 0
         var lowSpeedTicks = 0
         var detourUntilMs = 0L
+        var wasTurning = false
+        var tipRecoveries = 0
         try {
             while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
                 val snap = arCoreSlam.getCurrentPose()
                 if (snap.tippedOver) {
                     mpy("stop()")
-                    stopReason = "tipped_over"
-                    break
+                    playAlertTone("tip_over", repeat = 3, volume = 95)
+                    runCatching { speakText("倒れました。起こしてください。") }
+                    val pauseStart = System.currentTimeMillis()
+                    var uprightStreak = 0
+                    val waitDeadline = pauseStart + 90_000L
+                    var recovered = false
+                    while (System.currentTimeMillis() < waitDeadline && arCoreSlam.isRunning) {
+                        delay(400L)
+                        val cur = arCoreSlam.getCurrentPose()
+                        if (!cur.tippedOver) {
+                            uprightStreak++
+                            if (uprightStreak >= 3) {
+                                recovered = true
+                                break
+                            }
+                        } else {
+                            uprightStreak = 0
+                        }
+                    }
+                    if (!recovered) {
+                        stopReason = "tipped_over"
+                        break
+                    }
+                    // Shift t0 forward so waiting time doesn't eat into driving duration
+                    t0 += (System.currentTimeMillis() - pauseStart)
+                    tipRecoveries++
+                    playAlertTone("found", repeat = 1, volume = 85)
+                    runCatching { speakText("ありがとうございます。再開します。") }
+                    delay(400L)
+                    val post = arCoreSlam.getCurrentPose()
+                    prevX = post.x; prevY = post.y
+                    launchTicks = 0; lowSpeedTicks = 0; wasTurning = false
+                    continue
                 }
 
                 // Accumulate distance
@@ -1806,12 +1858,21 @@ class ToolRegistry(
                 // Smooth proportional steering with gentle anti-tip acceleration ramp
                 val errDeg = angDelta(snap.yawDeg, desiredYaw)
                 if (abs(errDeg) > 32.0) {
+                    if (!wasTurning && launchTicks > 0) {
+                        mpy("stop()"); delay(100L)
+                    }
                     val turnDir = if (errDeg > 0) 1.0 else -1.0
-                    mpy("drv(${"%.2f".format(0.68 * turnDir)},${"%.2f".format(-0.68 * turnDir)})")
+                    mpy("drv(${"%.2f".format(0.64 * turnDir)},${"%.2f".format(-0.64 * turnDir)})")
+                    wasTurning = true
                     launchTicks = 0
                     lowSpeedTicks = 0
                     delay(120L)
                 } else {
+                    if (wasTurning) {
+                        // Brief stop pause between spin and forward launch to prevent inertia tip-over!
+                        mpy("stop()"); delay(110L)
+                        wasTurning = false
+                    }
                     launchTicks++
                     if (snap.fwdSpeedMps < 0.04) lowSpeedTicks++ else lowSpeedTicks = 0
                     val basePwm = when {
@@ -1855,6 +1916,7 @@ class ToolRegistry(
             put("distance_moved_m", kotlin.math.round(distAccum * 100.0) / 100.0)
             put("duration_s", kotlin.math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0)
             put("dodge_count", dodgeCount)
+            put("tip_recoveries", tipRecoveries)
             put("pose", endPose.toJson().getJSONObject("pose"))
             put("pose_unreliable", endPose.poseUnreliable)
             put("z_drift_m", kotlin.math.round(endPose.zDriftM * 100.0) / 100.0)
@@ -1913,6 +1975,42 @@ class ToolRegistry(
             .put("x", matched.x)
             .put("y", matched.y)
             .put("yaw_deg", matched.yawDeg)
+    }
+
+    private suspend fun playAlertTone(kind: String = "emergency", repeat: Int = 2, volume: Int = 90) {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_ALARM, volume.coerceIn(10, 100))
+            try {
+                when (kind) {
+                    "found" -> {
+                        repeat(repeat.coerceIn(1, 4)) {
+                            tg.startTone(ToneGenerator.TONE_PROP_ACK, 140)
+                            delay(220L)
+                        }
+                    }
+                    "beep" -> {
+                        repeat(repeat.coerceIn(1, 6)) {
+                            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                            delay(200L)
+                        }
+                    }
+                    "tip_over" -> {
+                        repeat(repeat.coerceIn(1, 6)) {
+                            tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 220)
+                            delay(300L)
+                        }
+                    }
+                    else -> {
+                        repeat(repeat.coerceIn(1, 6)) {
+                            tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 350)
+                            delay(420L)
+                        }
+                    }
+                }
+            } finally {
+                tg.release()
+            }
+        }
     }
 
     private fun computeVisualSimilarity(liveBmp: Bitmap, kfPath: String): Double {

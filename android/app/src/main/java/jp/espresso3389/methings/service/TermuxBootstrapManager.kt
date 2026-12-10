@@ -105,8 +105,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-7"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-7 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-8"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-8 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -130,7 +130,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 2. **`robot_drive_leg({ distance_m: 10, max_duration_s: 45, ask_target: "..." })`** — Native 20Hz continuous cruise + smooth heading steering + auto obstacle dodge + tip-over safety + periodic 640px geo-tagged keyframe capture + **pipelined background fast-vision (`gemini-4-hydrogen-low`)**!
    - **Visual target search (FASTEST)**: ALWAYS pass `ask_target: "<short description>"` with `distance_m: 10, max_duration_s: 45` (and `include_reference: true` if user attached a photo). The robot explores non-stop for up to 45s while the fast model checks every 3 frames in parallel and halts immediately when spotted — NO slow 11s stop-and-go loops!
    - **Return to a known spot/toy**: pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` (auto-follows `slam_navigate_to` BFS path!).
-3. **`run_script` (QuickJS)** — Use for custom visual servoing, fine final approach, or `img.*` CV filtering when you need custom logic beyond `robot_drive_leg`. `ask_ai(prompt, true)` works asynchronously inside `run_script` using the fast model!
+3. **`alert_sound({ kind: "emergency" | "tip_over" | "found" | "beep" })`** — Plays an immediate audible alarm/chime on Android `STREAM_ALARM` (works even in silent mode; `robot_drive_leg` triggers `tip_over` automatically on tip-over).
+4. **`run_script` (QuickJS)** — Use for custom visual servoing, fine final approach, or `img.*` CV filtering when you need custom logic beyond `robot_drive_leg`. `ask_ai(prompt, true)` works asynchronously inside `run_script` using the fast model!
 
 ## Verified Robot Hardware Profile (M5Stack Atom Matrix + TC1508A, G21 Revision)
 - USB Serial: `115200` baud; **always use `mpy_exec`** (never `serial_write`).
