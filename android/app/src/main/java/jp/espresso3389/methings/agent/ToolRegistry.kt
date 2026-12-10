@@ -1691,6 +1691,8 @@ class ToolRegistry(
         var lowSpeedTicks = 0
         var detourUntilMs = 0L
         var wasTurning = false
+        var turnTicks = 0
+        var turnStartYaw = startPose.yawDeg
         var tipRecoveries = 0
         try {
             while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
@@ -1848,6 +1850,8 @@ class ToolRegistry(
                     }
                     launchTicks = 0
                     lowSpeedTicks = 0
+                    wasTurning = false
+                    turnTicks = 0
                     if (dodgeCount >= maxDodges) {
                         stopReason = "obstacles"
                         break
@@ -1855,15 +1859,44 @@ class ToolRegistry(
                     continue
                 }
 
-                // Smooth proportional steering with gentle anti-tip acceleration ramp
+                // Smooth proportional steering with adaptive turn-torque ramp & gentle anti-tip forward ramp
                 val errDeg = angDelta(snap.yawDeg, desiredYaw)
-                if (abs(errDeg) > 32.0) {
-                    if (!wasTurning && launchTicks > 0) {
-                        mpy("stop()"); delay(100L)
+                if (abs(errDeg) > 30.0) {
+                    if (!wasTurning) {
+                        if (launchTicks > 0) {
+                            mpy("stop()"); delay(100L)
+                        }
+                        wasTurning = true
+                        turnTicks = 0
+                        turnStartYaw = snap.yawDeg
+                    }
+                    turnTicks++
+                    val turnedSoFar = abs(angDelta(turnStartYaw, snap.yawDeg))
+                    // If physically wedged during turn even at high torque for ~1.8s, back up & flip turn direction!
+                    if (turnTicks >= 14 && turnedSoFar < 6.0) {
+                        dodgeCount++
+                        mpy("stop()"); delay(140L)
+                        mpy("drv(-0.66,-0.66)"); delay(300L)
+                        mpy("stop()"); delay(120L)
+                        desiredYaw = normYaw(snap.yawDeg + (if (errDeg > 0) -90.0 else 90.0))
+                        turnTicks = 0
+                        turnStartYaw = snap.yawDeg
+                        if (dodgeCount >= maxDodges) {
+                            stopReason = "obstacles"
+                            break
+                        }
+                        continue
+                    }
+                    // Adaptive torque ramp: start gentle (0.72), boost up to 0.96 only if stuck on carpet stiction
+                    val turnPwm = when {
+                        turnedSoFar >= 6.0 -> 0.74
+                        turnTicks <= 2 -> 0.72
+                        turnTicks <= 5 -> 0.82
+                        turnTicks <= 8 -> 0.90
+                        else -> 0.96
                     }
                     val turnDir = if (errDeg > 0) 1.0 else -1.0
-                    mpy("drv(${"%.2f".format(0.64 * turnDir)},${"%.2f".format(-0.64 * turnDir)})")
-                    wasTurning = true
+                    mpy("drv(${"%.2f".format(turnPwm * turnDir)},${"%.2f".format(-turnPwm * turnDir)})")
                     launchTicks = 0
                     lowSpeedTicks = 0
                     delay(120L)
@@ -1872,6 +1905,7 @@ class ToolRegistry(
                         // Brief stop pause between spin and forward launch to prevent inertia tip-over!
                         mpy("stop()"); delay(110L)
                         wasTurning = false
+                        turnTicks = 0
                     }
                     launchTicks++
                     if (snap.fwdSpeedMps < 0.04) lowSpeedTicks++ else lowSpeedTicks = 0
