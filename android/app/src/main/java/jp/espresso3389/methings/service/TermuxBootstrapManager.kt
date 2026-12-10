@@ -395,14 +395,16 @@ class TermuxBootstrapManager(private val context: Context) {
             termux-wake-lock 2>/dev/null || true
             report 15 "[1/3] Termux に proot-distro を導入中..." false
             apt-get update -y
-            apt-get install -y -o Dpkg::Options::="--force-confold" proot-distro curl git
+            apt-get install -y -o Dpkg::Options::="--force-confold" proot-distro curl
             if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
               report 40 "[2/3] Ubuntu arm64 をダウンロード＆展開中..." false
               proot-distro install ubuntu
             else
               report 55 "[2/3] Ubuntu arm64 は導入済み" false
             fi
+            report 70 "[3/3] Ubuntu 基本パッケージを導入中..." false
             proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+            report 100 "ベース環境 (Ubuntu) の準備完了！" true
         """.trimIndent()
 
         val res = runTermuxBash(script, "[1/3] ベース環境を構築中...", background = true)
@@ -484,8 +486,20 @@ EOF
         val script = """
             exec > "${'$'}HOME/methings_cli_${cli.id}.log" 2>&1
             set -eE
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            on_err() {
+              local line=${'$'}1
+              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_cli_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"${cli.id} line ${'$'}line: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err ${'$'}LINENO' ERR
             termux-wake-lock 2>/dev/null || true
             proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+            report 100 "${cli.displayName} の導入＆MCP登録が完了！" true
         """.trimIndent()
 
         val res = runTermuxBash(script, "${cli.displayName} を導入中...", background = true)
@@ -539,10 +553,28 @@ EOF
                 putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
                 putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
+            if (!background) {
+                // Bring Termux to foreground FIRST from me.things (foreground Activity)
+                // so Termux does NOT need SYSTEM_ALERT_WINDOW ("Display over other apps")!
+                context.packageManager.getLaunchIntentForPackage(TERMUX_PACKAGE)?.let { launch ->
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launch)
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            context.startForegroundService(intent)
+                        } else {
+                            context.startService(intent)
+                        }
+                    }
+                }, 450L)
             } else {
-                context.startService(intent)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
             _status.value = _status.value.copy(statusText = label)
             Result.success(Unit)

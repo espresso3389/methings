@@ -78,6 +78,7 @@ fi
 c_info "[4/7] Granting Android permissions, AppOps & Phantom Process fix..."
 adb_cmd shell appops set "$PKG" ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true
 adb_cmd shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
+adb_cmd shell appops set "$TERMUX_PKG" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
 adb_cmd shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true
 for perm in \
   android.permission.POST_NOTIFICATIONS \

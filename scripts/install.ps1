@@ -89,6 +89,7 @@ try {
     Write-Host "[4/7] Granting Android permissions, AppOps & Phantom Process fix..." -ForegroundColor Cyan
     Invoke-Adb @("shell", "appops", "set", $Pkg, "ACCESS_RESTRICTED_SETTINGS", "allow") 2>$null | Out-Null
     Invoke-Adb @("shell", "appops", "set", $Pkg, "SYSTEM_ALERT_WINDOW", "allow") 2>$null | Out-Null
+    Invoke-Adb @("shell", "appops", "set", $TermuxPkg, "SYSTEM_ALERT_WINDOW", "allow") 2>$null | Out-Null
     Invoke-Adb @("shell", "appops", "set", $Pkg, "REQUEST_INSTALL_PACKAGES", "allow") 2>$null | Out-Null
     foreach ($perm in @(
         "android.permission.POST_NOTIFICATIONS",
