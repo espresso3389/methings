@@ -431,35 +431,48 @@ class TermuxBootstrapManager(private val context: Context) {
         }.trim()
 
         val innerUbuntuScript = """
-            set -e
+            set -eE
+            export DEBIAN_FRONTEND=noninteractive
             report() {
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
                 -d "{\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
             }
-            trap 'curl -sS -X POST "$PROGRESS_URL" -H "Content-Type: application/json" -d "{\"error\":\"Ubuntu setup failed at line ${'$'}LINENO\"}" >/dev/null 2>&1 || true' ERR
-            export DEBIAN_FRONTEND=noninteractive
+            on_err() {
+              local line=${'$'}1
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"Ubuntu setup failed (line ${'$'}line)\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err ${'$'}LINENO' ERR
             report 45 "[3/5] Ubuntu パッケージと Node.js 22 を導入中..." false
             apt-get update -y
-            apt-get install -y curl git ripgrep ca-certificates gnupg
+            apt-get install -y -o Dpkg::Options::="--force-confold" curl git ripgrep ca-certificates gnupg
             if ! command -v node >/dev/null 2>&1 || [ "${'$'}(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
               curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-              apt-get install -y nodejs
+              apt-get install -y -o Dpkg::Options::="--force-confold" nodejs
             fi
             $cliSteps
             report 100 "セットアップ完了！" true
         """.trimIndent()
 
         return """
-            set -e
+            exec > "${'$'}HOME/methings_bootstrap.log" 2>&1
+            set -eE
+            export DEBIAN_FRONTEND=noninteractive
             report() {
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
                 -d "{\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
             }
-            trap 'curl -sS -X POST "$PROGRESS_URL" -H "Content-Type: application/json" -d "{\"error\":\"Termux setup failed at line ${'$'}LINENO\"}" >/dev/null 2>&1 || true' ERR
+            on_err() {
+              local line=${'$'}1
+              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_bootstrap.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"line ${'$'}line: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err ${'$'}LINENO' ERR
             termux-wake-lock 2>/dev/null || true
             report 12 "[1/5] Termux に proot-distro を導入中..." false
-            pkg update -y
-            pkg install -y proot-distro curl git
+            apt-get update -y
+            apt-get install -y -o Dpkg::Options::="--force-confold" proot-distro curl git
             if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
               report 28 "[2/5] Ubuntu arm64 をダウンロード＆展開中..." false
               proot-distro install ubuntu

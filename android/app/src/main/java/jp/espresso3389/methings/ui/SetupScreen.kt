@@ -753,6 +753,13 @@ private fun TermuxCliHarnessCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MethingsColors.TextSecondary,
                 )
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = { app.termuxBootstrap.resetBootstrapForRebuild() },
+                ) {
+                    Text("進捗が止まった場合はやり直す", fontSize = 11.sp, color = MethingsColors.TextSecondary)
+                }
             }
 
             TermuxSetupStage.READY_TO_LAUNCH -> {
