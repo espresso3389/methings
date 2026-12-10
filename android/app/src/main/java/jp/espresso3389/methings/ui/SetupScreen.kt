@@ -774,9 +774,14 @@ private fun TermuxCliHarnessCard(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "${termuxState.authenticatingCli!!.displayName} を裏で認証中...",
+                                text = "${termuxState.authenticatingCli!!.displayName} にサインイン中...",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MethingsColors.Cyan,
+                            )
+                            Text(
+                                text = "ブラウザが開いたらログインを許可し、完了後にこの画面へ戻ってください。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MethingsColors.TextSecondary,
                             )
                             if (termuxState.pendingDeviceCode != null) {
                                 Row(

@@ -579,15 +579,17 @@ EOF
             pendingAuthUrl = null,
             pendingDeviceCode = null,
             errorText = null,
-            statusText = "${cli.displayName} の認証リンクを取得中...",
+            statusText = "${cli.displayName} のサインインページを準備中...",
         )
-        val loginCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "/root/.local/bin/agy -p 'Say OK' --print-timeout 180s"
-            CliHarness.CLAUDE -> "claude auth login || claude -p 'Say OK'"
-            CliHarness.CODEX -> "codex login"
+        // Each CLI is run inside a real PTY (`script -qfc`) with our xdg-open/BROWSER hook
+        // so OAuth URLs are intercepted cleanly and opened in Android's browser directly from me.things.
+        val ptyCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "(sleep 2; printf '\\r'; sleep 180) | timeout 185 script -qfc /root/.local/bin/agy /dev/null"
+            CliHarness.CLAUDE -> "(sleep 2; printf '\\r'; sleep 180) | timeout 185 script -qfc 'claude auth login' /dev/null"
+            CliHarness.CODEX -> "timeout 185 script -qfc 'codex login' /dev/null"
         }
         val inner = """
-            set -eo pipefail
+            set -e
             cat <<'EOF' > /usr/local/bin/methings-open
 #!/bin/sh
 URL="${'$'}1"
@@ -601,18 +603,7 @@ EOF
             export BROWSER=/usr/local/bin/methings-open
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export TERM=xterm-256color
-            ( $loginCmd ) 2>&1 | while IFS= read -r line; do
-              echo "${'$'}line"
-              url=${'$'}(printf '%s\n' "${'$'}line" | grep -oE 'https://[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
-              if [ -n "${'$'}url" ]; then
-                /usr/local/bin/methings-open "${'$'}url"
-              fi
-              code=${'$'}(printf '%s\n' "${'$'}line" | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -n 1 || true)
-              if [ -n "${'$'}code" ]; then
-                curl -sS -X POST "$OPEN_URL_ENDPOINT" -H 'Content-Type: application/json' \
-                  -d "{\"code\":\"${'$'}code\"}" >/dev/null 2>&1 || true
-              fi
-            done
+            $ptyCmd >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
               -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
         """.trimIndent()
@@ -632,7 +623,7 @@ EOF
 
         return runTermuxBash(
             bashCommand = script,
-            label = "${cli.displayName} の認証リンクを待機中（ブラウザが自動で開きます）...",
+            label = "${cli.displayName} のサインインページを開いています...",
             background = true,
         )
     }
