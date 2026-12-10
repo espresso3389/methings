@@ -11,6 +11,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -96,7 +99,12 @@ class MainActivity : ComponentActivity() {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
+                        WebView.setWebContentsDebuggingEnabled(true)
                         WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
                             setBackgroundColor(AndroidColor.parseColor("#0E0E10"))
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -104,19 +112,26 @@ class MainActivity : ComponentActivity() {
                             settings.cacheMode = WebSettings.LOAD_NO_CACHE
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             webViewClient = object : WebViewClient() {
+                                @Suppress("OVERRIDE_DEPRECATION")
                                 override fun onReceivedError(
                                     view: WebView?,
                                     errorCode: Int,
                                     description: String?,
                                     failingUrl: String?,
                                 ) {
-                                    // Retry briefly while AgentForegroundService brings up 127.0.0.1:33390
+                                    Log.w("MethingsWebView", "onReceivedError $errorCode $description url=$failingUrl")
                                     if (failingUrl?.startsWith("http://127.0.0.1:33390") == true) {
                                         view?.postDelayed({ view.loadUrl("http://127.0.0.1:33390/") }, 350L)
                                     }
                                 }
                             }
                             webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
+                                    if (msg != null) {
+                                        Log.i("MethingsWebView", "JS[${msg.messageLevel()}]: ${msg.message()} (${msg.lineNumber()})")
+                                    }
+                                    return super.onConsoleMessage(msg)
+                                }
                                 override fun onShowFileChooser(
                                     webView: WebView?,
                                     filePathCallback: ValueCallback<Array<Uri>>?,
