@@ -13,7 +13,9 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,7 +59,11 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -556,21 +563,31 @@ private fun TermuxCliHarnessCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionLabel("External CLI Harness")
-            Surface(
-                color = if (stage == TermuxSetupStage.READY) {
-                    MethingsColors.Emerald.copy(alpha = 0.16f)
-                } else {
-                    MethingsColors.Cyan.copy(alpha = 0.14f)
-                },
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Text(
-                    text = if (stage == TermuxSetupStage.READY) "準備完了" else "Step $stepIndex / 3",
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (stage == TermuxSetupStage.READY) MethingsColors.Emerald else MethingsColors.Cyan,
-                )
+            if (stage != TermuxSetupStage.READY) {
+                Surface(
+                    color = MethingsColors.Cyan.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = "Step $stepIndex / 3",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MethingsColors.Cyan,
+                    )
+                }
+            } else if (termuxState.installedClis.isNotEmpty()) {
+                val anyBusyHdr = termuxState.installingCli != null || termuxState.checkingCli != null
+                OutlinedButton(
+                    enabled = !anyBusyHdr && !termuxState.checkingUpdates,
+                    shape = RoundedCornerShape(8.dp),
+                    onClick = { app.termuxBootstrap.checkCliUpdatesIfDue(force = true) },
+                ) {
+                    Text(
+                        text = if (termuxState.checkingUpdates) "確認中..." else "更新確認",
+                        fontSize = 11.sp,
+                    )
+                }
             }
         }
 
@@ -748,24 +765,6 @@ private fun TermuxCliHarnessCard(
             TermuxSetupStage.READY -> {
                 val anyBusy = termuxState.installingCli != null || termuxState.checkingCli != null
                 val availableUpdates = termuxState.cliUpdates.values.filter { it.hasUpdate }
-
-                if (termuxState.installedClis.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        OutlinedButton(
-                            enabled = !anyBusy && !termuxState.checkingUpdates,
-                            shape = RoundedCornerShape(8.dp),
-                            onClick = { app.termuxBootstrap.checkCliUpdatesIfDue(force = true) },
-                        ) {
-                            Text(
-                                text = if (termuxState.checkingUpdates) "確認中..." else "更新確認",
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
 
                 // Unified Multi-CLI Update Banner (Update All + Individual Update buttons)
                 if (availableUpdates.isNotEmpty()) {
@@ -961,6 +960,8 @@ private fun TermuxCliHarnessCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
+                                CliBrandIcon(cli = cli)
+                                Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = cli.displayName,
@@ -973,8 +974,8 @@ private fun TermuxCliHarnessCard(
                                             isThisChecking -> "MCP & LLM 疎通確認中..."
                                             health != null -> health.second
                                             updInfo?.hasUpdate == true -> "更新あり: v${updInfo.currentVersion} → v${updInfo.latestVersion}"
-                                            authed -> "サインイン済み" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
-                                            installed -> "導入済み・未サインイン" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
+                                            authed -> "v${updInfo?.currentVersion ?: "最新"}・MCP接続OK"
+                                            installed -> "サインインが必要です"
                                             else -> cli.subtitle
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -1006,6 +1007,19 @@ private fun TermuxCliHarnessCard(
                                         onClick = { app.termuxBootstrap.installCli(cli) },
                                     ) {
                                         Text("導入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                } else {
+                                    Surface(
+                                        color = if (authed) MethingsColors.Emerald.copy(alpha = 0.16f) else MethingsColors.AmberDim,
+                                        shape = RoundedCornerShape(6.dp),
+                                    ) {
+                                        Text(
+                                            text = if (authed) "準備完了" else "未サインイン",
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (authed) MethingsColors.Emerald else MethingsColors.Amber,
+                                        )
                                     }
                                 }
                             }
@@ -1098,6 +1112,89 @@ private fun TermuxCliHarnessCard(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CliBrandIcon(cli: CliHarness) {
+    val bgColor = when (cli) {
+        CliHarness.ANTIGRAVITY -> Color(0xFF151E38)
+        CliHarness.CLAUDE -> Color(0xFF2B1A14)
+        CliHarness.CODEX -> Color(0xFF0E2620)
+    }
+    val borderColor = when (cli) {
+        CliHarness.ANTIGRAVITY -> Color(0xFF60A5FA).copy(alpha = 0.45f)
+        CliHarness.CLAUDE -> Color(0xFFD97757).copy(alpha = 0.55f)
+        CliHarness.CODEX -> Color(0xFF10A37F).copy(alpha = 0.55f)
+    }
+    Surface(
+        modifier = Modifier.size(34.dp),
+        color = bgColor,
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val r = size.minDimension * 0.44f
+                when (cli) {
+                    CliHarness.ANTIGRAVITY -> {
+                        // Crisp 4-point Gemini/Antigravity sparkle + orbit ring
+                        val star = Path().apply {
+                            moveTo(cx, cy - r)
+                            quadraticTo(cx, cy, cx + r, cy)
+                            quadraticTo(cx, cy, cx, cy + r)
+                            quadraticTo(cx, cy, cx - r, cy)
+                            quadraticTo(cx, cy, cx, cy - r)
+                            close()
+                        }
+                        drawPath(star, color = Color(0xFF60A5FA))
+                        drawCircle(
+                            color = Color(0xFFA78BFA),
+                            radius = r * 0.28f,
+                            center = Offset(cx, cy),
+                        )
+                    }
+                    CliHarness.CLAUDE -> {
+                        // Warm terracotta 8-ray starburst
+                        val rayColor = Color(0xFFD97757)
+                        for (i in 0 until 8) {
+                            val angle = Math.toRadians(i * 45.0)
+                            val dx = (kotlin.math.cos(angle) * r).toFloat()
+                            val dy = (kotlin.math.sin(angle) * r).toFloat()
+                            drawLine(
+                                color = rayColor,
+                                start = Offset(cx, cy),
+                                end = Offset(cx + dx, cy + dy),
+                                strokeWidth = 2.4f,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        drawCircle(color = Color(0xFFF3B59B), radius = r * 0.24f, center = Offset(cx, cy))
+                    }
+                    CliHarness.CODEX -> {
+                        // Geometric emerald hexagon + inner ring
+                        val hex = Path().apply {
+                            for (i in 0 until 6) {
+                                val angle = Math.toRadians(i * 60.0 - 30.0)
+                                val px = cx + (kotlin.math.cos(angle) * r).toFloat()
+                                val py = cy + (kotlin.math.sin(angle) * r).toFloat()
+                                if (i == 0) moveTo(px, py) else lineTo(px, py)
+                            }
+                            close()
+                        }
+                        drawPath(hex, color = Color(0xFF10A37F), style = Stroke(width = 2.3f))
+                        drawCircle(
+                            color = Color(0xFF6EE7B7),
+                            radius = r * 0.34f,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 2.0f),
+                        )
                     }
                 }
             }
