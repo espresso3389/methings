@@ -19,6 +19,9 @@ class BumpDetectorTest {
         // Normal motor launch jerk (~4.2 m/s^2) must NOT false-trigger!
         assertNull(detector.onLinearAccel(0.5, 0.3, 4.2, nowMs = 300L))
 
+        // Vertical floor-seam / mat jolt (strong ay, weak horizontal) must NOT false-trigger!
+        assertNull(detector.onLinearAccel(1.0, 14.0, 1.2, nowMs = 340L))
+
         // Sharp head-on impact (9.2 m/s^2) -> triggers "center" bump
         detector.onGyroYaw(0.1)
         val centerBump = detector.onLinearAccel(0.5, 0.3, 9.2, nowMs = 400L)

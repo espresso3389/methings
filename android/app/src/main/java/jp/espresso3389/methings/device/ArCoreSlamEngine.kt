@@ -60,9 +60,11 @@ data class ArSlamSnapshot(
     val pitchDeg: Double = 0.0,
     val rollDeg: Double = 0.0,
     val tippedOver: Boolean = false,
+    val poseJumped: Boolean = false,
     val leftMinM: Double? = null,
     val centerMinM: Double? = null,
     val rightMinM: Double? = null,
+    val pointCount: Int = 0,
     val speedMps: Double = 0.0,
     val fwdSpeedMps: Double = 0.0,
     val bumpDetected: Boolean = false,
@@ -81,6 +83,9 @@ data class ArSlamSnapshot(
         put("depth_supported", depthSupported)
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
+        put("pose_jumped", poseJumped)
+        put("clearance_valid", leftMinM != null || centerMinM != null || rightMinM != null)
+        put("point_count", pointCount)
         put("speed_mps", round2(speedMps))
         put("fwd_speed_mps", round2(fwdSpeedMps))
         val activeBump = bumpOverride
@@ -322,8 +327,10 @@ class ArCoreSlamEngine(
                                 )
                             }
                             if (ev != null) {
-                                val curYaw = _liveState.value.yawDeg
-                                slamEngine.recordBumpObstacle(curYaw, ev.side)
+                                val snap = _liveState.value
+                                if (!snap.tippedOver) {
+                                    slamEngine.recordBumpObstacle(snap.yawDeg, ev.side)
+                                }
                             }
                         }
                     }
@@ -371,6 +378,8 @@ class ArCoreSlamEngine(
             var lastRawZ = 0.0
             var lastYawDeg = 0.0
             var lastTrackMs = 0L
+            var lastTippedMs = 0L
+            var lastPoseJumpMs = 0L
 
             while (running.get()) {
                 val frame: Frame = try {
@@ -437,7 +446,10 @@ class ArCoreSlamEngine(
                         val yawRateDps = dyaw / dtSec
 
                         val maxJump = (1.0 * dtSec).coerceIn(0.12, 0.35)
-                        if (stepXY <= maxJump && stepZ <= 0.12) {
+                        if (stepXY > 0.50 || stepZ > 0.30) {
+                            lastPoseJumpMs = now
+                        }
+                        if (stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
                             // Non-holonomic projection onto robot heading axis (kills sideways VIO drift)
                             val yawRad = Math.toRadians(yawDeg)
                             val hx = kotlin.math.sin(yawRad)
@@ -463,6 +475,14 @@ class ArCoreSlamEngine(
                     }
 
                     val mz = rawZ
+                    if (tipped) {
+                        lastTippedMs = now
+                        leftDepthHist.clear()
+                        centerDepthHist.clear()
+                        rightDepthHist.clear()
+                    }
+                    val mapFrozen = tipped || (now - lastTippedMs) < 1200L
+                    val poseJumpedActive = (now - lastPoseJumpMs) < 1500L
 
                     // Trigger Ego-Mask self-body learning ONLY during pure rotation (>= 8 deg) before it freezes
                     var shouldUpdateEgo = false
@@ -495,7 +515,7 @@ class ArCoreSlamEngine(
                     }
 
                     // Real-time obstacle distances (Depth API first, 5-frame median filter, 600ms transient hold, PointCloud fallback)
-                    val (rawDepthSource, rawBands) = readObstacleClearance(
+                    val (rawDepthSource, rawBands, ptCount) = readObstacleClearance(
                         frame, depthSupported, rawX, rawY, rawZ, yawDeg, shouldUpdateEgo
                     )
                     val filteredBands = Triple(
@@ -517,7 +537,8 @@ class ArCoreSlamEngine(
                     val (leftM, centerM, rightM) = bands
 
                     // Feed true metric pose & depth rays into MiniSlamEngine at ~4 Hz
-                    if (now - lastMapFeedMs >= 250L) {
+                    // Freeze map writes while tipped over or within 1.2s of recovery so tilted frames never pollute the 2D grid!
+                    if (!mapFrozen && now - lastMapFeedMs >= 250L) {
                         lastMapFeedMs = now
                         slamEngine.updateTruePose(mx, my, yawDeg)
                         feedDepthToSlam(yawDeg - 22.0, leftM)
@@ -525,7 +546,7 @@ class ArCoreSlamEngine(
                         feedDepthToSlam(yawDeg + 22.0, rightM)
                     }
 
-                    val activeBump = synchronized(bumpLock) {
+                    val activeBump = if (mapFrozen) null else synchronized(bumpLock) {
                         bumpDetector.peekActiveBump(now)
                     }
                     _liveState.value = ArSlamSnapshot(
@@ -540,9 +561,11 @@ class ArCoreSlamEngine(
                         pitchDeg = pitchDeg,
                         rollDeg = rollDeg,
                         tippedOver = tipped,
+                        poseJumped = poseJumpedActive,
                         leftMinM = leftM,
                         centerMinM = centerM,
                         rightMinM = rightM,
+                        pointCount = ptCount,
                         speedMps = smoothedSpeedMps,
                         fwdSpeedMps = smoothedFwdSpeedMps,
                         bumpDetected = activeBump != null,
@@ -593,7 +616,7 @@ class ArCoreSlamEngine(
     private fun feedDepthToSlam(rayYawDeg: Double, distM: Double?) {
         if (distM == null) return
         when {
-            distM in 0.22..1.35 -> slamEngine.markDepthRay(rayYawDeg, distM, isObstacle = true)
+            distM in 0.34..1.35 -> slamEngine.markDepthRay(rayYawDeg, distM, isObstacle = true)
             distM > 1.35 -> slamEngine.markDepthRay(rayYawDeg, min(distM - 0.25, 1.8), isObstacle = false)
         }
     }
@@ -606,14 +629,14 @@ class ArCoreSlamEngine(
         robotZ: Double,
         yawDeg: Double,
         updateEgoMask: Boolean,
-    ): Pair<String, Triple<Double?, Double?, Double?>> {
+    ): Triple<String, Triple<Double?, Double?, Double?>, Int> {
         if (depthSupported) {
             try {
                 val depthImg = frame.acquireDepthImage16Bits()
                 depthImg.use { img ->
-                    val bands = sampleDepth16Bands(img, updateEgoMask)
+                    val (bands, sampleCount) = sampleDepth16Bands(img, updateEgoMask)
                     if (bands.first != null || bands.second != null || bands.third != null) {
-                        return "depth_api" to bands
+                        return Triple("depth_api", bands, sampleCount)
                     }
                 }
             } catch (_: NotYetAvailableException) {
@@ -622,7 +645,7 @@ class ArCoreSlamEngine(
             }
         }
 
-        // Fallback: 3D feature point cloud
+        // Fallback: 3D feature point cloud (strict floor + ego-wire exclusion + cluster minimum >= 5 pts)
         return try {
             frame.acquirePointCloud().use { pc ->
                 val buf = pc.points
@@ -634,13 +657,14 @@ class ArCoreSlamEngine(
                     val py = buf.get().toDouble()
                     val pz = buf.get().toDouble()
                     val conf = buf.get()
-                    if (conf < 0.15f) continue
-                    // Filter to obstacle height (above floor, below waist)
-                    if (py < robotZ - 0.15 || py > robotZ + 0.65) continue
+                    if (conf < 0.25f) continue
+                    // Exclude floor (< ~8cm above ground; camera is ~12cm high -> robotZ - 0.04) and overhead clutter
+                    if (py < robotZ - 0.04 || py > robotZ + 0.60) continue
                     val dx = px - robotX
                     val dy = (-pz) - robotY
                     val dist = hypot(dx, dy)
-                    if (dist < 0.15 || dist > 3.5) continue
+                    // Exclude ego chassis / jumper wires (< 0.34m)
+                    if (dist < 0.34 || dist > 3.5) continue
                     val ptYaw = ((Math.toDegrees(atan2(dx, dy)) % 360.0) + 360.0) % 360.0
                     val rel = ((ptYaw - yawDeg + 540.0) % 360.0) - 180.0
                     when {
@@ -649,10 +673,19 @@ class ArCoreSlamEngine(
                         rel in 12.0..35.0 -> rightPts.add(dist)
                     }
                 }
-                "point_cloud" to Triple(percentile10(leftPts), percentile10(centerPts), percentile10(rightPts))
+                val totalPts = leftPts.size + centerPts.size + rightPts.size
+                Triple(
+                    "point_cloud",
+                    Triple(
+                        percentileWithMin(leftPts, 0.20, minCount = 5),
+                        percentileWithMin(centerPts, 0.20, minCount = 5),
+                        percentileWithMin(rightPts, 0.20, minCount = 5),
+                    ),
+                    totalPts,
+                )
             }
         } catch (_: Exception) {
-            "none" to Triple(null, null, null)
+            Triple("none", Triple(null, null, null), 0)
         }
     }
 
@@ -660,7 +693,7 @@ class ArCoreSlamEngine(
      * Samples 16-bit ARCore depth image (in mm, lower 13 bits) across portrait Left/Center/Right bands
      * along an upper-middle horizontal strip (25%..48% from top) to avoid floor reflections and robot wires.
      */
-    private fun sampleDepth16Bands(img: Image, updateEgoMask: Boolean): Triple<Double?, Double?, Double?> {
+    private fun sampleDepth16Bands(img: Image, updateEgoMask: Boolean): Pair<Triple<Double?, Double?, Double?>, Int> {
         val w = img.width
         val h = img.height
         val plane = img.planes[0]
@@ -714,7 +747,7 @@ class ArCoreSlamEngine(
                     if (offset + 1 < buf.limit()) {
                         val sample = buf.getShort(offset).toInt() and 0xFFFF
                         val mm = sample and 0x1FFF
-                        if (mm in 220..5000) {
+                        if (mm in 340..5000) {
                             val m = mm / 1000.0
                             when {
                                 sy < sy2 -> rightVals.add(m)
@@ -729,14 +762,17 @@ class ArCoreSlamEngine(
             sy += stepY
         }
 
-        // Use 12th percentile so thin obstacles like chair legs & casters are caught reliably
-        return Triple(percentile(leftVals, 0.12), percentile(centerVals, 0.12), percentile(rightVals, 0.12))
+        // Use 15th percentile with minimum cluster threshold (>= 8 valid depth samples) to reject isolated wire/floor noise
+        val totalSamples = leftVals.size + centerVals.size + rightVals.size
+        return Triple(
+            percentileWithMin(leftVals, 0.15, minCount = 8),
+            percentileWithMin(centerVals, 0.15, minCount = 8),
+            percentileWithMin(rightVals, 0.15, minCount = 8),
+        ) to totalSamples
     }
 
-    private fun percentile10(values: List<Double>): Double? = percentile(values, 0.10)
-
-    private fun percentile(values: List<Double>, q: Double): Double? {
-        if (values.size < 3) return values.minOrNull()
+    private fun percentileWithMin(values: List<Double>, q: Double, minCount: Int): Double? {
+        if (values.size < minCount) return null
         val sorted = values.sorted()
         val idx = (sorted.size * q).toInt().coerceIn(0, sorted.lastIndex)
         return sorted[idx]

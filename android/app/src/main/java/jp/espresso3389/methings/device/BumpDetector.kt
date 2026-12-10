@@ -12,7 +12,8 @@ import kotlin.math.hypot
  * miss brief 20ms collisions.
  */
 class BumpDetector(
-    private val spikeThresholdMps2: Double = 7.5,
+    private val spikeThresholdMps2: Double = 10.5,
+    private val minHorizontalMps2: Double = 8.5,
     private val debounceMs: Long = 1200L,
     private val latchDurationMs: Long = 800L,
 ) {
@@ -52,7 +53,9 @@ class BumpDetector(
      * @return newly triggered [BumpEvent] if a physical collision just occurred, or null.
      */
     fun onLinearAccel(ax: Double, ay: Double, az: Double, nowMs: Long): BumpEvent? {
-        val mag = hypot(hypot(ax, az), ay * 0.5)
+        // Focus on horizontal impact (ax, az) and strongly attenuate vertical floor-seam/mat jolts (ay)
+        val horizMag = hypot(ax, az)
+        val mag = hypot(horizMag, ay * 0.15)
         sampleCount++
         if (sampleCount <= 8) {
             baselineMps2 = if (sampleCount == 1) mag else baselineMps2 * 0.7 + mag * 0.3
@@ -65,7 +68,7 @@ class BumpDetector(
             baselineMps2 = baselineMps2 * 0.88 + mag * 0.12
         }
 
-        if (spike >= spikeThresholdMps2 && (nowMs - lastBumpMs) >= debounceMs) {
+        if (spike >= spikeThresholdMps2 && horizMag >= minHorizontalMps2 && (nowMs - lastBumpMs) >= debounceMs) {
             lastBumpMs = nowMs
             val side = when {
                 latestGyroYawRadS > 1.2 -> "right" // right corner hit -> kicked CCW (+yaw)
