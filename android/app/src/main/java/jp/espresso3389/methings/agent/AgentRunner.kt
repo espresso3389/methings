@@ -463,7 +463,9 @@ class AgentRunner(
                         } else if (stepType.isNotEmpty() && stepType != "user_input" && stepType != "agent_response") {
                             val toolName = su.optString("tool_name", "").ifEmpty { stepType }
                             _statusText.value = "$cliName: $toolName"
-                            if (su.optString("state", "") == "DONE") {
+                            // Skip noisy internal/generic MCP wrapper steps (real MCP tool cards arrive via onMcpToolExecuted)
+                            val skipGeneric = toolName == "system_message" || toolName == "call_mcp_tool"
+                            if (su.optString("state", "") == "DONE" && !skipGeneric) {
                                 activeStreamEntryId = null
                                 val summary = su.optString("summary", "")
                                     .ifEmpty { su.optString("output", "") }
@@ -595,6 +597,28 @@ class AgentRunner(
                     persistActiveSession()
                 }
             }
+        }
+    }
+
+    /**
+     * Called by DebugBridgeServer whenever an external CLI invokes a real Android hardware tool via POST /mcp,
+     * surfacing live photos (camera_capture / camera_stitch / slam_map) and tool results directly in Chat UI.
+     */
+    fun onMcpToolExecuted(toolName: String, res: ToolResult) {
+        synchronized(streamLock) {
+            if (activeRunId == null) return
+            activeStreamEntryId = null
+            _statusText.value = "MCP: $toolName"
+            val preview = res.text.trim().take(360)
+            appendEntry(
+                ChatEntry(
+                    role = ChatRole.TOOL,
+                    title = if (res.isError) "⚠ $toolName" else "⚡ $toolName",
+                    text = preview.ifEmpty { "OK" },
+                    imageBase64Jpeg = res.imageBase64Jpeg,
+                )
+            )
+            persistActiveSession()
         }
     }
 

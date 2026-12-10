@@ -100,6 +100,35 @@ class TermuxBootstrapManager(private val context: Context) {
         const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-1"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-1 -->
+# me.things Android Robot & Device Agent Guide
+
+You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
+
+## Core Rules
+- **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, or M5Stack robot hardware — do NOT waste turns running Linux shell commands to guess Android device info.
+- **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
+- For repeated loops (room exploration, visual servoing, motor control), write a concise async JS script and run it via `run_script` (QuickJS) so control runs at 20Hz instead of 1 slow LLM turn per step.
+
+## Verified Robot Hardware Profile (M5Stack Atom Matrix + TC1508A, G21 Revision)
+- USB Serial: `115200` baud; **always use `mpy_exec`** (never `serial_write`).
+- **PWM Frequency**: `500 Hz` (`duty_u16(0..65535)`). Never use 20kHz.
+- **Watchdog**: `Timer(0)` `ONE_SHOT` `950ms` calling `stop()`.
+- **Motor Pins** (`G22` is dead; moved to `G21`):
+  - Left (`l`): `Pin 19` = REV, `Pin 21` = FWD
+  - Right (`r`): `Pin 33` = REV, `Pin 23` = FWD
+- **Forward**: `drv(+l, +r)` moves toward the rear camera (`fwd_speed_mps > 0`).
+- **Soft-Launch**: `0.62` (220ms) -> `0.84` cruise (`0.68` when `center_m < 0.95m`).
+- **Anti-Tip Soft-Brake**: Never jump directly from forward to reverse! `stop()` 160ms -> reverse `-0.56` (160ms) -> `-0.72` (300ms) -> `stop()` 120ms -> turn `±0.78`.
+- **Auto Tip-Over Resume**: Pause motors when `st.tipped_over === true`, speak via `tts_speak`, auto-resume after upright for `1.2s`.
+
+## ARCore SLAM & Visual Search Best Practices
+- Call `ar_slam_start({ reset_map: true })` (and `ar_slam_stop()` in `finally`).
+- Poll `ar_slam_state()` (`pose`, `clearance.{left_m,center_m,right_m}`, `fwd_speed_mps`, `bump_detected`, `tipped_over`).
+- Use `slam_next_frontier({ mode: "far", force_new: false })` on obstacle bounce (`REVERSE -> TURN`), not mid-cruise.
+- For visual target search (e.g., finding a plushie/object): capture `camera_capture({ max_edge: 640 })` every ~0.9s, stitch 4 frames via `camera_stitch({ columns: 2, max_edge: 1280 })`, and run crisp `1024px` confirmation when spotted.
+"""
 
         const val ENABLE_EXTERNAL_APPS_CMD =
             "mkdir -p ~/.termux && " +
@@ -304,11 +333,19 @@ class TermuxBootstrapManager(private val context: Context) {
             }
         }
         val eventEndpoint = "$CHAT_EVENT_URL?run_id=$safeRunId&cli=${cli.id}"
+        val guideB64 = android.util.Base64.encodeToString(
+            WORKSPACE_GUIDE_CONTENT.toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP,
+        )
         val inner = """
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             [ -f ~/.methings_env ] && source ~/.methings_env
             mkdir -p /root/workspace
             cd /root/workspace
+            if ! grep -q 'methings-guide:$WORKSPACE_GUIDE_VERSION' /root/workspace/AGENTS.md 2>/dev/null; then
+              printf '%s' '$guideB64' | base64 -d > /root/workspace/AGENTS.md
+              cp /root/workspace/AGENTS.md /root/workspace/CLAUDE.md
+            fi
             printf '%s' '$promptB64' | base64 -d > /tmp/methings_prompt_${safeRunId}.txt
             $attachSetup
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)

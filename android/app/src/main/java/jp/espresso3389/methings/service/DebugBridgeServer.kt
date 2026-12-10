@@ -507,6 +507,7 @@ class DebugBridgeServer(
                     else -> {
                         val call = ToolCall("mcp_${UUID.randomUUID().toString().take(8)}", name, args)
                         val res = runBlocking { app.toolRegistry.execute(call) }
+                        app.agentRunner.onMcpToolExecuted(name, res)
                         val content = JSONArray().apply {
                             put(JSONObject().put("type", "text").put("text", res.text))
                             if (res.imageBase64Jpeg != null) {
