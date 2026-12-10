@@ -848,11 +848,13 @@ private fun TermuxCliHarnessCard(
                         }
                     }
                 }
-                val anyInstalling = termuxState.installingCli != null
+                val anyBusy = termuxState.installingCli != null || termuxState.checkingCli != null
                 CliHarness.entries.forEach { cli ->
                     val installed = cli in termuxState.installedClis
                     val authed = cli in termuxState.authenticatedClis
                     val isThisInstalling = termuxState.installingCli == cli
+                    val isThisChecking = termuxState.checkingCli == cli
+                    val health = termuxState.healthResults[cli]
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF0E131D),
@@ -860,8 +862,10 @@ private fun TermuxCliHarnessCard(
                         border = BorderStroke(
                             1.dp,
                             when {
-                                isThisInstalling -> MethingsColors.Cyan.copy(alpha = 0.6f)
-                                installed -> MethingsColors.Emerald.copy(alpha = 0.4f)
+                                isThisInstalling || isThisChecking -> MethingsColors.Cyan.copy(alpha = 0.6f)
+                                health?.first == true -> MethingsColors.Emerald.copy(alpha = 0.6f)
+                                health?.first == false -> MethingsColors.Amber.copy(alpha = 0.6f)
+                                installed -> MethingsColors.Emerald.copy(alpha = 0.35f)
                                 else -> MethingsColors.Border
                             },
                         ),
@@ -886,13 +890,17 @@ private fun TermuxCliHarnessCard(
                                     Text(
                                         text = when {
                                             isThisInstalling -> termuxState.runningJobLabel ?: "導入中..."
+                                            isThisChecking -> "MCP & LLM 疎通確認中..."
+                                            health != null -> health.second
                                             authed -> "認証済み・MCP接続OK"
                                             installed -> "導入済み（未認証）"
                                             else -> cli.subtitle
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = when {
-                                            isThisInstalling -> MethingsColors.Cyan
+                                            isThisInstalling || isThisChecking -> MethingsColors.Cyan
+                                            health?.first == true -> MethingsColors.Emerald
+                                            health?.first == false -> MethingsColors.Amber
                                             authed -> MethingsColors.Emerald
                                             installed -> MethingsColors.Cyan
                                             else -> MethingsColors.TextSecondary
@@ -908,7 +916,7 @@ private fun TermuxCliHarnessCard(
                                     )
                                 } else if (!installed) {
                                     Button(
-                                        enabled = !anyInstalling,
+                                        enabled = !anyBusy,
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MethingsColors.Cyan,
@@ -921,22 +929,22 @@ private fun TermuxCliHarnessCard(
                                 } else {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedButton(
-                                            enabled = !anyInstalling,
+                                            enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
                                             onClick = { app.termuxBootstrap.authenticateCli(cli) },
                                         ) {
                                             Text(if (authed) "再認証" else "認証", fontSize = 12.sp)
                                         }
                                         Button(
-                                            enabled = !anyInstalling,
+                                            enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MethingsColors.Emerald,
                                                 contentColor = Color(0xFF041A13),
                                             ),
-                                            onClick = { app.termuxBootstrap.launchCli(cli) },
+                                            onClick = { app.termuxBootstrap.healthCheckCli(cli) },
                                         ) {
-                                            Text("起動", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(if (isThisChecking) "確認中" else "疎通確認", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -958,6 +966,15 @@ private fun TermuxCliHarnessCard(
                                 ) {
                                     Text("キャンセル", fontSize = 11.sp, color = MethingsColors.TextSecondary)
                                 }
+                            } else if (isThisChecking) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                    color = MethingsColors.Cyan,
+                                    trackColor = MethingsColors.Border,
+                                )
                             }
                         }
                     }

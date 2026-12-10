@@ -47,6 +47,8 @@ data class TermuxStatus(
     val authenticatedClis: Set<CliHarness> = emptySet(),
     val authenticatingCli: CliHarness? = null,
     val installingCli: CliHarness? = null,
+    val checkingCli: CliHarness? = null,
+    val healthResults: Map<CliHarness, Pair<Boolean, String>> = emptyMap(),
     val pendingAuthUrl: String? = null,
     val pendingDeviceCode: String? = null,
     val runningJobLabel: String? = null,
@@ -225,6 +227,31 @@ class TermuxBootstrapManager(private val context: Context) {
                 pendingDeviceCode = null,
                 errorText = null,
                 statusText = "${matched?.displayName ?: "CLI"} の認証が完了しました！",
+            )
+            return
+        }
+        if (event == "health_result") {
+            val cliId = json.optString("cli", "")
+            val matched = CliHarness.entries.firstOrNull { it.id == cliId }
+            val ok = json.optBoolean("ok", false)
+            val msg = json.optString("message", if (ok) "OK" else "Failed")
+            val nextMap = if (matched != null) {
+                _status.value.healthResults + (matched to (ok to msg))
+            } else {
+                _status.value.healthResults
+            }
+            val nextAuth = if (matched != null && ok) {
+                val updated = _status.value.authenticatedClis + matched
+                prefs.edit().putStringSet(KEY_AUTH_CLIS, updated.map { it.id }.toSet()).apply()
+                updated
+            } else {
+                _status.value.authenticatedClis
+            }
+            _status.value = _status.value.copy(
+                checkingCli = null,
+                healthResults = nextMap,
+                authenticatedClis = nextAuth,
+                statusText = "${matched?.displayName ?: "CLI"} ヘルスチェック: $msg",
             )
             return
         }
@@ -686,19 +713,47 @@ EOF
     }
 
     /**
-     * 1-click launch for the selected CLI inside Ubuntu with me.things MCP ready.
+     * Headless end-to-end health check (NO Termux UI):
+     * Verifies both MCP reachability from Ubuntu AND a real 1-word LLM response from the CLI.
      */
-    fun launchCli(cli: CliHarness): Result<Unit> {
-        val cmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "/root/.local/bin/agy"
-            CliHarness.CLAUDE -> "claude"
-            CliHarness.CODEX -> "codex --no-daemon"
+    fun healthCheckCli(cli: CliHarness): Result<Unit> {
+        if (_status.value.checkingCli != null || _status.value.installingCli != null) {
+            return Result.failure(IllegalStateException("Busy"))
         }
-        return runTermuxBash(
-            bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc '$cmd'",
-            label = "${cli.displayName} を起動しました",
-            background = false,
+        _status.value = _status.value.copy(
+            checkingCli = cli,
+            errorText = null,
+            statusText = "${cli.displayName} の疎通確認を実行中...",
         )
+        val probeCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "timeout 35 /root/.local/bin/agy -p 'Reply with exactly: OK' --print-timeout 30s"
+            CliHarness.CLAUDE -> "timeout 35 claude -p 'Reply with exactly: OK'"
+            CliHarness.CODEX -> "timeout 35 codex exec 'Reply with exactly: OK'"
+        }
+        val inner = """
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            MCP_OK=0
+            if curl -fsS -X POST "$MCP_URL" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' >/dev/null 2>&1; then
+              MCP_OK=1
+            fi
+            OUT=${'$'}($probeCmd 2>&1)
+            RC=${'$'}?
+            CLEAN=${'$'}(printf '%s' "${'$'}OUT" | tr '\r\n' ' ' | tr '"' "'" | cut -c1-90)
+            if [ "${'$'}RC" -eq 0 ] && [ "${'$'}MCP_OK" -eq 1 ]; then
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"event\":\"health_result\",\"cli\":\"${cli.id}\",\"ok\":true,\"message\":\"OK (MCP+LLM正常: ${'$'}CLEAN)\"}" >/dev/null 2>&1 || true
+            else
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"event\":\"health_result\",\"cli\":\"${cli.id}\",\"ok\":false,\"message\":\"NG (rc=${'$'}RC, mcp=${'$'}MCP_OK: ${'$'}CLEAN)\"}" >/dev/null 2>&1 || true
+            fi
+        """.trimIndent()
+        val script = """
+            exec > "${'$'}HOME/methings_health_${cli.id}.log" 2>&1
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+        """.trimIndent()
+        val res = runTermuxBash(script, "${cli.displayName} の疎通確認中...", background = true)
+        if (res.isFailure) _status.value = _status.value.copy(checkingCli = null)
+        return res
     }
 
     fun runTermuxBash(bashCommand: String, label: String, background: Boolean = false): Result<Unit> {
