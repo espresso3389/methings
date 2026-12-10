@@ -579,15 +579,36 @@ class TermuxBootstrapManager(private val context: Context) {
         )
         val updateCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> """
-                report 45 "Antigravity CLI (agy) を最新版へ更新中..." false
+                report 25 "最新バージョンを確認中..." false
+                CUR=${'$'}(/root/.local/bin/agy --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                LAT=${'$'}(curl -fsSL https://antigravity.google/cli/install.sh 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                if [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" = "${'$'}LAT" ]; then
+                  report 100 "Antigravity CLI はすでに最新です (v${'$'}CUR)" true
+                  exit 0
+                fi
+                report 50 "Antigravity CLI (v${'$'}CUR → v${'$'}LAT) を更新中..." false
                 /root/.local/bin/agy update || (curl -fsSL https://antigravity.google/cli/install.sh | bash)
             """.trimIndent()
             CliHarness.CLAUDE -> """
-                report 45 "Claude Code を最新版へ更新中..." false
+                report 25 "最新バージョンを確認中..." false
+                CUR=${'$'}(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                LAT=${'$'}(npm view @anthropic-ai/claude-code version 2>/dev/null | tr -d '\r\n' || true)
+                if [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" = "${'$'}LAT" ]; then
+                  report 100 "Claude Code はすでに最新です (v${'$'}CUR)" true
+                  exit 0
+                fi
+                report 50 "Claude Code (v${'$'}CUR → v${'$'}LAT) を更新中..." false
                 npm install -g @anthropic-ai/claude-code@latest
             """.trimIndent()
             CliHarness.CODEX -> """
-                report 45 "OpenAI Codex CLI を最新版へ更新中..." false
+                report 25 "最新バージョンを確認中..." false
+                CUR=${'$'}(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                LAT=${'$'}(npm view @openai/codex version 2>/dev/null | tr -d '\r\n' || true)
+                if [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" = "${'$'}LAT" ]; then
+                  report 100 "OpenAI Codex はすでに最新です (v${'$'}CUR)" true
+                  exit 0
+                fi
+                report 50 "OpenAI Codex (v${'$'}CUR → v${'$'}LAT) を更新中..." false
                 npm install -g @openai/codex@latest
             """.trimIndent()
         }

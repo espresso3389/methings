@@ -29,11 +29,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Upgrade
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -538,10 +538,12 @@ private fun TermuxCliHarnessCard(
     val termuxState by app.termuxBootstrap.status.collectAsState()
     var pendingSignOutCli by remember { mutableStateOf<CliHarness?>(null) }
     var pendingSignInCli by remember { mutableStateOf<CliHarness?>(null) }
+    var pendingUpdateCli by remember { mutableStateOf<CliHarness?>(null) }
     var signInApiKeyMode by remember { mutableStateOf(false) }
     var signInApiKeyText by remember { mutableStateOf("") }
 
     pendingSignInCli?.let { targetCli ->
+        val isReSignIn = targetCli in termuxState.authenticatedClis
         val keyHint = when (targetCli) {
             CliHarness.ANTIGRAVITY -> "AIza... (Gemini API Key)"
             CliHarness.CLAUDE -> "sk-ant-... (Anthropic API Key)"
@@ -553,12 +555,16 @@ private fun TermuxCliHarnessCard(
                 signInApiKeyMode = false
                 signInApiKeyText = ""
             },
-            title = { Text("${targetCli.displayName} にサインイン") },
+            title = { Text(if (isReSignIn) "${targetCli.displayName} に再サインイン" else "${targetCli.displayName} にサインイン") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!signInApiKeyMode) {
                         Text(
-                            text = "サインイン方法を選んでください。",
+                            text = if (isReSignIn) {
+                                "現在サインイン済みです。再サインインすると認証情報が上書きされます。よろしいですか？"
+                            } else {
+                                "サインイン方法を選んでください。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MethingsColors.TextSecondary,
                         )
@@ -624,6 +630,39 @@ private fun TermuxCliHarnessCard(
                         }
                     },
                 ) { Text(if (signInApiKeyMode) "戻る" else "キャンセル") }
+            },
+        )
+    }
+
+    pendingUpdateCli?.let { targetCli ->
+        val curVer = termuxState.cliVersions[targetCli]
+            ?: termuxState.cliUpdates[targetCli]?.currentVersion?.takeIf { it.isNotBlank() && it != "?" }
+        val updInfo = termuxState.cliUpdates[targetCli]
+        val detail = when {
+            updInfo?.hasUpdate == true -> "v${updInfo.currentVersion} → v${updInfo.latestVersion} へアップデートします。よろしいですか？"
+            curVer != null -> "現在のバージョンは v$curVer です。最新版を確認し、更新がある場合のみアップデートします。実行しますか？"
+            else -> "最新版を確認し、更新がある場合のみアップデートします。実行しますか？"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingUpdateCli = null },
+            title = { Text("${targetCli.displayName} をアップデート") },
+            text = { Text(detail) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MethingsColors.Cyan,
+                        contentColor = Color(0xFF04131D),
+                    ),
+                    onClick = {
+                        app.termuxBootstrap.updateCli(targetCli)
+                        pendingUpdateCli = null
+                    },
+                ) { Text("アップデート", fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUpdateCli = null }) {
+                    Text("キャンセル")
+                }
             },
         )
     }
@@ -1246,13 +1285,13 @@ private fun TermuxCliHarnessCard(
                                         IconButton(
                                             modifier = Modifier.size(36.dp),
                                             enabled = !anyBusy,
-                                            onClick = { app.termuxBootstrap.updateCli(cli) },
+                                            onClick = { pendingUpdateCli = cli },
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.SystemUpdateAlt,
-                                                contentDescription = "更新",
+                                                imageVector = Icons.Default.Upgrade,
+                                                contentDescription = "アップデート",
                                                 tint = if (updInfo?.hasUpdate == true) MethingsColors.Amber else MethingsColors.TextSecondary,
-                                                modifier = Modifier.size(18.dp),
+                                                modifier = Modifier.size(20.dp),
                                             )
                                         }
                                     }
@@ -1269,7 +1308,7 @@ private fun TermuxCliHarnessCard(
                                                 onClick = { pendingSignOutCli = cli },
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Logout,
+                                                    imageVector = Icons.AutoMirrored.Filled.Logout,
                                                     contentDescription = "サインアウト",
                                                     tint = MethingsColors.Amber,
                                                     modifier = Modifier.size(18.dp),
