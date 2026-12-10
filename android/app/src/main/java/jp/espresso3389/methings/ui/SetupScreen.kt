@@ -534,13 +534,103 @@ private fun TermuxCliHarnessCard(
     val scope = rememberCoroutineScope()
     val termuxState by app.termuxBootstrap.status.collectAsState()
     var pendingSignOutCli by remember { mutableStateOf<CliHarness?>(null) }
+    var pendingSignInCli by remember { mutableStateOf<CliHarness?>(null) }
+    var signInApiKeyMode by remember { mutableStateOf(false) }
+    var signInApiKeyText by remember { mutableStateOf("") }
+
+    pendingSignInCli?.let { targetCli ->
+        val keyHint = when (targetCli) {
+            CliHarness.ANTIGRAVITY -> "AIza... (Gemini API Key)"
+            CliHarness.CLAUDE -> "sk-ant-... (Anthropic API Key)"
+            CliHarness.CODEX -> "sk-... (OpenAI API Key)"
+        }
+        AlertDialog(
+            onDismissRequest = {
+                pendingSignInCli = null
+                signInApiKeyMode = false
+                signInApiKeyText = ""
+            },
+            title = { Text("${targetCli.displayName} にサインイン") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!signInApiKeyMode) {
+                        Text(
+                            text = "サインイン方法を選んでください。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MethingsColors.TextSecondary,
+                        )
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MethingsColors.Cyan,
+                                contentColor = Color(0xFF04131D),
+                            ),
+                            onClick = {
+                                app.termuxBootstrap.authenticateCli(targetCli)
+                                pendingSignInCli = null
+                                signInApiKeyMode = false
+                            },
+                        ) { Text("ブラウザでサインイン (OAuth)", fontWeight = FontWeight.SemiBold) }
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            onClick = { signInApiKeyMode = true },
+                        ) { Text("APIキーでサインイン") }
+                    } else {
+                        Text(
+                            text = "APIキーを入力してください：",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MethingsColors.TextSecondary,
+                        )
+                        OutlinedTextField(
+                            value = signInApiKeyText,
+                            onValueChange = { signInApiKeyText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            placeholder = { Text(keyHint, fontSize = 12.sp) },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (signInApiKeyMode) {
+                    Button(
+                        enabled = signInApiKeyText.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MethingsColors.Emerald,
+                            contentColor = Color(0xFF041A13),
+                        ),
+                        onClick = {
+                            app.termuxBootstrap.signInWithApiKey(targetCli, signInApiKeyText)
+                            pendingSignInCli = null
+                            signInApiKeyMode = false
+                            signInApiKeyText = ""
+                        },
+                    ) { Text("保存してサインイン", fontWeight = FontWeight.SemiBold) }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        if (signInApiKeyMode) {
+                            signInApiKeyMode = false
+                        } else {
+                            pendingSignInCli = null
+                            signInApiKeyText = ""
+                        }
+                    },
+                ) { Text(if (signInApiKeyMode) "戻る" else "キャンセル") }
+            },
+        )
+    }
 
     pendingSignOutCli?.let { targetCli ->
         AlertDialog(
             onDismissRequest = { pendingSignOutCli = null },
             title = { Text("${targetCli.displayName} からサインアウト") },
             text = {
-                Text("保存されている認証情報を削除します。再度利用するにはログインが必要になります。よろしいですか？")
+                Text("保存されているサインイン情報を削除します。再度利用するにはサインインが必要になります。よろしいですか？")
             },
             confirmButton = {
                 Button(
@@ -901,7 +991,7 @@ private fun TermuxCliHarnessCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "認証コード: ${termuxState.pendingDeviceCode}",
+                                        text = "サインインコード: ${termuxState.pendingDeviceCode}",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                         color = MethingsColors.Emerald,
                                     )
@@ -909,7 +999,7 @@ private fun TermuxCliHarnessCard(
                                         shape = RoundedCornerShape(8.dp),
                                         onClick = {
                                             copyToClipboard(context, "device_code", termuxState.pendingDeviceCode!!)
-                                            Toast.makeText(context, "認証コードをコピーしました", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "サインインコードをコピーしました", Toast.LENGTH_SHORT).show()
                                         },
                                     ) { Text("コピー", fontSize = 11.sp) }
                                 }
@@ -924,7 +1014,7 @@ private fun TermuxCliHarnessCard(
                                     onValueChange = { authCodeInput = it },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
-                                    placeholder = { Text("認証コード / キーを貼り付け", fontSize = 12.sp) },
+                                    placeholder = { Text("サインインコードを貼り付け", fontSize = 12.sp) },
                                 )
                                 Button(
                                     enabled = authCodeInput.isNotBlank(),
@@ -1067,7 +1157,11 @@ private fun TermuxCliHarnessCard(
                                                 containerColor = MethingsColors.Cyan,
                                                 contentColor = Color(0xFF04131D),
                                             ),
-                                            onClick = { app.termuxBootstrap.authenticateCli(cli) },
+                                            onClick = {
+                                                signInApiKeyMode = false
+                                                signInApiKeyText = ""
+                                                pendingSignInCli = cli
+                                            },
                                         ) {
                                             Text("サインイン", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }

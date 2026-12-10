@@ -238,7 +238,7 @@ class TermuxBootstrapManager(private val context: Context) {
                 pendingAuthUrl = null,
                 pendingDeviceCode = null,
                 errorText = null,
-                statusText = "${matched?.displayName ?: "CLI"} のサインインが完了しました！",
+                statusText = "${matched?.displayName ?: "CLI"} にサインインしました！",
             )
             // Automatically bring me.things back to the foreground after browser OAuth finishes!
             Handler(Looper.getMainLooper()).post {
@@ -893,9 +893,46 @@ EOF
         """.trimIndent()
         val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
         _status.value = _status.value.copy(
-            statusText = "認証コードを送信しました。完了を確認中...",
+            statusText = "サインインコードを送信しました。完了を確認中...",
         )
-        return runTermuxBash(script, "認証コードを送信中...", background = true)
+        return runTermuxBash(script, "サインインコードを送信中...", background = true)
+    }
+
+    /**
+     * Signs in a CLI using an API key directly (stored in Ubuntu's ~/.methings_env + CLI native login).
+     */
+    fun signInWithApiKey(cli: CliHarness, apiKey: String): Result<Unit> {
+        val clean = apiKey.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("APIキーが空です"))
+        val envVar = when (cli) {
+            CliHarness.ANTIGRAVITY -> "GEMINI_API_KEY"
+            CliHarness.CLAUDE -> "ANTHROPIC_API_KEY"
+            CliHarness.CODEX -> "OPENAI_API_KEY"
+        }
+        val b64 = android.util.Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+        val extraCmd = when (cli) {
+            CliHarness.CODEX -> "printf '%s' \"\$KEY\" | codex login --with-api-key >/dev/null 2>&1 || true"
+            else -> "true"
+        }
+        val inner = """
+            set -e
+            KEY=${'$'}(printf '%s' '$b64' | base64 -d)
+            touch ~/.methings_env
+            chmod 600 ~/.methings_env
+            grep -v '^export $envVar=' ~/.methings_env > ~/.methings_env.tmp 2>/dev/null || true
+            printf 'export %s=%q\n' '$envVar' "${'$'}KEY" >> ~/.methings_env.tmp
+            mv ~/.methings_env.tmp ~/.methings_env
+            grep -q 'methings_env' ~/.bashrc 2>/dev/null || echo '[ -f ~/.methings_env ] && source ~/.methings_env' >> ~/.bashrc
+            export $envVar="${'$'}KEY"
+            $extraCmd
+            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+              -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
+        """.trimIndent()
+        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
+        _status.value = _status.value.copy(
+            statusText = "${cli.displayName} のAPIキーを保存中...",
+        )
+        return runTermuxBash(script, "${cli.displayName} にAPIキーでサインイン中...", background = true)
     }
 
     fun cancelAuthState() {
@@ -920,9 +957,9 @@ EOF
             statusText = "${cli.displayName} からサインアウトしました",
         )
         val clearCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "rm -rf /root/.gemini/antigravity-cli/oauth* /root/.gemini/antigravity-cli/credentials* /root/.config/antigravity* 2>/dev/null || true"
-            CliHarness.CLAUDE -> "(claude auth logout 2>/dev/null || true); rm -rf /root/.claude/.credentials.json /root/.claude/auth* 2>/dev/null || true"
-            CliHarness.CODEX -> "(codex logout 2>/dev/null || true); rm -rf /root/.codex/auth.json 2>/dev/null || true"
+            CliHarness.ANTIGRAVITY -> "sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf /root/.gemini/antigravity-cli/oauth* /root/.gemini/antigravity-cli/credentials* /root/.config/antigravity* 2>/dev/null || true"
+            CliHarness.CLAUDE -> "sed -i '/^export ANTHROPIC_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (claude auth logout 2>/dev/null || true); rm -rf /root/.claude/.credentials.json /root/.claude/auth* 2>/dev/null || true"
+            CliHarness.CODEX -> "sed -i '/^export OPENAI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (codex logout 2>/dev/null || true); rm -rf /root/.codex/auth.json 2>/dev/null || true"
         }
         val script = "proot-distro login ubuntu -- bash -lc '$clearCmd'"
         return runTermuxBash(script, "${cli.displayName} からサインアウトしました", background = true)
@@ -948,6 +985,7 @@ EOF
         }
         val inner = """
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            [ -f ~/.methings_env ] && source ~/.methings_env
             MCP_OK=0
             if curl -fsS -X POST "$MCP_URL" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' >/dev/null 2>&1; then
               MCP_OK=1
