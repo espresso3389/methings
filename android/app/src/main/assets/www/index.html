@@ -223,7 +223,7 @@
     .chip:active { background: var(--surface-hover); }
 
     /* Messages */
-    .msg-row { display: flex; flex-direction: column; gap: 6px; }
+    .msg-row { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
     .msg-row.user { align-items: flex-end; }
     .msg-row.assistant { align-items: flex-start; }
     .msg-row.error { align-items: stretch; }
@@ -300,10 +300,83 @@
     /* Tool Call Pill */
     .tool-card {
       width: 100%;
+      flex-shrink: 0;
       border-radius: 10px;
       background: var(--bg-raised);
       border: 1px solid var(--border);
       overflow: hidden;
+    }
+    .tool-group {
+      width: 100%;
+      flex-shrink: 0;
+      border-radius: 10px;
+      background: #131318;
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .tool-group-body {
+      display: none;
+      border-top: 1px solid var(--border);
+      padding: 6px 8px;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .tool-group.open .tool-group-body { display: flex; }
+
+    /* Prominent Thinking / Running Indicator */
+    .thinking-bar {
+      flex-shrink: 0;
+      margin: 0 10px 6px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: linear-gradient(90deg, rgba(99,102,241,0.16), rgba(34,211,238,0.12));
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      display: none;
+      align-items: center;
+      gap: 10px;
+    }
+    .thinking-bar.visible { display: flex; }
+    .thinking-bar img {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .thinking-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .thinking-dots {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .thinking-dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--cyan);
+      animation: bounceDot 1.2s infinite ease-in-out;
+    }
+    .thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+    .thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes bounceDot {
+      0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); }
+      40% { opacity: 1; transform: scale(1.15); }
+    }
+    .thinking-elapsed {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--cyan);
+      flex-shrink: 0;
     }
     .tool-head {
       display: flex;
@@ -739,6 +812,13 @@
 
       <div class="chat-list" id="chatList"></div>
 
+      <div class="thinking-bar" id="thinkingBar">
+        <img id="thinkingIcon" src="/icons/agy.png" alt="agent" />
+        <span class="thinking-text" id="thinkingText">思考中...</span>
+        <span class="thinking-dots"><span></span><span></span><span></span></span>
+        <span class="thinking-elapsed" id="thinkingElapsed">0s</span>
+      </div>
+
       <div class="composer-wrap">
         <div class="attach-preview" id="attachPreview">
           <span id="attachName"></span>
@@ -832,6 +912,7 @@
   let pendingAttachment = null;
   let slamExpanded = false;
   let lastSlamMapFetch = 0;
+  let runStartedAt = 0;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1141,18 +1222,22 @@
       return;
     }
 
-    list.innerHTML = entries.map((e) => {
-      if (e.role === 'USER') {
-        const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
-        return `<div class="msg-row user">${imgHtml}${e.text ? `<div class="bubble-user">${esc(e.text)}</div>` : ''}</div>`;
+    // Group consecutive non-image TOOL entries into one clean collapsible group
+    const blocks = [];
+    for (const e of entries) {
+      if (e.role === 'TOOL' && !e.has_image) {
+        const last = blocks[blocks.length - 1];
+        if (last && last.type === 'tool_group') {
+          last.items.push(e);
+        } else {
+          blocks.push({ type: 'tool_group', items: [e] });
+        }
+      } else {
+        blocks.push({ type: 'single', entry: e });
       }
-      if (e.role === 'ASSISTANT') {
-        return `<div class="msg-row assistant"><div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
-      }
-      if (e.role === 'ERROR') {
-        return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}</div></div>`;
-      }
-      // TOOL
+    }
+
+    const renderSingleTool = (e) => {
       const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
       return `
         <div class="tool-card">
@@ -1166,6 +1251,38 @@
           ${imgHtml}
         </div>
       `;
+    };
+
+    list.innerHTML = blocks.map((b) => {
+      if (b.type === 'tool_group') {
+        if (b.items.length === 1) return renderSingleTool(b.items[0]);
+        const latestTitle = b.items[b.items.length - 1].title || 'Tool';
+        return `
+          <div class="tool-group">
+            <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
+              <div class="tool-head-left">
+                <span class="tool-name">⚡ ツール実行 (${b.items.length}件) ・ ${esc(latestTitle)}</span>
+              </div>
+              <span style="font-size:11px;color:var(--ink-muted)">展開 ▾</span>
+            </div>
+            <div class="tool-group-body">
+              ${b.items.map(renderSingleTool).join('')}
+            </div>
+          </div>
+        `;
+      }
+      const e = b.entry;
+      if (e.role === 'USER') {
+        const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
+        return `<div class="msg-row user">${imgHtml}${e.text ? `<div class="bubble-user">${esc(e.text)}</div>` : ''}</div>`;
+      }
+      if (e.role === 'ASSISTANT') {
+        return `<div class="msg-row assistant"><div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
+      }
+      if (e.role === 'ERROR') {
+        return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}</div></div>`;
+      }
+      return renderSingleTool(e);
     }).join('');
 
     list.querySelectorAll('[data-lb]').forEach((img) => {
@@ -1637,12 +1754,24 @@
       ]);
       uiState = st;
 
-      // TopBar status + active agent icon
+      // TopBar status + active agent icon + prominent Thinking bar
       const running = !!st.status.running;
       $('statusDot').classList.toggle('busy', running);
       $('statusLabel').textContent = running ? (st.status.status_text || '実行中...') : 'READY';
       const cliObj = CLIS.find((c) => c.id === st.termux.selected_cli) || CLIS[0];
       $('activeAgentIcon').src = cliObj.icon;
+
+      if (running) {
+        if (!runStartedAt) runStartedAt = Date.now();
+        const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
+        $('thinkingBar').classList.add('visible');
+        $('thinkingIcon').src = cliObj.icon;
+        $('thinkingText').textContent = st.status.status_text || `${cliObj.short} 思考中...`;
+        $('thinkingElapsed').textContent = `${elapsed}s`;
+      } else {
+        runStartedAt = 0;
+        $('thinkingBar').classList.remove('visible');
+      }
 
       // Send / Stop button
       const sendBtn = $('btnSend');

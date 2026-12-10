@@ -101,14 +101,17 @@ class TermuxBootstrapManager(private val context: Context) {
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-2"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-2 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-3"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-3 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
 
 ## Core Rules
-- **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, or M5Stack robot hardware — do NOT waste turns running Linux shell commands to guess Android device info.
+- **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
+- **File & Image Exchange via MCP ONLY**:
+  - When the user attaches an image or file in chat, call the `methings` MCP tool `attachment_get` to inspect it directly!
+  - NEVER ask the user to place files in `/root/workspace/`, NEVER write temp user files into `/root/workspace/`, and NEVER include `file:///` links in your replies.
 - **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
 - For repeated loops (room exploration, visual servoing, motor control), write a concise async JS script and run it via `run_script` (QuickJS) so control runs at 20Hz instead of 1 slow LLM turn per step.
 
@@ -306,26 +309,11 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         // so the Termux RUN_COMMAND Intent stays tiny (< 2KB) and NEVER hits Android's 1MB Binder TransactionTooLargeException!
         val promptFileName = "prompt_${safeRunId}.txt"
         val promptSb = StringBuilder(prompt)
-        var attachFetchCmd = ""
         if (!attachmentBase64.isNullOrBlank() || !attachmentText.isNullOrBlank()) {
-            val safeName = (attachmentName ?: if (!attachmentBase64.isNullOrBlank()) "image.jpg" else "file.txt")
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .take(48)
-            val storedName = "att_${safeRunId}_$safeName"
-            val outFile = File(attachDir, storedName)
-            if (!attachmentBase64.isNullOrBlank()) {
-                val rawBytes = android.util.Base64.decode(attachmentBase64, android.util.Base64.DEFAULT)
-                outFile.writeBytes(rawBytes)
-            } else if (!attachmentText.isNullOrBlank()) {
-                outFile.writeText(attachmentText, Charsets.UTF_8)
-            }
-            val ubuntuPath = "/root/workspace/attachments/$storedName"
-            attachFetchCmd = """
-                mkdir -p /root/workspace/attachments
-                curl -fsSL "$ATTACHMENTS_BASE_URL/$storedName" -o "$ubuntuPath"
-            """.trimIndent()
+            val kind = if (!attachmentBase64.isNullOrBlank()) "image" else "text file"
+            val label = attachmentName ?: if (!attachmentBase64.isNullOrBlank()) "image.jpg" else "file.txt"
             if (promptSb.isNotEmpty()) promptSb.append("\n\n")
-            promptSb.append("[Attached file saved in workspace: $ubuntuPath — inspect it directly using your file/image reading tool]")
+            promptSb.append("[User attached $kind \"$label\" — call methings MCP tool `attachment_get` to inspect it directly via MCP.]")
         }
         File(attachDir, promptFileName).writeText(promptSb.toString(), Charsets.UTF_8)
 
@@ -374,7 +362,6 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
               printf '%s' '$guideB64' | base64 -d > /root/workspace/AGENTS.md
               cp /root/workspace/AGENTS.md /root/workspace/CLAUDE.md
             fi
-            $attachFetchCmd
             curl -fsSL "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
             rm -f /tmp/methings_prompt_${safeRunId}.txt /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_${safeRunId}.pipe

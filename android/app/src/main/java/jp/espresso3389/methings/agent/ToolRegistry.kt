@@ -36,6 +36,8 @@ class ToolRegistry(
     @Volatile private var lastCaptureYawDeg: Double? = null
     @Volatile private var referenceImageBase64: String? = null
     @Volatile private var referenceImageName: String? = null
+    @Volatile private var latestAttachmentText: String? = null
+    @Volatile private var latestAttachmentName: String? = null
     val slamEngine = MiniSlamEngine()
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
 
@@ -43,6 +45,15 @@ class ToolRegistry(
         if (!base64Jpeg.isNullOrBlank()) {
             referenceImageBase64 = base64Jpeg
             referenceImageName = name
+            latestAttachmentName = name
+            latestAttachmentText = null
+        }
+    }
+
+    fun setLatestAttachmentText(text: String?, name: String? = null) {
+        if (!text.isNullOrBlank()) {
+            latestAttachmentText = text
+            latestAttachmentName = name
         }
     }
 
@@ -413,6 +424,12 @@ class ToolRegistry(
                 "timeout_ms" to prop("integer", "Max execution time in ms (default 120000, max 300000)."),
             ),
             required = listOf("code"),
+        ),
+
+        tool(
+            "attachment_get",
+            "Retrieve the latest image or text file attached by the user in chat directly via MCP (returns the image as an MCP image content block or text content — no local filesystem path needed).",
+            obj(),
         ),
 
         // --- Persistent Long-Term Memory ---
@@ -1081,6 +1098,34 @@ class ToolRegistry(
                         arr.put(JSONObject().put("key", m.key).put("value", m.value))
                     }
                     ok(call, JSONObject().put("count", items.size).put("memories", arr).toString())
+                }
+
+                "attachment_get" -> {
+                    val img = referenceImageBase64
+                    val txt = latestAttachmentText
+                    val name = latestAttachmentName ?: referenceImageName ?: "attachment"
+                    when {
+                        !img.isNullOrBlank() -> ToolResult(
+                            toolCallId = call.id,
+                            toolName = call.name,
+                            text = JSONObject()
+                                .put("type", "image")
+                                .put("name", name)
+                                .put("ok", true)
+                                .toString(),
+                            imageBase64Jpeg = img,
+                            isError = false,
+                        )
+                        !txt.isNullOrBlank() -> ok(
+                            call,
+                            JSONObject()
+                                .put("type", "text")
+                                .put("name", name)
+                                .put("content", txt)
+                                .toString()
+                        )
+                        else -> ok(call, JSONObject().put("ok", false).put("error", "no_attachment").toString())
+                    }
                 }
 
                 "device_info" -> {

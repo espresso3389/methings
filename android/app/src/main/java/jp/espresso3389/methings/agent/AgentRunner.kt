@@ -212,6 +212,8 @@ class AgentRunner(
 
         if (attachment?.imageBase64Jpeg != null) {
             toolRegistry.setReferenceImage(attachment.imageBase64Jpeg, attachment.name)
+        } else if (attachment?.textContent != null) {
+            toolRegistry.setLatestAttachmentText(attachment.textContent, attachment.name)
         }
         history.add(ConversationMessage.User(llmText, attachment?.imageBase64Jpeg))
         appendEntry(
