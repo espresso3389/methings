@@ -5,7 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,10 @@ data class TermuxStatus(
     val externalAppsReady: Boolean = false,
     val baseUbuntuReady: Boolean = false,
     val installedClis: Set<CliHarness> = emptySet(),
+    val authenticatedClis: Set<CliHarness> = emptySet(),
+    val authenticatingCli: CliHarness? = null,
+    val pendingAuthUrl: String? = null,
+    val pendingDeviceCode: String? = null,
     val runningJobLabel: String? = null,
     val jobProgress: Int = 0,
     val busy: Boolean = false,
@@ -74,6 +81,7 @@ class TermuxBootstrapManager(private val context: Context) {
         const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
         const val MCP_URL = "http://127.0.0.1:33390/mcp"
         const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
+        const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
 
         const val ENABLE_EXTERNAL_APPS_CMD =
             "mkdir -p ~/.termux && " +
@@ -87,6 +95,7 @@ class TermuxBootstrapManager(private val context: Context) {
         private const val KEY_EXTERNAL_APPS_READY = "external_apps_ready"
         private const val KEY_BASE_UBUNTU_READY = "base_ubuntu_ready"
         private const val KEY_INSTALLED_CLIS = "installed_clis"
+        private const val KEY_AUTH_CLIS = "authenticated_clis"
 
         private const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/termux/termux-app/releases/latest"
@@ -105,13 +114,19 @@ class TermuxBootstrapManager(private val context: Context) {
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
 
+    private var lastOpenedUrl: String = ""
+    private var lastOpenedAtMs: Long = 0L
+
     private fun loadPersistedStatus(): TermuxStatus {
         val rawSet = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
         val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
+        val rawAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
+        val authClis = CliHarness.entries.filter { it.id in rawAuth }.toSet()
         return TermuxStatus(
             externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
+            authenticatedClis = authClis,
         )
     }
 
@@ -139,6 +154,8 @@ class TermuxBootstrapManager(private val context: Context) {
 
         val rawSet = if (installed) (prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()) else emptySet()
         val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
+        val rawAuth = if (installed) (prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()) else emptySet()
+        val authClis = CliHarness.entries.filter { it.id in rawAuth }.toSet()
 
         val next = _status.value.copy(
             termuxInstalled = installed,
@@ -147,6 +164,7 @@ class TermuxBootstrapManager(private val context: Context) {
             externalAppsReady = installed && prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = installed && prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
+            authenticatedClis = authClis,
         )
         _status.value = next
         return next
@@ -155,6 +173,34 @@ class TermuxBootstrapManager(private val context: Context) {
     /**
      * Called by DebugBridgeServer when Termux posts live progress to POST /termux/progress.
      */
+    fun onOpenUrlRequest(url: String, code: String? = null): Boolean {
+        if (url.isBlank() && code.isNullOrBlank()) return false
+        val cleanUrl = url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        _status.value = _status.value.copy(
+            pendingAuthUrl = cleanUrl ?: _status.value.pendingAuthUrl,
+            pendingDeviceCode = code ?: _status.value.pendingDeviceCode,
+            statusText = if (cleanUrl != null) "認証ページをブラウザで開いています..." else _status.value.statusText,
+        )
+        if (cleanUrl == null) return true
+
+        val now = System.currentTimeMillis()
+        if (cleanUrl == lastOpenedUrl && (now - lastOpenedAtMs) < 5_000L) {
+            return true
+        }
+        lastOpenedUrl = cleanUrl
+        lastOpenedAtMs = now
+
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(browserIntent)
+            }
+        }
+        return true
+    }
+
     fun onProgressReport(json: JSONObject) {
         val event = json.optString("event", "")
         if (event == "external_apps_ready") {
@@ -163,6 +209,21 @@ class TermuxBootstrapManager(private val context: Context) {
                 externalAppsReady = true,
                 errorText = null,
                 statusText = "外部実行の許可を確認しました！",
+            )
+            return
+        }
+        if (event == "auth_done") {
+            val cliId = json.optString("cli", "")
+            val matched = CliHarness.entries.firstOrNull { it.id == cliId }
+            val nextAuth = if (matched != null) _status.value.authenticatedClis + matched else _status.value.authenticatedClis
+            prefs.edit().putStringSet(KEY_AUTH_CLIS, nextAuth.map { it.id }.toSet()).apply()
+            _status.value = _status.value.copy(
+                authenticatedClis = nextAuth,
+                authenticatingCli = null,
+                pendingAuthUrl = null,
+                pendingDeviceCode = null,
+                errorText = null,
+                statusText = "${matched?.displayName ?: "CLI"} の認証が完了しました！",
             )
             return
         }
@@ -508,18 +569,71 @@ EOF
     }
 
     /**
-     * 1-click OAuth / Login flow for the selected CLI (opens in foreground Termux so OAuth URL/browser launches cleanly).
+     * Headless 1-click OAuth / Login flow inside background Termux (NO Termux UI / NO Overlay permission!).
+     * Captures the OAuth URL via BROWSER / xdg-open hook AND stdout watcher, forwards it to
+     * POST /termux/open_url so me.things opens Android's browser directly, and marks auth_done on completion.
      */
     fun authenticateCli(cli: CliHarness): Result<Unit> {
-        val cmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy"
-            CliHarness.CLAUDE -> "claude"
+        _status.value = _status.value.copy(
+            authenticatingCli = cli,
+            pendingAuthUrl = null,
+            pendingDeviceCode = null,
+            errorText = null,
+            statusText = "${cli.displayName} の認証リンクを取得中...",
+        )
+        val loginCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "export PATH=\"\${'$'}HOME/.local/bin:\${'$'}PATH\"; agy auth login || agy"
+            CliHarness.CLAUDE -> "claude auth login || claude"
             CliHarness.CODEX -> "codex login"
         }
+        val inner = """
+            set -e
+            cat <<'EOF' > /usr/local/bin/methings-open
+#!/bin/sh
+URL="${'$'}1"
+if [ -n "${'$'}URL" ]; then
+  curl -sS -X POST "$OPEN_URL_ENDPOINT" -H 'Content-Type: application/json' \
+    -d "{\"url\":\"${'$'}URL\"}" >/dev/null 2>&1 || true
+fi
+EOF
+            chmod +x /usr/local/bin/methings-open
+            ln -sf /usr/local/bin/methings-open /usr/local/bin/xdg-open
+            export BROWSER=/usr/local/bin/methings-open
+            export TERM=xterm-256color
+            ( $loginCmd ) 2>&1 | while IFS= read -r line; do
+              echo "${'$'}line"
+              url=${'$'}(printf '%s\n' "${'$'}line" | grep -oE 'https://[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
+              if [ -n "${'$'}url" ]; then
+                /usr/local/bin/methings-open "${'$'}url"
+              fi
+              code=${'$'}(printf '%s\n' "${'$'}line" | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -n 1 || true)
+              if [ -n "${'$'}code" ]; then
+                curl -sS -X POST "$OPEN_URL_ENDPOINT" -H 'Content-Type: application/json' \
+                  -d "{\"code\":\"${'$'}code\"}" >/dev/null 2>&1 || true
+              fi
+            done
+            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+              -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
+        """.trimIndent()
+
+        val script = """
+            exec > "${'$'}HOME/methings_auth_${cli.id}.log" 2>&1
+            termux-wake-lock 2>/dev/null || true
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+        """.trimIndent()
+
         return runTermuxBash(
-            bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc '$cmd'",
-            label = "${cli.displayName} の認証を開始しました",
-            background = false,
+            bashCommand = script,
+            label = "${cli.displayName} の認証リンクを待機中（ブラウザが自動で開きます）...",
+            background = true,
+        )
+    }
+
+    fun cancelAuthState() {
+        _status.value = _status.value.copy(
+            authenticatingCli = null,
+            pendingAuthUrl = null,
+            pendingDeviceCode = null,
         )
     }
 

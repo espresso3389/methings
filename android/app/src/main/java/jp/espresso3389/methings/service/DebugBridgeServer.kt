@@ -404,6 +404,14 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).toString()
                 }
 
+                method == "POST" && path == "/termux/open_url" -> {
+                    val json = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val url = json.optString("url", "").trim()
+                    val code = json.optString("code", "").trim().takeIf { it.isNotEmpty() }
+                    val opened = app.termuxBootstrap.onOpenUrlRequest(url, code)
+                    200 to JSONObject().put("ok", opened).put("url", url).toString()
+                }
+
                 else -> 404 to JSONObject().put("error", "not_found").toString()
             }
         } catch (e: Exception) {

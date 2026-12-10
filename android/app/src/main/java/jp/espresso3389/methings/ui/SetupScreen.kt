@@ -762,8 +762,65 @@ private fun TermuxCliHarnessCard(
                         color = MethingsColors.Amber,
                     )
                 }
+                if (termuxState.authenticatingCli != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MethingsColors.Cyan.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MethingsColors.Cyan.copy(alpha = 0.4f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "${termuxState.authenticatingCli!!.displayName} を裏で認証中...",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MethingsColors.Cyan,
+                            )
+                            if (termuxState.pendingDeviceCode != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "認証コード: ${termuxState.pendingDeviceCode}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MethingsColors.Emerald,
+                                    )
+                                    OutlinedButton(
+                                        shape = RoundedCornerShape(8.dp),
+                                        onClick = {
+                                            copyToClipboard(context, "device_code", termuxState.pendingDeviceCode!!)
+                                            Toast.makeText(context, "認証コードをコピーしました", Toast.LENGTH_SHORT).show()
+                                        },
+                                    ) { Text("コピー", fontSize = 11.sp) }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (termuxState.pendingAuthUrl != null) {
+                                    Button(
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MethingsColors.Cyan,
+                                            contentColor = Color(0xFF04131D),
+                                        ),
+                                        onClick = {
+                                            app.termuxBootstrap.onOpenUrlRequest(termuxState.pendingAuthUrl!!)
+                                        },
+                                    ) { Text("ブラウザを開く", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                }
+                                OutlinedButton(
+                                    shape = RoundedCornerShape(8.dp),
+                                    onClick = { app.termuxBootstrap.cancelAuthState() },
+                                ) { Text("閉じる", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
                 CliHarness.entries.forEach { cli ->
                     val installed = cli in termuxState.installedClis
+                    val authed = cli in termuxState.authenticatedClis
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF0E131D),
@@ -787,9 +844,17 @@ private fun TermuxCliHarnessCard(
                                     color = MethingsColors.TextPrimary,
                                 )
                                 Text(
-                                    text = if (installed) "導入済み・MCP登録済み" else cli.subtitle,
+                                    text = when {
+                                        authed -> "認証済み・MCP接続OK"
+                                        installed -> "導入済み（未認証）"
+                                        else -> cli.subtitle
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (installed) MethingsColors.Emerald else MethingsColors.TextSecondary,
+                                    color = when {
+                                        authed -> MethingsColors.Emerald
+                                        installed -> MethingsColors.Cyan
+                                        else -> MethingsColors.TextSecondary
+                                    },
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
@@ -810,7 +875,7 @@ private fun TermuxCliHarnessCard(
                                         shape = RoundedCornerShape(8.dp),
                                         onClick = { app.termuxBootstrap.authenticateCli(cli) },
                                     ) {
-                                        Text("認証", fontSize = 12.sp)
+                                        Text(if (authed) "再認証" else "認証", fontSize = 12.sp)
                                     }
                                     Button(
                                         shape = RoundedCornerShape(8.dp),
