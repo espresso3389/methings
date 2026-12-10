@@ -988,8 +988,8 @@ private fun TermuxCliHarnessCard(
                                             isThisChecking -> "MCP & LLM 疎通確認中..."
                                             health != null -> health.second
                                             updInfo?.hasUpdate == true -> "更新あり: v${updInfo.currentVersion} → v${updInfo.latestVersion}"
-                                            authed -> "認証済み" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
-                                            installed -> "導入済み（未認証）" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
+                                            authed -> "サインイン済み" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
+                                            installed -> "導入済み・未サインイン" + (updInfo?.currentVersion?.let { " (v$it)" } ?: "")
                                             else -> cli.subtitle
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -998,7 +998,7 @@ private fun TermuxCliHarnessCard(
                                             health?.first == true -> MethingsColors.Emerald
                                             health?.first == false -> MethingsColors.Amber
                                             authed -> MethingsColors.Emerald
-                                            installed -> MethingsColors.Cyan
+                                            installed -> MethingsColors.Amber
                                             else -> MethingsColors.TextSecondary
                                         },
                                     )
@@ -1022,23 +1022,37 @@ private fun TermuxCliHarnessCard(
                                     ) {
                                         Text("導入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        OutlinedButton(
+                                }
+                            }
+                            // Clean dedicated action row for installed CLIs (distinct Sign-In vs Signed-In + Sign-Out)
+                            if (installed && !isThisInstalling) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (!authed) {
+                                        Button(
+                                            modifier = Modifier.weight(1f),
                                             enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MethingsColors.Cyan,
+                                                contentColor = Color(0xFF04131D),
+                                            ),
                                             onClick = { app.termuxBootstrap.authenticateCli(cli) },
                                         ) {
-                                            Text(if (authed) "再認証" else "認証", fontSize = 11.sp)
+                                            Text("サインイン", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                         OutlinedButton(
                                             enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
                                             onClick = { app.termuxBootstrap.updateCli(cli) },
                                         ) {
-                                            Text("更新", fontSize = 11.sp)
+                                            Text("更新", fontSize = 12.sp)
                                         }
+                                    } else {
                                         Button(
+                                            modifier = Modifier.weight(1f),
                                             enabled = !anyBusy,
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(
@@ -1047,7 +1061,26 @@ private fun TermuxCliHarnessCard(
                                             ),
                                             onClick = { app.termuxBootstrap.healthCheckCli(cli) },
                                         ) {
-                                            Text(if (isThisChecking) "確認中" else "確認", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = if (isThisChecking) "確認中..." else "疎通確認",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            enabled = !anyBusy,
+                                            shape = RoundedCornerShape(8.dp),
+                                            onClick = { app.termuxBootstrap.updateCli(cli) },
+                                        ) {
+                                            Text("更新", fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !anyBusy,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, MethingsColors.Amber.copy(alpha = 0.55f)),
+                                            onClick = { app.termuxBootstrap.signOutCli(cli) },
+                                        ) {
+                                            Text("サインアウト", fontSize = 11.sp, color = MethingsColors.Amber)
                                         }
                                     }
                                 }

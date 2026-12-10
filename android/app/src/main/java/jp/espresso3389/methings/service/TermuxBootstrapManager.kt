@@ -894,6 +894,28 @@ EOF
     }
 
     /**
+     * Signs out a CLI by clearing its saved credentials inside Ubuntu and resetting local auth state.
+     */
+    fun signOutCli(cli: CliHarness): Result<Unit> {
+        val nextAuth = _status.value.authenticatedClis - cli
+        val nextHealth = _status.value.healthResults - cli
+        prefs.edit().putStringSet(KEY_AUTH_CLIS, nextAuth.map { it.id }.toSet()).apply()
+        _status.value = _status.value.copy(
+            authenticatedClis = nextAuth,
+            healthResults = nextHealth,
+            authenticatingCli = if (_status.value.authenticatingCli == cli) null else _status.value.authenticatingCli,
+            statusText = "${cli.displayName} からサインアウトしました",
+        )
+        val clearCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "rm -rf /root/.gemini/antigravity-cli/oauth* /root/.gemini/antigravity-cli/credentials* /root/.config/antigravity* 2>/dev/null || true"
+            CliHarness.CLAUDE -> "(claude auth logout 2>/dev/null || true); rm -rf /root/.claude/.credentials.json /root/.claude/auth* 2>/dev/null || true"
+            CliHarness.CODEX -> "(codex logout 2>/dev/null || true); rm -rf /root/.codex/auth.json 2>/dev/null || true"
+        }
+        val script = "proot-distro login ubuntu -- bash -lc '$clearCmd'"
+        return runTermuxBash(script, "${cli.displayName} からサインアウトしました", background = true)
+    }
+
+    /**
      * Headless end-to-end health check (NO Termux UI):
      * Verifies both MCP reachability from Ubuntu AND a real 1-word LLM response from the CLI.
      */
