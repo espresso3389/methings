@@ -1039,7 +1039,7 @@
 
   let activeTab = 'agent';
   let uiState = null;
-  let lastEntriesSig = '';
+  let lastEntriesSig = null;
   let lastSettingsSig = '';
   let lastProgramsSig = '';
   let pendingAttachment = null;
@@ -1177,12 +1177,14 @@
         if (e.target.dataset.del) {
           e.stopPropagation();
           await api(`/sessions?id=${encodeURIComponent(e.target.dataset.del)}`, { method: 'DELETE' });
+          lastEntriesSig = null;
           openDrawer();
+          pollOnce();
           return;
         }
         await api('/sessions/switch', { method: 'POST', body: JSON.stringify({ id: el.dataset.id }) });
         $('drawerOverlay').classList.remove('open');
-        lastEntriesSig = '';
+        lastEntriesSig = null;
         pollOnce();
       });
     });
@@ -1194,14 +1196,14 @@
   $('btnDrawerNew').addEventListener('click', async () => {
     await api('/sessions/new', { method: 'POST' });
     $('drawerOverlay').classList.remove('open');
-    lastEntriesSig = '';
+    lastEntriesSig = null;
     pollOnce();
   });
 
   /* TopBar Actions */
   $('btnNewChat').addEventListener('click', async () => {
     await api('/sessions/new', { method: 'POST' });
-    lastEntriesSig = '';
+    lastEntriesSig = null;
     pollOnce();
   });
   $('btnClearChat').addEventListener('click', () => {
@@ -1216,7 +1218,7 @@
     $('confirmClearBtn').onclick = async () => {
       closeModal();
       await api('/chat/clear', { method: 'POST' });
-      lastEntriesSig = '';
+      lastEntriesSig = null;
       pollOnce();
     };
   });
@@ -1330,7 +1332,8 @@
 
   /* Chat rendering */
   function renderChatEntries(entries) {
-    const sig = entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
+    const sid = uiState?.status?.active_session_id || '';
+    const sig = sid + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
     if (sig === lastEntriesSig) return;
     lastEntriesSig = sig;
 
