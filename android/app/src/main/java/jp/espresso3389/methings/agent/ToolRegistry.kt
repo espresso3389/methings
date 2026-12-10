@@ -187,8 +187,8 @@ class ToolRegistry(
             "robot_drive_leg",
             "Fast native 20Hz continuous driving + smooth heading steering + auto obstacle dodge + periodic geo-tagged 640px keyframe capture + stitched contact sheet returned directly as an MCP image! Supports free exploration (auto-frontier), point-to-point SLAM navigation (target_x/y, landmark_name, photo_keyframe_id), and optional pipelined fast vision target spotting (ask_target).",
             obj(
-                "distance_m" to prop("number", "Target travel distance for this leg in meters (default 2.2, max 6.0)."),
-                "max_duration_s" to prop("number", "Max leg duration in seconds (default 11, max 30)."),
+                "distance_m" to prop("number", "Target travel distance for this leg in meters (default 3.0, or 10.0 when ask_target is set; max 15.0)."),
+                "max_duration_s" to prop("number", "Max leg duration in seconds (default 15, or 45 when ask_target is set; max 60)."),
                 "target_yaw_deg" to prop("number", "Optional fixed heading to hold in degrees."),
                 "target_x" to prop("number", "Optional SLAM destination X in meters (uses BFS obstacle-avoiding navigation)."),
                 "target_y" to prop("number", "Optional SLAM destination Y in meters."),
@@ -1611,8 +1611,9 @@ class ToolRegistry(
         if (!usbSerial.isOpen) return@coroutineScope err(call, "USB serial not open; call robot_init first.")
         if (!arCoreSlam.isRunning) return@coroutineScope err(call, "ARCore SLAM not running; call robot_init first.")
 
-        val targetDistM = args.optDouble("distance_m", 2.2).coerceIn(0.2, 6.0)
-        val maxDurMs = (args.optDouble("max_duration_s", 11.0).coerceIn(2.0, 30.0) * 1000.0).toLong()
+        val askTarget = args.optString("ask_target", "").trim().takeIf { it.isNotEmpty() }
+        val targetDistM = args.optDouble("distance_m", if (askTarget != null) 10.0 else 3.0).coerceIn(0.2, 15.0)
+        val maxDurMs = (args.optDouble("max_duration_s", if (askTarget != null) 45.0 else 15.0).coerceIn(2.0, 60.0) * 1000.0).toLong()
         val fixedYaw = if (args.has("target_yaw_deg")) args.optDouble("target_yaw_deg") else null
         val navX = if (args.has("target_x")) args.optDouble("target_x") else null
         val navY = if (args.has("target_y")) args.optDouble("target_y") else null
@@ -1620,8 +1621,8 @@ class ToolRegistry(
         val navKf = args.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
         val hasNavTarget = (navX != null && navY != null) || navLm != null || navKf != null
         val captureIntervalMs = args.optLong("capture_interval_ms", 950L).coerceIn(450L, 4_000L)
-        val askTarget = args.optString("ask_target", "").trim().takeIf { it.isNotEmpty() }
         val includeRef = args.optBoolean("include_reference", false)
+        val maxDodges = if (askTarget != null) 14 else 5
 
         suspend fun mpy(cmd: String) {
             runCatching { withTimeoutOrNull(900L) { microPython.exec(cmd, timeoutMs = 800L) } }
@@ -1689,7 +1690,8 @@ class ToolRegistry(
 
                 // Periodic fast 640px keyframe capture from live ARCore stream (~40ms)
                 val now = System.currentTimeMillis()
-                if (now - lastCapMs >= captureIntervalMs && framePaths.size < 6) {
+                val maxFrames = if (askTarget != null) 30 else 6
+                if (now - lastCapMs >= captureIntervalMs && framePaths.size < maxFrames) {
                     lastCapMs = now
                     arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
                         // Automatic loop-closure & post-jump self-healing relocalization!
@@ -1776,7 +1778,7 @@ class ToolRegistry(
                         }
                     }
                     launched = false
-                    if (dodgeCount >= 4) {
+                    if (dodgeCount >= maxDodges) {
                         stopReason = "obstacles"
                         break
                     }
@@ -1815,10 +1817,12 @@ class ToolRegistry(
         }
 
         val endPose = arCoreSlam.getCurrentPose()
-        val stitched = if (framePaths.size >= 2) {
-            cameraController.stitchPhotos(framePaths, frameLabels, columns = 2, maxEdge = 1280).getOrNull()
-        } else if (framePaths.size == 1) {
-            val bmp = runCatching { BitmapFactory.decodeFile(framePaths[0]) }.getOrNull()
+        val recentPaths = framePaths.takeLast(6)
+        val recentLabels = frameLabels.takeLast(6)
+        val stitched = if (recentPaths.size >= 2) {
+            cameraController.stitchPhotos(recentPaths, recentLabels, columns = 2, maxEdge = 1280).getOrNull()
+        } else if (recentPaths.size == 1) {
+            val bmp = runCatching { BitmapFactory.decodeFile(recentPaths[0]) }.getOrNull()
             bmp?.let { cameraController.processExternalBitmap(it, "back", "arcore", maxEdge = 1024, annotateOcr = false).getOrNull() }
         } else null
 

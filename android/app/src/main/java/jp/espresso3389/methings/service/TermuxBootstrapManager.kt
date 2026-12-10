@@ -105,8 +105,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-6"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-6 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-7"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-7 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -127,10 +127,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
 ## Fast Native Robot Tools (PREFER THESE over writing long JS loops!)
 1. **`robot_init({ reset_map: false })`** — **ONE single call (~1.5s)** opens USB Serial, uploads the verified M5Stack G21 motor driver (`drv`, `stop`), and starts ARCore 6-DoF SLAM (preserving the persistent room map & pose!). Never waste 4 separate turns calling `serial_open` + `mpy_exec` + `ar_slam_start`!
-2. **`robot_drive_leg({ distance_m: 2.5, max_duration_s: 12, ... })`** — Native 20Hz continuous cruise + smooth heading steering + auto obstacle bounce/dodge + tip-over safety + periodic 640px geo-tagged keyframe capture + **auto-stitched contact sheet JPEG returned directly in MCP**!
-   - Free exploration: omit target args (auto-follows `slam_next_frontier({ far: true })`).
-   - Return to a known spot/toy: pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` (auto-follows `slam_navigate_to` BFS path!).
-   - Pipelined visual target search: pass `ask_target: "description of target"` (and `include_reference: true` if user attached a reference photo) to run fast background vision checks while driving and halt immediately when spotted!
+2. **`robot_drive_leg({ distance_m: 10, max_duration_s: 45, ask_target: "..." })`** — Native 20Hz continuous cruise + smooth heading steering + auto obstacle dodge + tip-over safety + periodic 640px geo-tagged keyframe capture + **pipelined background fast-vision (`gemini-4-hydrogen-low`)**!
+   - **Visual target search (FASTEST)**: ALWAYS pass `ask_target: "<short description>"` with `distance_m: 10, max_duration_s: 45` (and `include_reference: true` if user attached a photo). The robot explores non-stop for up to 45s while the fast model checks every 3 frames in parallel and halts immediately when spotted — NO slow 11s stop-and-go loops!
+   - **Return to a known spot/toy**: pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` (auto-follows `slam_navigate_to` BFS path!).
 3. **`run_script` (QuickJS)** — Use for custom visual servoing, fine final approach, or `img.*` CV filtering when you need custom logic beyond `robot_drive_leg`. `ask_ai(prompt, true)` works asynchronously inside `run_script` using the fast model!
 
 ## Verified Robot Hardware Profile (M5Stack Atom Matrix + TC1508A, G21 Revision)
@@ -342,7 +341,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         } else ""
         val runCmd = when (cli) {
             CliHarness.ANTIGRAVITY ->
-                "timeout 20 /root/.local/bin/agy -p \"${'$'}FULL_PROMPT\" --model gemini-2.5-flash --print-timeout 18s </dev/null 2>/dev/null"
+                "timeout 20 /root/.local/bin/agy -p \"${'$'}FULL_PROMPT\" --model gemini-4-hydrogen-low --print-timeout 18s </dev/null 2>/dev/null"
             CliHarness.CLAUDE ->
                 "timeout 20 claude -p \"${'$'}FULL_PROMPT\" --model haiku </dev/null 2>/dev/null"
             CliHarness.CODEX ->
