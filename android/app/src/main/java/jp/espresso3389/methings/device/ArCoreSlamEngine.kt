@@ -139,6 +139,7 @@ class ArCoreSlamEngine(
     private val _liveState = MutableStateFlow(ArSlamSnapshot())
     val liveState: StateFlow<ArSlamSnapshot> = _liveState.asStateFlow()
     private val pendingCapture = AtomicReference<CompletableDeferred<Result<Bitmap>>?>(null)
+    private val pendingReanchor = AtomicReference<Triple<Double, Double, Double>?>(null)
     private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
     private val egoMask = EgoMaskTracker()
     private val bumpLock = Any()
@@ -163,6 +164,16 @@ class ArCoreSlamEngine(
     }
 
     fun getCurrentPose(): ArSlamSnapshot = _liveState.value
+
+    /**
+     * Re-anchors the ARCore-to-Map rigid 2D transform `T_map_from_arcore` to `(x, y, yawDeg)`.
+     * Takes effect on the very next ARCore frame (~30ms) if running, and updates MiniSlamEngine immediately.
+     */
+    fun reanchorMapPose(x: Double, y: Double, yawDeg: Double) {
+        val normYaw = ((yawDeg % 360.0) + 360.0) % 360.0
+        pendingReanchor.set(Triple(x, y, normYaw))
+        slamEngine.setPose(x, y, normYaw)
+    }
 
     suspend fun start(resetMap: Boolean = true, waitLockMs: Long = 3_000L): Result<JSONObject> = withContext(Dispatchers.IO) {
         val granted = PermissionHelper.ensurePermissions(context, listOf(Manifest.permission.CAMERA))
@@ -224,6 +235,7 @@ class ArCoreSlamEngine(
         if (t != null && t !== Thread.currentThread()) {
             runCatching { t.join(2_000L) }
         }
+        runCatching { slamEngine.saveToFile() }
         _liveState.value = ArSlamSnapshot(running = false, trackingState = "STOPPED")
     }
 
@@ -368,15 +380,16 @@ class ArCoreSlamEngine(
                 val sorted = hist.sorted()
                 return sorted[sorted.size / 2]
             }
-            // Non-holonomic + Spin-Lock VIO filter:
-            // keeps map origin at (0,0), removes sideways drift, and locks position during in-place spins
+            // Non-holonomic + Spin-Lock VIO filter with continuous T_map_from_arcore offset:
+            // When resetMap == false, preserves previous map (x, y, yaw) across ar_slam_stop/start!
             var anchorInitialized = false
             var mx = 0.0
             var my = 0.0
+            var yawOffsetDeg = 0.0
             var lastRawX = 0.0
             var lastRawY = 0.0
             var lastRawZ = 0.0
-            var lastYawDeg = 0.0
+            var lastRawYawDeg = 0.0
             var lastTrackMs = 0L
             var lastTippedMs = 0L
             var lastPoseJumpMs = 0L
@@ -419,7 +432,7 @@ class ArCoreSlamEngine(
                     pose.getTransformedAxis(0, 1f, rightAxis, 0)
 
                     val rawYaw = Math.toDegrees(atan2(fwdAxis[0].toDouble(), (-fwdAxis[2]).toDouble()))
-                    val yawDeg = ((rawYaw % 360.0) + 360.0) % 360.0
+                    val rawYawDeg = ((rawYaw % 360.0) + 360.0) % 360.0
                     val pitchDeg = Math.toDegrees(asin(fwdAxis[1].toDouble().coerceIn(-1.0, 1.0)))
                     // ARCore camera sensor is landscape-native (+X points down in upright portrait -> rawRoll ~ -90 deg).
                     // Offset by +90 deg so upright portrait = ~0 deg roll!
@@ -429,12 +442,20 @@ class ArCoreSlamEngine(
 
                     if (!anchorInitialized) {
                         anchorInitialized = true
-                        mx = 0.0
-                        my = 0.0
+                        if (!resetMap) {
+                            val (prevX, prevY, prevYaw) = slamEngine.getCurrentPoseTriple()
+                            mx = prevX
+                            my = prevY
+                            yawOffsetDeg = prevYaw - rawYawDeg
+                        } else {
+                            mx = 0.0
+                            my = 0.0
+                            yawOffsetDeg = 0.0
+                        }
                         lastRawX = rawX
                         lastRawY = rawY
                         lastRawZ = rawZ
-                        lastYawDeg = yawDeg
+                        lastRawYawDeg = rawYawDeg
                         lastTrackMs = now
                     } else {
                         val dtSec = ((now - lastTrackMs).coerceAtLeast(20L)) / 1000.0
@@ -442,7 +463,7 @@ class ArCoreSlamEngine(
                         val rawDy = rawY - lastRawY
                         val stepXY = hypot(rawDx, rawDy)
                         val stepZ = abs(rawZ - lastRawZ)
-                        val dyaw = abs(((yawDeg - lastYawDeg + 540.0) % 360.0) - 180.0)
+                        val dyaw = abs(((rawYawDeg - lastRawYawDeg + 540.0) % 360.0) - 180.0)
                         val yawRateDps = dyaw / dtSec
 
                         val maxJump = (1.0 * dtSec).coerceIn(0.12, 0.35)
@@ -450,29 +471,35 @@ class ArCoreSlamEngine(
                             lastPoseJumpMs = now
                         }
                         if (stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
-                            // Non-holonomic projection onto robot heading axis (kills sideways VIO drift)
-                            val yawRad = Math.toRadians(yawDeg)
-                            val hx = kotlin.math.sin(yawRad)
-                            val hy = kotlin.math.cos(yawRad)
-                            val rawFwd = rawDx * hx + rawDy * hy
+                            // Project ARCore raw displacement onto raw robot heading (frame-invariant forward step)
+                            val rawYawRad = Math.toRadians(rawYawDeg)
+                            val rawFwd = rawDx * kotlin.math.sin(rawYawRad) + rawDy * kotlin.math.cos(rawYawRad)
 
                             // Spin-lock: suppress IMU centripetal drift only during fast in-place spinning (> 95 deg/s)
-                            // so gentle differential-steering curves while cruising forward are never clamped!
                             val maxSpeedMps = if (yawRateDps > 95.0) 0.04 else 0.42
                             val maxStep = maxSpeedMps * dtSec
                             val clampedFwd = rawFwd.coerceIn(-maxStep, maxStep)
 
                             if (abs(clampedFwd) >= 0.0005) {
-                                mx += hx * clampedFwd
-                                my += hy * clampedFwd
+                                val mapYawRad = Math.toRadians(((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0)
+                                mx += kotlin.math.sin(mapYawRad) * clampedFwd
+                                my += kotlin.math.cos(mapYawRad) * clampedFwd
                             }
                         }
                         lastRawX = rawX
                         lastRawY = rawY
                         lastRawZ = rawZ
-                        lastYawDeg = yawDeg
+                        lastRawYawDeg = rawYawDeg
                         lastTrackMs = now
                     }
+
+                    // Apply any live relocalization reanchor immediately
+                    pendingReanchor.getAndSet(null)?.let { (rx, ry, ryaw) ->
+                        mx = rx
+                        my = ry
+                        yawOffsetDeg = ryaw - rawYawDeg
+                    }
+                    val yawDeg = ((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0
 
                     val mz = rawZ
                     if (tipped) {
@@ -516,7 +543,7 @@ class ArCoreSlamEngine(
 
                     // Real-time obstacle distances (Depth API first, 5-frame median filter, 600ms transient hold, PointCloud fallback)
                     val (rawDepthSource, rawBands, ptCount) = readObstacleClearance(
-                        frame, depthSupported, rawX, rawY, rawZ, yawDeg, shouldUpdateEgo
+                        frame, depthSupported, rawX, rawY, rawZ, rawYawDeg, shouldUpdateEgo
                     )
                     val filteredBands = Triple(
                         pushMedian5(leftDepthHist, rawBands.first),

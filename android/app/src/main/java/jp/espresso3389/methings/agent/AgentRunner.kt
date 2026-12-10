@@ -749,6 +749,15 @@ class AgentRunner(
                     slamKfId = obj.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
                 }
             }
+            if (res.imageBase64Jpeg != null && slamX == null) {
+                val latestKf = toolRegistry.slamEngine.getLatestPhotoKeyframe()
+                if (latestKf != null && (System.currentTimeMillis() - latestKf.timestampMs) <= 15_000L) {
+                    slamX = kotlin.math.round(latestKf.x * 100.0) / 100.0
+                    slamY = kotlin.math.round(latestKf.y * 100.0) / 100.0
+                    slamYaw = kotlin.math.round(latestKf.yawDeg * 10.0) / 10.0
+                    slamKfId = latestKf.id
+                }
+            }
             appendEntry(
                 ChatEntry(
                     role = ChatRole.TOOL,

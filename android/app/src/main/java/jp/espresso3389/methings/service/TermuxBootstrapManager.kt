@@ -137,7 +137,11 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - Poll `ar_slam_state()` (`pose`, `clearance.{left_m,center_m,right_m}`, `fwd_speed_mps`, `bump_detected`, `tipped_over`).
 - Use `slam_next_frontier({ mode: "far", force_new: false })` on obstacle bounce (`REVERSE -> TURN`), not mid-cruise.
 - For visual target search (e.g., finding a plushie/object): capture `camera_capture({ max_edge: 640 })` every ~0.9s, stitch 4 frames via `camera_stitch({ columns: 2, max_edge: 1280 })`, and run crisp `1024px` confirmation when spotted.
-- **Spatial Photo Memory**: Every `camera_capture` automatically records a geo-tagged keyframe (`photo_keyframe_id`, `(x, y, yaw_deg)`, OCR) in SLAM and renders cyan camera-view markers on `slam_map`. Use `slam_query_photos` to recall photos by location/angle/tag and `slam_tag_photo` to label discoveries!
+- **Spatial Photo Memory & Persistent SLAM Navigation**:
+  - Every `camera_capture` automatically records a geo-tagged keyframe (`photo_keyframe_id`, `(x, y, yaw_deg)`, OCR) in SLAM and renders cyan camera-view markers on `slam_map`. Use `slam_query_photos` to recall photos by location/angle/tag and `slam_tag_photo` / `slam_add_landmark` to label discoveries!
+  - **Pose Continuity Across Missions**: The 2D occupancy map, landmarks, and photo keyframes persist automatically across `ar_slam_stop()` and app restarts. Calling `ar_slam_start({ reset_map: false })` preserves the exact previous `(x, y, yaw_deg)` map coordinate frame (`T_map_from_arcore` offset)! Only pass `reset_map: true` when starting a brand-new room map.
+  - **Point-to-Point SLAM Navigation (`slam_navigate_to`)**: Pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` to get obstacle-avoiding BFS waypoints (`waypoint_x/y`, `turn_delta_deg`, `distance_m`, `goal_reached`) — works even around corners out of camera sight!
+  - **Relocalization (`slam_relocalize`)**: After a tip-over/pose jump or if the robot was moved while stopped, call `slam_relocalize()` (auto visual match against `photo_keyframes`) or `slam_relocalize({ keyframe_id })` / `{ x, y, yaw_deg }` to snap `T_map_from_arcore` back onto the map!
 
 ## On-Device Image Processing (`img.*` inside `run_script`) & Vector Charts
 - Inside `run_script`, you have fast native Android Bitmap CV globals (`5-30ms`, zero LLM calls):

@@ -3,9 +3,14 @@ package jp.espresso3389.methings.agent
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
+import java.io.File
+import kotlin.math.sqrt
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.device.ArCoreSlamEngine
 import jp.espresso3389.methings.device.CameraController
@@ -39,7 +44,7 @@ class ToolRegistry(
     @Volatile private var referenceImageName: String? = null
     @Volatile private var latestAttachmentText: String? = null
     @Volatile private var latestAttachmentName: String? = null
-    val slamEngine = MiniSlamEngine()
+    val slamEngine = MiniSlamEngine(stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
 
     fun setReferenceImage(base64Jpeg: String?, name: String? = null) {
@@ -450,6 +455,30 @@ class ToolRegistry(
                 "tag" to prop("string", "Short descriptive tag."),
             ),
             required = listOf("keyframe_id", "tag"),
+        ),
+        tool(
+            "slam_navigate_to",
+            "BFS obstacle-avoiding path guidance on the 2D SLAM occupancy map to return to a target coordinate (target_x, target_y), landmark_name, or photo_keyframe_id — works even around corners out of camera sight!",
+            obj(
+                "target_x" to prop("number", "Target X coordinate in meters (optional if landmark_name or photo_keyframe_id is provided)."),
+                "target_y" to prop("number", "Target Y coordinate in meters (optional if landmark_name or photo_keyframe_id is provided)."),
+                "target_yaw_deg" to prop("number", "Optional desired final heading in degrees at the destination."),
+                "landmark_name" to prop("string", "Optional landmark label or photo tag to navigate to (e.g. 'mickey_toy')."),
+                "photo_keyframe_id" to prop("string", "Optional photo keyframe ID (e.g. 'pkf_3') to return to its exact shooting position and angle."),
+                "tolerance_m" to prop("number", "Arrival distance tolerance in meters (default 0.25)."),
+            ),
+        ),
+        tool(
+            "slam_relocalize",
+            "Re-align ARCore-to-Map pose offset T_map_from_arcore after tip-over, pose jump, or moving the robot while stopped. Supports: (1) auto visual matching of the live camera against saved photo_keyframes, (2) snapping to a specific keyframe_id, or (3) explicit (x, y, yaw_deg).",
+            obj(
+                "keyframe_id" to prop("string", "Optional keyframe ID to snap map pose to directly."),
+                "x" to prop("number", "Optional explicit map X in meters (use with y and yaw_deg)."),
+                "y" to prop("number", "Optional explicit map Y in meters."),
+                "yaw_deg" to prop("number", "Optional explicit map heading in degrees."),
+                "apply" to prop("boolean", "Whether to apply the re-aligned pose immediately (default true)."),
+                "min_score" to prop("number", "Minimum visual similarity score [0..1] for auto-relocalization (default 0.62)."),
+            ),
         ),
         tool(
             "slam_map",
@@ -1089,6 +1118,112 @@ class ToolRegistry(
                     ok(call, slamEngine.tagPhotoKeyframe(kfId, tag).toString())
                 }
 
+                "slam_navigate_to" -> {
+                    val tx = if (args.has("target_x")) args.optDouble("target_x") else null
+                    val ty = if (args.has("target_y")) args.optDouble("target_y") else null
+                    val tYaw = if (args.has("target_yaw_deg")) args.optDouble("target_yaw_deg") else null
+                    val lmName = args.optString("landmark_name", "").takeIf { it.isNotBlank() }
+                    val kfId = args.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
+                    val tol = args.optDouble("tolerance_m", 0.25)
+                    ok(call, slamEngine.navigateTo(tx, ty, tYaw, lmName, kfId, tol).toString())
+                }
+
+                "slam_relocalize" -> {
+                    val apply = args.optBoolean("apply", true)
+                    val explicitKf = args.optString("keyframe_id", "").trim().removePrefix("#").takeIf { it.isNotBlank() }
+                    if (args.has("x") && args.has("y") && args.has("yaw_deg")) {
+                        val rx = args.getDouble("x")
+                        val ry = args.getDouble("y")
+                        val ryaw = args.getDouble("yaw_deg")
+                        if (apply) arCoreSlam.reanchorMapPose(rx, ry, ryaw)
+                        ok(
+                            call,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("mode", "manual")
+                                .put("applied", apply)
+                                .put("x", rx)
+                                .put("y", ry)
+                                .put("yaw_deg", ryaw)
+                                .toString()
+                        )
+                    } else if (explicitKf != null) {
+                        val kf = slamEngine.getPhotoKeyframes().lastOrNull {
+                            it.id.equals(explicitKf, ignoreCase = true) || it.tag?.equals(explicitKf, ignoreCase = true) == true
+                        }
+                        if (kf == null) {
+                            err(call, "keyframe_not_found: $explicitKf")
+                        } else {
+                            if (apply) arCoreSlam.reanchorMapPose(kf.x, kf.y, kf.yawDeg)
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("mode", "keyframe_id")
+                                    .put("applied", apply)
+                                    .put("keyframe_id", kf.id)
+                                    .put("x", kf.x)
+                                    .put("y", kf.y)
+                                    .put("yaw_deg", kf.yawDeg)
+                                    .toString()
+                            )
+                        }
+                    } else {
+                        val kfs = slamEngine.getPhotoKeyframes().filter { File(it.path).exists() }
+                        if (kfs.isEmpty()) {
+                            ok(call, JSONObject().put("ok", false).put("error", "no_saved_photo_keyframes").toString())
+                        } else {
+                            val liveBmp = if (arCoreSlam.isRunning) {
+                                arCoreSlam.captureLiveBitmap().getOrNull()
+                            } else {
+                                cameraController.capturePhoto("back", maxEdge = 640, flash = false, annotateOcr = false)
+                                    .getOrNull()?.savedPath?.let { BitmapFactory.decodeFile(it) }
+                            }
+                            if (liveBmp == null) {
+                                err(call, "Failed to capture live camera frame for relocalization")
+                            } else {
+                                val minScore = args.optDouble("min_score", 0.62).coerceIn(0.2, 0.99)
+                                val scored = try {
+                                    kfs.mapNotNull { kf ->
+                                        val s = computeVisualSimilarity(liveBmp, kf.path)
+                                        if (s >= 0.0) kf to s else null
+                                    }.sortedByDescending { it.second }
+                                } finally {
+                                    if (!liveBmp.isRecycled) liveBmp.recycle()
+                                }
+                                val best = scored.firstOrNull()
+                                val didApply = apply && best != null && best.second >= minScore
+                                if (didApply && best != null) {
+                                    arCoreSlam.reanchorMapPose(best.first.x, best.first.y, best.first.yawDeg)
+                                }
+                                val topArr = JSONArray()
+                                for ((kf, sc) in scored.take(5)) {
+                                    topArr.put(
+                                        JSONObject()
+                                            .put("id", kf.id)
+                                            .put("score", kotlin.math.round(sc * 1000.0) / 1000.0)
+                                            .put("x", kf.x)
+                                            .put("y", kf.y)
+                                            .put("yaw_deg", kf.yawDeg)
+                                            .put("tag", kf.tag ?: "")
+                                    )
+                                }
+                                ok(
+                                    call,
+                                    JSONObject()
+                                        .put("ok", best != null)
+                                        .put("mode", "visual")
+                                        .put("applied", didApply)
+                                        .put("min_score", minScore)
+                                        .put("best_match", topArr.optJSONObject(0) ?: JSONObject.NULL)
+                                        .put("candidates", topArr)
+                                        .toString()
+                                )
+                            }
+                        }
+                    }
+                }
+
                 "slam_map" -> {
                     sensorController.readHeadingYawDeg()?.let { slamEngine.updateHeading(it) }
                     val sizePx = args.optInt("size_px", 640)
@@ -1376,6 +1511,75 @@ class ToolRegistry(
                 if (photo.revisitSimilarity != null) put("revisit_similarity", photo.revisitSimilarity)
                 if (photo.matchedKeyframeId != null) put("matched_keyframe_id", photo.matchedKeyframeId)
             }
+    }
+
+    private fun computeVisualSimilarity(liveBmp: Bitmap, kfPath: String): Double {
+        val kfBmp = runCatching { BitmapFactory.decodeFile(kfPath) }.getOrNull() ?: return -1.0
+        val w = 32
+        val h = 24
+        val a = Bitmap.createScaledBitmap(liveBmp, w, h, true)
+        val b = Bitmap.createScaledBitmap(kfBmp, w, h, true)
+        return try {
+            val n = w * h
+            val pxA = IntArray(n)
+            val pxB = IntArray(n)
+            a.getPixels(pxA, 0, w, 0, 0, w, h)
+            b.getPixels(pxB, 0, w, 0, 0, w, h)
+
+            val histA = DoubleArray(48)
+            val histB = DoubleArray(48)
+            val lumA = DoubleArray(n)
+            val lumB = DoubleArray(n)
+            var meanA = 0.0
+            var meanB = 0.0
+
+            for (i in 0 until n) {
+                val ca = pxA[i]
+                val ra = Color.red(ca); val ga = Color.green(ca); val ba = Color.blue(ca)
+                histA[ra ushr 4] += 1.0
+                histA[16 + (ga ushr 4)] += 1.0
+                histA[32 + (ba ushr 4)] += 1.0
+                val la = 0.299 * ra + 0.587 * ga + 0.114 * ba
+                lumA[i] = la
+                meanA += la
+
+                val cb = pxB[i]
+                val rb = Color.red(cb); val gb = Color.green(cb); val bb = Color.blue(cb)
+                histB[rb ushr 4] += 1.0
+                histB[16 + (gb ushr 4)] += 1.0
+                histB[32 + (bb ushr 4)] += 1.0
+                val lb = 0.299 * rb + 0.587 * gb + 0.114 * bb
+                lumB[i] = lb
+                meanB += lb
+            }
+            meanA /= n
+            meanB /= n
+
+            var dotH = 0.0; var normHA = 0.0; var normHB = 0.0
+            for (i in 0 until 48) {
+                dotH += histA[i] * histB[i]
+                normHA += histA[i] * histA[i]
+                normHB += histB[i] * histB[i]
+            }
+            val histSim = if (normHA > 1e-6 && normHB > 1e-6) dotH / (sqrt(normHA) * sqrt(normHB)) else 0.0
+
+            var cov = 0.0; var varA = 0.0; var varB = 0.0
+            for (i in 0 until n) {
+                val da = lumA[i] - meanA
+                val db = lumB[i] - meanB
+                cov += da * db
+                varA += da * da
+                varB += db * db
+            }
+            val ncc = if (varA > 1e-6 && varB > 1e-6) cov / (sqrt(varA) * sqrt(varB)) else 0.0
+            val ncc01 = ((ncc + 1.0) * 0.5).coerceIn(0.0, 1.0)
+
+            (0.5 * histSim + 0.5 * ncc01).coerceIn(0.0, 1.0)
+        } finally {
+            if (a !== liveBmp && !a.isRecycled) a.recycle()
+            if (b !== kfBmp && !b.isRecycled) b.recycle()
+            if (!kfBmp.isRecycled) kfBmp.recycle()
+        }
     }
 
     private fun ok(call: ToolCall, text: String) = ToolResult(call.id, call.name, text, isError = false)

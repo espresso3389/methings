@@ -37,6 +37,7 @@ import kotlin.math.sin
  */
 class MiniSlamEngine(
     private val cellSizeM: Double = 0.25,
+    private val stateFile: File? = null,
 ) {
     enum class CellState { UNKNOWN, FREE, VISITED, OBSTACLE }
 
@@ -123,8 +124,185 @@ class MiniSlamEngine(
     }
 
     init {
-        reset(0.0)
+        if (stateFile != null && stateFile.exists()) {
+            val loaded = synchronized(lock) { loadFromFileLocked(stateFile) }
+            if (!loaded) reset(0.0)
+        } else {
+            reset(0.0)
+        }
     }
+
+    fun getCurrentPoseTriple(): Triple<Double, Double, Double> = synchronized(lock) {
+        Triple(robotX, robotY, robotYawDeg)
+    }
+
+    fun setPose(x: Double, y: Double, yawDeg: Double) = synchronized(lock) {
+        robotX = x
+        robotY = y
+        robotYawDeg = normalizeYaw(yawDeg)
+        grid[toCell(robotX, robotY)] = CellState.VISITED
+        trail.add(robotX to robotY)
+        if (trail.size > 400) trail.removeAt(0)
+        publishLiveLocked()
+        saveToFileLocked()
+    }
+
+    fun getPhotoKeyframes(): List<SpatialPhotoKeyframe> = synchronized(lock) {
+        photoKeyframes.toList()
+    }
+
+    fun getLatestPhotoKeyframe(): SpatialPhotoKeyframe? = synchronized(lock) {
+        photoKeyframes.lastOrNull()
+    }
+
+    fun saveToFile() = synchronized(lock) {
+        saveToFileLocked()
+    }
+
+    private fun saveToFileLocked() {
+        val f = stateFile ?: return
+        runCatching {
+            val root = JSONObject().apply {
+                put("version", 1)
+                put("cell_size_m", cellSizeM)
+                put("robot_x", round3(robotX))
+                put("robot_y", round3(robotY))
+                put("robot_yaw_deg", round1(robotYawDeg))
+                put("photo_keyframe_seq", photoKeyframeSeq)
+                val gridArr = JSONArray()
+                for ((c, st) in grid) {
+                    if (st != CellState.UNKNOWN) {
+                        gridArr.put(JSONArray().put(c.gx).put(c.gy).put(st.ordinal))
+                    }
+                }
+                put("grid", gridArr)
+                val trailArr = JSONArray()
+                for ((tx, ty) in trail.takeLast(300)) {
+                    trailArr.put(JSONArray().put(round3(tx)).put(round3(ty)))
+                }
+                put("trail", trailArr)
+                val lmArr = JSONArray()
+                for (lm in landmarks) {
+                    lmArr.put(
+                        JSONObject()
+                            .put("x", lm.x)
+                            .put("y", lm.y)
+                            .put("yaw_deg", lm.yawDeg)
+                            .put("label", lm.label)
+                    )
+                }
+                put("landmarks", lmArr)
+                val kfArr = JSONArray()
+                for (kf in photoKeyframes) {
+                    kfArr.put(
+                        JSONObject().apply {
+                            put("id", kf.id)
+                            put("path", kf.path)
+                            put("x", kf.x)
+                            put("y", kf.y)
+                            put("z", kf.z)
+                            put("yaw_deg", kf.yawDeg)
+                            put("pitch_deg", kf.pitchDeg)
+                            if (kf.clearanceCenterM != null) put("clearance_center_m", kf.clearanceCenterM)
+                            put("ocr", kf.ocrSummary)
+                            if (kf.tag != null) put("tag", kf.tag)
+                            put("ts", kf.timestampMs)
+                        }
+                    )
+                }
+                put("photo_keyframes", kfArr)
+            }
+            val tmp = File(f.parentFile, "${f.name}.tmp")
+            tmp.writeText(root.toString())
+            if (!tmp.renameTo(f)) {
+                f.writeText(root.toString())
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun loadFromFileLocked(file: File): Boolean = runCatching {
+        val root = JSONObject(file.readText())
+        grid.clear()
+        obsVotes.clear()
+        trail.clear()
+        landmarks.clear()
+        photoKeyframes.clear()
+        robotX = root.optDouble("robot_x", 0.0)
+        robotY = root.optDouble("robot_y", 0.0)
+        robotYawDeg = normalizeYaw(root.optDouble("robot_yaw_deg", 0.0))
+        photoKeyframeSeq = root.optInt("photo_keyframe_seq", 0)
+        val states = CellState.entries
+        val gridArr = root.optJSONArray("grid")
+        if (gridArr != null) {
+            for (i in 0 until gridArr.length()) {
+                val item = gridArr.optJSONArray(i) ?: continue
+                if (item.length() >= 3) {
+                    val ord = item.optInt(2, 0).coerceIn(0, states.lastIndex)
+                    grid[GridCell(item.optInt(0), item.optInt(1))] = states[ord]
+                }
+            }
+        }
+        val trailArr = root.optJSONArray("trail")
+        if (trailArr != null) {
+            for (i in 0 until trailArr.length()) {
+                val item = trailArr.optJSONArray(i) ?: continue
+                if (item.length() >= 2) {
+                    trail.add(item.optDouble(0) to item.optDouble(1))
+                }
+            }
+        }
+        val lmArr = root.optJSONArray("landmarks")
+        if (lmArr != null) {
+            for (i in 0 until lmArr.length()) {
+                val o = lmArr.optJSONObject(i) ?: continue
+                val label = o.optString("label", "").trim()
+                if (label.isNotEmpty()) {
+                    landmarks.add(
+                        Landmark(
+                            x = o.optDouble("x", 0.0),
+                            y = o.optDouble("y", 0.0),
+                            yawDeg = o.optDouble("yaw_deg", 0.0),
+                            label = label,
+                        )
+                    )
+                }
+            }
+        }
+        val kfArr = root.optJSONArray("photo_keyframes")
+        if (kfArr != null) {
+            for (i in 0 until kfArr.length()) {
+                val o = kfArr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val path = o.optString("path", "").trim()
+                if (id.isNotEmpty() && path.isNotEmpty()) {
+                    photoKeyframes.add(
+                        SpatialPhotoKeyframe(
+                            id = id,
+                            path = path,
+                            x = o.optDouble("x", 0.0),
+                            y = o.optDouble("y", 0.0),
+                            z = o.optDouble("z", 0.0),
+                            yawDeg = o.optDouble("yaw_deg", 0.0),
+                            pitchDeg = o.optDouble("pitch_deg", 0.0),
+                            clearanceCenterM = if (o.has("clearance_center_m")) o.optDouble("clearance_center_m") else null,
+                            ocrSummary = o.optString("ocr", ""),
+                            tag = o.optString("tag", "").takeIf { it.isNotBlank() },
+                            timestampMs = o.optLong("ts", System.currentTimeMillis()),
+                        )
+                    )
+                }
+            }
+        }
+        if (grid.isEmpty()) {
+            grid[toCell(robotX, robotY)] = CellState.VISITED
+        }
+        if (trail.isEmpty()) {
+            trail.add(robotX to robotY)
+        }
+        publishLiveLocked()
+        true
+    }.getOrDefault(false)
 
     fun reset(initialYawDeg: Double = 0.0) = synchronized(lock) {
         grid.clear()
@@ -145,6 +323,7 @@ class MiniSlamEngine(
         grid[GridCell(0, 0)] = CellState.VISITED
         trail.add(0.0 to 0.0)
         publishLiveLocked()
+        saveToFileLocked()
     }
 
     fun updateHeading(yawDeg: Double) = synchronized(lock) {
@@ -404,6 +583,7 @@ class MiniSlamEngine(
         landmarks.add(Landmark(round2(lx), round2(ly), round1(heading), label.take(32)))
         if (landmarks.size > 40) landmarks.removeAt(0)
         publishLiveLocked()
+        saveToFileLocked()
         statusJsonLocked()
     }
 
@@ -441,6 +621,7 @@ class MiniSlamEngine(
         )
         if (photoKeyframes.size > 120) photoKeyframes.removeAt(0)
         publishLiveLocked()
+        saveToFileLocked()
         id
     }
 
@@ -450,6 +631,7 @@ class MiniSlamEngine(
         val updated = photoKeyframes[idx].copy(tag = tag.trim().take(48))
         photoKeyframes[idx] = updated
         publishLiveLocked()
+        saveToFileLocked()
         JSONObject()
             .put("ok", true)
             .put("id", updated.id)
@@ -769,6 +951,149 @@ class MiniSlamEngine(
         recentGoals.addLast(cell)
         while (recentGoals.size > 8) {
             recentGoals.removeFirst()
+        }
+    }
+
+    /**
+     * BFS obstacle-avoiding navigation guidance toward a specific map coordinate, landmark, or photo keyframe.
+     * Returns the immediate lookahead waypoint, steering angle (`turn_delta_deg`), distance, and `goal_reached`.
+     */
+    fun navigateTo(
+        targetX: Double? = null,
+        targetY: Double? = null,
+        targetYawDeg: Double? = null,
+        landmarkName: String? = null,
+        photoKeyframeId: String? = null,
+        toleranceM: Double = 0.25,
+    ): JSONObject = synchronized(lock) {
+        var gx = targetX
+        var gy = targetY
+        var gYaw = targetYawDeg
+        var resolvedFrom = "coordinates"
+
+        if (!photoKeyframeId.isNullOrBlank()) {
+            val needle = photoKeyframeId.trim().removePrefix("#")
+            val kf = photoKeyframes.lastOrNull { it.id.equals(needle, ignoreCase = true) }
+                ?: photoKeyframes.lastOrNull { it.tag?.equals(needle, ignoreCase = true) == true }
+            if (kf == null) {
+                return@synchronized JSONObject()
+                    .put("ok", false)
+                    .put("error", "photo_keyframe_not_found: $photoKeyframeId")
+            }
+            gx = kf.x
+            gy = kf.y
+            if (gYaw == null) gYaw = kf.yawDeg
+            resolvedFrom = "photo_keyframe:${kf.id}"
+        } else if (!landmarkName.isNullOrBlank()) {
+            val needle = landmarkName.trim().lowercase()
+            val lm = landmarks.lastOrNull { it.label.lowercase() == needle }
+                ?: landmarks.lastOrNull { it.label.lowercase().contains(needle) }
+            if (lm != null) {
+                gx = lm.x
+                gy = lm.y
+                if (gYaw == null) gYaw = lm.yawDeg
+                resolvedFrom = "landmark:${lm.label}"
+            } else {
+                val kf = photoKeyframes.lastOrNull { it.tag?.lowercase()?.contains(needle) == true }
+                    ?: photoKeyframes.lastOrNull { it.ocrSummary.lowercase().contains(needle) }
+                if (kf == null) {
+                    return@synchronized JSONObject()
+                        .put("ok", false)
+                        .put("error", "landmark_not_found: $landmarkName")
+                }
+                gx = kf.x
+                gy = kf.y
+                if (gYaw == null) gYaw = kf.yawDeg
+                resolvedFrom = "photo_tag:${kf.id}"
+            }
+        }
+
+        if (gx == null || gy == null) {
+            return@synchronized JSONObject()
+                .put("ok", false)
+                .put("error", "Specify target_x & target_y, landmark_name, or photo_keyframe_id")
+        }
+
+        val tol = toleranceM.coerceIn(0.10, 1.5)
+        val distToGoal = hypot(gx - robotX, gy - robotY)
+        val curCell = toCell(robotX, robotY)
+        var goalCell = toCell(gx, gy)
+
+        // If the exact goal cell is marked OBSTACLE (e.g. toy on a shelf/wall), approach its closest non-obstacle neighbor
+        if (grid[goalCell] == CellState.OBSTACLE) {
+            val neighbors = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 1 to 1, 1 to -1, -1 to 1, -1 to -1)
+            val bestNb = neighbors
+                .map { (ox, oy) -> GridCell(goalCell.gx + ox, goalCell.gy + oy) }
+                .filter { grid[it] != CellState.OBSTACLE }
+                .minByOrNull { hypot(it.gx * cellSizeM - robotX, it.gy * cellSizeM - robotY) }
+            if (bestNb != null) goalCell = bestNb
+        }
+
+        val path = findBfsPathLocked(curCell, goalCell)
+        var wpX = gx
+        var wpY = gy
+        var pathCells = 0
+        var pathFound = false
+        if (path != null && path.size >= 2) {
+            pathFound = true
+            pathCells = path.size - 1
+            val maxStep = min(6, path.lastIndex)
+            var chosen = path[min(2, path.lastIndex)]
+            for (i in maxStep downTo 1) {
+                if (isLineOfSightClear(curCell, path[i])) {
+                    chosen = path[i]
+                    break
+                }
+            }
+            if (chosen == goalCell) {
+                wpX = gx
+                wpY = gy
+            } else {
+                wpX = chosen.gx * cellSizeM
+                wpY = chosen.gy * cellSizeM
+            }
+        }
+
+        val goalReached = distToGoal <= tol
+        val steerYaw = if (goalReached && gYaw != null) {
+            normalizeYaw(gYaw)
+        } else {
+            normalizeYaw(Math.toDegrees(atan2(wpX - robotX, wpY - robotY)))
+        }
+        val turnDelta = round1(shortestAngleDelta(robotYawDeg, steerYaw))
+        val wpDist = hypot(wpX - robotX, wpY - robotY)
+
+        lastSuggestion = FrontierSuggestion(
+            hasFrontier = !goalReached,
+            targetX = round2(gx),
+            targetY = round2(gy),
+            targetYawDeg = round1(steerYaw),
+            turnDeltaDeg = turnDelta,
+            distanceM = round2(distToGoal),
+            reason = if (goalReached) "Arrived at $resolvedFrom" else "Navigating to $resolvedFrom",
+        )
+        publishLiveLocked()
+
+        JSONObject().apply {
+            put("ok", true)
+            put("resolved_from", resolvedFrom)
+            put("goal_reached", goalReached)
+            put("target_x", round2(gx))
+            put("target_y", round2(gy))
+            if (gYaw != null) {
+                put("target_yaw_deg", round1(normalizeYaw(gYaw)))
+                put("final_yaw_delta_deg", round1(shortestAngleDelta(robotYawDeg, normalizeYaw(gYaw))))
+            }
+            put("distance_m", round2(distToGoal))
+            put("waypoint_x", round2(wpX))
+            put("waypoint_y", round2(wpY))
+            put("waypoint_distance_m", round2(wpDist))
+            put("target_heading_deg", round1(steerYaw))
+            put("turn_delta_deg", turnDelta)
+            put("path_found", pathFound)
+            put("path_cells", pathCells)
+            put("path_length_m", round2(if (pathFound) pathCells * cellSizeM else distToGoal))
+            put("pose", poseJsonLocked())
         }
     }
 
