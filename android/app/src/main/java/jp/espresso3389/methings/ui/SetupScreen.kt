@@ -13,7 +13,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,12 +59,11 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import jp.espresso3389.methings.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1121,83 +1120,38 @@ private fun TermuxCliHarnessCard(
 
 @Composable
 private fun CliBrandIcon(cli: CliHarness) {
-    val bgColor = when (cli) {
-        CliHarness.ANTIGRAVITY -> Color(0xFF151E38)
-        CliHarness.CLAUDE -> Color(0xFF2B1A14)
-        CliHarness.CODEX -> Color(0xFF0E2620)
+    val resId = when (cli) {
+        CliHarness.ANTIGRAVITY -> R.drawable.ic_brand_antigravity
+        CliHarness.CLAUDE -> R.drawable.ic_brand_claude
+        CliHarness.CODEX -> R.drawable.ic_brand_codex
     }
-    val borderColor = when (cli) {
-        CliHarness.ANTIGRAVITY -> Color(0xFF60A5FA).copy(alpha = 0.45f)
-        CliHarness.CLAUDE -> Color(0xFFD97757).copy(alpha = 0.55f)
-        CliHarness.CODEX -> Color(0xFF10A37F).copy(alpha = 0.55f)
+    val tileBg = when (cli) {
+        CliHarness.ANTIGRAVITY -> Color.White
+        CliHarness.CLAUDE -> Color(0xFFD97757)
+        CliHarness.CODEX -> Color.White
+    }
+    val innerPad = when (cli) {
+        CliHarness.CLAUDE -> 0.dp
+        else -> 4.dp
     }
     Surface(
         modifier = Modifier.size(34.dp),
-        color = bgColor,
+        color = tileBg,
         shape = RoundedCornerShape(9.dp),
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.dp, MethingsColors.Border),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Canvas(modifier = Modifier.size(20.dp)) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val r = size.minDimension * 0.44f
-                when (cli) {
-                    CliHarness.ANTIGRAVITY -> {
-                        // Crisp 4-point Gemini/Antigravity sparkle + orbit ring
-                        val star = Path().apply {
-                            moveTo(cx, cy - r)
-                            quadraticTo(cx, cy, cx + r, cy)
-                            quadraticTo(cx, cy, cx, cy + r)
-                            quadraticTo(cx, cy, cx - r, cy)
-                            quadraticTo(cx, cy, cx, cy - r)
-                            close()
-                        }
-                        drawPath(star, color = Color(0xFF60A5FA))
-                        drawCircle(
-                            color = Color(0xFFA78BFA),
-                            radius = r * 0.28f,
-                            center = Offset(cx, cy),
-                        )
-                    }
-                    CliHarness.CLAUDE -> {
-                        // Warm terracotta 8-ray starburst
-                        val rayColor = Color(0xFFD97757)
-                        for (i in 0 until 8) {
-                            val angle = Math.toRadians(i * 45.0)
-                            val dx = (kotlin.math.cos(angle) * r).toFloat()
-                            val dy = (kotlin.math.sin(angle) * r).toFloat()
-                            drawLine(
-                                color = rayColor,
-                                start = Offset(cx, cy),
-                                end = Offset(cx + dx, cy + dy),
-                                strokeWidth = 2.4f,
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                        drawCircle(color = Color(0xFFF3B59B), radius = r * 0.24f, center = Offset(cx, cy))
-                    }
-                    CliHarness.CODEX -> {
-                        // Geometric emerald hexagon + inner ring
-                        val hex = Path().apply {
-                            for (i in 0 until 6) {
-                                val angle = Math.toRadians(i * 60.0 - 30.0)
-                                val px = cx + (kotlin.math.cos(angle) * r).toFloat()
-                                val py = cy + (kotlin.math.sin(angle) * r).toFloat()
-                                if (i == 0) moveTo(px, py) else lineTo(px, py)
-                            }
-                            close()
-                        }
-                        drawPath(hex, color = Color(0xFF10A37F), style = Stroke(width = 2.3f))
-                        drawCircle(
-                            color = Color(0xFF6EE7B7),
-                            radius = r * 0.34f,
-                            center = Offset(cx, cy),
-                            style = Stroke(width = 2.0f),
-                        )
-                    }
-                }
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPad),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(id = resId),
+                contentDescription = cli.displayName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
