@@ -839,13 +839,27 @@ EOF
             chmod +x /usr/local/bin/methings-open
             ln -sf /usr/local/bin/methings-open /usr/local/bin/xdg-open
             export BROWSER=/usr/local/bin/methings-open
+            export DISPLAY=:0
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export TERM=xterm-256color
-            rm -f $fifo
+            rm -f $fifo /tmp/methings_auth_tty_${cli.id}.log
+            touch /tmp/methings_auth_tty_${cli.id}.log
             mkfifo $fifo
             exec 3<> $fifo
+            (
+              for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                sleep 1
+                U=${'$'}(tr '\r' '\n' < /tmp/methings_auth_tty_${cli.id}.log | grep -oE 'https://(auth\.openai\.com|claude\.ai|accounts\.google\.com)[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
+                if [ -n "${'$'}U" ]; then
+                  /usr/local/bin/methings-open "${'$'}U"
+                  break
+                fi
+              done
+            ) &
+            WATCH_PID=${'$'}!
             $autoEnter
             timeout 240 script -qfc '$targetCmd' /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
+            kill ${'$'}WATCH_PID 2>/dev/null || true
             exec 3>&-
             rm -f $fifo
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
