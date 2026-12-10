@@ -56,6 +56,7 @@ data class TermuxStatus(
     val installingCli: CliHarness? = null,
     val checkingCli: CliHarness? = null,
     val checkingUpdates: Boolean = false,
+    val cliVersions: Map<CliHarness, String> = emptyMap(),
     val cliUpdates: Map<CliHarness, CliUpdateInfo> = emptyMap(),
     val updatingQueue: List<CliHarness> = emptyList(),
     val healthResults: Map<CliHarness, Pair<Boolean, String>> = emptyMap(),
@@ -147,22 +148,34 @@ class TermuxBootstrapManager(private val context: Context) {
 
         val inner = """
             export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-            INST=""; AUTH=""
+            INST=""; AUTH=""; VERS=""
             add_i() { [ -n "${'$'}INST" ] && INST="${'$'}INST,"; INST="${'$'}INST\"${'$'}1\""; }
             add_a() { [ -n "${'$'}AUTH" ] && AUTH="${'$'}AUTH,"; AUTH="${'$'}AUTH\"${'$'}1\""; }
-            if [ -x /root/.local/bin/agy ]; then add_i agy; fi
-            if command -v claude >/dev/null 2>&1; then add_i claude; fi
-            if command -v codex >/dev/null 2>&1; then add_i codex; fi
+            add_v() { [ -z "${'$'}2" ] && return; [ -n "${'$'}VERS" ] && VERS="${'$'}VERS,"; VERS="${'$'}VERS\"${'$'}1\":\"${'$'}2\""; }
+            if [ -x /root/.local/bin/agy ]; then
+              add_i agy
+              V=${'$'}(/root/.local/bin/agy --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              add_v agy "${'$'}V"
+            fi
+            if command -v claude >/dev/null 2>&1; then
+              add_i claude
+              V=${'$'}(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              add_v claude "${'$'}V"
+            fi
+            if command -v codex >/dev/null 2>&1; then
+              add_i codex
+              V=${'$'}(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              add_v codex "${'$'}V"
+            fi
             if [ -s /root/.gemini/antigravity-cli/antigravity-oauth-token ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a agy; fi
             if [ -s /root/.claude/.credentials.json ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
             if [ -s /root/.codex/auth.json ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-              -d "{\"event\":\"state_sync\",\"base\":true,\"installed\":[${'$'}INST],\"authed\":[${'$'}AUTH]}" >/dev/null 2>&1 || true
+              -d "{\"event\":\"state_sync\",\"base\":true,\"installed\":[${'$'}INST],\"authed\":[${'$'}AUTH],\"versions\":{${'$'}VERS}}" >/dev/null 2>&1 || true
         """.trimIndent()
         val script = """
-            if [ -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-              proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-            fi
+            exec > "${'$'}HOME/methings_sync.log" 2>&1
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' || true
         """.trimIndent()
         runTermuxBash(script, _status.value.statusText, background = true)
     }
@@ -266,8 +279,10 @@ class TermuxBootstrapManager(private val context: Context) {
             val baseReady = json.optBoolean("base", _status.value.baseUbuntuReady)
             val instArr = json.optJSONArray("installed")
             val authArr = json.optJSONArray("authed")
+            val versObj = json.optJSONObject("versions")
             val instSet = mutableSetOf<CliHarness>()
             val authSet = mutableSetOf<CliHarness>()
+            val verMap = _status.value.cliVersions.toMutableMap()
             if (instArr != null) {
                 for (i in 0 until instArr.length()) {
                     val id = instArr.optString(i)
@@ -278,6 +293,12 @@ class TermuxBootstrapManager(private val context: Context) {
                 for (i in 0 until authArr.length()) {
                     val id = authArr.optString(i)
                     CliHarness.entries.firstOrNull { it.id == id }?.let { authSet.add(it) }
+                }
+            }
+            if (versObj != null) {
+                CliHarness.entries.forEach { cli ->
+                    val v = versObj.optString(cli.id, "").trim()
+                    if (v.isNotEmpty()) verMap[cli] = v
                 }
             }
             prefs.edit()
@@ -291,6 +312,17 @@ class TermuxBootstrapManager(private val context: Context) {
                 baseUbuntuReady = baseReady,
                 installedClis = instSet,
                 authenticatedClis = authSet,
+                cliVersions = verMap,
+            )
+            return
+        }
+        if (event == "auth_failed") {
+            val msg = json.optString("message", "サインインが完了しませんでした")
+            _status.value = _status.value.copy(
+                authenticatingCli = null,
+                pendingAuthUrl = null,
+                pendingDeviceCode = null,
+                statusText = msg,
             )
             return
         }
@@ -350,6 +382,7 @@ class TermuxBootstrapManager(private val context: Context) {
         if (event == "update_check_result") {
             val items = json.optJSONArray("items")
             val map = _status.value.cliUpdates.toMutableMap()
+            val verMap = _status.value.cliVersions.toMutableMap()
             if (items != null) {
                 for (i in 0 until items.length()) {
                     val obj = items.optJSONObject(i) ?: continue
@@ -358,6 +391,7 @@ class TermuxBootstrapManager(private val context: Context) {
                     val lat = obj.optString("latest", "").trim()
                     val hasUpd = obj.optBoolean("has_update", false) ||
                         (cur.isNotEmpty() && lat.isNotEmpty() && cur != lat)
+                    if (cur.isNotEmpty()) verMap[cli] = cur
                     map[cli] = CliUpdateInfo(cli, cur.ifEmpty { "?" }, lat.ifEmpty { cur.ifEmpty { "?" } }, hasUpd)
                 }
             }
@@ -365,6 +399,7 @@ class TermuxBootstrapManager(private val context: Context) {
             val availCount = map.values.count { it.hasUpdate }
             _status.value = _status.value.copy(
                 checkingUpdates = false,
+                cliVersions = verMap,
                 cliUpdates = map,
                 statusText = if (availCount > 0) "${availCount}件の CLI アップデートがあります" else "すべての CLI は最新です",
             )
@@ -751,7 +786,7 @@ class TermuxBootstrapManager(private val context: Context) {
             report 15 "[1/3] Termux に proot-distro を導入中..." false
             apt-get update -y
             apt-get install -y -o Dpkg::Options::="--force-confold" openssl proot-distro curl
-            if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
+            if ! proot-distro login ubuntu -- true >/dev/null 2>&1; then
               report 40 "[2/3] Ubuntu arm64 をダウンロード＆展開中..." false
               proot-distro install ubuntu
             else
@@ -893,6 +928,11 @@ EOF
         } else {
             ""
         }
+        val credCheck = when (cli) {
+            CliHarness.ANTIGRAVITY -> "[ -s /root/.gemini/antigravity-cli/antigravity-oauth-token ]"
+            CliHarness.CLAUDE -> "[ -s /root/.claude/.credentials.json ]"
+            CliHarness.CODEX -> "[ -s /root/.codex/auth.json ]"
+        }
         val inner = """
             set -e
             cat <<'EOF' > /usr/local/bin/methings-open
@@ -929,8 +969,13 @@ EOF
             kill ${'$'}WATCH_PID 2>/dev/null || true
             exec 3>&-
             rm -f $fifo
-            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-              -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
+            if $credCheck; then
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
+            else
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d '{"event":"auth_failed","cli":"${cli.id}","message":"サインインが完了しませんでした"}' >/dev/null 2>&1 || true
+            fi
         """.trimIndent()
 
         val script = """

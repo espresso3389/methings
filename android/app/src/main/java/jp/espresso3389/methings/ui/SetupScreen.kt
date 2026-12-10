@@ -31,7 +31,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1062,6 +1065,8 @@ private fun TermuxCliHarnessCard(
                     val isThisChecking = termuxState.checkingCli == cli
                     val health = termuxState.healthResults[cli]
                     val updInfo = termuxState.cliUpdates[cli]
+                    val currentVer = termuxState.cliVersions[cli]
+                        ?: updInfo?.currentVersion?.takeIf { it.isNotBlank() && it != "?" }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF0E131D),
@@ -1091,18 +1096,30 @@ private fun TermuxCliHarnessCard(
                                 CliBrandIcon(cli = cli)
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = cli.displayName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MethingsColors.TextPrimary,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = cli.displayName,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MethingsColors.TextPrimary,
+                                        )
+                                        if (installed && currentVer != null) {
+                                            Text(
+                                                text = "v$currentVer",
+                                                fontSize = 11.sp,
+                                                color = if (updInfo?.hasUpdate == true) MethingsColors.Amber else MethingsColors.TextSecondary,
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = when {
                                             isThisInstalling -> termuxState.runningJobLabel ?: "導入中..."
                                             isThisChecking -> "MCP & LLM 疎通確認中..."
                                             health != null -> health.second
                                             updInfo?.hasUpdate == true -> "更新あり: v${updInfo.currentVersion} → v${updInfo.latestVersion}"
-                                            authed -> "v${updInfo?.currentVersion ?: "最新"}・MCP接続OK"
+                                            authed -> "MCP接続OK"
                                             installed -> "サインインが必要です"
                                             else -> cli.subtitle
                                         },
@@ -1111,6 +1128,7 @@ private fun TermuxCliHarnessCard(
                                             isThisInstalling || isThisChecking -> MethingsColors.Cyan
                                             health?.first == true -> MethingsColors.Emerald
                                             health?.first == false -> MethingsColors.Amber
+                                            updInfo?.hasUpdate == true -> MethingsColors.Amber
                                             authed -> MethingsColors.Emerald
                                             installed -> MethingsColors.Amber
                                             else -> MethingsColors.TextSecondary
@@ -1151,11 +1169,12 @@ private fun TermuxCliHarnessCard(
                                     }
                                 }
                             }
-                            // Clean dedicated action row for installed CLIs (distinct Sign-In vs Signed-In + Sign-Out)
+                            // Clean action row: prominent primary button + compact icon buttons for secondary actions
                             if (installed && !isThisInstalling) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (!authed) {
                                         Button(
@@ -1174,13 +1193,6 @@ private fun TermuxCliHarnessCard(
                                         ) {
                                             Text("サインイン", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
-                                        OutlinedButton(
-                                            enabled = !anyBusy,
-                                            shape = RoundedCornerShape(8.dp),
-                                            onClick = { app.termuxBootstrap.updateCli(cli) },
-                                        ) {
-                                            Text("更新", fontSize = 12.sp)
-                                        }
                                     } else {
                                         Button(
                                             modifier = Modifier.weight(1f),
@@ -1198,20 +1210,71 @@ private fun TermuxCliHarnessCard(
                                                 fontWeight = FontWeight.SemiBold,
                                             )
                                         }
-                                        OutlinedButton(
-                                            enabled = !anyBusy,
+                                        // Re-sign-in icon button
+                                        Surface(
                                             shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF141B29),
+                                            border = BorderStroke(1.dp, MethingsColors.Border),
+                                        ) {
+                                            IconButton(
+                                                modifier = Modifier.size(36.dp),
+                                                enabled = !anyBusy,
+                                                onClick = {
+                                                    signInApiKeyMode = false
+                                                    signInApiKeyText = ""
+                                                    pendingSignInCli = cli
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.VpnKey,
+                                                    contentDescription = "再サインイン",
+                                                    tint = MethingsColors.TextSecondary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // Update icon button
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (updInfo?.hasUpdate == true) MethingsColors.AmberDim else Color(0xFF141B29),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (updInfo?.hasUpdate == true) MethingsColors.Amber.copy(alpha = 0.6f) else MethingsColors.Border,
+                                        ),
+                                    ) {
+                                        IconButton(
+                                            modifier = Modifier.size(36.dp),
+                                            enabled = !anyBusy,
                                             onClick = { app.termuxBootstrap.updateCli(cli) },
                                         ) {
-                                            Text("更新", fontSize = 12.sp)
+                                            Icon(
+                                                imageVector = Icons.Default.SystemUpdateAlt,
+                                                contentDescription = "更新",
+                                                tint = if (updInfo?.hasUpdate == true) MethingsColors.Amber else MethingsColors.TextSecondary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
                                         }
-                                        OutlinedButton(
-                                            enabled = !anyBusy,
+                                    }
+                                    if (authed) {
+                                        // Sign-out icon button (opens confirmation dialog)
+                                        Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, MethingsColors.Amber.copy(alpha = 0.55f)),
-                                            onClick = { pendingSignOutCli = cli },
+                                            color = Color(0xFF141B29),
+                                            border = BorderStroke(1.dp, MethingsColors.Amber.copy(alpha = 0.45f)),
                                         ) {
-                                            Text("サインアウト", fontSize = 11.sp, color = MethingsColors.Amber)
+                                            IconButton(
+                                                modifier = Modifier.size(36.dp),
+                                                enabled = !anyBusy,
+                                                onClick = { pendingSignOutCli = cli },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Logout,
+                                                    contentDescription = "サインアウト",
+                                                    tint = MethingsColors.Amber,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
