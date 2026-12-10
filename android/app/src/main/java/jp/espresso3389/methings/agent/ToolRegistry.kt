@@ -1729,8 +1729,21 @@ class ToolRegistry(
                     runCatching { speakText("ありがとうございます。再開します。") }
                     delay(400L)
                     val post = arCoreSlam.getCurrentPose()
-                    prevX = post.x; prevY = post.y
-                    launchTicks = 0; lowSpeedTicks = 0; wasTurning = false
+                    // Try visual loop-closure first; if none matches, re-anchor at current map pose so baselineZ & poseUnreliable reset cleanly
+                    val lcHit = arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
+                        try {
+                            tryAutoLoopClosure(bmp, post, minScore = 0.68)
+                        } finally {
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                    }
+                    if (lcHit == null) {
+                        arCoreSlam.reanchorMapPose(post.x, post.y, post.yawDeg)
+                    }
+                    delay(100L)
+                    val postFixed = arCoreSlam.getCurrentPose()
+                    prevX = postFixed.x; prevY = postFixed.y
+                    launchTicks = 0; lowSpeedTicks = 0; wasTurning = false; turnTicks = 0
                     continue
                 }
 
