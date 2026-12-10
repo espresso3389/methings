@@ -582,12 +582,12 @@ EOF
             statusText = "${cli.displayName} の認証リンクを取得中...",
         )
         val loginCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "export PATH=\"\${'$'}HOME/.local/bin:\${'$'}PATH\"; agy auth login || agy"
-            CliHarness.CLAUDE -> "claude auth login || claude"
+            CliHarness.ANTIGRAVITY -> "/root/.local/bin/agy -p 'Say OK' --print-timeout 180s"
+            CliHarness.CLAUDE -> "claude auth login || claude -p 'Say OK'"
             CliHarness.CODEX -> "codex login"
         }
         val inner = """
-            set -e
+            set -eo pipefail
             cat <<'EOF' > /usr/local/bin/methings-open
 #!/bin/sh
 URL="${'$'}1"
@@ -599,6 +599,7 @@ EOF
             chmod +x /usr/local/bin/methings-open
             ln -sf /usr/local/bin/methings-open /usr/local/bin/xdg-open
             export BROWSER=/usr/local/bin/methings-open
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export TERM=xterm-256color
             ( $loginCmd ) 2>&1 | while IFS= read -r line; do
               echo "${'$'}line"
@@ -618,6 +619,13 @@ EOF
 
         val script = """
             exec > "${'$'}HOME/methings_auth_${cli.id}.log" 2>&1
+            set -eE
+            on_err() {
+              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_auth_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"auth failed: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err' ERR
             termux-wake-lock 2>/dev/null || true
             proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
         """.trimIndent()
@@ -642,7 +650,7 @@ EOF
      */
     fun launchCli(cli: CliHarness): Result<Unit> {
         val cmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy"
+            CliHarness.ANTIGRAVITY -> "/root/.local/bin/agy"
             CliHarness.CLAUDE -> "claude"
             CliHarness.CODEX -> "codex --no-daemon"
         }
