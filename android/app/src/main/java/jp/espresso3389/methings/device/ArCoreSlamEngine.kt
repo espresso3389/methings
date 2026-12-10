@@ -60,6 +60,13 @@ data class ArSlamSnapshot(
     val pitchDeg: Double = 0.0,
     val rollDeg: Double = 0.0,
     val tippedOver: Boolean = false,
+    val wasTipped: Boolean = false,
+    val recoveredUpright: Boolean = false,
+    val localizationLost: Boolean = false,
+    val lostReason: String? = null,
+    val lostX: Double? = null,
+    val lostY: Double? = null,
+    val lostYawDeg: Double? = null,
     val poseJumped: Boolean = false,
     val poseUnreliable: Boolean = false,
     val zDriftM: Double = 0.0,
@@ -85,6 +92,19 @@ data class ArSlamSnapshot(
         put("depth_supported", depthSupported)
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
+        put("was_tipped", wasTipped)
+        put("recovered_upright", recoveredUpright)
+        put("localization_lost", localizationLost)
+        if (lostReason != null) put("lost_reason", lostReason)
+        if (lostX != null && lostY != null) {
+            put(
+                "lost_pose",
+                JSONObject()
+                    .put("x", round2(lostX))
+                    .put("y", round2(lostY))
+                    .put("yaw_deg", round1(lostYawDeg ?: 0.0))
+            )
+        }
         put("pose_jumped", poseJumped)
         put("pose_unreliable", poseUnreliable)
         put("z_drift_m", round2(zDriftM))
@@ -401,12 +421,35 @@ class ArCoreSlamEngine(
             var baselineZ = 0.0
             var baselineZInitialized = false
             var poseUnreliableFlag = false
+            var localizationLostFlag = false
+            var wasTippedFlag = false
+            var lostReasonVal: String? = null
+            var lostXVal: Double? = null
+            var lostYVal: Double? = null
+            var lostYawVal: Double? = null
             var cleanTrackingStreak = 0
             var wasTracking = false
             var spikeStreak = 0
             var tippedStreak = 0
             var lastGoodPitch = 0.0
             var lastGoodRoll = 0.0
+
+            fun triggerLocalizationLost(reason: String, isTip: Boolean) {
+                if (isTip) wasTippedFlag = true
+                if (!localizationLostFlag) {
+                    localizationLostFlag = true
+                    lostReasonVal = reason
+                    val (cleanX, cleanY, cleanYaw) = slamEngine.recordLostAndRollback(
+                        rollbackMs = 2_000L,
+                        reason = reason,
+                    )
+                    lostXVal = cleanX
+                    lostYVal = cleanY
+                    lostYawVal = cleanYaw
+                }
+                poseUnreliableFlag = true
+                cleanTrackingStreak = 0
+            }
 
             while (running.get()) {
                 val frame: Frame = try {
@@ -515,20 +558,21 @@ class ArCoreSlamEngine(
                                 baselineZInitialized = true
                                 lastGoodPitch = pitchDeg
                                 lastGoodRoll = rollDeg
-                                if (stepXY > 0.50) {
-                                    poseUnreliableFlag = true
+                                if (stepXY > 0.45 || stepZ > 0.25) {
+                                    triggerLocalizationLost("pose_jump", isTip = false)
                                 }
                             }
                         } else {
                             spikeStreak = 0
                             if (relockedAfterLoss) {
-                                // Seamless relock: absorb raw ARCore origin jump into lastRaw & baselineZ
-                                // without corrupting (mx, my) or permanently locking poseUnreliable!
+                                // Tracking was lost (PAUSED -> TRACKING): ARCore's world frame may have shifted!
+                                // Roll back last ~2s, mark lost location on map, and latch localizationLost until relocalized.
                                 lastPoseJumpMs = now
                                 baselineZ = rawZ
                                 baselineZInitialized = true
                                 lastGoodPitch = pitchDeg
                                 lastGoodRoll = rollDeg
+                                triggerLocalizationLost("tracking_lost", isTip = false)
                             } else if (stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
                                 // Project ARCore raw displacement onto raw robot heading (frame-invariant forward step)
                                 val rawYawRad = Math.toRadians(rawYawDeg)
@@ -556,7 +600,7 @@ class ArCoreSlamEngine(
                         wasTracking = true
                     }
 
-                    // Apply any live relocalization reanchor immediately (clears poseUnreliable & re-baselines Z!)
+                    // Apply any live relocalization reanchor immediately (clears latched localizationLost & wasTipped!)
                     pendingReanchor.getAndSet(null)?.let { (rx, ry, ryaw) ->
                         mx = rx
                         my = ry
@@ -564,6 +608,13 @@ class ArCoreSlamEngine(
                         baselineZ = rawZ
                         baselineZInitialized = true
                         poseUnreliableFlag = false
+                        localizationLostFlag = false
+                        wasTippedFlag = false
+                        lostReasonVal = null
+                        lostXVal = null
+                        lostYVal = null
+                        lostYawVal = null
+                        cleanTrackingStreak = 0
                     }
                     val yawDeg = ((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0
 
@@ -581,12 +632,11 @@ class ArCoreSlamEngine(
                     val confirmedTipped = tippedStreak >= 3
                     if (confirmedTipped) {
                         lastTippedMs = now
-                        poseUnreliableFlag = true
-                        cleanTrackingStreak = 0
+                        triggerLocalizationLost("tipped_over", isTip = true)
                         leftDepthHist.clear()
                         centerDepthHist.clear()
                         rightDepthHist.clear()
-                    } else if (!tipped && poseUnreliableFlag && !zDriftExceeded && (now - lastPoseJumpMs) >= 1200L) {
+                    } else if (!tipped && !localizationLostFlag && poseUnreliableFlag && !zDriftExceeded && (now - lastPoseJumpMs) >= 1200L) {
                         cleanTrackingStreak++
                         if (cleanTrackingStreak >= 15) {
                             poseUnreliableFlag = false
@@ -596,8 +646,8 @@ class ArCoreSlamEngine(
                         cleanTrackingStreak = 0
                     }
                     val poseJumpedActive = (now - lastPoseJumpMs) < 1200L
-                    // Freeze 2D map writes during tip-over, recovery, pose jump, or Z-drift so broken ARCore frames NEVER double-map!
-                    val mapFrozen = tipped || confirmedTipped || (now - lastTippedMs) < 1500L || poseJumpedActive || zDriftExceeded
+                    // Freeze ALL 2D map writes while localizationLost (until slam_relocalize succeeds!), tipped, pose-jumped, or Z-drifted!
+                    val mapFrozen = localizationLostFlag || tipped || confirmedTipped || (now - lastTippedMs) < 1500L || poseJumpedActive || zDriftExceeded
 
                     // Trigger Ego-Mask self-body learning ONLY during pure rotation (>= 8 deg) before it freezes
                     var shouldUpdateEgo = false
@@ -680,6 +730,13 @@ class ArCoreSlamEngine(
                         pitchDeg = pitchDeg,
                         rollDeg = rollDeg,
                         tippedOver = confirmedTipped,
+                        wasTipped = wasTippedFlag,
+                        recoveredUpright = wasTippedFlag && !tipped && (now - lastTippedMs) >= 1000L,
+                        localizationLost = localizationLostFlag,
+                        lostReason = lostReasonVal,
+                        lostX = lostXVal,
+                        lostY = lostYVal,
+                        lostYawDeg = lostYawVal,
                         poseJumped = poseJumpedActive,
                         poseUnreliable = poseUnreliableFlag,
                         zDriftM = zDrift,

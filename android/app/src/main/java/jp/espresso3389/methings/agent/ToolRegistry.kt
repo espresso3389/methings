@@ -1086,7 +1086,7 @@ class ToolRegistry(
                                 json.put("pose_unreliable", arPose.poseUnreliable)
                             }
                             val savedPath = photo.savedPath
-                            if (savedPath.isNotBlank() && (arPose == null || !arPose.poseUnreliable)) {
+                            if (savedPath.isNotBlank() && (arPose == null || (!arPose.poseUnreliable && !arPose.localizationLost))) {
                                 val ocrSummary = photo.ocrTexts.joinToString(" | ") { it.text }.take(160)
                                 val pkfId = if (arPose != null && arPose.trackingState == "TRACKING") {
                                     slamEngine.recordPhotoKeyframe(
@@ -1756,6 +1756,10 @@ class ToolRegistry(
                 prevX = snap.x; prevY = snap.y
 
                 if (stopOnTip && snap.tippedOver) { stopReason = "tipped_over"; break }
+                if (stopOnTip && snap.localizationLost) {
+                    stopReason = if (snap.wasTipped) "tipped_over" else "localization_lost"
+                    break
+                }
                 if (stopOnTip && (abs(snap.pitchDeg) > 22.0 || abs(snap.rollDeg) > 24.0)) { stopReason = "pitch_warning"; break }
                 if (stopOnBump && snap.bumpDetected) { stopReason = "bump"; break }
                 val cMin = snap.centerMinM
@@ -1821,6 +1825,9 @@ class ToolRegistry(
                 put("pose", end.toJson().getJSONObject("pose"))
                 put("clearance", end.toJson().getJSONObject("clearance"))
                 put("pose_unreliable", end.poseUnreliable)
+                put("localization_lost", end.localizationLost)
+                put("was_tipped", end.wasTipped)
+                put("recovered_upright", end.recoveredUpright)
             }.toString()
         )
     }

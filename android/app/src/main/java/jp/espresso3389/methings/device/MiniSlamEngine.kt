@@ -50,6 +50,25 @@ class MiniSlamEngine(
         val label: String,
     )
 
+    data class LostMarker(
+        val x: Double,
+        val y: Double,
+        val yawDeg: Double,
+        val reason: String,
+        val timestampMs: Long = System.currentTimeMillis(),
+    )
+
+    private data class MapCheckpoint(
+        val timestampMs: Long,
+        val grid: HashMap<GridCell, CellState>,
+        val obsVotes: HashMap<GridCell, Int>,
+        val trailSize: Int,
+        val photoCount: Int,
+        val robotX: Double,
+        val robotY: Double,
+        val robotYawDeg: Double,
+    )
+
     data class SpatialPhotoKeyframe(
         val id: String,
         val path: String,
@@ -91,6 +110,9 @@ class MiniSlamEngine(
     private val obsVotes = HashMap<GridCell, Int>()
     private val trail = mutableListOf<Pair<Double, Double>>()
     private val landmarks = mutableListOf<Landmark>()
+    private val lostMarkers = mutableListOf<LostMarker>()
+    private val checkpointHistory = ArrayDeque<MapCheckpoint>()
+    private var lastCheckpointMs: Long = 0L
     private val photoKeyframes = mutableListOf<SpatialPhotoKeyframe>()
     private var photoKeyframeSeq: Int = 0
     private var revisionCounter: Long = 0L
@@ -192,6 +214,18 @@ class MiniSlamEngine(
                     )
                 }
                 put("landmarks", lmArr)
+                val lostArr = JSONArray()
+                for (m in lostMarkers) {
+                    lostArr.put(
+                        JSONObject()
+                            .put("x", round2(m.x))
+                            .put("y", round2(m.y))
+                            .put("yaw_deg", round1(m.yawDeg))
+                            .put("reason", m.reason)
+                            .put("ts", m.timestampMs)
+                    )
+                }
+                put("lost_markers", lostArr)
                 val kfArr = JSONArray()
                 for (kf in photoKeyframes) {
                     kfArr.put(
@@ -227,6 +261,9 @@ class MiniSlamEngine(
         obsVotes.clear()
         trail.clear()
         landmarks.clear()
+        lostMarkers.clear()
+        checkpointHistory.clear()
+        lastCheckpointMs = 0L
         photoKeyframes.clear()
         robotX = root.optDouble("robot_x", 0.0)
         robotY = root.optDouble("robot_y", 0.0)
@@ -283,6 +320,21 @@ class MiniSlamEngine(
                 }
             }
         }
+        val lostArr = root.optJSONArray("lost_markers")
+        if (lostArr != null) {
+            for (i in 0 until lostArr.length()) {
+                val o = lostArr.optJSONObject(i) ?: continue
+                lostMarkers.add(
+                    LostMarker(
+                        x = o.optDouble("x", 0.0),
+                        y = o.optDouble("y", 0.0),
+                        yawDeg = o.optDouble("yaw_deg", 0.0),
+                        reason = o.optString("reason", "tracking_lost"),
+                        timestampMs = o.optLong("ts", System.currentTimeMillis()),
+                    )
+                )
+            }
+        }
         val kfArr = root.optJSONArray("photo_keyframes")
         if (kfArr != null) {
             for (i in 0 until kfArr.length()) {
@@ -323,6 +375,9 @@ class MiniSlamEngine(
         obsVotes.clear()
         trail.clear()
         landmarks.clear()
+        lostMarkers.clear()
+        checkpointHistory.clear()
+        lastCheckpointMs = 0L
         photoKeyframes.clear()
         photoKeyframeSeq = 0
         robotX = 0.0
@@ -350,6 +405,23 @@ class MiniSlamEngine(
      * marking traversed cells as VISITED and appending to the trail when moved >= 5cm.
      */
     fun updateTruePose(x: Double, y: Double, yawDeg: Double) = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        if (now - lastCheckpointMs >= 500L) {
+            lastCheckpointMs = now
+            checkpointHistory.addLast(
+                MapCheckpoint(
+                    timestampMs = now,
+                    grid = HashMap(grid),
+                    obsVotes = HashMap(obsVotes),
+                    trailSize = trail.size,
+                    photoCount = photoKeyframes.size,
+                    robotX = robotX,
+                    robotY = robotY,
+                    robotYawDeg = robotYawDeg,
+                )
+            )
+            while (checkpointHistory.size > 8) checkpointHistory.removeFirst()
+        }
         robotYawDeg = normalizeYaw(yawDeg)
         val dist = hypot(x - robotX, y - robotY)
         if (dist >= 0.05) {
@@ -371,6 +443,50 @@ class MiniSlamEngine(
         }
         publishLiveLocked()
     }
+
+    /**
+     * Rolls back recent map mutations (default last ~2 seconds) when a tip-over or tracking-loss occurs,
+     * discards any corrupted cells/trail/photos painted during the fall, and records a LostMarker at
+     * the clean last-known pose. Returns the clean pose `(x, y, yawDeg)`.
+     */
+    fun recordLostAndRollback(rollbackMs: Long = 2_000L, reason: String = "tracking_lost"): Triple<Double, Double, Double> =
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val targetTs = now - rollbackMs.coerceIn(0L, 4_000L)
+            val cp = checkpointHistory.lastOrNull { it.timestampMs <= targetTs } ?: checkpointHistory.firstOrNull()
+            if (cp != null) {
+                grid.clear()
+                grid.putAll(cp.grid)
+                obsVotes.clear()
+                obsVotes.putAll(cp.obsVotes)
+                while (trail.size > cp.trailSize) trail.removeAt(trail.lastIndex)
+                while (photoKeyframes.size > cp.photoCount) photoKeyframes.removeAt(photoKeyframes.lastIndex)
+                robotX = cp.robotX
+                robotY = cp.robotY
+                robotYawDeg = cp.robotYawDeg
+            }
+            checkpointHistory.clear()
+            lastCheckpointMs = 0L
+
+            val dup = lostMarkers.lastOrNull()?.let { prev ->
+                hypot(prev.x - robotX, prev.y - robotY) < 0.25 && (now - prev.timestampMs) < 6_000L
+            } ?: false
+            if (!dup) {
+                lostMarkers.add(
+                    LostMarker(
+                        x = round2(robotX),
+                        y = round2(robotY),
+                        yawDeg = round1(robotYawDeg),
+                        reason = reason,
+                        timestampMs = now,
+                    )
+                )
+                if (lostMarkers.size > 30) lostMarkers.removeAt(0)
+            }
+            publishLiveLocked()
+            saveToFileLocked()
+            Triple(robotX, robotY, robotYawDeg)
+        }
 
     /**
      * Records a robot movement attempt and automatically classifies collision type using
@@ -1278,6 +1394,18 @@ class MiniSlamEngine(
             put("obstacles", obsArr)
             put("trail", trailArr)
             put("landmarks", lmArr)
+            val lostArr = JSONArray()
+            for (m in lostMarkers) {
+                lostArr.put(
+                    JSONObject()
+                        .put("x", round2(m.x))
+                        .put("y", round2(m.y))
+                        .put("yaw_deg", round1(m.yawDeg))
+                        .put("reason", m.reason)
+                        .put("ts", m.timestampMs)
+                )
+            }
+            put("lost_markers", lostArr)
             put("photos", photoArr)
             lastSuggestion?.let { s ->
                 if (s.hasFrontier) {
@@ -1416,6 +1544,28 @@ class MiniSlamEngine(
                     camRayPaint,
                 )
                 canvas.drawCircle(kx, ky, 3f, camDotPaint)
+            }
+
+            // Draw lost/tipped markers as amber warning triangles
+            if (lostMarkers.isNotEmpty()) {
+                val warnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
+                val warnTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#FEF3C7")
+                    textSize = 14f
+                    isFakeBoldText = true
+                }
+                for (m in lostMarkers) {
+                    val (lx, ly) = worldToPx(m.x, m.y)
+                    val tri = Path().apply {
+                        moveTo(lx, ly - 9f)
+                        lineTo(lx - 8f, ly + 6f)
+                        lineTo(lx + 8f, ly + 6f)
+                        close()
+                    }
+                    canvas.drawPath(tri, warnPaint)
+                    val lbl = if (m.reason == "tipped_over") "!TIP" else "!LOST"
+                    canvas.drawText(lbl, lx + 10f, ly + 4f, warnTextPaint)
+                }
             }
 
             // Draw robot pose arrow
@@ -1558,6 +1708,17 @@ class MiniSlamEngine(
                     .put("yaw_deg", lm.yawDeg)
             )
         }
+        val lostArr = JSONArray()
+        for (m in lostMarkers) {
+            lostArr.put(
+                JSONObject()
+                    .put("x", round2(m.x))
+                    .put("y", round2(m.y))
+                    .put("yaw_deg", round1(m.yawDeg))
+                    .put("reason", m.reason)
+                    .put("ts", m.timestampMs)
+            )
+        }
         return JSONObject()
             .put("pose", poseJsonLocked())
             .put("visited_cells", visited)
@@ -1565,6 +1726,7 @@ class MiniSlamEngine(
             .put("obstacle_cells", obstacles)
             .put("photo_keyframes_count", photoKeyframes.size)
             .put("landmarks", lmArr)
+            .put("lost_markers", lostArr)
     }
 
     private fun toCell(wx: Double, wy: Double): GridCell =

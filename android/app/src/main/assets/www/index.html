@@ -1473,6 +1473,7 @@
     const obstacles = data.obstacles || [];
     const trail = data.trail || [];
     const landmarks = data.landmarks || [];
+    const lostMarkers = data.lost_markers || [];
     const photos = data.photos || [];
 
     // Compute world bounding box
@@ -1492,6 +1493,10 @@
     for (const lm of landmarks) {
       if (lm.x < minX) minX = lm.x; if (lm.x > maxX) maxX = lm.x;
       if (lm.y < minY) minY = lm.y; if (lm.y > maxY) maxY = lm.y;
+    }
+    for (const m of lostMarkers) {
+      if (m.x < minX) minX = m.x; if (m.x > maxX) maxX = m.x;
+      if (m.y < minY) minY = m.y; if (m.y > maxY) maxY = m.y;
     }
     const padM = 0.5;
     minX -= padM; maxX += padM; minY -= padM; maxY += padM;
@@ -1605,6 +1610,28 @@
       lmPins.push({ px: lx, py: ly, lm });
     }
 
+    // Lost / Tipped warning markers (amber triangles)
+    const lostPins = [];
+    for (const m of lostMarkers) {
+      const [lx, ly] = toPx(m.x, m.y);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(lx, ly - 8);
+      ctx.lineTo(lx - 7, ly + 5);
+      ctx.lineTo(lx + 7, ly + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.2; ctx.stroke();
+      const lbl = m.reason === 'tipped_over' ? '⚠転倒' : '⚠ロスト';
+      ctx.font = 'bold 10px sans-serif';
+      const tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = 'rgba(120, 53, 15, 0.92)';
+      ctx.fillRect(lx - tw * 0.5 - 4, ly - 23, tw + 8, 14);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillText(lbl, lx - tw * 0.5, ly - 13);
+      lostPins.push({ px: lx, py: ly, marker: m });
+    }
+
     // Robot avatar + 60 deg live camera FOV cone
     const [rx, ry] = toPx(pose.x, pose.y);
     const rRad = (pose.yaw_deg || 0) * Math.PI / 180;
@@ -1639,7 +1666,7 @@
     ctx.fillText(barLabel, 14 + barPx, cssH - 9);
     ctx.fillText('N ↑', 10, 15);
 
-    return { fromPx, photoPins, lmPins };
+    return { fromPx, photoPins, lmPins, lostPins };
   }
 
   function handleSlamCanvasTap(canvas, view, ev) {
@@ -2562,7 +2589,7 @@
         $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
-        $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}`;
+        $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}${slam.localization_lost ? ' ⚠LOST(要再定位)' : ''}`;
         if ((slamExpanded || isWide) && Date.now() - lastSlamMapFetch > 1000) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
