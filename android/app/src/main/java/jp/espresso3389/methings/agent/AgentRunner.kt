@@ -24,6 +24,10 @@ data class ChatEntry(
     val text: String,
     val imageBase64Jpeg: String? = null,
     val attachmentName: String? = null,
+    val slamX: Double? = null,
+    val slamY: Double? = null,
+    val slamYawDeg: Double? = null,
+    val slamKeyframeId: String? = null,
 )
 
 data class PendingAttachment(
@@ -177,9 +181,11 @@ class AgentRunner(
         maxSteps: Int = 60,
         sender: String = "@user",
         triggerCli: Boolean? = null,
+        interrupt: Boolean = false,
+        captureNow: Boolean = false,
     ) {
         val trimmed = prompt.trim()
-        if (trimmed.isEmpty() && attachment == null) return
+        if (trimmed.isEmpty() && attachment == null && !captureNow) return
         val normalizedSender = sender.trim().ifEmpty { "@user" }
         val lower = trimmed.lowercase()
 
@@ -189,8 +195,68 @@ class AgentRunner(
         val targetsExternalOnly = (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
             !lower.contains("@agy") && !lower.contains("@claude") && !lower.contains("@codex") && !lower.contains("@all")
         val shouldTriggerCli = triggerCli ?: !targetsExternalOnly
-        if (shouldTriggerCli && _isRunning.value) return
 
+        // If interrupting an active run or capturing live view right now, run async so we freeze hardware
+        // & snap the exact frame/SLAM pose at this millisecond before dispatching the new turn.
+        val needsPreAction = (shouldTriggerCli && _isRunning.value && interrupt) || captureNow
+        if (needsPreAction) {
+            scope.launch {
+                val wasRunning = _isRunning.value
+                if (wasRunning && interrupt) {
+                    // Halt QuickJS script & M5Stack motors IMMEDIATELY, keeping ARCore SLAM alive!
+                    toolRegistry.emergencyStopHardware(stopSlam = false)
+                }
+                val snap = if (captureNow || (wasRunning && interrupt && attachment == null && toolRegistry.arCoreSlam.isRunning)) {
+                    runCatching { toolRegistry.captureInstantSnapshot(tag = "user_now") }.getOrNull()
+                } else null
+                if (wasRunning && interrupt) {
+                    cancel(stopSlam = false, silent = true)
+                }
+                val finalAttachment = attachment ?: snap?.let {
+                    PendingAttachment(
+                        name = "now_${it.keyframeId ?: "view"}.jpg",
+                        mimeType = "image/jpeg",
+                        imageBase64Jpeg = it.base64Jpeg,
+                    )
+                }
+                val effectivePrompt = trimmed.ifEmpty {
+                    if (captureNow) "今カメラに映っているこれだよ！確認してください。" else ""
+                }
+                dispatchUserMessageInternal(
+                    trimmed = effectivePrompt,
+                    attachment = finalAttachment,
+                    maxSteps = maxSteps,
+                    normalizedSender = normalizedSender,
+                    shouldTriggerCli = shouldTriggerCli,
+                    snap = snap,
+                    wasInterrupt = wasRunning && interrupt,
+                )
+            }
+            return
+        }
+
+        if (shouldTriggerCli && _isRunning.value) return
+        dispatchUserMessageInternal(
+            trimmed = trimmed,
+            attachment = attachment,
+            maxSteps = maxSteps,
+            normalizedSender = normalizedSender,
+            shouldTriggerCli = shouldTriggerCli,
+            snap = null,
+            wasInterrupt = false,
+        )
+    }
+
+    private fun dispatchUserMessageInternal(
+        trimmed: String,
+        attachment: PendingAttachment?,
+        maxSteps: Int,
+        normalizedSender: String,
+        shouldTriggerCli: Boolean,
+        snap: ToolRegistry.InstantSnapshot?,
+        wasInterrupt: Boolean,
+    ) {
+        val lower = trimmed.lowercase()
         // Auto-title session from the first user prompt
         if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
             val rawTitle = trimmed.ifBlank { attachment?.name ?: "New Chat" }
@@ -198,6 +264,13 @@ class AgentRunner(
         }
 
         val llmText = buildString {
+            if (wasInterrupt) {
+                append("[ユーザー割り込み指示 — モーターと実行中スクリプトを即時停止しました]\n")
+            }
+            if (snap != null) {
+                append("[発話瞬間のカメラ映像を自動撮影しました: ${snap.poseSummary}]\n")
+                append("(この画像は attachment_get または saved_path=${snap.savedPath} で確認できます)\n")
+            }
             if (trimmed.isNotEmpty()) append(trimmed)
             if (attachment?.textContent != null) {
                 if (isNotEmpty()) append("\n\n")
@@ -238,6 +311,10 @@ class AgentRunner(
                 text = displayText,
                 imageBase64Jpeg = attachment?.imageBase64Jpeg,
                 attachmentName = attachment?.name,
+                slamX = snap?.x,
+                slamY = snap?.y,
+                slamYawDeg = snap?.yawDeg,
+                slamKeyframeId = snap?.keyframeId,
             )
         )
         persistActiveSession()
@@ -430,7 +507,7 @@ class AgentRunner(
         }
     }
 
-    fun cancel() {
+    fun cancel(stopSlam: Boolean = true, silent: Boolean = false) {
         val hadCliRun = synchronized(streamLock) {
             val active = activeRunId != null
             activeRunId = null
@@ -439,10 +516,16 @@ class AgentRunner(
         }
         if (hadCliRun) {
             termuxBootstrap?.cancelCliChatTurn()
+            scope.launch { toolRegistry.emergencyStopHardware(stopSlam = stopSlam) }
             _isRunning.value = false
             _statusText.value = "Idle"
-            appendEntry(ChatEntry(role = ChatRole.ERROR, text = "停止しました。"))
+            if (!silent) {
+                appendEntry(ChatEntry(role = ChatRole.ERROR, text = "停止しました（スクリプト・SLAM・モーター緊急停止）。"))
+            }
             persistActiveSession()
+        } else if (!silent) {
+            // Even if no CLI turn is active, allow Stop to halt any lingering script/SLAM/motors
+            scope.launch { toolRegistry.emergencyStopHardware(stopSlam = stopSlam) }
         }
         activeJob?.cancel()
         activeJob = null
@@ -645,12 +728,37 @@ class AgentRunner(
             activeStreamEntryId = null
             _statusText.value = "MCP: $toolName"
             val preview = res.text.trim().take(360)
+            var slamX: Double? = null
+            var slamY: Double? = null
+            var slamYaw: Double? = null
+            var slamKfId: String? = null
+            if (res.imageBase64Jpeg != null && res.text.trimStart().startsWith("{")) {
+                runCatching {
+                    val obj = JSONObject(res.text)
+                    val arPose = obj.optJSONObject("ar_pose")
+                    if (arPose != null && arPose.has("x") && arPose.has("y")) {
+                        slamX = kotlin.math.round(arPose.getDouble("x") * 100.0) / 100.0
+                        slamY = kotlin.math.round(arPose.getDouble("y") * 100.0) / 100.0
+                        if (arPose.has("yaw_deg")) {
+                            slamYaw = kotlin.math.round(arPose.getDouble("yaw_deg") * 10.0) / 10.0
+                        }
+                    }
+                    if (slamYaw == null && obj.has("yaw_deg")) {
+                        slamYaw = kotlin.math.round(obj.getDouble("yaw_deg") * 10.0) / 10.0
+                    }
+                    slamKfId = obj.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
+                }
+            }
             appendEntry(
                 ChatEntry(
                     role = ChatRole.TOOL,
                     title = if (res.isError) "⚠ $toolName" else "⚡ $toolName",
                     text = preview.ifEmpty { "OK" },
                     imageBase64Jpeg = res.imageBase64Jpeg,
+                    slamX = slamX,
+                    slamY = slamY,
+                    slamYawDeg = slamYaw,
+                    slamKeyframeId = slamKfId,
                 )
             )
             persistActiveSession()

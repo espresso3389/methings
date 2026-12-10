@@ -17,6 +17,7 @@ import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -55,6 +56,112 @@ class ToolRegistry(
             latestAttachmentText = text
             latestAttachmentName = name
         }
+    }
+
+    data class InstantSnapshot(
+        val base64Jpeg: String,
+        val savedPath: String,
+        val keyframeId: String?,
+        val x: Double?,
+        val y: Double?,
+        val yawDeg: Double?,
+        val pitchDeg: Double?,
+        val poseSummary: String,
+    )
+
+    /**
+     * Immediate hardware E-Stop when the user taps Stop (or interrupts mid-run):
+     * 1. Cancels any running QuickJS `run_script` control loop immediately.
+     * 2. Stops ARCore SLAM cleanly when [stopSlam] is true (kept alive on mid-run steer interrupts).
+     * 3. Sends an immediate motor stop() over USB serial if M5Stack is open.
+     */
+    suspend fun emergencyStopHardware(stopSlam: Boolean = true) {
+        scriptEngine.cancelActiveScript()
+        if (stopSlam) {
+            runCatching { arCoreSlam.stop() }
+        }
+        if (usbSerial.isOpen) {
+            runCatching {
+                withTimeoutOrNull(1200L) {
+                    microPython.exec("try:\n stop()\nexcept:\n pass\n", timeoutMs = 1000L)
+                }
+            }
+        }
+    }
+
+    /**
+     * Captures the current camera view + SLAM pose immediately (takes ~40ms when ARCore is active)
+     * and records it as a geo-tagged PhotoKeyframe so "今見てるこれ！" never misses timing.
+     */
+    suspend fun captureInstantSnapshot(tag: String = "user_now"): InstantSnapshot? {
+        val photoRes = if (arCoreSlam.isRunning) {
+            arCoreSlam.captureLiveBitmap().fold(
+                onSuccess = { bmp ->
+                    cameraController.processExternalBitmap(
+                        srcBitmap = bmp,
+                        lens = "back",
+                        cameraId = "arcore",
+                        maxEdge = 1024,
+                        annotateOcr = false,
+                    )
+                },
+                onFailure = {
+                    cameraController.capturePhoto(lens = "back", maxEdge = 1024, flash = false, annotateOcr = false)
+                }
+            )
+        } else {
+            cameraController.capturePhoto(lens = "back", maxEdge = 1024, flash = false, annotateOcr = false)
+        }
+        val photo = photoRes.getOrNull() ?: return null
+        val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
+        val tracking = arPose != null && arPose.trackingState == "TRACKING"
+        val yawDeg = if (tracking) {
+            kotlin.math.round(arPose!!.yawDeg * 10.0) / 10.0
+        } else {
+            sensorController.readHeadingYawDeg()?.let { kotlin.math.round(it * 10.0) / 10.0 }
+        }
+        val pkfId = if (photo.savedPath.isNotBlank()) {
+            if (tracking) {
+                slamEngine.recordPhotoKeyframe(
+                    path = photo.savedPath,
+                    x = arPose!!.x,
+                    y = arPose.y,
+                    z = arPose.z,
+                    yawDeg = arPose.yawDeg,
+                    pitchDeg = arPose.pitchDeg,
+                    clearanceCenterM = arPose.centerMinM,
+                    tag = tag,
+                )
+            } else {
+                slamEngine.recordPhotoKeyframe(
+                    path = photo.savedPath,
+                    yawDeg = yawDeg ?: 0.0,
+                    tag = tag,
+                )
+            }
+        } else null
+        val xVal = if (tracking) kotlin.math.round(arPose!!.x * 100.0) / 100.0 else null
+        val yVal = if (tracking) kotlin.math.round(arPose!!.y * 100.0) / 100.0 else null
+        val pitchVal = if (tracking) kotlin.math.round(arPose!!.pitchDeg * 10.0) / 10.0 else null
+        val summary = buildString {
+            if (pkfId != null) append("keyframe=#$pkfId ")
+            if (xVal != null && yVal != null) {
+                append("SLAM=(x=${"%.2f".format(xVal)}m, y=${"%.2f".format(yVal)}m, yaw=${"%.1f".format(yawDeg ?: 0.0)}deg)")
+            } else if (yawDeg != null) {
+                append("yaw=${"%.1f".format(yawDeg)}deg")
+            }
+            if (photo.savedPath.isNotBlank()) append(" path=${photo.savedPath}")
+        }.trim()
+        return InstantSnapshot(
+            base64Jpeg = photo.jpegBase64,
+            savedPath = photo.savedPath,
+            keyframeId = pkfId,
+            x = xVal,
+            y = yVal,
+            yawDeg = yawDeg,
+            pitchDeg = pitchVal,
+            poseSummary = summary,
+        )
     }
 
     val specs: List<ToolSpec> = listOf(
@@ -790,11 +897,12 @@ class ToolRegistry(
                                 json.put("clearance", arPose.toJson().getJSONObject("clearance"))
                                 json.put("tipped_over", arPose.tippedOver)
                             }
-                            if (photo.savedPath != null) {
+                            val savedPath = photo.savedPath
+                            if (savedPath.isNotBlank()) {
                                 val ocrSummary = photo.ocrTexts.joinToString(" | ") { it.text }.take(160)
                                 val pkfId = if (arPose != null && arPose.trackingState == "TRACKING") {
                                     slamEngine.recordPhotoKeyframe(
-                                        path = photo.savedPath,
+                                        path = savedPath,
                                         x = arPose.x,
                                         y = arPose.y,
                                         z = arPose.z,
@@ -805,7 +913,7 @@ class ToolRegistry(
                                     )
                                 } else {
                                     slamEngine.recordPhotoKeyframe(
-                                        path = photo.savedPath,
+                                        path = savedPath,
                                         yawDeg = yawDeg ?: 0.0,
                                         ocrSummary = ocrSummary,
                                     )

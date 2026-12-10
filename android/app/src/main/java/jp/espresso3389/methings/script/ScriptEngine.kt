@@ -9,8 +9,10 @@ import jp.espresso3389.methings.agent.ToolCall
 import jp.espresso3389.methings.agent.ToolResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +56,11 @@ data class ScriptExecutionResult(
 class ScriptEngine {
     private val _liveLogs = MutableStateFlow<List<String>>(emptyList())
     val liveLogs: StateFlow<List<String>> = _liveLogs.asStateFlow()
+    private val activeJobRef = AtomicReference<Job?>(null)
+
+    fun cancelActiveScript() {
+        activeJobRef.getAndSet(null)?.cancel(CancellationException("Stopped by user"))
+    }
 
     suspend fun execute(
         code: String,
@@ -79,6 +86,7 @@ class ScriptEngine {
 
         return try {
             withContext(jsDispatcher) {
+                activeJobRef.set(coroutineContext[Job])
                 val js = QuickJs.create(jsDispatcher)
                 quickJs = js
                 js.memoryLimit = 32 * 1024 * 1024L
@@ -304,6 +312,7 @@ class ScriptEngine {
                 error = e.message ?: e.javaClass.simpleName,
             )
         } finally {
+            activeJobRef.set(null)
             runCatching { quickJs?.close() }
             runCatching { jsDispatcher.close() }
             runCatching { executor.shutdownNow() }

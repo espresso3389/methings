@@ -577,6 +577,49 @@
     .send-btn.stop { background: var(--red); }
     .send-btn:disabled { opacity: 0.4; }
     .send-btn svg { width: 18px; height: 18px; }
+    .stop-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(248, 113, 113, 0.16);
+      color: var(--red);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .stop-btn.visible { display: inline-flex; }
+    .stop-btn svg { width: 14px; height: 14px; }
+    .photo-slam-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 5px 9px;
+      border-radius: 9px;
+      background: rgba(34, 211, 238, 0.08);
+      border: 1px solid rgba(34, 211, 238, 0.24);
+      font-size: 11px;
+      color: var(--cyan);
+      font-family: 'SF Mono', Consolas, monospace;
+      flex-wrap: wrap;
+    }
+    .photo-return-btn {
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      background: rgba(34, 211, 238, 0.16);
+      color: #cffafe;
+      border-radius: 7px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .photo-return-btn:active { background: rgba(34, 211, 238, 0.3); }
 
     /* Bottom Navigation */
     .bottom-nav {
@@ -912,9 +955,15 @@
           <button class="icon-btn ghost" style="width:34px;height:34px" id="btnMentionAt" title="メンション (@)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
           </button>
+          <button class="icon-btn ghost" style="width:34px;height:34px;color:var(--cyan)" id="btnSnapNow" title="今見ている映像を即座に撮影して送信（実行中なら割り込み停止）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
           <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
           <textarea class="composer-input" id="chatInput" rows="1" placeholder="メッセージを入力..."></textarea>
-          <button class="send-btn" id="btnSend" title="送信">
+          <button class="stop-btn" id="btnStop" title="緊急停止（AI・SLAM・モーター全停止）">
+            <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
+          </button>
+          <button class="send-btn" id="btnSend" title="送信（実行中は割り込み送信）">
             <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
           </button>
         </div>
@@ -1321,8 +1370,22 @@
       }
     }
 
+    const renderSlamBadge = (e) => {
+      if (typeof e.slam_x !== 'number' || typeof e.slam_y !== 'number') return '';
+      const x = e.slam_x.toFixed(2);
+      const y = e.slam_y.toFixed(2);
+      const yaw = typeof e.slam_yaw === 'number' ? `${Math.round(e.slam_yaw)}°` : '--';
+      const kf = e.slam_keyframe_id ? ` #${esc(e.slam_keyframe_id)}` : '';
+      return `
+        <div class="photo-slam-bar">
+          <span>📍 (${x}m, ${y}m) · ${yaw}${kf}</span>
+          <button class="photo-return-btn" data-ret-x="${x}" data-ret-y="${y}" data-ret-yaw="${typeof e.slam_yaw === 'number' ? e.slam_yaw.toFixed(1) : ''}" data-ret-kf="${esc(e.slam_keyframe_id || '')}">🧭 そこに戻る</button>
+        </div>
+      `;
+    };
+
     const renderSingleTool = (e) => {
-      const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
+      const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
       return `
         <div class="tool-card">
           <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
@@ -1357,7 +1420,7 @@
       }
       const e = b.entry;
       if (e.role === 'USER') {
-        const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />` : '';
+        const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
           return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${imgHtml}${e.text ? `<div class="bubble-ext">${esc(e.text)}</div>` : ''}</div>`;
@@ -1376,6 +1439,18 @@
 
     list.querySelectorAll('[data-lb]').forEach((img) => {
       img.onclick = () => showLightbox(img.dataset.lb);
+    });
+    list.querySelectorAll('[data-ret-x]').forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const x = btn.dataset.retX;
+        const y = btn.dataset.retY;
+        const yaw = btn.dataset.retYaw;
+        const kf = btn.dataset.retKf;
+        const kfLabel = kf ? `（keyframe #${kf}）` : '';
+        const yawLabel = yaw ? `, yaw=${yaw}°` : '';
+        sendPrompt(`この写真${kfLabel}を撮影したSLAM座標 (x=${x}m, y=${y}m${yawLabel}) に戻って、同じ向きでカメラ撮影して確認してください。`, { interrupt: true });
+      };
     });
     if (nearBottom) {
       list.scrollTop = list.scrollHeight;
@@ -1501,19 +1576,28 @@
     $('attachPreview').classList.remove('visible');
   });
 
-  async function sendPrompt(overrideText) {
-    if (uiState?.status?.running && !overrideText) {
-      await api('/cancel', { method: 'POST' });
-      pollOnce();
+  async function sendPrompt(overrideText, opts = {}) {
+    const isRunning = !!uiState?.status?.running;
+    const text = (overrideText ?? chatInput.value).trim();
+    const captureNow = !!opts.captureNow;
+    if (!text && !pendingAttachment && !captureNow) {
+      if (isRunning && !overrideText) {
+        await api('/cancel', { method: 'POST' });
+        pollOnce();
+      }
       return;
     }
-    const text = (overrideText ?? chatInput.value).trim();
-    if (!text && !pendingAttachment) return;
     if (!overrideText) {
       chatInput.value = '';
       chatInput.style.height = 'auto';
     }
-    const payload = { prompt: text, sender: '@user', wait: false };
+    const payload = {
+      prompt: text,
+      sender: '@user',
+      wait: false,
+      interrupt: opts.interrupt ?? isRunning,
+      capture_now: captureNow,
+    };
     if (pendingAttachment?.image_base64) {
       payload.image_base64 = pendingAttachment.image_base64;
       payload.image_name = pendingAttachment.name;
@@ -1526,6 +1610,16 @@
     pollOnce();
   }
   $('btnSend').addEventListener('click', () => sendPrompt());
+  $('btnStop').addEventListener('click', async () => {
+    await api('/cancel', { method: 'POST' });
+    pollOnce();
+  });
+  $('btnSnapNow').addEventListener('click', () => {
+    const typed = chatInput.value.trim();
+    sendPrompt(typed || '今カメラに映っているこれだよ！確認してください。', { interrupt: true, captureNow: true });
+    chatInput.value = '';
+    chatInput.style.height = 'auto';
+  });
 
   /* Programs Tab */
   async function loadPrograms(force = false) {
@@ -1935,12 +2029,11 @@
         $('thinkingBar').classList.remove('visible');
       }
 
-      // Send / Stop button
+      // Separate Stop button when running, keeping Send usable for instant mid-run interrupt!
+      $('btnStop').classList.toggle('visible', running);
       const sendBtn = $('btnSend');
-      sendBtn.classList.toggle('stop', running);
-      $('sendIcon').innerHTML = running
-        ? '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>'
-        : '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>';
+      sendBtn.classList.remove('stop');
+      sendBtn.title = running ? '割り込み送信（即座に停止＆今の映像を添えて送信）' : '送信';
 
       // Settings badge
       const p = st.permissions;

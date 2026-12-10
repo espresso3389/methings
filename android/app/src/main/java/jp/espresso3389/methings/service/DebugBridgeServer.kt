@@ -315,6 +315,10 @@ class DebugBridgeServer(
                             put("text", e.text)
                             put("has_image", e.imageBase64Jpeg != null)
                             if (e.imageBase64Jpeg != null) put("image_url", "/entry/image?id=${e.id}")
+                            if (e.slamX != null) put("slam_x", e.slamX)
+                            if (e.slamY != null) put("slam_y", e.slamY)
+                            if (e.slamYawDeg != null) put("slam_yaw", e.slamYawDeg)
+                            if (e.slamKeyframeId != null) put("slam_keyframe_id", e.slamKeyframeId)
                         })
                     }
                     200 to JSONObject().put("count", arr.length()).put("entries", arr).toString(2)
@@ -327,7 +331,9 @@ class DebugBridgeServer(
                     val triggerCli = if (json.has("trigger_cli")) json.optBoolean("trigger_cli") else null
                     val imgB64 = json.optString("image_base64", "").trim().takeIf { it.isNotEmpty() }
                     val imgName = json.optString("image_name", "reference.jpg").trim().ifEmpty { "reference.jpg" }
-                    if (prompt.isEmpty() && imgB64 == null) {
+                    val interrupt = json.optBoolean("interrupt", false)
+                    val captureNow = json.optBoolean("capture_now", false)
+                    if (prompt.isEmpty() && imgB64 == null && !captureNow) {
                         return 400 to JSONObject().put("error", "empty prompt").toString()
                     }
                     val wait = json.optBoolean("wait", false)
@@ -345,6 +351,8 @@ class DebugBridgeServer(
                         attachment = attachment,
                         sender = sender,
                         triggerCli = triggerCli,
+                        interrupt = interrupt,
+                        captureNow = captureNow,
                     )
                     if (!wait) {
                         200 to JSONObject().put("ok", true).put("sender", sender).put("sent", prompt).put("has_image", imgB64 != null).toString()

@@ -52,6 +52,10 @@ class SessionStore(context: Context) {
                             put("text", e.text)
                             if (e.imageBase64Jpeg != null) put("imageBase64Jpeg", e.imageBase64Jpeg)
                             if (e.attachmentName != null) put("attachmentName", e.attachmentName)
+                            if (e.slamX != null) put("slamX", e.slamX)
+                            if (e.slamY != null) put("slamY", e.slamY)
+                            if (e.slamYawDeg != null) put("slamYawDeg", e.slamYawDeg)
+                            if (e.slamKeyframeId != null) put("slamKeyframeId", e.slamKeyframeId)
                         })
                     }
                 })
@@ -120,6 +124,10 @@ class SessionStore(context: Context) {
                             text = o.optString("text", ""),
                             imageBase64Jpeg = o.optString("imageBase64Jpeg").takeIf { it.isNotEmpty() },
                             attachmentName = o.optString("attachmentName").takeIf { it.isNotEmpty() },
+                            slamX = if (o.has("slamX")) o.optDouble("slamX") else null,
+                            slamY = if (o.has("slamY")) o.optDouble("slamY") else null,
+                            slamYawDeg = if (o.has("slamYawDeg")) o.optDouble("slamYawDeg") else null,
+                            slamKeyframeId = o.optString("slamKeyframeId").takeIf { it.isNotEmpty() },
                         )
                     )
                 }
