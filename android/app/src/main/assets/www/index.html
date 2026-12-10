@@ -1523,6 +1523,18 @@
       hideMentionPopup();
     }
   });
+  chatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && mentionPopup.classList.contains('visible')) {
+      e.preventDefault();
+      hideMentionPopup();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      hideMentionPopup();
+      sendPrompt();
+    }
+  });
   $('btnAttach').addEventListener('click', () => $('fileInput').click());
   $('btnMentionAt').addEventListener('click', () => {
     if (mentionPopup.classList.contains('visible')) {
