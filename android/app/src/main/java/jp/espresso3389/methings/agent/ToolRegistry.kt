@@ -1668,7 +1668,8 @@ class ToolRegistry(
         }
 
         val t0 = System.currentTimeMillis()
-        var launched = false
+        var launchTicks = 0
+        var lowSpeedTicks = 0
         try {
             while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
                 val snap = arCoreSlam.getCurrentPose()
@@ -1763,29 +1764,35 @@ class ToolRegistry(
                     desiredYaw = nav.optDouble("target_heading_deg", desiredYaw)
                 }
 
-                // Obstacle / bump avoidance with anti-tip soft-brake
+                // Obstacle, side-clip, pitch-warning, silent-stall & bump avoidance (anti-tip!)
                 val cMin = snap.centerMinM
+                val lMin = snap.leftMinM
+                val rMin = snap.rightMinM
                 val bumped = snap.bumpDetected
-                if (bumped || (cMin != null && cMin < 0.42)) {
+                val pitchWarn = abs(snap.pitchDeg) > 22.0 || abs(snap.rollDeg) > 24.0
+                val sideClip = (lMin != null && lMin < 0.36) || (rMin != null && rMin < 0.36)
+                val silentStall = launchTicks >= 5 && snap.fwdSpeedMps < 0.04
+                if (bumped || pitchWarn || sideClip || silentStall || (cMin != null && cMin < 0.50)) {
                     dodgeCount++
-                    mpy("stop()"); delay(150L)
-                    mpy("drv(-0.56,-0.56)"); delay(150L)
-                    mpy("drv(-0.70,-0.70)"); delay(250L)
-                    mpy("stop()"); delay(120L)
+                    mpy("stop()"); delay(180L)
+                    mpy("drv(-0.52,-0.52)"); delay(160L)
+                    mpy("drv(-0.64,-0.64)"); delay(240L)
+                    mpy("stop()"); delay(140L)
                     // Choose open turn direction (frontier or wider clearance side)
                     desiredYaw = if (hasNavTarget) {
                         slamEngine.navigateTo(navX, navY, null, navLm, navKf).optDouble("target_heading_deg", normYaw(snap.yawDeg + 75.0))
                     } else {
                         val fr = slamEngine.suggestFrontier(far = true, forceNew = dodgeCount >= 2)
-                        val lMin = snap.leftMinM ?: 1.0
-                        val rMin = snap.rightMinM ?: 1.0
+                        val lv = lMin ?: 1.0
+                        val rv = rMin ?: 1.0
                         if (fr.optBoolean("has_frontier", false)) {
-                            fr.optDouble("target_yaw_deg", normYaw(snap.yawDeg + if (rMin >= lMin) 75.0 else -75.0))
+                            fr.optDouble("target_yaw_deg", normYaw(snap.yawDeg + if (rv >= lv) 75.0 else -75.0))
                         } else {
-                            normYaw(snap.yawDeg + if (rMin >= lMin) 75.0 else -75.0)
+                            normYaw(snap.yawDeg + if (rv >= lv) 75.0 else -75.0)
                         }
                     }
-                    launched = false
+                    launchTicks = 0
+                    lowSpeedTicks = 0
                     if (dodgeCount >= maxDodges) {
                         stopReason = "obstacles"
                         break
@@ -1793,22 +1800,26 @@ class ToolRegistry(
                     continue
                 }
 
-                // Smooth proportional steering
+                // Smooth proportional steering with gentle anti-tip acceleration ramp
                 val errDeg = angDelta(snap.yawDeg, desiredYaw)
                 if (abs(errDeg) > 32.0) {
                     val turnDir = if (errDeg > 0) 1.0 else -1.0
-                    mpy("drv(${"%.2f".format(0.76 * turnDir)},${"%.2f".format(-0.76 * turnDir)})")
-                    launched = false
+                    mpy("drv(${"%.2f".format(0.68 * turnDir)},${"%.2f".format(-0.68 * turnDir)})")
+                    launchTicks = 0
+                    lowSpeedTicks = 0
                     delay(120L)
                 } else {
+                    launchTicks++
+                    if (snap.fwdSpeedMps < 0.04) lowSpeedTicks++ else lowSpeedTicks = 0
                     val basePwm = when {
-                        !launched -> { launched = true; 0.62 }
-                        cMin != null && cMin < 0.95 -> 0.68
-                        else -> 0.82
+                        launchTicks <= 2 -> 0.54
+                        launchTicks <= 4 -> 0.64
+                        cMin != null && cMin < 1.0 -> 0.60
+                        else -> 0.72
                     }
-                    val steer = (errDeg / 45.0).coerceIn(-0.22, 0.22)
-                    val lPwm = (basePwm + steer).coerceIn(0.45, 0.92)
-                    val rPwm = (basePwm - steer).coerceIn(0.45, 0.92)
+                    val steer = (errDeg / 45.0).coerceIn(-0.18, 0.18)
+                    val lPwm = (basePwm + steer).coerceIn(0.45, 0.80)
+                    val rPwm = (basePwm - steer).coerceIn(0.45, 0.80)
                     mpy("drv(${"%.2f".format(lPwm)},${"%.2f".format(rPwm)})")
                     delay(140L)
                 }

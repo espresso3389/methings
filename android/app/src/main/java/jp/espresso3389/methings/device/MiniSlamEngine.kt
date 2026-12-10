@@ -539,8 +539,13 @@ class MiniSlamEngine(
             val relDeg = -halfSpan + i * step
             val rayYaw = centerYawDeg + relDeg
             when {
-                d <= 2.1 -> markDepthRay(rayYaw, d, isObstacle = true)
-                d > 2.1 -> markDepthRay(rayYaw, min(d - 0.25, 2.3), isObstacle = false)
+                d <= 1.7 -> {
+                    // Fan beams are already percentile-filtered (>=4 depth samples); vote twice for crisp walls on first pass
+                    markDepthRay(rayYaw, d, isObstacle = true)
+                    markDepthRay(rayYaw, d, isObstacle = true)
+                }
+                d <= 2.3 -> markDepthRay(rayYaw, d, isObstacle = true)
+                else -> markDepthRay(rayYaw, min(d - 0.25, 2.4), isObstacle = false)
             }
         }
     }
