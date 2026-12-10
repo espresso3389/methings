@@ -61,6 +61,8 @@ data class ArSlamSnapshot(
     val rollDeg: Double = 0.0,
     val tippedOver: Boolean = false,
     val poseJumped: Boolean = false,
+    val poseUnreliable: Boolean = false,
+    val zDriftM: Double = 0.0,
     val leftMinM: Double? = null,
     val centerMinM: Double? = null,
     val rightMinM: Double? = null,
@@ -84,6 +86,8 @@ data class ArSlamSnapshot(
         put("depth_source", depthSource)
         put("tipped_over", tippedOver)
         put("pose_jumped", poseJumped)
+        put("pose_unreliable", poseUnreliable)
+        put("z_drift_m", round2(zDriftM))
         put("clearance_valid", leftMinM != null || centerMinM != null || rightMinM != null)
         put("point_count", pointCount)
         put("speed_mps", round2(speedMps))
@@ -393,6 +397,10 @@ class ArCoreSlamEngine(
             var lastTrackMs = 0L
             var lastTippedMs = 0L
             var lastPoseJumpMs = 0L
+            var baselineZ = 0.0
+            var baselineZInitialized = false
+            var poseUnreliableFlag = false
+            var wasTracking = false
 
             while (running.get()) {
                 val frame: Frame = try {
@@ -452,11 +460,14 @@ class ArCoreSlamEngine(
                             my = 0.0
                             yawOffsetDeg = 0.0
                         }
+                        baselineZ = rawZ
+                        baselineZInitialized = true
                         lastRawX = rawX
                         lastRawY = rawY
                         lastRawZ = rawZ
                         lastRawYawDeg = rawYawDeg
                         lastTrackMs = now
+                        wasTracking = true
                     } else {
                         val dtSec = ((now - lastTrackMs).coerceAtLeast(20L)) / 1000.0
                         val rawDx = rawX - lastRawX
@@ -466,11 +477,15 @@ class ArCoreSlamEngine(
                         val dyaw = abs(((rawYawDeg - lastRawYawDeg + 540.0) % 360.0) - 180.0)
                         val yawRateDps = dyaw / dtSec
 
+                        val relockedAfterLoss = !wasTracking
                         val maxJump = (1.0 * dtSec).coerceIn(0.12, 0.35)
-                        if (stepXY > 0.50 || stepZ > 0.30) {
+                        if (relockedAfterLoss || stepXY > 0.50 || stepZ > 0.25) {
                             lastPoseJumpMs = now
+                            if (relockedAfterLoss || stepXY > 0.50 || stepZ > 0.25) {
+                                poseUnreliableFlag = true
+                            }
                         }
-                        if (stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
+                        if (!relockedAfterLoss && stepXY <= maxJump && stepZ <= 0.12 && !tipped) {
                             // Project ARCore raw displacement onto raw robot heading (frame-invariant forward step)
                             val rawYawRad = Math.toRadians(rawYawDeg)
                             val rawFwd = rawDx * kotlin.math.sin(rawYawRad) + rawDy * kotlin.math.cos(rawYawRad)
@@ -491,25 +506,39 @@ class ArCoreSlamEngine(
                         lastRawZ = rawZ
                         lastRawYawDeg = rawYawDeg
                         lastTrackMs = now
+                        wasTracking = true
                     }
 
-                    // Apply any live relocalization reanchor immediately
+                    // Apply any live relocalization reanchor immediately (clears poseUnreliable & re-baselines Z!)
                     pendingReanchor.getAndSet(null)?.let { (rx, ry, ryaw) ->
                         mx = rx
                         my = ry
                         yawOffsetDeg = ryaw - rawYawDeg
+                        baselineZ = rawZ
+                        baselineZInitialized = true
+                        poseUnreliableFlag = false
                     }
                     val yawDeg = ((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0
 
                     val mz = rawZ
+                    val zDrift = if (baselineZInitialized) abs(rawZ - baselineZ) else 0.0
+                    val zDriftExceeded = zDrift > 0.25
+                    if (zDriftExceeded) {
+                        poseUnreliableFlag = true
+                    } else if (!tipped && !poseUnreliableFlag && abs(pitchDeg) < 20.0 && abs(rollDeg) < 20.0) {
+                        // Gently track slow floor slope only when upright & reliable
+                        baselineZ = baselineZ * 0.99 + rawZ * 0.01
+                    }
                     if (tipped) {
                         lastTippedMs = now
+                        poseUnreliableFlag = true
                         leftDepthHist.clear()
                         centerDepthHist.clear()
                         rightDepthHist.clear()
                     }
-                    val mapFrozen = tipped || (now - lastTippedMs) < 1200L
                     val poseJumpedActive = (now - lastPoseJumpMs) < 1500L
+                    // Freeze 2D map writes during tip-over, recovery, pose jump, or Z-drift so broken ARCore frames NEVER double-map!
+                    val mapFrozen = tipped || (now - lastTippedMs) < 1500L || poseJumpedActive || zDriftExceeded
 
                     // Trigger Ego-Mask self-body learning ONLY during pure rotation (>= 8 deg) before it freezes
                     var shouldUpdateEgo = false
@@ -589,6 +618,8 @@ class ArCoreSlamEngine(
                         rollDeg = rollDeg,
                         tippedOver = tipped,
                         poseJumped = poseJumpedActive,
+                        poseUnreliable = poseUnreliableFlag,
+                        zDriftM = zDrift,
                         leftMinM = leftM,
                         centerMinM = centerM,
                         rightMinM = rightM,
@@ -603,6 +634,7 @@ class ArCoreSlamEngine(
                         error = null,
                     )
                 } else {
+                    wasTracking = false
                     _liveState.value = _liveState.value.copy(
                         running = true,
                         trackingState = tracking.name,

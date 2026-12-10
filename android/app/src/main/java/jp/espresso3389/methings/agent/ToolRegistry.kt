@@ -948,9 +948,14 @@ class ToolRegistry(
                     val maxEdge = args.optInt("max_edge", 1024)
                     val flash = args.optBoolean("flash", false)
                     val annotateOcr = args.optBoolean("annotate_ocr", false)
+                    var loopClosureJson: JSONObject? = null
                     val res = if (lens.equals("back", ignoreCase = true) && arCoreSlam.isRunning) {
                         arCoreSlam.captureLiveBitmap().fold(
                             onSuccess = { bmp ->
+                                val snap = arCoreSlam.getCurrentPose()
+                                if (snap.trackingState == "TRACKING") {
+                                    loopClosureJson = tryAutoLoopClosure(bmp, snap, minScore = if (snap.poseUnreliable) 0.68 else 0.84)
+                                }
                                 cameraController.processExternalBitmap(
                                     srcBitmap = bmp,
                                     lens = "back",
@@ -992,15 +997,17 @@ class ToolRegistry(
                             }
 
                             val json = formatPhotoResultJson(photo)
+                            if (loopClosureJson != null) json.put("loop_closure", loopClosureJson)
                             if (yawDeg != null) json.put("yaw_deg", yawDeg)
                             if (yawDeltaDeg != null) json.put("yaw_delta_deg", yawDeltaDeg)
                             if (arPose != null && arPose.trackingState == "TRACKING") {
                                 json.put("ar_pose", arPose.toJson().getJSONObject("pose"))
                                 json.put("clearance", arPose.toJson().getJSONObject("clearance"))
                                 json.put("tipped_over", arPose.tippedOver)
+                                json.put("pose_unreliable", arPose.poseUnreliable)
                             }
                             val savedPath = photo.savedPath
-                            if (savedPath.isNotBlank()) {
+                            if (savedPath.isNotBlank() && (arPose == null || !arPose.poseUnreliable)) {
                                 val ocrSummary = photo.ocrTexts.joinToString(" | ") { it.text }.take(160)
                                 val pkfId = if (arPose != null && arPose.trackingState == "TRACKING") {
                                     slamEngine.recordPhotoKeyframe(
@@ -1685,25 +1692,32 @@ class ToolRegistry(
                 if (now - lastCapMs >= captureIntervalMs && framePaths.size < 6) {
                     lastCapMs = now
                     arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
+                        // Automatic loop-closure & post-jump self-healing relocalization!
+                        val lcMin = if (snap.poseUnreliable) 0.68 else 0.84
+                        tryAutoLoopClosure(bmp, snap, minScore = lcMin)
+                        val freshSnap = arCoreSlam.getCurrentPose()
                         cameraController.processExternalBitmap(bmp, "back", "arcore", maxEdge = 640, annotateOcr = false).getOrNull()?.let { ph ->
                             if (ph.savedPath.isNotBlank()) {
-                                val kfId = slamEngine.recordPhotoKeyframe(
-                                    path = ph.savedPath,
-                                    x = snap.x, y = snap.y, z = snap.z,
-                                    yawDeg = snap.yawDeg, pitchDeg = snap.pitchDeg,
-                                    clearanceCenterM = snap.centerMinM,
-                                )
+                                val kfId = if (!freshSnap.poseUnreliable) {
+                                    slamEngine.recordPhotoKeyframe(
+                                        path = ph.savedPath,
+                                        x = freshSnap.x, y = freshSnap.y, z = freshSnap.z,
+                                        yawDeg = freshSnap.yawDeg, pitchDeg = freshSnap.pitchDeg,
+                                        clearanceCenterM = freshSnap.centerMinM,
+                                    )
+                                } else null
                                 val idx = framePaths.size + 1
                                 framePaths.add(ph.savedPath)
-                                val clrStr = snap.centerMinM?.let { "${"%.1f".format(it)}m" } ?: "-"
-                                frameLabels.add("#$idx ${Math.round(snap.yawDeg)}d $clrStr")
+                                val clrStr = freshSnap.centerMinM?.let { "${"%.1f".format(it)}m" } ?: "-"
+                                frameLabels.add("#$idx ${Math.round(freshSnap.yawDeg)}d $clrStr")
                                 frameMeta.put(JSONObject().apply {
                                     put("idx", idx)
-                                    put("keyframe_id", kfId)
+                                    if (kfId != null) put("keyframe_id", kfId)
                                     put("path", ph.savedPath)
-                                    put("x", kotlin.math.round(snap.x * 100.0) / 100.0)
-                                    put("y", kotlin.math.round(snap.y * 100.0) / 100.0)
-                                    put("yaw_deg", kotlin.math.round(snap.yawDeg * 10.0) / 10.0)
+                                    put("x", kotlin.math.round(freshSnap.x * 100.0) / 100.0)
+                                    put("y", kotlin.math.round(freshSnap.y * 100.0) / 100.0)
+                                    put("yaw_deg", kotlin.math.round(freshSnap.yawDeg * 10.0) / 10.0)
+                                    if (freshSnap.poseUnreliable) put("pose_unreliable", true)
                                 })
                             }
                         }
@@ -1816,6 +1830,8 @@ class ToolRegistry(
             put("duration_s", kotlin.math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0)
             put("dodge_count", dodgeCount)
             put("pose", endPose.toJson().getJSONObject("pose"))
+            put("pose_unreliable", endPose.poseUnreliable)
+            put("z_drift_m", kotlin.math.round(endPose.zDriftM * 100.0) / 100.0)
             put("clearance", endPose.toJson().getJSONObject("clearance"))
             put("frames_count", framePaths.size)
             put("frames", frameMeta)
@@ -1828,6 +1844,46 @@ class ToolRegistry(
             text = out.toString(),
             imageBase64Jpeg = stitched?.jpegBase64,
         )
+    }
+
+    /**
+     * Automatic visual loop-closure & post-jump relocalization:
+     * compares live camera frame against older saved photo_keyframes (>15s old) and snaps
+     * `T_map_from_arcore` back onto the matched keyframe when confidence exceeds [minScore]
+     * and map pose has drifted by >= 0.35m (or poseUnreliable is active).
+     */
+    private fun tryAutoLoopClosure(
+        liveBmp: Bitmap,
+        snap: jp.espresso3389.methings.device.ArSlamSnapshot,
+        minScore: Double = 0.84,
+    ): JSONObject? {
+        val now = System.currentTimeMillis()
+        val kfs = slamEngine.getPhotoKeyframes()
+            .dropLast(3)
+            .filter { (now - it.timestampMs) >= 15_000L && File(it.path).exists() }
+        if (kfs.isEmpty()) return null
+        var bestKf: MiniSlamEngine.SpatialPhotoKeyframe? = null
+        var bestScore = -1.0
+        for (kf in kfs) {
+            val sc = computeVisualSimilarity(liveBmp, kf.path)
+            if (sc > bestScore) {
+                bestScore = sc
+                bestKf = kf
+            }
+        }
+        val matched = bestKf ?: return null
+        if (bestScore < minScore) return null
+        val driftM = hypot(matched.x - snap.x, matched.y - snap.y)
+        if (!snap.poseUnreliable && driftM < 0.35) return null
+        arCoreSlam.reanchorMapPose(matched.x, matched.y, matched.yawDeg)
+        return JSONObject()
+            .put("loop_closed", true)
+            .put("matched_keyframe_id", matched.id)
+            .put("score", kotlin.math.round(bestScore * 1000.0) / 1000.0)
+            .put("drift_corrected_m", kotlin.math.round(driftM * 100.0) / 100.0)
+            .put("x", matched.x)
+            .put("y", matched.y)
+            .put("yaw_deg", matched.yawDeg)
     }
 
     private fun computeVisualSimilarity(liveBmp: Bitmap, kfPath: String): Double {
