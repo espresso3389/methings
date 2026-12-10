@@ -555,15 +555,7 @@ private fun TermuxCliHarnessCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
-                SectionLabel("External CLI Harness (MCP)")
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Antigravity / Claude / Codex",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MethingsColors.TextPrimary,
-                )
-            }
+            SectionLabel("External CLI Harness")
             Surface(
                 color = if (stage == TermuxSetupStage.READY) {
                     MethingsColors.Emerald.copy(alpha = 0.16f)
@@ -757,18 +749,11 @@ private fun TermuxCliHarnessCard(
                 val anyBusy = termuxState.installingCli != null || termuxState.checkingCli != null
                 val availableUpdates = termuxState.cliUpdates.values.filter { it.hasUpdate }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "使いたい CLI を選んで導入・認証してください。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MethingsColors.TextSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (termuxState.installedClis.isNotEmpty()) {
+                if (termuxState.installedClis.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
                         OutlinedButton(
                             enabled = !anyBusy && !termuxState.checkingUpdates,
                             shape = RoundedCornerShape(8.dp),
