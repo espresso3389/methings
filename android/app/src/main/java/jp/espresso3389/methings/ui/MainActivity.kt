@@ -42,14 +42,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -63,8 +65,11 @@ import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -75,9 +80,11 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -169,6 +176,8 @@ private fun MethingsRootScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val statusText by app.agentRunner.statusText.collectAsState()
     val isRunning by app.agentRunner.isRunning.collectAsState()
+    val termuxState by app.termuxBootstrap.status.collectAsState()
+    var showAgentPicker by remember { mutableStateOf(false) }
     val arState by app.toolRegistry.arCoreSlam.liveState.collectAsState()
     val keepAwake = isRunning || arState.running
     val rootView = LocalView.current
@@ -242,6 +251,36 @@ private fun MethingsRootScreen(
                     },
                     actions = {
                         if (selectedTab == 0) {
+                            val activeCli = termuxState.selectedCli
+                            val activeIconRes = when (activeCli) {
+                                CliHarness.ANTIGRAVITY -> R.drawable.ic_brand_antigravity
+                                CliHarness.CLAUDE -> R.drawable.ic_brand_claude
+                                CliHarness.CODEX -> R.drawable.ic_brand_codex
+                            }
+                            IconButton(
+                                enabled = !isRunning,
+                                onClick = {
+                                    app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
+                                    showAgentPicker = true
+                                },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MethingsColors.CyanBorder, RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = activeIconRes),
+                                        contentDescription = "Switch agent & model",
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(RoundedCornerShape(6.dp)),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                }
+                            }
                             IconButton(
                                 enabled = !isRunning,
                                 onClick = { app.agentRunner.compactNow() },
@@ -315,16 +354,9 @@ private fun MethingsRootScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.Checklist, contentDescription = null)
+                                Icon(Icons.Default.Settings, contentDescription = null)
                             }
                         },
-                        label = { Text("Setup", fontSize = 10.sp) }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 4,
-                        onClick = { selectedTab = 4 },
-                        colors = navColors,
-                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                         label = { Text("Settings", fontSize = 10.sp) }
                     )
                 }
@@ -349,14 +381,230 @@ private fun MethingsRootScreen(
                 3 -> SetupScreen(
                     app = app,
                     snapshot = setupSnapshot,
-                    onGoToSettings = { selectedTab = 4 },
                     onRequestRuntimePermissions = onRequestRuntimePermissions,
                 )
-                4 -> SettingsScreen(app)
             }
         }
     }
     }
+
+    if (showAgentPicker) {
+        AgentAndModelPickerDialog(
+            app = app,
+            onDismiss = { showAgentPicker = false },
+            onOpenSetup = {
+                showAgentPicker = false
+                selectedTab = 3
+            },
+        )
+    }
+}
+
+@Composable
+private fun AgentAndModelPickerDialog(
+    app: MethingsApp,
+    onDismiss: () -> Unit,
+    onOpenSetup: () -> Unit,
+) {
+    val termuxState by app.termuxBootstrap.status.collectAsState()
+    val selectedCli = termuxState.selectedCli
+    val currentModel = termuxState.selectedModels[selectedCli].orEmpty()
+    var customModel by remember(selectedCli, currentModel) { mutableStateOf(currentModel) }
+
+    val modelOptions: List<Pair<String, String>> = when (selectedCli) {
+        CliHarness.ANTIGRAVITY -> {
+            val dynamic = termuxState.availableAgyModels
+            val base = if (dynamic.isNotEmpty()) dynamic else listOf(
+                "gemini-4-neon-high" to "Gemini 4 Neon (High)",
+                "gemini-4-neon-medium" to "Gemini 4 Neon (Medium)",
+                "gemini-4-carbon-medium" to "Gemini 4 Carbon (Medium)",
+                "claude-opus-5-5-medium" to "Claude Opus 5.5 (Medium)",
+                "claude-sonnet-5-5-medium" to "Claude Sonnet 5.5 (Medium)",
+            )
+            listOf("" to "デフォルト (CLI設定)") + base
+        }
+        CliHarness.CLAUDE -> listOf(
+            "" to "デフォルト (CLI設定)",
+            "opus" to "Claude Opus (最新)",
+            "sonnet" to "Claude Sonnet (最新)",
+            "haiku" to "Claude Haiku (高速)",
+        )
+        CliHarness.CODEX -> listOf(
+            "" to "デフォルト (CLI設定)",
+            "gpt-5.4" to "GPT-5.4",
+            "gpt-5.3-codex" to "GPT-5.3 Codex",
+            "gpt-5.2-codex" to "GPT-5.2 Codex",
+            "gpt-5-mini" to "GPT-5 Mini (高速)",
+            "o3" to "o3",
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("エージェント / モデル選択", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "エージェント",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MethingsColors.Cyan,
+                )
+                CliHarness.entries.forEach { cli ->
+                    val authed = cli in termuxState.authenticatedClis
+                    val isSelected = cli == selectedCli
+                    val iconRes = when (cli) {
+                        CliHarness.ANTIGRAVITY -> R.drawable.ic_brand_antigravity
+                        CliHarness.CLAUDE -> R.drawable.ic_brand_claude
+                        CliHarness.CODEX -> R.drawable.ic_brand_codex
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = authed) {
+                                app.termuxBootstrap.selectActiveCli(cli)
+                                if (cli == CliHarness.ANTIGRAVITY) {
+                                    app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
+                                }
+                            },
+                        color = if (isSelected) MethingsColors.CyanDim else MethingsColors.Surface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) MethingsColors.Cyan else MethingsColors.Border,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Image(
+                                painter = painterResource(id = iconRes),
+                                contentDescription = cli.displayName,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(5.dp)),
+                                contentScale = ContentScale.Crop,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cli.displayName,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (authed) MethingsColors.TextPrimary else MethingsColors.TextMuted,
+                                )
+                                val cliModel = termuxState.selectedModels[cli]
+                                Text(
+                                    text = if (!authed) "未サインイン (Settingsで設定)" else (cliModel?.ifBlank { null } ?: "デフォルトモデル"),
+                                    fontSize = 11.sp,
+                                    color = if (authed) MethingsColors.TextSecondary else MethingsColors.Amber,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MethingsColors.Cyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MethingsColors.Border)
+
+                Text(
+                    text = "モデル (${selectedCli.displayName})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MethingsColors.Cyan,
+                )
+                modelOptions.forEach { (id, label) ->
+                    val active = currentModel == id
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                app.termuxBootstrap.selectModelForCli(selectedCli, id)
+                                customModel = id
+                            },
+                        color = if (active) MethingsColors.EmeraldDim else Color(0xFF0E131D),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) MethingsColors.Emerald else MethingsColors.Border,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) MethingsColors.Emerald else MethingsColors.TextPrimary,
+                                )
+                                if (id.isNotEmpty() && id != label) {
+                                    Text(
+                                        text = id,
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MethingsColors.TextSecondary,
+                                    )
+                                }
+                            }
+                            if (active) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MethingsColors.Emerald,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = customModel,
+                    onValueChange = { customModel = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("カスタムモデル名 (任意)", fontSize = 11.sp) },
+                    placeholder = { Text("空欄でCLIデフォルト", fontSize = 11.sp) },
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MethingsColors.Cyan,
+                    contentColor = Color(0xFF04131D),
+                ),
+                onClick = {
+                    if (customModel.trim() != currentModel) {
+                        app.termuxBootstrap.selectModelForCli(selectedCli, customModel.trim())
+                    }
+                    onDismiss()
+                },
+            ) { Text("閉じる", fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
+            if (termuxState.authenticatedClis.isEmpty()) {
+                TextButton(onClick = onOpenSetup) { Text("Settingsを開く") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -415,7 +663,7 @@ private fun ChatTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Setup ${setupSnapshot.completedCount}/${setupSnapshot.totalCount} — 権限・CLIハーネス設定を完了してください",
+                        text = "Settings ${setupSnapshot.completedCount}/${setupSnapshot.totalCount} — 権限・CLIハーネス設定を完了してください",
                         style = MaterialTheme.typography.bodySmall,
                         color = MethingsColors.Amber,
                         modifier = Modifier.weight(1f),
@@ -425,70 +673,6 @@ private fun ChatTab(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MethingsColors.Amber,
                     )
-                }
-            }
-        }
-
-        // External CLI Harness Switcher bar (1-tap switch between signed-in CLIs)
-        val readyClis = CliHarness.entries.filter { it in termuxState.authenticatedClis }
-        if (readyClis.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                readyClis.forEach { cli ->
-                    val selected = termuxState.selectedCli == cli
-                    val iconRes = when (cli) {
-                        CliHarness.ANTIGRAVITY -> R.drawable.ic_brand_antigravity
-                        CliHarness.CLAUDE -> R.drawable.ic_brand_claude
-                        CliHarness.CODEX -> R.drawable.ic_brand_codex
-                    }
-                    val shortName = when (cli) {
-                        CliHarness.ANTIGRAVITY -> "Antigravity"
-                        CliHarness.CLAUDE -> "Claude"
-                        CliHarness.CODEX -> "Codex"
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = !isRunning) {
-                                app.termuxBootstrap.selectActiveCli(cli)
-                            },
-                        color = if (selected) MethingsColors.CyanDim else MethingsColors.Surface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MethingsColors.Cyan else MethingsColors.Border,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(id = iconRes),
-                                contentDescription = shortName,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
-                                contentScale = ContentScale.Crop,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = shortName,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MethingsColors.Cyan else MethingsColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
                 }
             }
         }

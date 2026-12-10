@@ -53,6 +53,8 @@ data class TermuxStatus(
     val installedClis: Set<CliHarness> = emptySet(),
     val authenticatedClis: Set<CliHarness> = emptySet(),
     val selectedCli: CliHarness = CliHarness.CLAUDE,
+    val selectedModels: Map<CliHarness, String> = emptyMap(),
+    val availableAgyModels: List<Pair<String, String>> = emptyList(),
     val authenticatingCli: CliHarness? = null,
     val installingCli: CliHarness? = null,
     val checkingCli: CliHarness? = null,
@@ -113,6 +115,7 @@ class TermuxBootstrapManager(private val context: Context) {
         private const val KEY_INSTALLED_CLIS = "installed_clis"
         private const val KEY_AUTH_CLIS = "authenticated_clis"
         private const val KEY_SELECTED_CLI = "selected_cli"
+        private const val KEY_SELECTED_MODEL_PREFIX = "selected_model_"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_cli_update_check_ms"
         private const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
 
@@ -193,18 +196,55 @@ class TermuxBootstrapManager(private val context: Context) {
             ?: authClis.firstOrNull()
             ?: clis.firstOrNull()
             ?: CliHarness.CLAUDE
+        val savedModels = buildMap {
+            CliHarness.entries.forEach { cli ->
+                val m = prefs.getString(KEY_SELECTED_MODEL_PREFIX + cli.id, "").orEmpty().trim()
+                if (m.isNotEmpty()) put(cli, m)
+            }
+        }
         return TermuxStatus(
             externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
             authenticatedClis = authClis,
             selectedCli = selected,
+            selectedModels = savedModels,
         )
     }
 
     fun selectActiveCli(cli: CliHarness) {
         prefs.edit().putString(KEY_SELECTED_CLI, cli.id).apply()
         _status.value = _status.value.copy(selectedCli = cli)
+    }
+
+    fun selectModelForCli(cli: CliHarness, model: String) {
+        val clean = model.trim()
+        prefs.edit().putString(KEY_SELECTED_MODEL_PREFIX + cli.id, clean).apply()
+        val next = _status.value.selectedModels.toMutableMap()
+        if (clean.isEmpty()) next.remove(cli) else next[cli] = clean
+        _status.value = _status.value.copy(selectedModels = next)
+    }
+
+    fun fetchAgyModelsIfNeeded(force: Boolean = false) {
+        val st = _status.value
+        if (!st.baseUbuntuReady || CliHarness.ANTIGRAVITY !in st.installedClis) return
+        if (!force && st.availableAgyModels.isNotEmpty()) return
+        val inner = """
+            ITEMS=""
+            while IFS=${'$'}'\t' read -r ID LABEL; do
+              [ -z "${'$'}ID" ] && continue
+              case "${'$'}ID" in Fetching*) continue ;; esac
+              ID_E=${'$'}(printf '%s' "${'$'}ID" | tr '"' "'" | tr -d '\r\n')
+              LB_E=${'$'}(printf '%s' "${'$'}LABEL" | tr '"' "'" | tr -d '\r\n')
+              [ -z "${'$'}LB_E" ] && LB_E="${'$'}ID_E"
+              [ -n "${'$'}ITEMS" ] && ITEMS="${'$'}ITEMS,"
+              ITEMS="${'$'}ITEMS{\"id\":\"${'$'}ID_E\",\"label\":\"${'$'}LB_E\"}"
+            done < <(/root/.local/bin/agy models 2>/dev/null)
+            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+              -d "{\"event\":\"agy_models\",\"models\":[${'$'}ITEMS]}" >/dev/null 2>&1 || true
+        """.trimIndent()
+        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
+        runTermuxBash(script, _status.value.statusText, background = true)
     }
 
     /**
@@ -241,21 +281,26 @@ class TermuxBootstrapManager(private val context: Context) {
             }
         }
         val safeSessId = cliSessionId?.replace(Regex("[^A-Za-z0-9_-]"), "")?.take(96).orEmpty()
+        val safeModel = _status.value.selectedModels[cli]
+            ?.replace(Regex("[^A-Za-z0-9._:/-]"), "")
+            ?.take(80)
+            .orEmpty()
+        val modelFlag = if (safeModel.isNotEmpty()) "--model '$safeModel' " else ""
         val cliCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
-                "/root/.local/bin/agy -p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
+                "/root/.local/bin/agy ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
             } else {
-                "/root/.local/bin/agy -p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
+                "/root/.local/bin/agy ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
             }
             CliHarness.CLAUDE -> if (safeSessId.isNotEmpty()) {
-                "claude -p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+                "claude ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
             } else {
-                "claude -p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+                "claude ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
             }
             CliHarness.CODEX -> if (safeSessId.isNotEmpty()) {
-                "codex exec resume --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
+                "codex exec resume ${modelFlag}--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
             } else {
-                "codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
+                "codex exec ${modelFlag}--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
             }
         }
         val eventEndpoint = "$CHAT_EVENT_URL?run_id=$safeRunId&cli=${cli.id}"
@@ -437,6 +482,22 @@ class TermuxBootstrapManager(private val context: Context) {
                 authenticatedClis = authSet,
                 cliVersions = verMap,
             )
+            return
+        }
+        if (event == "agy_models") {
+            val arr = json.optJSONArray("models")
+            val list = mutableListOf<Pair<String, String>>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").trim()
+                    val label = o.optString("label", "").trim().ifEmpty { id }
+                    if (id.isNotEmpty()) list.add(id to label)
+                }
+            }
+            if (list.isNotEmpty()) {
+                _status.value = _status.value.copy(availableAgyModels = list)
+            }
             return
         }
         if (event == "auth_failed") {

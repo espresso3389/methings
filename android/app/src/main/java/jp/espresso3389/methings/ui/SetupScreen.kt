@@ -76,6 +76,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.notification.AgentNotificationListener
@@ -84,6 +85,7 @@ import jp.espresso3389.methings.ui.theme.PanelCard
 import jp.espresso3389.methings.ui.theme.SectionLabel
 import jp.espresso3389.methings.ui.theme.StatusPill
 import jp.espresso3389.methings.ui.theme.TerminalBox
+import jp.espresso3389.methings.update.UpdateCheckResult
 
 data class SetupSnapshot(
     val accessibilityReady: Boolean,
@@ -163,20 +165,19 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
 fun SetupScreen(
     app: MethingsApp,
     snapshot: SetupSnapshot,
-    onGoToSettings: () -> Unit,
     onRequestRuntimePermissions: (Array<String>) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val pkg = context.packageName
     val allReady = snapshot.completedCount == snapshot.totalCount
-
-    val adbOneLiner = """
-        adb shell appops set $pkg ACCESS_RESTRICTED_SETTINGS allow
-        adb shell settings put secure enabled_accessibility_services $pkg/jp.espresso3389.methings.accessibility.AgentAccessibilityService
-        adb shell settings put secure accessibility_enabled 1
-        adb shell cmd notification allow_listener $pkg/jp.espresso3389.methings.notification.AgentNotificationListener
-        adb shell dumpsys deviceidle whitelist +$pkg
-    """.trimIndent()
+    val settings by app.settingsStore.settings.collectAsState()
+    var updateServerUrl by remember(settings.updateServerUrl) { mutableStateOf(settings.updateServerUrl) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var updateStatusMsg by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -198,7 +199,7 @@ fun SetupScreen(
                     SectionLabel("System Readiness")
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (allReady) "All Systems Online" else "Setup Checklist",
+                        text = if (allReady) "All Systems Online" else "Setup & Settings",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MethingsColors.TextPrimary,
                     )
@@ -221,14 +222,22 @@ fun SetupScreen(
             )
             Text(
                 text = if (allReady) {
-                    "すべての権限と設定が完了しています。Agent タブから自律操作を始められます。"
+                    "すべての権限と外部 CLI ハーネスの準備が完了しています。"
                 } else {
-                    "各項目のボタンから設定を開いて戻ると、自動で状態が更新されます。"
+                    "外部 CLI ハーネスと Android 権限、アプリ更新をここでまとめて管理します。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MethingsColors.TextSecondary,
             )
         }
+
+        // External CLI Harness (Termux + Antigravity / Claude Code / Codex + me.things MCP)
+        TermuxCliHarnessCard(
+            app = app,
+            onRequestRunCommandPermission = {
+                onRequestRuntimePermissions(arrayOf(TermuxBootstrapManager.PERM_RUN_COMMAND))
+            },
+        )
 
         // Restricted Settings Guide
         if (!snapshot.accessibilityReady || !snapshot.notificationsReady) {
@@ -375,28 +384,143 @@ fun SetupScreen(
             },
         )
 
-        // External CLI Harness (Termux + Antigravity / Claude Code / Codex + me.things MCP)
-        TermuxCliHarnessCard(
-            app = app,
-            onRequestRunCommandPermission = {
-                onRequestRuntimePermissions(arrayOf(TermuxBootstrapManager.PERM_RUN_COMMAND))
-            },
-        )
-
-        // Unverified developer helper
+        // OTA App Update Card (merged from Settings)
         PanelCard {
-            SectionLabel("Install Protection")
-            Text(
-                text = "「未確認のデベロッパー」で更新が止められる場合",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MethingsColors.TextPrimary,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    SectionLabel("OTA Release")
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "me.things アプリ更新",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MethingsColors.TextPrimary,
+                    )
+                }
+                StatusPill(
+                    label = "v${BuildConfig.VERSION_NAME}",
+                    dotColor = MethingsColors.Cyan,
+                    containerColor = MethingsColors.CyanDim,
+                    textColor = MethingsColors.Cyan,
+                )
+            }
+
+            OutlinedTextField(
+                value = updateServerUrl,
+                onValueChange = { updateServerUrl = it },
+                label = { Text("Update Server URL") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
             )
-            Text(
-                text = "• 警告画面の「詳細」→「インストールする」を選択\n" +
-                    "• それでも不可な場合は Play プロテクト設定を確認するか、PC から ADB で上書きインストールしてください",
-                style = MaterialTheme.typography.bodySmall,
-                color = MethingsColors.TextSecondary,
-            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !checkingUpdate && !downloadingUpdate && updateServerUrl.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MethingsColors.Cyan,
+                        contentColor = Color(0xFF04131D),
+                    ),
+                    onClick = {
+                        app.settingsStore.update(settings.copy(updateServerUrl = updateServerUrl.trim()))
+                        checkingUpdate = true
+                        updateStatusMsg = "Checking latest.json..."
+                        scope.launch {
+                            val res = app.appUpdater.checkForUpdate(updateServerUrl.trim())
+                            res.fold(
+                                onSuccess = { check ->
+                                    updateResult = check
+                                    updateStatusMsg = if (check.hasUpdate) {
+                                        "アップデートあり: v${check.manifest.versionName} (code ${check.manifest.versionCode})"
+                                    } else {
+                                        "最新です (v${check.manifest.versionName} / code ${check.manifest.versionCode})"
+                                    }
+                                },
+                                onFailure = { e ->
+                                    updateResult = null
+                                    updateStatusMsg = "Error: ${e.message}"
+                                }
+                            )
+                            checkingUpdate = false
+                        }
+                    }
+                ) { Text(if (checkingUpdate) "確認中..." else "アップデート確認", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            }
+
+            val check = updateResult
+            if (check != null) {
+                val m = check.manifest
+                val sizeMb = if (m.sizeBytes > 0) "%.2f MB".format(m.sizeBytes / 1024.0 / 1024.0) else "unknown size"
+                TerminalBox(
+                    text = buildString {
+                        appendLine("Latest: v${m.versionName} (code ${m.versionCode}) • $sizeMb")
+                        if (m.notes.isNotBlank()) appendLine(m.notes)
+                    }.trim()
+                )
+
+                if (downloadingUpdate) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress / 100f },
+                        color = MethingsColors.Cyan,
+                        trackColor = MethingsColors.SurfaceAlt,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                    )
+                    Text(
+                        "Downloading & verifying SHA-256... $downloadProgress%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MethingsColors.Cyan,
+                    )
+                } else {
+                    Button(
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MethingsColors.Emerald,
+                            contentColor = Color(0xFF041A13),
+                        ),
+                        onClick = {
+                            if (!app.appUpdater.canInstallPackages()) {
+                                updateStatusMsg = "「不明なアプリのインストール」を許可してからもう一度押してください。"
+                                context.startActivity(app.appUpdater.createInstallPermissionIntent())
+                                return@Button
+                            }
+                            downloadingUpdate = true
+                            downloadProgress = 0
+                            updateStatusMsg = "Downloading APK..."
+                            scope.launch {
+                                val dl = app.appUpdater.downloadApk(m) { pct -> downloadProgress = pct }
+                                downloadingUpdate = false
+                                dl.fold(
+                                    onSuccess = { apkFile ->
+                                        updateStatusMsg = "SHA-256 verified. Opening Android installer..."
+                                        context.startActivity(app.appUpdater.createInstallIntent(apkFile))
+                                    },
+                                    onFailure = { e ->
+                                        updateStatusMsg = "Download failed: ${e.message}"
+                                    }
+                                )
+                            }
+                        }
+                    ) {
+                        Text(
+                            if (check.hasUpdate) "ダウンロードして更新" else "最新 APK を再インストール",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            if (updateStatusMsg.isNotEmpty()) {
+                Text(updateStatusMsg, style = MaterialTheme.typography.bodySmall, color = MethingsColors.TextSecondary)
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     shape = RoundedCornerShape(10.dp),
