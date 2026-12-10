@@ -50,13 +50,14 @@ class ToolRegistry(
     @Volatile private var referenceImageName: String? = null
     @Volatile private var latestAttachmentText: String? = null
     @Volatile private var latestAttachmentName: String? = null
-    @Volatile private var pinLeftFwd: Int = 22
-    @Volatile private var pinLeftRev: Int = 19
-    @Volatile private var pinRightFwd: Int = 33
-    @Volatile private var pinRightRev: Int = 23
     @Volatile var fastVisionFallback: (suspend (prompt: String, imageBase64Jpeg: String?) -> String)? = null
+    private val jsLibDir: File = File(context.filesDir, "js_lib").apply { mkdirs() }
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
+
+    init {
+        seedDefaultJsLibs()
+    }
 
     fun setReferenceImage(base64Jpeg: String?, name: String? = null) {
         if (!base64Jpeg.isNullOrBlank()) {
@@ -191,42 +192,57 @@ class ToolRegistry(
             ),
         ),
         tool(
-            "robot_self_test",
-            "Run a fast (~2.5s) 4-channel H-bridge motor self-test (left_fwd=G21, left_rev=G19, right_fwd=G23, right_rev=G33) using ARCore/IMU yaw response. Pinpoints loose wires/dead pins, alerts via sound+TTS on fault, and recommends degraded drive mode (e.g. REVERSE_CRUISE_MODE using reverse + front camera!).",
+            "motor_pwm_init",
+            "Generic 4-pin H-bridge GPIO PWM initializer over MicroPython (defines stop() and drv(l, r, wd_ms) with hardware watchdog). No hardcoded robot assumptions.",
             obj(
-                "speak_alert" to prop("boolean", "Speak and beep if a motor channel fault is detected (default true)."),
+                "left_fwd" to prop("integer", "GPIO pin for left motor forward."),
+                "left_rev" to prop("integer", "GPIO pin for left motor reverse."),
+                "right_fwd" to prop("integer", "GPIO pin for right motor forward."),
+                "right_rev" to prop("integer", "GPIO pin for right motor reverse."),
+                "freq_hz" to prop("integer", "PWM frequency in Hz (default 500)."),
+                "watchdog_ms" to prop("integer", "Default watchdog timeout in ms (default 950)."),
             ),
+            required = listOf("left_fwd", "left_rev", "right_fwd", "right_rev"),
         ),
         tool(
-            "robot_init",
-            "ONE-CALL fast robot initialization (~1.5s): opens USB serial to M5Stack, uploads the MicroPython motor driver (drv/stop + 950ms watchdog), and starts ARCore 6-DoF SLAM (preserving persistent map & pose by default). Set auto_calibrate=true with pins=[33,23,19,22] to automatically discover which pin is left_fwd/left_rev/right_fwd/right_rev via SLAM!",
+            "motor_pid_drive",
+            "Generic 20Hz closed-loop PID heading drive primitive with real-time sensor safety stops (obstacle clearance, IMU bump, tip-over, pitch warning, silent stall). Use inside JS control scripts (require('robot')) for smooth straight-line cruising and turning.",
             obj(
-                "reset_map" to prop("boolean", "Whether to clear the persistent 2D SLAM map & keyframes (default false to keep room memory!)."),
-                "baud_rate" to prop("integer", "USB serial baud rate (default 115200)."),
-                "auto_calibrate" to prop("boolean", "Probe all 4 motor pins via ARCore SLAM (~4s) to auto-detect left_fwd/left_rev/right_fwd/right_rev (default false)."),
-                "pins" to prop("array", "Optional 4 GPIO pin numbers for auto_calibrate (default [33, 23, 19, 22])."),
-                "left_fwd" to prop("integer", "Optional explicit GPIO for left forward (default 22)."),
-                "left_rev" to prop("integer", "Optional explicit GPIO for left reverse (default 19)."),
-                "right_fwd" to prop("integer", "Optional explicit GPIO for right forward (default 33)."),
-                "right_rev" to prop("integer", "Optional explicit GPIO for right reverse (default 23)."),
+                "target_yaw_deg" to prop("number", "Desired heading in degrees [0..360)."),
+                "duration_ms" to prop("integer", "Max drive duration in ms (default 3000, max 15000)."),
+                "distance_m" to prop("number", "Optional target travel distance in meters (default 3.0)."),
+                "base_pwm" to prop("number", "Base cruise PWM duty 0.4..0.9 (default 0.70)."),
+                "kp" to prop("number", "Proportional gain per degree (default 0.028)."),
+                "ki" to prop("number", "Integral trim gain per degree-tick to auto-compensate motor imbalance (default 0.0055)."),
+                "kd" to prop("number", "Derivative damping gain (default 0.008)."),
+                "initial_trim" to prop("number", "Optional initial L/R trim offset carried over from previous segment (default 0.0)."),
+                "stop_on_obstacle_m" to prop("number", "Stop immediately if center clearance < this meters (default 0.48; 0 to disable)."),
+                "stop_on_side_m" to prop("number", "Stop immediately if left/right clearance < this meters (default 0.34; 0 to disable)."),
+                "stop_on_bump" to prop("boolean", "Stop on 50-100Hz IMU bump detection (default true)."),
+                "stop_on_tip" to prop("boolean", "Stop on tip-over or >22 deg pitch warning (default true)."),
+                "reverse" to prop("boolean", "Drive in reverse using negative PWM (default false)."),
             ),
+            required = listOf("target_yaw_deg"),
         ),
         tool(
-            "robot_drive_leg",
-            "Fast native 20Hz continuous driving + smooth heading steering + auto obstacle dodge + periodic geo-tagged 640px keyframe capture + stitched contact sheet returned directly as an MCP image! Supports free exploration (auto-frontier), point-to-point SLAM navigation (target_x/y, landmark_name, photo_keyframe_id), and optional pipelined fast vision target spotting (ask_target).",
+            "script_lib_list",
+            "List reusable CommonJS modules stored in js_lib/ that can be imported via require('name') inside run_script.",
+            obj(),
+        ),
+        tool(
+            "script_lib_read",
+            "Read the JS source code of a reusable module in js_lib/ (e.g. 'robot').",
+            obj("name" to prop("string", "Module name without .js (e.g. 'robot').")),
+            required = listOf("name"),
+        ),
+        tool(
+            "script_lib_save",
+            "Create or update a reusable CommonJS module in js_lib/ (0-second iteration, immediately loadable via require('name') inside run_script).",
             obj(
-                "distance_m" to prop("number", "Target travel distance for this leg in meters (default 3.0, or 10.0 when ask_target is set; max 15.0)."),
-                "max_duration_s" to prop("number", "Max leg duration in seconds (default 15, or 45 when ask_target is set; max 60)."),
-                "target_yaw_deg" to prop("number", "Optional fixed heading to hold in degrees."),
-                "target_x" to prop("number", "Optional SLAM destination X in meters (uses BFS obstacle-avoiding navigation)."),
-                "target_y" to prop("number", "Optional SLAM destination Y in meters."),
-                "landmark_name" to prop("string", "Optional SLAM landmark or photo tag to navigate to."),
-                "photo_keyframe_id" to prop("string", "Optional photo keyframe ID (e.g. 'pkf_12') to return to."),
-                "capture_interval_ms" to prop("integer", "Interval between 640px keyframe snapshots while driving (default 950ms)."),
-                "ask_target" to prop("string", "Optional target description (e.g. 'yellow rabbit plushie') for pipelined background fast-vision spotting; stops immediately if spotted!"),
-                "include_reference" to prop("boolean", "When ask_target is set, compare side-by-side with the user's attached reference image (default false)."),
-                "reverse_cruise" to prop("boolean", "Degraded-mode driving: cruise in reverse using working REV channels (for REVERSE_CRUISE_MODE when a FWD pin is dead; default false)."),
+                "name" to prop("string", "Module name without .js (e.g. 'robot')."),
+                "code" to prop("string", "JavaScript module source (assign exports to module.exports)."),
             ),
+            required = listOf("name", "code"),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
@@ -515,13 +531,6 @@ class ToolRegistry(
             required = listOf("keyframe_id", "tag"),
         ),
         tool(
-            "slam_auto_label_photos",
-            "Automatically label untagged SLAM photo keyframes with short Japanese place/furniture names (e.g. 'ソファ', 'テレビ', 'トランポリン') in ONE fast-vision batch call so the interactive room map becomes human-readable at a glance.",
-            obj(
-                "max_photos" to prop("integer", "Max untagged photos to label in one batch (default 6, max 9)."),
-            ),
-        ),
-        tool(
             "slam_navigate_to",
             "BFS obstacle-avoiding path guidance on the 2D SLAM occupancy map to return to a target coordinate (target_x, target_y), landmark_name, or photo_keyframe_id — works even around corners out of camera sight!",
             obj(
@@ -715,84 +724,74 @@ class ToolRegistry(
                     ok(call, JSONObject().put("ok", true).put("kind", kind).put("repeat", repeat).put("volume", vol).toString())
                 }
 
-                "robot_self_test" -> {
-                    executeRobotSelfTest(call, args)
-                }
-
-                "robot_init" -> {
-                    val resetMap = args.optBoolean("reset_map", false)
-                    val baud = args.optInt("baud_rate", 115200)
-                    val autoCal = args.optBoolean("auto_calibrate", false)
-                    if (args.has("left_fwd")) pinLeftFwd = args.optInt("left_fwd", pinLeftFwd)
-                    if (args.has("left_rev")) pinLeftRev = args.optInt("left_rev", pinLeftRev)
-                    if (args.has("right_fwd")) pinRightFwd = args.optInt("right_fwd", pinRightFwd)
-                    if (args.has("right_rev")) pinRightRev = args.optInt("right_rev", pinRightRev)
-
-                    val serialErr = if (!usbSerial.isOpen) {
-                        usbSerial.open(deviceId = null, baudRate = baud, dtr = false, rts = false).exceptionOrNull()?.message
-                    } else null
-                    val slamRes = arCoreSlam.start(resetMap = resetMap, waitLockMs = 3_000L)
-
-                    var calReport: JSONObject? = null
-                    if (autoCal && usbSerial.isOpen && arCoreSlam.isRunning) {
-                        val candPins = mutableListOf<Int>()
-                        args.optJSONArray("pins")?.let { arr ->
-                            for (i in 0 until arr.length()) {
-                                val p = arr.optInt(i, -1)
-                                if (p >= 0 && p !in candPins) candPins.add(p)
-                            }
-                        }
-                        if (candPins.size != 4) {
-                            candPins.clear()
-                            candPins.addAll(listOf(33, 23, 19, 22))
-                        }
-                        calReport = autoCalibrateFourPins(candPins)
-                    }
-
-                    val mpyDriverCode = """
+                "motor_pwm_init" -> {
+                    if (!usbSerial.isOpen) return err(call, "USB serial not open; call serial_open first.")
+                    val lf = args.getInt("left_fwd")
+                    val lr = args.getInt("left_rev")
+                    val rf = args.getInt("right_fwd")
+                    val rr = args.getInt("right_rev")
+                    val freq = args.optInt("freq_hz", 500).coerceIn(50, 20000)
+                    val wd = args.optInt("watchdog_ms", 950).coerceIn(200, 5000)
+                    val code = """
                         from machine import Pin, PWM, Timer
                         _wd = Timer(0)
-                        _lf = PWM(Pin($pinLeftFwd), freq=500); _lr = PWM(Pin($pinLeftRev), freq=500)
-                        _rf = PWM(Pin($pinRightFwd), freq=500); _rr = PWM(Pin($pinRightRev), freq=500)
+                        _lf = PWM(Pin($lf), freq=$freq); _lr = PWM(Pin($lr), freq=$freq)
+                        _rf = PWM(Pin($rf), freq=$freq); _rr = PWM(Pin($rr), freq=$freq)
                         def stop(_=None):
                             for p in (_lf, _lr, _rf, _rr): p.duty_u16(0)
-                        def drv(l, r, wd_ms=950):
+                        def drv(l, r, wd_ms=$wd):
                             l = max(-1.0, min(1.0, float(l))); r = max(-1.0, min(1.0, float(r)))
                             _lf.duty_u16(int(l*65535) if l>0 else 0); _lr.duty_u16(int(-l*65535) if l<0 else 0)
                             _rf.duty_u16(int(r*65535) if r>0 else 0); _rr.duty_u16(int(-r*65535) if r<0 else 0)
                             _wd.init(period=int(wd_ms), mode=Timer.ONE_SHOT, callback=stop)
                         stop()
-                        print("ROBOT_READY")
+                        print("PWM_READY")
                     """.trimIndent()
-                    val mpyRes = if (usbSerial.isOpen) {
-                        runCatching { microPython.exec(mpyDriverCode, timeoutMs = 4_000L) }.getOrNull()
-                    } else null
-                    val out = JSONObject().apply {
-                        put("ok", usbSerial.isOpen && slamRes.isSuccess)
-                        put("serial_open", usbSerial.isOpen)
-                        if (serialErr != null) put("serial_error", serialErr)
-                        put("mpy_driver_ready", mpyRes?.stdout?.contains("ROBOT_READY") == true)
-                        put(
-                            "pins",
-                            JSONObject()
-                                .put("left_fwd", pinLeftFwd)
-                                .put("left_rev", pinLeftRev)
-                                .put("right_fwd", pinRightFwd)
-                                .put("right_rev", pinRightRev)
-                        )
-                        if (calReport != null) put("calibration", calReport)
-                        put("slam_running", arCoreSlam.isRunning)
-                        slamRes.getOrNull()?.let { put("slam", it) }
-                        slamRes.exceptionOrNull()?.let { put("slam_error", it.message) }
-                        val st = slamEngine.getStatus()
-                        put("photo_keyframes_count", st.optInt("photo_keyframes_count", 0))
-                        put("landmarks", st.optJSONArray("landmarks") ?: JSONArray())
-                    }
-                    ok(call, out.toString())
+                    val r = microPython.exec(code, timeoutMs = 4_000L)
+                    ok(
+                        call,
+                        JSONObject()
+                            .put("ok", r.stdout.contains("PWM_READY"))
+                            .put("pins", JSONObject().put("left_fwd", lf).put("left_rev", lr).put("right_fwd", rf).put("right_rev", rr))
+                            .put("freq_hz", freq)
+                            .put("watchdog_ms", wd)
+                            .toString()
+                    )
                 }
 
-                "robot_drive_leg" -> {
-                    executeRobotDriveLeg(call, args)
+                "motor_pid_drive" -> {
+                    executeMotorPidDrive(call, args)
+                }
+
+                "script_lib_list" -> {
+                    val files = jsLibDir.listFiles { f -> f.isFile && f.name.endsWith(".js") }
+                        .orEmpty().sortedBy { it.name }
+                    val arr = JSONArray()
+                    for (f in files) {
+                        arr.put(JSONObject().put("name", f.name.removeSuffix(".js")).put("bytes", f.length()))
+                    }
+                    ok(call, JSONObject().put("count", arr.length()).put("modules", arr).toString())
+                }
+
+                "script_lib_read" -> {
+                    val name = args.getString("name").trim().removeSuffix(".js")
+                    if (!name.matches(Regex("^[A-Za-z0-9_.-]{1,48}$")) || name.contains("..")) {
+                        return err(call, "Invalid module name: $name")
+                    }
+                    val f = File(jsLibDir, "$name.js")
+                    if (!f.exists()) return err(call, "Module not found: $name")
+                    ok(call, JSONObject().put("name", name).put("code", f.readText(Charsets.UTF_8)).toString())
+                }
+
+                "script_lib_save" -> {
+                    val name = args.getString("name").trim().removeSuffix(".js")
+                    val code = args.getString("code")
+                    if (!name.matches(Regex("^[A-Za-z0-9_.-]{1,48}$")) || name.contains("..")) {
+                        return err(call, "Invalid module name: $name")
+                    }
+                    val f = File(jsLibDir, "$name.js")
+                    f.writeText(code, Charsets.UTF_8)
+                    ok(call, JSONObject().put("ok", true).put("name", name).put("bytes", f.length()).toString())
                 }
 
                 "serial_list" -> {
@@ -1278,52 +1277,6 @@ class ToolRegistry(
                     ok(call, slamEngine.tagPhotoKeyframe(kfId, tag).toString())
                 }
 
-                "slam_auto_label_photos" -> {
-                    val maxN = args.optInt("max_photos", 6).coerceIn(1, 9)
-                    val untagged = slamEngine.getPhotoKeyframes()
-                        .filter { it.tag.isNullOrBlank() && File(it.path).exists() }
-                        .takeLast(maxN)
-                    if (untagged.isEmpty()) {
-                        ok(call, JSONObject().put("ok", true).put("labeled", 0).put("message", "No untagged keyframes").toString())
-                    } else {
-                        val paths = untagged.map { it.path }
-                        val labels = untagged.mapIndexed { idx, kf -> "#${idx + 1} ${kf.id}" }
-                        val stitched = cameraController.stitchPhotos(paths, labels, columns = if (paths.size <= 4) 2 else 3, maxEdge = 1280).getOrNull()
-                        if (stitched == null) {
-                            err(call, "Failed to stitch keyframes for auto-labeling")
-                        } else {
-                            val prompt = "This image is a contact sheet of room photos labeled #1..#${paths.size}. For each tile, give a very short Japanese furniture/landmark label (2-6 chars, e.g. ソファ, テレビ, ゴミ箱, ランドセル, 棚, 廊下, テーブル, イス). Reply ONLY valid JSON object mapping tile number to label, e.g. {\"#1\":\"ソファ\",\"#2\":\"棚\"}."
-                            val raw = runCatching { askFastVision(prompt, stitched.jpegBase64, false) }.getOrDefault("")
-                            val jsonStr = Regex("\\{[\\s\\S]*\\}").find(raw)?.value
-                            val labeledArr = JSONArray()
-                            if (jsonStr != null) {
-                                runCatching {
-                                    val mapObj = JSONObject(jsonStr)
-                                    for ((idx, kf) in untagged.withIndex()) {
-                                        val key = "#${idx + 1}"
-                                        val lbl = mapObj.optString(key, "").trim()
-                                            .ifEmpty { mapObj.optString("${idx + 1}", "").trim() }
-                                            .take(16)
-                                        if (lbl.isNotEmpty()) {
-                                            slamEngine.tagPhotoKeyframe(kf.id, lbl)
-                                            labeledArr.put(JSONObject().put("id", kf.id).put("tag", lbl).put("x", kf.x).put("y", kf.y))
-                                        }
-                                    }
-                                }
-                            }
-                            ok(
-                                call,
-                                JSONObject()
-                                    .put("ok", labeledArr.length() > 0)
-                                    .put("labeled_count", labeledArr.length())
-                                    .put("labeled", labeledArr)
-                                    .put("raw_response", raw.take(300))
-                                    .toString()
-                            )
-                        }
-                    }
-                }
-
                 "slam_navigate_to" -> {
                     val tx = if (args.has("target_x")) args.optDouble("target_x") else null
                     val ty = if (args.has("target_y")) args.optDouble("target_y") else null
@@ -1557,6 +1510,7 @@ class ToolRegistry(
                         code = code,
                         timeoutMs = timeoutMs,
                         cacheDir = context.cacheDir,
+                        libDir = jsLibDir,
                         onToolCall = { innerCall -> execute(innerCall) },
                         onAskAi = { prompt, imgBase64, includeRef ->
                             askFastVision(prompt, imgBase64, includeRef)
@@ -1741,313 +1695,98 @@ class ToolRegistry(
         return ""
     }
 
-    private suspend fun executeRobotDriveLeg(call: ToolCall, args: JSONObject): ToolResult = coroutineScope {
-        if (!usbSerial.isOpen) return@coroutineScope err(call, "USB serial not open; call robot_init first.")
-        if (!arCoreSlam.isRunning) return@coroutineScope err(call, "ARCore SLAM not running; call robot_init first.")
+    /**
+     * Generic 20Hz closed-loop PID heading drive with real-time hardware safety stops
+     * (obstacle clearance, side clearance, 50-100Hz IMU bump, tip-over, pitch warning, silent stall).
+     */
+    private suspend fun executeMotorPidDrive(call: ToolCall, args: JSONObject): ToolResult {
+        if (!usbSerial.isOpen) return err(call, "USB serial not open; call serial_open + motor_pwm_init first.")
+        if (!arCoreSlam.isRunning) return err(call, "ARCore SLAM not running; call ar_slam_start first.")
 
-        val askTarget = args.optString("ask_target", "").trim().takeIf { it.isNotEmpty() }
-        val targetDistM = args.optDouble("distance_m", if (askTarget != null) 10.0 else 3.0).coerceIn(0.2, 15.0)
-        val maxDurMs = (args.optDouble("max_duration_s", if (askTarget != null) 45.0 else 15.0).coerceIn(2.0, 60.0) * 1000.0).toLong()
-        val fixedYaw = if (args.has("target_yaw_deg")) args.optDouble("target_yaw_deg") else null
-        val navX = if (args.has("target_x")) args.optDouble("target_x") else null
-        val navY = if (args.has("target_y")) args.optDouble("target_y") else null
-        val navLm = args.optString("landmark_name", "").takeIf { it.isNotBlank() }
-        val navKf = args.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
-        val hasNavTarget = (navX != null && navY != null) || navLm != null || navKf != null
-        val captureIntervalMs = args.optLong("capture_interval_ms", 950L).coerceIn(450L, 4_000L)
-        val includeRef = args.optBoolean("include_reference", false)
-        val reverseCruise = args.optBoolean("reverse_cruise", false)
-        val driveSign = if (reverseCruise) -1.0 else 1.0
-        val maxDodges = if (askTarget != null) 14 else if (hasNavTarget) 10 else 6
+        val targetYaw = args.getDouble("target_yaw_deg")
+        val maxDurMs = args.optLong("duration_ms", 3_000L).coerceIn(150L, 15_000L)
+        val targetDistM = args.optDouble("distance_m", 3.0).coerceIn(0.05, 10.0)
+        val basePwmArg = args.optDouble("base_pwm", 0.70).coerceIn(0.40, 0.90)
+        val kp = args.optDouble("kp", 0.028).coerceIn(0.0, 0.12)
+        val ki = args.optDouble("ki", 0.0055).coerceIn(0.0, 0.05)
+        val kd = args.optDouble("kd", 0.008).coerceIn(0.0, 0.05)
+        var trim = args.optDouble("initial_trim", 0.0).coerceIn(-0.45, 0.45)
+        val obsStopM = args.optDouble("stop_on_obstacle_m", 0.48).coerceIn(0.0, 2.0)
+        val sideStopM = args.optDouble("stop_on_side_m", 0.34).coerceIn(0.0, 1.5)
+        val stopOnBump = args.optBoolean("stop_on_bump", true)
+        val stopOnTip = args.optBoolean("stop_on_tip", true)
+        val driveSign = if (args.optBoolean("reverse", false)) -1.0 else 1.0
 
         suspend fun mpy(cmd: String) {
             runCatching { withTimeoutOrNull(900L) { microPython.exec(cmd, timeoutMs = 800L) } }
         }
-        fun normYaw(d: Double): Double = ((d % 360.0) + 360.0) % 360.0
         fun angDelta(from: Double, to: Double): Double = ((to - from + 540.0) % 360.0) - 180.0
 
-        val startPose = arCoreSlam.getCurrentPose()
-        var prevX = startPose.x
-        var prevY = startPose.y
+        val s0 = arCoreSlam.getCurrentPose()
+        var prevX = s0.x; var prevY = s0.y
+        var prevErr = angDelta(s0.yawDeg, targetYaw)
         var distAccum = 0.0
         var stopReason = "time"
-        var dodgeCount = 0
-        var goalReached = false
-        var spottedResult: String? = null
-        var visionJob: kotlinx.coroutines.Deferred<String>? = null
-        var lastVisionIdx = 0
-
-        val framePaths = mutableListOf<String>()
-        val frameLabels = mutableListOf<String>()
-        val frameMeta = JSONArray()
-        var lastCapMs = 0L
-
-        // Resolve initial desired heading
-        var desiredYaw: Double = fixedYaw ?: if (hasNavTarget) {
-            val nav = slamEngine.navigateTo(navX, navY, null, navLm, navKf)
-            if (nav.optBoolean("goal_reached", false)) {
-                goalReached = true
-                stopReason = "goal_reached"
-            }
-            nav.optDouble("target_heading_deg", startPose.yawDeg)
-        } else {
-            val fr = slamEngine.suggestFrontier(far = true, forceNew = false)
-            fr.optDouble("target_yaw_deg", startPose.yawDeg)
-        }
-
-        var t0 = System.currentTimeMillis()
         var launchTicks = 0
-        var lowSpeedTicks = 0
-        var detourUntilMs = 0L
         var wasTurning = false
         var turnTicks = 0
-        var turnStartYaw = startPose.yawDeg
-        var steerTrim = 0.0
-        var tipRecoveries = 0
-        try {
-            while (!goalReached && (System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
-                val snap = arCoreSlam.getCurrentPose()
-                if (snap.tippedOver) {
-                    mpy("stop()")
-                    playAlertTone("tip_over", repeat = 3, volume = 95)
-                    runCatching { speakText("倒れました。起こしてください。") }
-                    val pauseStart = System.currentTimeMillis()
-                    var uprightStreak = 0
-                    val waitDeadline = pauseStart + 90_000L
-                    var recovered = false
-                    while (System.currentTimeMillis() < waitDeadline && arCoreSlam.isRunning) {
-                        delay(400L)
-                        val cur = arCoreSlam.getCurrentPose()
-                        if (!cur.tippedOver) {
-                            uprightStreak++
-                            if (uprightStreak >= 3) {
-                                recovered = true
-                                break
-                            }
-                        } else {
-                            uprightStreak = 0
-                        }
-                    }
-                    if (!recovered) {
-                        stopReason = "tipped_over"
-                        break
-                    }
-                    // Shift t0 forward so waiting time doesn't eat into driving duration
-                    t0 += (System.currentTimeMillis() - pauseStart)
-                    tipRecoveries++
-                    playAlertTone("found", repeat = 1, volume = 85)
-                    runCatching { speakText("ありがとうございます。再開します。") }
-                    delay(400L)
-                    val post = arCoreSlam.getCurrentPose()
-                    // Try visual loop-closure first; if none matches, re-anchor at current map pose so baselineZ & poseUnreliable reset cleanly
-                    val lcHit = arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
-                        try {
-                            tryAutoLoopClosure(bmp, post, minScore = 0.68)
-                        } finally {
-                            if (!bmp.isRecycled) bmp.recycle()
-                        }
-                    }
-                    if (lcHit == null) {
-                        arCoreSlam.reanchorMapPose(post.x, post.y, post.yawDeg)
-                    }
-                    delay(100L)
-                    val postFixed = arCoreSlam.getCurrentPose()
-                    prevX = postFixed.x; prevY = postFixed.y
-                    launchTicks = 0; lowSpeedTicks = 0; wasTurning = false; turnTicks = 0
-                    continue
-                }
+        var turnStartYaw = s0.yawDeg
+        val t0 = System.currentTimeMillis()
 
-                // Accumulate distance
+        try {
+            while ((System.currentTimeMillis() - t0) < maxDurMs && distAccum < targetDistM && arCoreSlam.isRunning) {
+                val snap = arCoreSlam.getCurrentPose()
                 val stepD = hypot(snap.x - prevX, snap.y - prevY)
                 if (stepD in 0.002..0.35) distAccum += stepD
                 prevX = snap.x; prevY = snap.y
 
-                // Check background fast-vision result if completed
-                val vj = visionJob
-                if (vj != null && vj.isCompleted) {
-                    val ans = runCatching { vj.await() }.getOrDefault("")
-                    visionJob = null
-                    if (ans.contains("\"found\":true", true) || ans.contains("\"found\": true", true) || ans.uppercase().startsWith("FOUND")) {
-                        mpy("stop()")
-                        spottedResult = ans
-                        stopReason = "target_spotted"
-                        break
-                    }
-                }
-
-                // Periodic fast 640px keyframe capture from live ARCore stream (~40ms)
-                val now = System.currentTimeMillis()
-                val maxFrames = if (askTarget != null) 30 else 6
-                if (now - lastCapMs >= captureIntervalMs && framePaths.size < maxFrames) {
-                    lastCapMs = now
-                    arCoreSlam.captureLiveBitmap().getOrNull()?.let { bmp ->
-                        // Only run automatic visual loop-closure when ARCore pose is explicitly unreliable
-                        if (snap.poseUnreliable) {
-                            tryAutoLoopClosure(bmp, snap, minScore = 0.85)
-                        }
-                        val freshSnap = arCoreSlam.getCurrentPose()
-                        cameraController.processExternalBitmap(bmp, "back", "arcore", maxEdge = 640, annotateOcr = false).getOrNull()?.let { ph ->
-                            if (ph.savedPath.isNotBlank()) {
-                                val kfId = if (!freshSnap.poseUnreliable) {
-                                    slamEngine.recordPhotoKeyframe(
-                                        path = ph.savedPath,
-                                        x = freshSnap.x, y = freshSnap.y, z = freshSnap.z,
-                                        yawDeg = freshSnap.yawDeg, pitchDeg = freshSnap.pitchDeg,
-                                        clearanceCenterM = freshSnap.centerMinM,
-                                    )
-                                } else null
-                                val idx = framePaths.size + 1
-                                framePaths.add(ph.savedPath)
-                                val clrStr = freshSnap.centerMinM?.let { "${"%.1f".format(it)}m" } ?: "-"
-                                frameLabels.add("#$idx ${Math.round(freshSnap.yawDeg)}d $clrStr")
-                                frameMeta.put(JSONObject().apply {
-                                    put("idx", idx)
-                                    if (kfId != null) put("keyframe_id", kfId)
-                                    put("path", ph.savedPath)
-                                    put("x", kotlin.math.round(freshSnap.x * 100.0) / 100.0)
-                                    put("y", kotlin.math.round(freshSnap.y * 100.0) / 100.0)
-                                    put("yaw_deg", kotlin.math.round(freshSnap.yawDeg * 10.0) / 10.0)
-                                    if (freshSnap.poseUnreliable) put("pose_unreliable", true)
-                                })
-                            }
-                        }
-                    }
-                    // Fire pipelined background vision check every 3 new frames if ask_target is requested
-                    if (askTarget != null && visionJob == null && framePaths.size - lastVisionIdx >= 3) {
-                        val batchPaths = framePaths.subList(lastVisionIdx, framePaths.size).toList()
-                        val batchLabels = frameLabels.subList(lastVisionIdx, frameLabels.size).toList()
-                        lastVisionIdx = framePaths.size
-                        val stitchB64 = cameraController.stitchPhotos(batchPaths, batchLabels, columns = 2, maxEdge = 1024)
-                            .getOrNull()?.jpegBase64
-                        if (stitchB64 != null) {
-                            visionJob = async {
-                                askFastVision(
-                                    "Look at this contact sheet. Is the target '$askTarget' visible in any tile? Reply ONLY JSON: {\"found\":true/false,\"tile\":\"#N\",\"note\":\"short\"}",
-                                    stitchB64,
-                                    includeRef,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Update navigation heading dynamically when navigating to a goal (unless holding a post-dodge detour)
-                if (hasNavTarget && System.currentTimeMillis() >= detourUntilMs) {
-                    val nav = slamEngine.navigateTo(navX, navY, null, navLm, navKf)
-                    if (nav.optBoolean("goal_reached", false)) {
-                        mpy("stop()")
-                        goalReached = true
-                        stopReason = "goal_reached"
-                        break
-                    }
-                    desiredYaw = nav.optDouble("target_heading_deg", desiredYaw)
-                }
-
-                // Obstacle, side-clip, pitch-warning, silent-stall & bump avoidance (anti-tip!)
+                if (stopOnTip && snap.tippedOver) { stopReason = "tipped_over"; break }
+                if (stopOnTip && (abs(snap.pitchDeg) > 22.0 || abs(snap.rollDeg) > 24.0)) { stopReason = "pitch_warning"; break }
+                if (stopOnBump && snap.bumpDetected) { stopReason = "bump"; break }
                 val cMin = snap.centerMinM
-                val lMin = snap.leftMinM
-                val rMin = snap.rightMinM
-                val bumped = snap.bumpDetected
-                val pitchWarn = abs(snap.pitchDeg) > 22.0 || abs(snap.rollDeg) > 24.0
-                val sideClip = (lMin != null && lMin < 0.36) || (rMin != null && rMin < 0.36)
-                val silentStall = launchTicks >= 5 && snap.fwdSpeedMps < 0.04
-                if (bumped || pitchWarn || sideClip || silentStall || (cMin != null && cMin < 0.50)) {
-                    dodgeCount++
-                    mpy("stop()"); delay(180L)
-                    mpy("drv(-0.52,-0.52)"); delay(160L)
-                    mpy("drv(-0.64,-0.64)"); delay(240L)
-                    mpy("stop()"); delay(140L)
-                    // Choose open turn direction: sidestep toward wider side & hold detour for 1.5s so we clear corners!
-                    val lv = lMin ?: 1.0
-                    val rv = rMin ?: 1.0
-                    val openSign = if (rv >= lv) 1.0 else -1.0
-                    desiredYaw = if (hasNavTarget) {
-                        detourUntilMs = System.currentTimeMillis() + 1500L
-                        normYaw(snap.yawDeg + openSign * 65.0)
-                    } else {
-                        val fr = slamEngine.suggestFrontier(far = true, forceNew = dodgeCount >= 2)
-                        if (fr.optBoolean("has_frontier", false)) {
-                            fr.optDouble("target_yaw_deg", normYaw(snap.yawDeg + openSign * 75.0))
-                        } else {
-                            normYaw(snap.yawDeg + openSign * 75.0)
-                        }
-                    }
-                    launchTicks = 0
-                    lowSpeedTicks = 0
-                    wasTurning = false
-                    turnTicks = 0
-                    if (dodgeCount >= maxDodges) {
-                        stopReason = "obstacles"
-                        break
-                    }
-                    continue
+                if (obsStopM > 0.0 && cMin != null && cMin < obsStopM) { stopReason = "obstacle"; break }
+                if (sideStopM > 0.0 && ((snap.leftMinM != null && snap.leftMinM < sideStopM) || (snap.rightMinM != null && snap.rightMinM < sideStopM))) {
+                    stopReason = "side_obstacle"; break
                 }
+                if (launchTicks >= 5 && snap.fwdSpeedMps < 0.035) { stopReason = "silent_stall"; break }
 
-                // Smooth proportional steering with adaptive turn-torque ramp & gentle anti-tip forward ramp
-                val errDeg = angDelta(snap.yawDeg, desiredYaw)
-                if (abs(errDeg) > 30.0) {
+                val err = angDelta(snap.yawDeg, targetYaw)
+                val dErr = err - prevErr
+                prevErr = err
+
+                if (abs(err) > 30.0) {
                     if (!wasTurning) {
-                        if (launchTicks > 0) {
-                            mpy("stop()"); delay(100L)
-                        }
-                        wasTurning = true
-                        turnTicks = 0
-                        turnStartYaw = snap.yawDeg
+                        if (launchTicks > 0) { mpy("stop()"); delay(100L) }
+                        wasTurning = true; turnTicks = 0; turnStartYaw = snap.yawDeg
                     }
                     turnTicks++
-                    val turnedSoFar = abs(angDelta(turnStartYaw, snap.yawDeg))
-                    // If physically wedged during turn even at high torque for ~1.8s, back up & flip turn direction!
-                    if (turnTicks >= 14 && turnedSoFar < 6.0) {
-                        dodgeCount++
-                        mpy("stop()"); delay(140L)
-                        mpy("drv(-0.66,-0.66)"); delay(300L)
-                        mpy("stop()"); delay(120L)
-                        desiredYaw = normYaw(snap.yawDeg + (if (errDeg > 0) -90.0 else 90.0))
-                        turnTicks = 0
-                        turnStartYaw = snap.yawDeg
-                        if (dodgeCount >= maxDodges) {
-                            stopReason = "obstacles"
-                            break
-                        }
-                        continue
-                    }
-                    // Adaptive torque ramp: start gentle (0.72), boost up to 0.96 only if stuck on carpet stiction
+                    val turned = abs(angDelta(turnStartYaw, snap.yawDeg))
+                    if (turnTicks >= 14 && turned < 6.0) { stopReason = "turn_stall"; break }
                     val turnPwm = when {
-                        turnedSoFar >= 6.0 -> 0.74
+                        turned >= 6.0 -> 0.74
                         turnTicks <= 2 -> 0.72
                         turnTicks <= 5 -> 0.82
                         turnTicks <= 8 -> 0.90
                         else -> 0.96
                     }
-                    val turnDir = if (errDeg > 0) 1.0 else -1.0
-                    mpy("drv(${"%.2f".format(turnPwm * turnDir)},${"%.2f".format(-turnPwm * turnDir)})")
+                    val dir = if (err > 0) 1.0 else -1.0
+                    mpy("drv(${"%.2f".format(turnPwm * dir)},${"%.2f".format(-turnPwm * dir)})")
                     launchTicks = 0
-                    lowSpeedTicks = 0
-                    delay(120L)
+                    delay(110L)
                 } else {
-                    if (wasTurning) {
-                        // Brief stop pause between spin and forward launch to prevent inertia tip-over!
-                        mpy("stop()"); delay(110L)
-                        wasTurning = false
-                        turnTicks = 0
-                    }
+                    if (wasTurning) { mpy("stop()"); delay(100L); wasTurning = false; turnTicks = 0 }
                     launchTicks++
-                    if (snap.fwdSpeedMps < 0.04) lowSpeedTicks++ else lowSpeedTicks = 0
-                    // PI heading controller: learn left/right motor imbalance automatically within ~0.5s!
-                    if (abs(errDeg) > 3.0) {
-                        steerTrim = (steerTrim + errDeg * 0.0055).coerceIn(-0.45, 0.45)
+                    if (abs(err) > 3.0) trim = (trim + err * ki).coerceIn(-0.45, 0.45)
+                    val base = when {
+                        launchTicks <= 2 -> (basePwmArg * 0.80).coerceAtLeast(0.52)
+                        cMin != null && cMin < 1.0 -> (basePwmArg * 0.88).coerceAtLeast(0.56)
+                        else -> basePwmArg
                     }
-                    val basePwm = when {
-                        launchTicks <= 2 -> 0.56
-                        launchTicks <= 4 -> 0.66
-                        cMin != null && cMin < 1.0 -> 0.62
-                        else -> 0.72
-                    }
-                    val steer = (errDeg / 35.0 + steerTrim).coerceIn(-0.55, 0.55)
-                    val lPwm = ((basePwm + steer * driveSign).coerceIn(0.0, 0.96)) * driveSign
-                    val rPwm = ((basePwm - steer * driveSign).coerceIn(0.0, 0.96)) * driveSign
+                    val steer = (err * kp + trim + dErr * kd).coerceIn(-0.55, 0.55)
+                    val lPwm = ((base + steer * driveSign).coerceIn(0.0, 0.96)) * driveSign
+                    val rPwm = ((base - steer * driveSign).coerceIn(0.0, 0.96)) * driveSign
                     mpy("drv(${"%.2f".format(lPwm)},${"%.2f".format(rPwm)})")
-                    delay(140L)
+                    delay(120L)
                 }
             }
             if (distAccum >= targetDistM && stopReason == "time") stopReason = "distance_reached"
@@ -2055,242 +1794,173 @@ class ToolRegistry(
             mpy("stop()")
         }
 
-        // Wait briefly if a background vision check is almost done
-        if (spottedResult == null && visionJob != null) {
-            val ans = withTimeoutOrNull(4_000L) { visionJob.await() }
-            if (ans != null) spottedResult = ans
-        }
-
-        val endPose = arCoreSlam.getCurrentPose()
-        val recentPaths = framePaths.takeLast(6)
-        val recentLabels = frameLabels.takeLast(6)
-        val stitched = if (recentPaths.size >= 2) {
-            cameraController.stitchPhotos(recentPaths, recentLabels, columns = 2, maxEdge = 1280).getOrNull()
-        } else if (recentPaths.size == 1) {
-            val bmp = runCatching { BitmapFactory.decodeFile(recentPaths[0]) }.getOrNull()
-            bmp?.let { cameraController.processExternalBitmap(it, "back", "arcore", maxEdge = 1024, annotateOcr = false).getOrNull() }
-        } else null
-
-        val out = JSONObject().apply {
-            put("ok", true)
-            put("stop_reason", stopReason)
-            put("goal_reached", goalReached)
-            put("distance_moved_m", kotlin.math.round(distAccum * 100.0) / 100.0)
-            put("duration_s", kotlin.math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0)
-            put("dodge_count", dodgeCount)
-            put("tip_recoveries", tipRecoveries)
-            put("pose", endPose.toJson().getJSONObject("pose"))
-            put("pose_unreliable", endPose.poseUnreliable)
-            put("z_drift_m", kotlin.math.round(endPose.zDriftM * 100.0) / 100.0)
-            put("clearance", endPose.toJson().getJSONObject("clearance"))
-            put("frames_count", framePaths.size)
-            put("frames", frameMeta)
-            if (stitched != null) put("contact_sheet_path", stitched.savedPath)
-            if (spottedResult != null) put("fast_vision_result", spottedResult)
-        }
-        ToolResult(
-            toolCallId = call.id,
-            toolName = call.name,
-            text = out.toString(),
-            imageBase64Jpeg = stitched?.jpegBase64,
+        val end = arCoreSlam.getCurrentPose()
+        return ok(
+            call,
+            JSONObject().apply {
+                put("ok", true)
+                put("stop_reason", stopReason)
+                put("distance_m", kotlin.math.round(distAccum * 100.0) / 100.0)
+                put("duration_ms", System.currentTimeMillis() - t0)
+                put("trim", kotlin.math.round(trim * 1000.0) / 1000.0)
+                put("pose", end.toJson().getJSONObject("pose"))
+                put("clearance", end.toJson().getJSONObject("clearance"))
+                put("pose_unreliable", end.poseUnreliable)
+            }.toString()
         )
     }
 
     /**
-     * Automatic visual loop-closure & post-jump relocalization:
-     * compares live camera frame against older saved photo_keyframes (>15s old) and snaps
-     * `T_map_from_arcore` back onto the matched keyframe when confidence exceeds [minScore]
-     * and map pose has drifted by >= 0.35m (or poseUnreliable is active).
+     * Seeds an editable CommonJS starter module `js_lib/robot.js` if missing,
+     * keeping all robot-specific policies (pin calibration, dodge, recovery, auto-labeling) in JS (0s iteration!).
      */
-    private fun tryAutoLoopClosure(
-        liveBmp: Bitmap,
-        snap: jp.espresso3389.methings.device.ArSlamSnapshot,
-        minScore: Double = 0.84,
-    ): JSONObject? {
-        val now = System.currentTimeMillis()
-        val kfs = slamEngine.getPhotoKeyframes()
-            .dropLast(3)
-            .filter { (now - it.timestampMs) >= 15_000L && File(it.path).exists() }
-        if (kfs.isEmpty()) return null
-        var bestKf: MiniSlamEngine.SpatialPhotoKeyframe? = null
-        var bestScore = -1.0
-        for (kf in kfs) {
-            // Yaw gate: reject 180-deg opposite false matches on visually similar floors/walls
-            val dy = abs(((kf.yawDeg - snap.yawDeg + 540.0) % 360.0) - 180.0)
-            if (dy > 65.0) continue
-            val sc = computeVisualSimilarity(liveBmp, kf.path)
-            if (sc > bestScore) {
-                bestScore = sc
-                bestKf = kf
-            }
-        }
-        val matched = bestKf ?: return null
-        if (bestScore < minScore) return null
-        val driftM = hypot(matched.x - snap.x, matched.y - snap.y)
-        if (!snap.poseUnreliable && driftM < 0.35) return null
-        if (driftM > 1.5) return null
-        arCoreSlam.reanchorMapPose(matched.x, matched.y, matched.yawDeg)
-        return JSONObject()
-            .put("loop_closed", true)
-            .put("matched_keyframe_id", matched.id)
-            .put("score", kotlin.math.round(bestScore * 1000.0) / 1000.0)
-            .put("drift_corrected_m", kotlin.math.round(driftM * 100.0) / 100.0)
-            .put("x", matched.x)
-            .put("y", matched.y)
-            .put("yaw_deg", matched.yawDeg)
-    }
+    private fun seedDefaultJsLibs() {
+        val robotFile = File(jsLibDir, "robot.js")
+        if (robotFile.exists()) return
+        runCatching {
+            robotFile.writeText(
+                """
+                // Editable robot control library (load via `const robot = require("robot");` inside run_script)
+                const DEFAULT_PINS = { left_fwd: 22, left_rev: 19, right_fwd: 33, right_rev: 23 };
+                function angDelta(a, b) { return ((b - a + 540) % 360) - 180; }
+                function normYaw(y) { return ((y % 360) + 360) % 360; }
 
-    /**
-     * Automatically probes 4 arbitrary GPIO pins via short 300ms pulses and ARCore SLAM (dyaw, fwd)
-     * to classify left_fwd, left_rev, right_fwd, and right_rev with zero manual wiring lookup!
-     */
-    private suspend fun autoCalibrateFourPins(candPins: List<Int>): JSONObject {
-        val pinTuple = candPins.joinToString(",")
-        val setup = """
-            from machine import Pin, PWM
-            import time
-            _CP = {p: PWM(Pin(p), freq=500, duty_u16=0) for p in ($pinTuple)}
-            def _cstop():
-                for pwm in _CP.values(): pwm.duty_u16(0)
-            def _cpulse(p, d=0.84, ms=300):
-                _cstop(); _CP[p].duty_u16(int(d*65535)); time.sleep_ms(ms); _cstop()
-            _cstop()
-        """.trimIndent()
-        runCatching { withTimeoutOrNull(3_000L) { microPython.exec(setup, timeoutMs = 2_500L) } }
+                async function init(opts = {}) {
+                  const pins = Object.assign({}, DEFAULT_PINS, opts.pins || {});
+                  tool("serial_open", { baud_rate: opts.baud_rate || 115200 });
+                  const pwm = tool("motor_pwm_init", pins);
+                  const slam = tool("ar_slam_start", { reset_map: Boolean(opts.reset_map) });
+                  return { ok: Boolean(pwm.ok && slam.running), pins, slam };
+                }
 
-        data class Probe(val pin: Int, val dyaw: Double, val fwd: Double)
-        val probes = mutableListOf<Probe>()
-        val arr = JSONArray()
-        for (p in candPins) {
-            val s0 = arCoreSlam.getCurrentPose()
-            runCatching { withTimeoutOrNull(1_800L) { microPython.exec("_cpulse($p)", timeoutMs = 1_500L) } }
-            delay(240L)
-            val s1 = arCoreSlam.getCurrentPose()
-            val dyaw = (((s1.yawDeg - s0.yawDeg + 540.0) % 360.0) - 180.0)
-            val dx = s1.x - s0.x
-            val dy = s1.y - s0.y
-            val rad = Math.toRadians(s0.yawDeg)
-            val fwd = dx * kotlin.math.sin(rad) + dy * kotlin.math.cos(rad)
-            probes.add(Probe(p, dyaw, fwd))
-            arr.put(
-                JSONObject()
-                    .put("pin", p)
-                    .put("delta_yaw_deg", kotlin.math.round(dyaw * 10.0) / 10.0)
-                    .put("fwd_m", kotlin.math.round(fwd * 1000.0) / 1000.0)
+                async function autoCalibrate(candPins = [33, 23, 19, 22]) {
+                  tool("serial_open", { baud_rate: 115200 });
+                  tool("ar_slam_start", { reset_map: false });
+                  const tup = candPins.join(",");
+                  tool("mpy_exec", {
+                    code: `from machine import Pin, PWM\nimport time\n_CP={p:PWM(Pin(p),freq=500,duty_u16=0) for p in (${'$'}{tup})}\ndef _cs():\n for x in _CP.values(): x.duty_u16(0)\ndef _cp(p):\n _cs(); _CP[p].duty_u16(55000); time.sleep_ms(300); _cs()\n_cs()`
+                  });
+                  const probes = [];
+                  for (const p of candPins) {
+                    const s0 = tool("ar_slam_state");
+                    tool("mpy_exec", { code: `_cp(${'$'}{p})` });
+                    await sleep(240);
+                    const s1 = tool("ar_slam_state");
+                    const dyaw = angDelta(s0.pose.yaw_deg, s1.pose.yaw_deg);
+                    const rad = s0.pose.yaw_deg * Math.PI / 180;
+                    const fwd = (s1.pose.x - s0.pose.x) * Math.sin(rad) + (s1.pose.y - s0.pose.y) * Math.cos(rad);
+                    probes.push({ pin: p, dyaw, fwd });
+                  }
+                  const pos = probes.filter(x => x.dyaw > 0).sort((a, b) => b.fwd - a.fwd);
+                  const neg = probes.filter(x => x.dyaw <= 0).sort((a, b) => b.fwd - a.fwd);
+                  if (pos.length === 2 && neg.length === 2) {
+                    const pins = { left_fwd: pos[0].pin, right_rev: pos[1].pin, right_fwd: neg[0].pin, left_rev: neg[1].pin };
+                    tool("motor_pwm_init", pins);
+                    return { ok: true, pins, probes };
+                  }
+                  return { ok: false, probes };
+                }
+
+                async function waitUpright(maxSec = 90) {
+                  tool("mpy_exec", { code: "stop()" });
+                  tool("alert_sound", { kind: "tip_over", repeat: 3, volume: 95 });
+                  tool("tts_speak", { text: "倒れました。起こしてください。" });
+                  let streak = 0;
+                  const end = Date.now() + maxSec * 1000;
+                  while (Date.now() < end) {
+                    await sleep(400);
+                    const st = tool("ar_slam_state");
+                    if (!st.tipped_over) {
+                      if (++streak >= 3) {
+                        tool("alert_sound", { kind: "found", repeat: 1, volume: 85 });
+                        tool("tts_speak", { text: "ありがとうございます。再開します。" });
+                        await sleep(300);
+                        return true;
+                      }
+                    } else streak = 0;
+                  }
+                  return false;
+                }
+
+                async function dodge(st, hasGoal) {
+                  tool("mpy_exec", { code: "stop()" }); await sleep(160);
+                  tool("mpy_exec", { code: "drv(-0.55,-0.55)" }); await sleep(180);
+                  tool("mpy_exec", { code: "drv(-0.66,-0.66)" }); await sleep(240);
+                  tool("mpy_exec", { code: "stop()" }); await sleep(140);
+                  const l = (st.clearance && st.clearance.left_m) || 1.0;
+                  const r = (st.clearance && st.clearance.right_m) || 1.0;
+                  const openSign = r >= l ? 1 : -1;
+                  return normYaw((st.pose ? st.pose.yaw_deg : 0) + openSign * (hasGoal ? 65 : 75));
+                }
+
+                async function driveLeg(opts = {}) {
+                  const maxMs = (opts.max_duration_s || 25) * 1000;
+                  const targetDist = opts.distance_m || 4.0;
+                  const hasGoal = Boolean(opts.photo_keyframe_id || opts.landmark_name || (opts.target_x !== undefined && opts.target_y !== undefined));
+                  let trim = 0.0, dist = 0.0, dodges = 0;
+                  const t0 = Date.now();
+                  let desiredYaw = opts.target_yaw_deg;
+                  let detourUntil = 0;
+                  while (Date.now() - t0 < maxMs && dist < targetDist) {
+                    if (hasGoal && Date.now() >= detourUntil) {
+                      const nav = tool("slam_navigate_to", {
+                        target_x: opts.target_x, target_y: opts.target_y,
+                        landmark_name: opts.landmark_name, photo_keyframe_id: opts.photo_keyframe_id
+                      });
+                      if (nav.goal_reached) return { ok: true, goal_reached: true, dist, dodges, pose: nav.pose };
+                      desiredYaw = nav.target_heading_deg;
+                    } else if (desiredYaw === undefined) {
+                      const fr = tool("slam_next_frontier", { mode: "far", force_new: false });
+                      desiredYaw = fr.target_yaw_deg;
+                    }
+                    const seg = tool("motor_pid_drive", {
+                      target_yaw_deg: desiredYaw, duration_ms: 2500, distance_m: Math.max(0.3, targetDist - dist),
+                      initial_trim: trim, reverse: Boolean(opts.reverse_cruise)
+                    });
+                    dist += seg.distance_m || 0;
+                    trim = seg.trim || trim;
+                    tool("camera_capture", { max_edge: 640 });
+                    if (seg.stop_reason === "tipped_over") {
+                      if (!(await waitUpright(90))) return { ok: false, stop_reason: "tipped_over", dist, dodges };
+                      continue;
+                    }
+                    if (["obstacle", "side_obstacle", "bump", "pitch_warning", "silent_stall", "turn_stall"].includes(seg.stop_reason)) {
+                      dodges++;
+                      desiredYaw = await dodge(seg, hasGoal);
+                      if (hasGoal) detourUntil = Date.now() + 1600;
+                      if (dodges >= (opts.max_dodges || 10)) return { ok: true, stop_reason: "obstacles", dist, dodges, pose: seg.pose };
+                    }
+                  }
+                  return { ok: true, stop_reason: "done", dist: Math.round(dist * 100) / 100, dodges, pose: tool("ar_slam_state").pose };
+                }
+
+                async function autoLabelPhotos(maxPhotos = 6) {
+                  const q = tool("slam_query_photos", { limit: 30 });
+                  const untagged = (q.photos || []).filter(p => !p.tag).slice(-maxPhotos);
+                  if (!untagged.length) return { ok: true, labeled: 0 };
+                  tool("camera_stitch", {
+                    paths: untagged.map(p => p.path),
+                    labels: untagged.map((p, i) => `#${'$'}{i + 1} ${'$'}{p.id}`),
+                    columns: untagged.length <= 4 ? 2 : 3, max_edge: 1280
+                  });
+                  const ans = await ask_ai(`Contact sheet of #1..#${'$'}{untagged.length}. Reply ONLY JSON mapping "#N" to short Japanese furniture/place label (2-6 chars, e.g. ソファ, 棚, イス).`, true, false);
+                  const m = ans.match(/\{[\s\S]*\}/);
+                  const out = [];
+                  if (m) {
+                    const obj = JSON.parse(m[0]);
+                    untagged.forEach((p, i) => {
+                      const lbl = (obj[`#${'$'}{i + 1}`] || obj[`${'$'}{i + 1}`] || "").trim().slice(0, 16);
+                      if (lbl) { tool("slam_tag_photo", { keyframe_id: p.id, tag: lbl }); out.push({ id: p.id, tag: lbl }); }
+                    });
+                  }
+                  return { ok: out.length > 0, labeled: out };
+                }
+
+                module.exports = { DEFAULT_PINS, init, autoCalibrate, waitUpright, dodge, driveLeg, autoLabelPhotos };
+                """.trimIndent(),
+                Charsets.UTF_8,
             )
         }
-
-        val pos = probes.filter { it.dyaw > 0 }.sortedByDescending { it.fwd }
-        val neg = probes.filter { it.dyaw <= 0 }.sortedByDescending { it.fwd }
-        var matched = false
-        if (pos.size == 2 && neg.size == 2) {
-            pinLeftFwd = pos[0].pin
-            pinRightRev = pos[1].pin
-            pinRightFwd = neg[0].pin
-            pinLeftRev = neg[1].pin
-            matched = true
-        }
-        return JSONObject()
-            .put("ok", matched)
-            .put("left_fwd", pinLeftFwd)
-            .put("left_rev", pinLeftRev)
-            .put("right_fwd", pinRightFwd)
-            .put("right_rev", pinRightRev)
-            .put("probes", arr)
-    }
-
-    private suspend fun executeRobotSelfTest(call: ToolCall, args: JSONObject): ToolResult {
-        val speakAlert = args.optBoolean("speak_alert", true)
-        if (!usbSerial.isOpen) {
-            usbSerial.open(deviceId = null, baudRate = 115200, dtr = false, rts = false)
-        }
-        if (!usbSerial.isOpen) return err(call, "USB serial not open")
-        val startedSlamHere = !arCoreSlam.isRunning
-        if (startedSlamHere) {
-            arCoreSlam.start(resetMap = false, waitLockMs = 2_500L)
-        }
-        suspend fun readYaw(): Double {
-            return if (arCoreSlam.isRunning && arCoreSlam.getCurrentPose().trackingState == "TRACKING") {
-                arCoreSlam.getCurrentPose().yawDeg
-            } else {
-                sensorController.readHeadingYawDeg() ?: 0.0
-            }
-        }
-        suspend fun pulseChannel(l: Double, r: Double): Double {
-            val y0 = readYaw()
-            runCatching {
-                withTimeoutOrNull(1_500L) {
-                    microPython.exec("drv(${"%.2f".format(l)},${"%.2f".format(r)}); import time; time.sleep_ms(280); stop()", timeoutMs = 1_400L)
-                }
-            }
-            delay(220L)
-            val y1 = readYaw()
-            return kotlin.math.round((((y1 - y0 + 540.0) % 360.0) - 180.0) * 10.0) / 10.0
-        }
-
-        // Ensure driver is loaded
-        runCatching {
-            withTimeoutOrNull(2_000L) {
-                microPython.exec("stop()", timeoutMs = 1_200L)
-            }
-        }
-        val dLF = pulseChannel(0.84, 0.0)
-        val dLR = pulseChannel(-0.84, 0.0)
-        val dRF = pulseChannel(0.0, 0.84)
-        val dRR = pulseChannel(0.0, -0.84)
-
-        val lfOk = abs(dLF) >= 3.5
-        val lrOk = abs(dLR) >= 3.5
-        val rfOk = abs(dRF) >= 3.5
-        val rrOk = abs(dRR) >= 3.5
-
-        val deadPins = mutableListOf<String>()
-        if (!lfOk) deadPins.add("G$pinLeftFwd(left_fwd)")
-        if (!lrOk) deadPins.add("G$pinLeftRev(left_rev)")
-        if (!rfOk) deadPins.add("G$pinRightFwd(right_fwd)")
-        if (!rrOk) deadPins.add("G$pinRightRev(right_rev)")
-
-        val mode = when {
-            lfOk && lrOk && rfOk && rrOk -> "FULL_4CH"
-            !lfOk && !lrOk && !rfOk && !rrOk -> "ALL_MOTORS_DEAD"
-            lrOk && rrOk && (!lfOk || !rfOk) -> "REVERSE_CRUISE_MODE"
-            lfOk && rfOk && (!lrOk || !rrOk) -> "FORWARD_ONLY_MODE"
-            else -> "SINGLE_MOTOR_DEGRADED"
-        }
-        val recommendation = when (mode) {
-            "FULL_4CH" -> "All 4 motor channels healthy."
-            "REVERSE_CRUISE_MODE" -> "Forward pin(s) dead ($deadPins), but BOTH reverse channels work! You can drive in reverse (`robot_drive_leg({ reverse_cruise: true })`) and use the front camera (`camera_capture({ lens: 'front' })`) as your forward eye!"
-            "FORWARD_ONLY_MODE" -> "Reverse pin(s) dead ($deadPins), but both forward channels work! Avoid reverse maneuvers."
-            "SINGLE_MOTOR_DEGRADED" -> "One entire motor side is non-responsive ($deadPins). Check wiring/pins!"
-            else -> "No motor channels responded. Check motor battery/power switch!"
-        }
-        if (speakAlert && mode != "FULL_4CH") {
-            playAlertTone("emergency", repeat = 2, volume = 90)
-            val jaMsg = when (mode) {
-                "ALL_MOTORS_DEAD" -> "モーターが全く動きません。モーター電源を確認してください。"
-                "REVERSE_CRUISE_MODE" -> "前進側の配線に異常がありますが、バック両輪は正常です。バック走行モードで続行できます。"
-                "FORWARD_ONLY_MODE" -> "後退側の配線に異常がありますが、前進は正常です。"
-                else -> "片側のモーターが反応しません。配線ピンを確認してください。"
-            }
-            runCatching { speakText(jaMsg) }
-        }
-        if (startedSlamHere) {
-            runCatching { arCoreSlam.stop() }
-        }
-        val out = JSONObject().apply {
-            put("ok", mode == "FULL_4CH")
-            put("mode", mode)
-            put("can_drive", mode == "FULL_4CH" || mode == "REVERSE_CRUISE_MODE" || mode == "FORWARD_ONLY_MODE")
-            put("channels", JSONObject().apply {
-                put("left_fwd_G$pinLeftFwd", JSONObject().put("ok", lfOk).put("delta_yaw_deg", dLF))
-                put("left_rev_G$pinLeftRev", JSONObject().put("ok", lrOk).put("delta_yaw_deg", dLR))
-                put("right_fwd_G$pinRightFwd", JSONObject().put("ok", rfOk).put("delta_yaw_deg", dRF))
-                put("right_rev_G$pinRightRev", JSONObject().put("ok", rrOk).put("delta_yaw_deg", dRR))
-            })
-            put("dead_pins", JSONArray(deadPins))
-            put("recommendation", recommendation)
-        }
-        return ok(call, out.toString())
     }
 
     private suspend fun playAlertTone(kind: String = "emergency", repeat: Int = 2, volume: Int = 90) {
@@ -2327,6 +1997,43 @@ class ToolRegistry(
                 tg.release()
             }
         }
+    }
+
+    private fun tryAutoLoopClosure(
+        liveBmp: Bitmap,
+        snap: jp.espresso3389.methings.device.ArSlamSnapshot,
+        minScore: Double = 0.85,
+    ): JSONObject? {
+        val now = System.currentTimeMillis()
+        val kfs = slamEngine.getPhotoKeyframes()
+            .dropLast(3)
+            .filter { (now - it.timestampMs) >= 15_000L && File(it.path).exists() }
+        if (kfs.isEmpty()) return null
+        var bestKf: MiniSlamEngine.SpatialPhotoKeyframe? = null
+        var bestScore = -1.0
+        for (kf in kfs) {
+            val dy = abs(((kf.yawDeg - snap.yawDeg + 540.0) % 360.0) - 180.0)
+            if (dy > 65.0) continue
+            val sc = computeVisualSimilarity(liveBmp, kf.path)
+            if (sc > bestScore) {
+                bestScore = sc
+                bestKf = kf
+            }
+        }
+        val matched = bestKf ?: return null
+        if (bestScore < minScore) return null
+        val driftM = hypot(matched.x - snap.x, matched.y - snap.y)
+        if (!snap.poseUnreliable && driftM < 0.35) return null
+        if (driftM > 1.5) return null
+        arCoreSlam.reanchorMapPose(matched.x, matched.y, matched.yawDeg)
+        return JSONObject()
+            .put("loop_closed", true)
+            .put("matched_keyframe_id", matched.id)
+            .put("score", kotlin.math.round(bestScore * 1000.0) / 1000.0)
+            .put("drift_corrected_m", kotlin.math.round(driftM * 100.0) / 100.0)
+            .put("x", matched.x)
+            .put("y", matched.y)
+            .put("yaw_deg", matched.yawDeg)
     }
 
     private fun computeVisualSimilarity(liveBmp: Bitmap, kfPath: String): Double {

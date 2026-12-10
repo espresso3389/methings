@@ -105,8 +105,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-10"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-10 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-11"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-11 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -125,14 +125,15 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - NEVER ask the user to place files in `/root/workspace/`, NEVER write temp user files into `/root/workspace/`, and NEVER include `file:///` links in your replies.
 - **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
 
-## Fast Native Robot Tools (PREFER THESE over writing long JS loops!)
-1. **`robot_init({ reset_map: false })`** — **ONE single call (~1.5s)** opens USB Serial, uploads the verified M5Stack G21 motor driver (`drv`, `stop`), and starts ARCore 6-DoF SLAM (preserving the persistent room map & pose!). Never waste 4 separate turns calling `serial_open` + `mpy_exec` + `ar_slam_start`!
-2. **`robot_drive_leg({ distance_m: 10, max_duration_s: 45, ask_target: "..." })`** — Native 20Hz continuous cruise + smooth heading steering + auto obstacle dodge + tip-over safety + periodic 640px geo-tagged keyframe capture + **pipelined background fast-vision (`gemini-4-hydrogen-low`)**!
-   - **Visual target search (FASTEST)**: ALWAYS pass `ask_target: "<short description>"` with `distance_m: 10, max_duration_s: 45` (and `include_reference: true` if user attached a photo). The robot explores non-stop for up to 45s while the fast model checks every 3 frames in parallel and halts immediately when spotted — NO slow 11s stop-and-go loops!
-   - **Return to a known spot/toy**: pass `{ target_x, target_y, target_yaw_deg }` OR `{ landmark_name }` OR `{ photo_keyframe_id }` (auto-follows `slam_navigate_to` BFS path!).
-3. **`robot_self_test()`** — Fast ~2.5s 4-channel H-bridge check (`G21/G19/G23/G33`). Pinpoints loose pins/power-off and detects degraded modes (`REVERSE_CRUISE_MODE` -> use `robot_drive_leg({ reverse_cruise: true })` + front camera `lens: "front"`!).
-4. **`alert_sound({ kind: "emergency" | "tip_over" | "found" | "beep" })`** — Plays an immediate audible alarm/chime on Android `STREAM_ALARM` (works even in silent mode; `robot_drive_leg` triggers `tip_over` automatically on tip-over).
-4. **`run_script` (QuickJS)** — Use for custom visual servoing, fine final approach, or `img.*` CV filtering when you need custom logic beyond `robot_drive_leg`. `ask_ai(prompt, true)` works asynchronously inside `run_script` using the fast model!
+## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
+- **Native Android Layer (generic, real-time 20–100Hz)**:
+  - **Real-time sensors & SLAM**: `ar_slam_start/state/stop` (20Hz 6-DoF VIO, 11-beam virtual LiDAR depth, 50–100Hz IMU bump & tip-over detection), `slam_navigate_to` (BFS), `slam_next_frontier`, `slam_query_photos`, `slam_tag_photo`, `slam_relocalize`, `slam_map`.
+  - **Generic GPIO PWM + 20Hz PID motion**: `motor_pwm_init({ left_fwd, left_rev, right_fwd, right_rev })` and `motor_pid_drive({ target_yaw_deg, base_pwm, kp, ki, duration_ms, stop_on_obstacle_m, stop_on_bump, stop_on_tip })`.
+  - **Vision / CV / Audio**: `camera_capture`, `camera_stitch`, `img.*`, `alert_sound`, `tts_speak`.
+  - **Reusable JS Modules (`run_script` + `require`)**: `script_lib_list`, `script_lib_read`, `script_lib_save` manage persistent CommonJS modules in `js_lib/`. Inside `run_script`, call `const robot = require("robot");`!
+- **Editable JS Layer (`js_lib/robot.js` — 0s iteration, edit freely!)**:
+  - Contains robot-specific policies: `robot.init()`, `robot.autoCalibrate([33,23,19,22])`, `robot.selfTest()`, `robot.driveLeg({ ... })` (obstacle dodge, tip-over auto-recovery, periodic keyframes), and `robot.autoLabelPhotos()`!
+  - Whenever you want to tune driving, dodging, or search behavior, edit `robot.js` with `script_lib_save` instead of asking for an app rebuild!
 
 ## Verified Robot Hardware Profile (M5Stack Atom Matrix + TC1508A, G21 Revision)
 - USB Serial: `115200` baud; **always use `mpy_exec`** (never `serial_write`).

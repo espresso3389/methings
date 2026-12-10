@@ -66,6 +66,7 @@ class ScriptEngine {
         code: String,
         timeoutMs: Long = 120_000L,
         cacheDir: File? = null,
+        libDir: File? = null,
         onToolCall: suspend (ToolCall) -> ToolResult,
         onAskAi: suspend (prompt: String, imageBase64Jpeg: String?, includeReferenceImage: Boolean) -> String,
     ): ScriptExecutionResult {
@@ -192,6 +193,19 @@ class ScriptEngine {
                         val ops = QuickJsImageOps(dir) { b64 -> lastImage.set(b64) }
                         ops.dispatch(op, rawArgs)
                     }
+
+                    // Load reusable CommonJS module from filesDir/js_lib/<name>.js
+                    function("readLib") { args ->
+                        val dir = libDir ?: throw IllegalStateException("js_lib directory unavailable")
+                        val rawName = args.getOrNull(0)?.toString()?.trim().orEmpty()
+                            .removeSuffix(".js")
+                        if (!rawName.matches(Regex("^[A-Za-z0-9_.-]{1,48}$")) || rawName.contains("..")) {
+                            throw IllegalArgumentException("Invalid module name: $rawName")
+                        }
+                        val f = File(dir, "$rawName.js")
+                        if (!f.exists()) throw IllegalArgumentException("Module not found: $rawName")
+                        f.readText(Charsets.UTF_8)
+                    }
                 }
 
                 // Bootstrap global helper functions
@@ -201,6 +215,17 @@ class ScriptEngine {
                     globalThis.tool = function(name, args) {
                         const raw = __host.toolJson(String(name), args === undefined || args === null ? "{}" : JSON.stringify(args));
                         try { return JSON.parse(raw); } catch (_) { return raw; }
+                    };
+                    globalThis.__modCache = {};
+                    globalThis.require = function(name) {
+                        const key = String(name).replace(/\.js$/, "");
+                        if (globalThis.__modCache[key]) return globalThis.__modCache[key].exports;
+                        const src = __host.readLib(key);
+                        const module = { exports: {} };
+                        globalThis.__modCache[key] = module;
+                        const fn = new Function("module", "exports", "require", src);
+                        fn(module, module.exports, globalThis.require);
+                        return module.exports;
                     };
                     globalThis.ask_ai = function(prompt, includeLastImage, includeReferenceImage) {
                         return __host.askAi(String(prompt), Boolean(includeLastImage), Boolean(includeReferenceImage));
