@@ -975,10 +975,7 @@ class TermuxBootstrapManager(private val context: Context) {
                 export PATH="${'$'}HOME/.local/bin:${'$'}PATH"
                 grep -q '.local/bin' ~/.bashrc 2>/dev/null || echo 'export PATH="${'$'}HOME/.local/bin:${'$'}PATH"' >> ~/.bashrc
                 report 85 "me.things MCP を Antigravity に登録中..." false
-                mkdir -p ~/.gemini/antigravity-cli
-                if [ ! -f ~/.gemini/antigravity-cli/settings.json ]; then
-                  printf '{"mcpServers":{"methings":{"httpUrl":"%s"}}}\n' "$MCP_URL" > ~/.gemini/antigravity-cli/settings.json
-                fi
+                /root/.local/bin/agy mcp add --type http methings "$MCP_URL" || true
             """.trimIndent()
 
             CliHarness.CLAUDE -> """
