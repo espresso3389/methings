@@ -52,6 +52,7 @@ data class TermuxStatus(
     val baseUbuntuReady: Boolean = false,
     val installedClis: Set<CliHarness> = emptySet(),
     val authenticatedClis: Set<CliHarness> = emptySet(),
+    val selectedCli: CliHarness = CliHarness.CLAUDE,
     val authenticatingCli: CliHarness? = null,
     val installingCli: CliHarness? = null,
     val checkingCli: CliHarness? = null,
@@ -96,6 +97,7 @@ class TermuxBootstrapManager(private val context: Context) {
         const val MCP_URL = "http://127.0.0.1:33390/mcp"
         const val PROGRESS_URL = "http://127.0.0.1:33390/termux/progress"
         const val OPEN_URL_ENDPOINT = "http://127.0.0.1:33390/termux/open_url"
+        const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
 
         const val ENABLE_EXTERNAL_APPS_CMD =
             "mkdir -p ~/.termux && " +
@@ -110,6 +112,7 @@ class TermuxBootstrapManager(private val context: Context) {
         private const val KEY_BASE_UBUNTU_READY = "base_ubuntu_ready"
         private const val KEY_INSTALLED_CLIS = "installed_clis"
         private const val KEY_AUTH_CLIS = "authenticated_clis"
+        private const val KEY_SELECTED_CLI = "selected_cli"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_cli_update_check_ms"
         private const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
 
@@ -185,12 +188,132 @@ class TermuxBootstrapManager(private val context: Context) {
         val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
         val rawAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
         val authClis = CliHarness.entries.filter { it.id in rawAuth }.toSet()
+        val savedSelected = prefs.getString(KEY_SELECTED_CLI, null)
+        val selected = CliHarness.entries.firstOrNull { it.id == savedSelected }
+            ?: authClis.firstOrNull()
+            ?: clis.firstOrNull()
+            ?: CliHarness.CLAUDE
         return TermuxStatus(
             externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
             authenticatedClis = authClis,
+            selectedCli = selected,
         )
+    }
+
+    fun selectActiveCli(cli: CliHarness) {
+        prefs.edit().putString(KEY_SELECTED_CLI, cli.id).apply()
+        _status.value = _status.value.copy(selectedCli = cli)
+    }
+
+    /**
+     * Launches a headless streaming turn of the selected external CLI (Antigravity / Claude / Codex)
+     * inside Termux Ubuntu and forwards every JSONL event in real time to POST /termux/chat_event.
+     */
+    fun runCliChatTurn(
+        cli: CliHarness,
+        runId: String,
+        prompt: String,
+        cliSessionId: String? = null,
+        attachmentName: String? = null,
+        attachmentBase64: String? = null,
+        attachmentText: String? = null,
+    ): Result<Unit> {
+        val safeRunId = runId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24).ifEmpty { "run" }
+        val promptB64 = android.util.Base64.encodeToString(
+            prompt.toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP,
+        )
+        val attachSetup = buildString {
+            val safeName = (attachmentName ?: "attachment").replace(Regex("[^A-Za-z0-9._-]"), "_").take(48)
+            val attachPath = "/tmp/methings_attach_${safeRunId}_$safeName"
+            if (!attachmentBase64.isNullOrBlank()) {
+                appendLine("printf '%s' '$attachmentBase64' | base64 -d > '$attachPath'")
+                appendLine("printf '\\n\\n[Attached file saved at: %s]' '$attachPath' >> /tmp/methings_prompt_${safeRunId}.txt")
+            } else if (!attachmentText.isNullOrBlank()) {
+                val txtB64 = android.util.Base64.encodeToString(
+                    attachmentText.toByteArray(Charsets.UTF_8),
+                    android.util.Base64.NO_WRAP,
+                )
+                appendLine("printf '%s' '$txtB64' | base64 -d > '$attachPath'")
+                appendLine("printf '\\n\\n[Attached text file saved at: %s]' '$attachPath' >> /tmp/methings_prompt_${safeRunId}.txt")
+            }
+        }
+        val safeSessId = cliSessionId?.replace(Regex("[^A-Za-z0-9_-]"), "")?.take(96).orEmpty()
+        val cliCmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
+                "/root/.local/bin/agy -p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
+            } else {
+                "/root/.local/bin/agy -p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
+            }
+            CliHarness.CLAUDE -> if (safeSessId.isNotEmpty()) {
+                "claude -p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+            } else {
+                "claude -p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+            }
+            CliHarness.CODEX -> if (safeSessId.isNotEmpty()) {
+                "codex exec resume --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
+            } else {
+                "codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
+            }
+        }
+        val eventEndpoint = "$CHAT_EVENT_URL?run_id=$safeRunId&cli=${cli.id}"
+        val inner = """
+            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            [ -f ~/.methings_env ] && source ~/.methings_env
+            mkdir -p /root/workspace
+            cd /root/workspace
+            printf '%s' '$promptB64' | base64 -d > /tmp/methings_prompt_${safeRunId}.txt
+            $attachSetup
+            PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
+            rm -f /tmp/methings_prompt_${safeRunId}.txt /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_${safeRunId}.pipe
+            mkfifo /tmp/methings_chat_${safeRunId}.pipe
+            (
+              $cliCmd > /tmp/methings_chat_${safeRunId}.pipe 2> /tmp/methings_chat_${safeRunId}.err
+              echo ${'$'}? > /tmp/methings_chat_${safeRunId}.rc
+            ) &
+            CLI_WRAPPER_PID=${'$'}!
+            echo "${'$'}CLI_WRAPPER_PID" > /tmp/methings_chat_active.pid
+            while IFS= read -r LINE; do
+              case "${'$'}LINE" in
+                \{*)
+                  curl -sS -X POST "$eventEndpoint" -H 'Content-Type: application/json' --data-binary "${'$'}LINE" >/dev/null 2>&1 || true
+                  ;;
+              esac
+            done < /tmp/methings_chat_${safeRunId}.pipe
+            wait "${'$'}CLI_WRAPPER_PID" 2>/dev/null || true
+            RC=${'$'}(cat /tmp/methings_chat_${safeRunId}.rc 2>/dev/null || echo 0)
+            ERR_TAIL=${'$'}(tail -n 3 /tmp/methings_chat_${safeRunId}.err 2>/dev/null | tr '\r\n' ' ' | tr '"' "'" | cut -c1-220)
+            rm -f /tmp/methings_chat_${safeRunId}.pipe /tmp/methings_chat_${safeRunId}.rc /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_active.pid
+            curl -sS -X POST "$eventEndpoint" -H 'Content-Type: application/json' \
+              -d "{\"_methings_done\":true,\"rc\":${'$'}RC,\"stderr_tail\":\"${'$'}ERR_TAIL\"}" >/dev/null 2>&1 || true
+        """.trimIndent()
+        val script = """
+            exec > "${'$'}HOME/methings_chat_${cli.id}.log" 2>&1
+            termux-wake-lock 2>/dev/null || true
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+        """.trimIndent()
+        return runTermuxBash(script, "${cli.displayName} 実行中...", background = true)
+    }
+
+    /**
+     * Immediately stops any active external CLI chat process inside Ubuntu.
+     */
+    fun cancelCliChatTurn() {
+        val inner = """
+            if [ -f /tmp/methings_chat_active.pid ]; then
+              PID=${'$'}(cat /tmp/methings_chat_active.pid 2>/dev/null || true)
+              if [ -n "${'$'}PID" ]; then
+                pkill -TERM -P "${'$'}PID" 2>/dev/null || true
+                kill -TERM "${'$'}PID" 2>/dev/null || true
+              fi
+              rm -f /tmp/methings_chat_active.pid
+            fi
+            pkill -f 'agy -p|claude -p|codex exec' 2>/dev/null || true
+        """.trimIndent()
+        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
+        runTermuxBash(script, "停止しました", background = true)
     }
 
     fun refreshStatus(): TermuxStatus {

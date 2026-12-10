@@ -412,6 +412,16 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", opened).put("url", url).toString()
                 }
 
+                method == "POST" && path == "/termux/chat_event" -> {
+                    val runId = query["run_id"].orEmpty()
+                    val cliId = query["cli"].orEmpty()
+                    val json = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    if (json != null) {
+                        app.agentRunner.onCliStreamEvent(runId, cliId, json)
+                    }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 else -> 404 to JSONObject().put("error", "not_found").toString()
             }
         } catch (e: Exception) {

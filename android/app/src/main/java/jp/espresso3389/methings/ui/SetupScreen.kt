@@ -118,7 +118,7 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
     val lifecycleOwner = LocalLifecycleOwner.current
     val a11y by AgentAccessibilityService.instance.collectAsState()
     val notif by AgentNotificationListener.instance.collectAsState()
-    val settings by app.settingsStore.settings.collectAsState()
+    val termuxState by app.termuxBootstrap.status.collectAsState()
     var resumeTick by remember { mutableIntStateOf(0) }
 
     DisposableEffect(lifecycleOwner) {
@@ -131,7 +131,7 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    return remember(resumeTick, a11y, notif, settings.apiKey) {
+    return remember(resumeTick, a11y, notif, termuxState.baseUbuntuReady, termuxState.authenticatedClis) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
         val postNotifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -145,6 +145,7 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
         val locationOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         val overlayOk = Settings.canDrawOverlays(context)
+        val cliReady = termuxState.baseUbuntuReady && termuxState.authenticatedClis.isNotEmpty()
         SetupSnapshot(
             accessibilityReady = a11y != null,
             notificationsReady = notif != null,
@@ -153,7 +154,7 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
             cameraGranted = cameraOk,
             locationGranted = locationOk,
             overlayGranted = overlayOk,
-            apiKeyConfigured = settings.apiKey.isNotBlank(),
+            apiKeyConfigured = cliReady,
         )
     }
 }
@@ -374,15 +375,7 @@ fun SetupScreen(
             },
         )
 
-        SetupItemCard(
-            title = "8. LLM API キー設定",
-            description = "Gemini / Claude / OpenAI などの API キーを設定します。",
-            ready = snapshot.apiKeyConfigured,
-            actionLabel = "開く",
-            onAction = onGoToSettings,
-        )
-
-        // External CLI Harness (Termux + Claude Code / Codex + me.things MCP)
+        // External CLI Harness (Termux + Antigravity / Claude Code / Codex + me.things MCP)
         TermuxCliHarnessCard(
             app = app,
             onRequestRunCommandPermission = {
@@ -426,35 +419,33 @@ fun SetupScreen(
             }
         }
 
-        // ADB Bootstrap Card
+        // PC One-Command Setup Guide (redirect to web)
         PanelCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    SectionLabel("Developer Fast-Path")
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "PC (ADB) 一発セットアップ",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MethingsColors.TextPrimary,
-                    )
-                }
-                IconButton(onClick = {
-                    copyToClipboard(context, "adb_setup", adbOneLiner)
-                    Toast.makeText(context, "ADB commands copied", Toast.LENGTH_SHORT).show()
-                }) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy ADB commands", tint = MethingsColors.Cyan)
-                }
-            }
+            SectionLabel("PC Quick Setup")
             Text(
-                text = "PC 接続時は .\\scripts\\adb_setup.ps1（または下のコマンド）で全権限を一括有効化できます。",
+                text = "PC (ADB) からの一発セットアップ",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MethingsColors.TextPrimary,
+            )
+            Text(
+                text = "Windows / macOS / Linux から 1 コマンドで権限付与と初期構築を行う手順は Web ガイドをご覧ください。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MethingsColors.TextSecondary,
             )
-            TerminalBox(text = adbOneLiner)
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MethingsColors.Cyan.copy(alpha = 0.55f)),
+                onClick = {
+                    val intent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/espresso3389/methings/tree/v2"),
+                    )
+                    runCatching { context.startActivity(intent) }
+                },
+            ) {
+                Text("Web セットアップガイドを開く", fontSize = 12.sp, color = MethingsColors.Cyan)
+            }
         }
     }
 }

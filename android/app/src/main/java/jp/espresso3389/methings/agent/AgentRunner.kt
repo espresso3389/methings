@@ -1,5 +1,7 @@
 package jp.espresso3389.methings.agent
 
+import jp.espresso3389.methings.service.CliHarness
+import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
 
 enum class ChatRole { USER, ASSISTANT, TOOL, ERROR }
 
@@ -35,9 +39,15 @@ class AgentRunner(
     private val toolRegistry: ToolRegistry,
     private val sessionStore: SessionStore,
     private val memoryStore: MemoryStore,
+    private val termuxBootstrap: TermuxBootstrapManager? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val history = mutableListOf<ConversationMessage>()
+    private val cliSessionIds = mutableMapOf<String, String>()
+    private val streamLock = Any()
+    private var activeRunId: String? = null
+    private var activeStreamEntryId: Long? = null
+    private var activeRunEmittedAssistant: Boolean = false
 
     private val _sessions = MutableStateFlow<List<ChatSessionSummary>>(emptyList())
     val sessions: StateFlow<List<ChatSessionSummary>> = _sessions.asStateFlow()
@@ -84,6 +94,8 @@ class AgentRunner(
     private fun applySession(session: ChatSessionData) {
         history.clear()
         history.addAll(session.messages)
+        cliSessionIds.clear()
+        cliSessionIds.putAll(session.cliSessionIds)
         _activeSessionId.value = session.id
         _activeSessionTitle.value = session.title
         _chatEntries.value = session.entries
@@ -101,6 +113,7 @@ class AgentRunner(
             updatedAtMs = System.currentTimeMillis(),
             entries = trimmedEntries,
             messages = trimmedMessages,
+            cliSessionIds = cliSessionIds.toMap(),
         )
         sessionStore.saveSession(data)
         refreshSessionList()
@@ -211,6 +224,75 @@ class AgentRunner(
         )
         persistActiveSession()
 
+        // Primary execution path: External CLI Harness (Antigravity / Claude Code / OpenAI Codex) via Termux + MCP
+        val bootstrap = termuxBootstrap
+        if (bootstrap != null) {
+            val st = bootstrap.status.value
+            val chosenCli = when {
+                st.selectedCli in st.authenticatedClis -> st.selectedCli
+                st.authenticatedClis.isNotEmpty() -> st.authenticatedClis.first()
+                st.selectedCli in st.installedClis -> st.selectedCli
+                st.installedClis.isNotEmpty() -> st.installedClis.first()
+                else -> null
+            }
+            if (!st.baseUbuntuReady || chosenCli == null) {
+                appendEntry(
+                    ChatEntry(
+                        role = ChatRole.ERROR,
+                        title = "External CLI Harness 未設定",
+                        text = "Setup タブで External CLI Harness（Antigravity / Claude Code / Codex）を導入＆サインインしてください。",
+                    )
+                )
+                persistActiveSession()
+                return
+            }
+            if (chosenCli != st.selectedCli) {
+                bootstrap.selectActiveCli(chosenCli)
+            }
+            val runId = UUID.randomUUID().toString().replace("-", "").take(12)
+            synchronized(streamLock) {
+                activeRunId = runId
+                activeStreamEntryId = null
+                activeRunEmittedAssistant = false
+            }
+            _isRunning.value = true
+            _statusText.value = "${chosenCli.displayName} 実行中..."
+
+            val existingCliSession = cliSessionIds[chosenCli.id]
+            val promptForCli = if (existingCliSession.isNullOrBlank()) {
+                val mem = memoryStore.formatForSystemPrompt().trim()
+                if (mem.isNotEmpty()) "$mem\n\n$llmText" else llmText
+            } else {
+                llmText
+            }
+            val res = bootstrap.runCliChatTurn(
+                cli = chosenCli,
+                runId = runId,
+                prompt = promptForCli,
+                cliSessionId = existingCliSession,
+                attachmentName = attachment?.name,
+                attachmentBase64 = attachment?.imageBase64Jpeg,
+                attachmentText = attachment?.textContent,
+            )
+            if (res.isFailure) {
+                synchronized(streamLock) {
+                    activeRunId = null
+                    activeStreamEntryId = null
+                }
+                _isRunning.value = false
+                _statusText.value = "Idle"
+                appendEntry(
+                    ChatEntry(
+                        role = ChatRole.ERROR,
+                        title = "${chosenCli.displayName} 起動エラー",
+                        text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
+                    )
+                )
+                persistActiveSession()
+            }
+            return
+        }
+
         activeJob = scope.launch {
             _isRunning.value = true
             _statusText.value = "Thinking..."
@@ -315,8 +397,225 @@ class AgentRunner(
     }
 
     fun cancel() {
+        val hadCliRun = synchronized(streamLock) {
+            val active = activeRunId != null
+            activeRunId = null
+            activeStreamEntryId = null
+            active
+        }
+        if (hadCliRun) {
+            termuxBootstrap?.cancelCliChatTurn()
+            _isRunning.value = false
+            _statusText.value = "Idle"
+            appendEntry(ChatEntry(role = ChatRole.ERROR, text = "停止しました。"))
+            persistActiveSession()
+        }
         activeJob?.cancel()
         activeJob = null
+    }
+
+    /**
+     * Receives real-time JSONL stream events from Termux (Antigravity / Claude Code / Codex)
+     * via POST /termux/chat_event and updates the chat timeline live.
+     */
+    fun onCliStreamEvent(runId: String, cliId: String, json: JSONObject) {
+        synchronized(streamLock) {
+            if (activeRunId == null || runId != activeRunId) return
+            val cliName = CliHarness.entries.firstOrNull { it.id == cliId }?.displayName ?: cliId
+
+            // Final process completion sentinel
+            if (json.optBoolean("_methings_done", false)) {
+                val rc = json.optInt("rc", 0)
+                val errTail = json.optString("stderr_tail", "").trim()
+                if (rc != 0 && !activeRunEmittedAssistant) {
+                    appendEntry(
+                        ChatEntry(
+                            role = ChatRole.ERROR,
+                            title = "$cliName エラー (rc=$rc)",
+                            text = errTail.ifEmpty { "CLI がエラー終了しました (exit code $rc)" },
+                        )
+                    )
+                }
+                activeRunId = null
+                activeStreamEntryId = null
+                _isRunning.value = false
+                _statusText.value = "Idle"
+                persistActiveSession()
+                return
+            }
+
+            // 1. Antigravity CLI (agy --output-format stream-json)
+            val agyEvent = json.optString("event", "")
+            if (agyEvent.isNotEmpty()) {
+                val convId = json.optString("conversation_id", "").trim()
+                    .ifEmpty { json.optJSONObject("result")?.optString("conversation_id", "").orEmpty().trim() }
+                    .ifEmpty { json.optJSONObject("step_update")?.optString("conversation_id", "").orEmpty().trim() }
+                if (convId.isNotEmpty()) cliSessionIds[cliId] = convId
+
+                when (agyEvent) {
+                    "init" -> _statusText.value = "$cliName 思考中..."
+                    "step_update" -> {
+                        val su = json.optJSONObject("step_update") ?: return
+                        val stepType = su.optString("step_type", "")
+                        val delta = su.optString("text_delta", "")
+                        if (stepType == "agent_response" && delta.isNotEmpty()) {
+                            appendStreamingAssistantDelta(delta)
+                        } else if (stepType.isNotEmpty() && stepType != "user_input" && stepType != "agent_response") {
+                            val toolName = su.optString("tool_name", "").ifEmpty { stepType }
+                            _statusText.value = "$cliName: $toolName"
+                            if (su.optString("state", "") == "DONE") {
+                                activeStreamEntryId = null
+                                val summary = su.optString("summary", "")
+                                    .ifEmpty { su.optString("output", "") }
+                                    .take(280)
+                                appendEntry(
+                                    ChatEntry(
+                                        role = ChatRole.TOOL,
+                                        title = "🔧 $toolName",
+                                        text = summary.ifEmpty { "完了" },
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    "result" -> {
+                        val resObj = json.optJSONObject("result")
+                        val finalResp = resObj?.optString("response", "").orEmpty().trim()
+                        if (!activeRunEmittedAssistant && finalResp.isNotEmpty()) {
+                            appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = finalResp))
+                            activeRunEmittedAssistant = true
+                        }
+                        persistActiveSession()
+                    }
+                }
+                return
+            }
+
+            // 2. Claude Code (--output-format stream-json --verbose) & OpenAI Codex (exec --json)
+            val type = json.optString("type", "")
+            when (type) {
+                "system" -> {
+                    val sid = json.optString("session_id", "").trim()
+                    if (sid.isNotEmpty()) cliSessionIds[cliId] = sid
+                    _statusText.value = "$cliName 思考中..."
+                }
+                "thread.started" -> {
+                    val tid = json.optString("thread_id", "").trim()
+                    if (tid.isNotEmpty()) cliSessionIds[cliId] = tid
+                    _statusText.value = "$cliName 思考中..."
+                }
+                "assistant" -> {
+                    val contentArr = json.optJSONObject("message")?.optJSONArray("content") ?: return
+                    for (i in 0 until contentArr.length()) {
+                        val block = contentArr.optJSONObject(i) ?: continue
+                        when (block.optString("type", "")) {
+                            "text" -> {
+                                val txt = block.optString("text", "").trim()
+                                if (txt.isNotEmpty()) {
+                                    activeStreamEntryId = null
+                                    appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = txt))
+                                    activeRunEmittedAssistant = true
+                                }
+                            }
+                            "tool_use" -> {
+                                val tName = block.optString("name", "tool")
+                                val tInput = block.opt("input")?.toString().orEmpty().take(260)
+                                _statusText.value = "$cliName: $tName"
+                                activeStreamEntryId = null
+                                appendEntry(
+                                    ChatEntry(
+                                        role = ChatRole.TOOL,
+                                        title = "🔧 $tName",
+                                        text = tInput.ifEmpty { "{}" },
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    persistActiveSession()
+                }
+                "item.started" -> {
+                    val item = json.optJSONObject("item") ?: return
+                    val itemType = item.optString("type", "")
+                    if (itemType == "mcp_tool_call" || itemType == "command_execution") {
+                        val label = item.optString("tool", "")
+                            .ifEmpty { item.optString("name", "") }
+                            .ifEmpty { item.optString("command", "").take(48) }
+                            .ifEmpty { itemType }
+                        _statusText.value = "$cliName: $label"
+                    }
+                }
+                "item.completed" -> {
+                    val item = json.optJSONObject("item") ?: return
+                    when (item.optString("type", "")) {
+                        "agent_message" -> {
+                            val txt = item.optString("text", "").trim()
+                            if (txt.isNotEmpty()) {
+                                activeStreamEntryId = null
+                                appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = txt))
+                                activeRunEmittedAssistant = true
+                                persistActiveSession()
+                            }
+                        }
+                        "mcp_tool_call", "command_execution" -> {
+                            val label = item.optString("tool", "")
+                                .ifEmpty { item.optString("name", "") }
+                                .ifEmpty { item.optString("command", "").take(60) }
+                                .ifEmpty { "tool" }
+                            val detail = item.optString("aggregated_output", "")
+                                .ifEmpty { item.opt("result")?.toString().orEmpty() }
+                                .ifEmpty { item.opt("arguments")?.toString().orEmpty() }
+                                .take(280)
+                            activeStreamEntryId = null
+                            appendEntry(
+                                ChatEntry(
+                                    role = ChatRole.TOOL,
+                                    title = "🔧 $label",
+                                    text = detail.ifEmpty { "完了" },
+                                )
+                            )
+                            persistActiveSession()
+                        }
+                    }
+                }
+                "result" -> {
+                    val isErr = json.optBoolean("is_error", false)
+                    val resText = json.optString("result", "").trim()
+                    if (isErr && resText.isNotEmpty()) {
+                        appendEntry(ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = resText))
+                    } else if (!activeRunEmittedAssistant && resText.isNotEmpty()) {
+                        appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = resText))
+                        activeRunEmittedAssistant = true
+                    }
+                    persistActiveSession()
+                }
+                "error" -> {
+                    val msg = json.optString("message", "").ifEmpty { json.toString().take(240) }
+                    appendEntry(ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = msg))
+                    persistActiveSession()
+                }
+            }
+        }
+    }
+
+    private fun appendStreamingAssistantDelta(delta: String) {
+        val currentId = activeStreamEntryId
+        val list = _chatEntries.value
+        if (currentId != null) {
+            val idx = list.indexOfLast { it.id == currentId }
+            if (idx >= 0) {
+                val updated = list.toMutableList()
+                val old = updated[idx]
+                updated[idx] = old.copy(text = old.text + delta)
+                _chatEntries.value = updated
+                activeRunEmittedAssistant = true
+                return
+            }
+        }
+        val fresh = ChatEntry(role = ChatRole.ASSISTANT, text = delta)
+        activeStreamEntryId = fresh.id
+        activeRunEmittedAssistant = true
+        _chatEntries.value = list + fresh
     }
 
     fun compactNow() {
@@ -430,6 +729,7 @@ class AgentRunner(
     fun clearHistory() {
         cancel()
         history.clear()
+        cliSessionIds.clear()
         _chatEntries.value = emptyList()
         _activeSessionTitle.value = "New Chat"
         persistActiveSession()

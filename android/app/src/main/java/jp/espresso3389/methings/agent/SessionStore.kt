@@ -19,6 +19,7 @@ data class ChatSessionData(
     val updatedAtMs: Long = System.currentTimeMillis(),
     val entries: List<ChatEntry> = emptyList(),
     val messages: List<ConversationMessage> = emptyList(),
+    val cliSessionIds: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -36,6 +37,11 @@ class SessionStore(context: Context) {
                 put("id", session.id)
                 put("title", session.title)
                 put("updatedAtMs", session.updatedAtMs)
+                if (session.cliSessionIds.isNotEmpty()) {
+                    put("cliSessionIds", JSONObject().apply {
+                        for ((k, v) in session.cliSessionIds) put(k, v)
+                    })
+                }
                 put("entries", JSONArray().apply {
                     for (e in session.entries) {
                         put(JSONObject().apply {
@@ -170,12 +176,24 @@ class SessionStore(context: Context) {
                 }
             }
 
+            val cliSessionIds = mutableMapOf<String, String>()
+            val cliSessObj = root.optJSONObject("cliSessionIds")
+            if (cliSessObj != null) {
+                val keys = cliSessObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = cliSessObj.optString(k, "").trim()
+                    if (v.isNotEmpty()) cliSessionIds[k] = v
+                }
+            }
+
             return ChatSessionData(
                 id = id,
                 title = title,
                 updatedAtMs = updatedAtMs,
                 entries = entries,
                 messages = messages,
+                cliSessionIds = cliSessionIds,
             )
         }
     }

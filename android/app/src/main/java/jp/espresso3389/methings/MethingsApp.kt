@@ -64,9 +64,9 @@ class MethingsApp : Application() {
             settingsStore,
             llmClient,
         )
-        agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore)
+        termuxBootstrap = TermuxBootstrapManager(this)
+        agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
         programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore)
         appUpdater = AppUpdater(this)
-        termuxBootstrap = TermuxBootstrapManager(this)
     }
 }

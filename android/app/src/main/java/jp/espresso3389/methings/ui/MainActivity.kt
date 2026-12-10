@@ -102,6 +102,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import jp.espresso3389.methings.R
+import jp.espresso3389.methings.service.CliHarness
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -366,9 +369,15 @@ private fun ChatTab(
     val scope = rememberCoroutineScope()
     val entries by app.agentRunner.chatEntries.collectAsState()
     val isRunning by app.agentRunner.isRunning.collectAsState()
+    val termuxState by app.termuxBootstrap.status.collectAsState()
     var input by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<PendingAttachment?>(null) }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        app.termuxBootstrap.refreshStatus()
+        app.termuxBootstrap.syncRealCliStates(force = false)
+    }
 
     val pickFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -406,7 +415,7 @@ private fun ChatTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Setup ${setupSnapshot.completedCount}/${setupSnapshot.totalCount} — 権限・API設定を完了してください",
+                        text = "Setup ${setupSnapshot.completedCount}/${setupSnapshot.totalCount} — 権限・CLIハーネス設定を完了してください",
                         style = MaterialTheme.typography.bodySmall,
                         color = MethingsColors.Amber,
                         modifier = Modifier.weight(1f),
@@ -416,6 +425,70 @@ private fun ChatTab(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MethingsColors.Amber,
                     )
+                }
+            }
+        }
+
+        // External CLI Harness Switcher bar (1-tap switch between signed-in CLIs)
+        val readyClis = CliHarness.entries.filter { it in termuxState.authenticatedClis }
+        if (readyClis.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                readyClis.forEach { cli ->
+                    val selected = termuxState.selectedCli == cli
+                    val iconRes = when (cli) {
+                        CliHarness.ANTIGRAVITY -> R.drawable.ic_brand_antigravity
+                        CliHarness.CLAUDE -> R.drawable.ic_brand_claude
+                        CliHarness.CODEX -> R.drawable.ic_brand_codex
+                    }
+                    val shortName = when (cli) {
+                        CliHarness.ANTIGRAVITY -> "Antigravity"
+                        CliHarness.CLAUDE -> "Claude"
+                        CliHarness.CODEX -> "Codex"
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !isRunning) {
+                                app.termuxBootstrap.selectActiveCli(cli)
+                            },
+                        color = if (selected) MethingsColors.CyanDim else MethingsColors.Surface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MethingsColors.Cyan else MethingsColors.Border,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(id = iconRes),
+                                contentDescription = shortName,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                contentScale = ContentScale.Crop,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = shortName,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MethingsColors.Cyan else MethingsColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
