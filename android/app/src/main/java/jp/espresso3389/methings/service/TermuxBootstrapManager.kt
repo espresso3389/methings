@@ -19,13 +19,19 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+enum class CliHarness(val id: String, val displayName: String, val subtitle: String) {
+    ANTIGRAVITY("agy", "Antigravity CLI (agy)", "Google 公式バイナリ・最速導入"),
+    CLAUDE("claude", "Claude Code (claude)", "Anthropic CLI・Node 22 自動導入"),
+    CODEX("codex", "OpenAI Codex (codex)", "OpenAI CLI・Node 22 自動導入"),
+}
+
 enum class TermuxSetupStage {
     NEED_TERMUX,
     NEED_RUN_COMMAND_PERMISSION,
     NEED_EXTERNAL_APPS,
-    READY_TO_BOOTSTRAP,
+    NEED_BASE_UBUNTU,
     BOOTSTRAPPING,
-    READY_TO_LAUNCH,
+    READY,
 }
 
 data class TermuxStatus(
@@ -33,10 +39,10 @@ data class TermuxStatus(
     val termuxVersion: String? = null,
     val runCommandGranted: Boolean = false,
     val externalAppsReady: Boolean = false,
-    val bootstrapCompleted: Boolean = false,
-    val bootstrapRunning: Boolean = false,
-    val bootstrapProgress: Int = 0,
-    val bootstrapStepLabel: String = "",
+    val baseUbuntuReady: Boolean = false,
+    val installedClis: Set<CliHarness> = emptySet(),
+    val runningJobLabel: String? = null,
+    val jobProgress: Int = 0,
     val busy: Boolean = false,
     val statusText: String = "",
     val errorText: String? = null,
@@ -47,17 +53,17 @@ data class TermuxStatus(
             !termuxInstalled -> TermuxSetupStage.NEED_TERMUX
             !runCommandGranted -> TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION
             !externalAppsReady -> TermuxSetupStage.NEED_EXTERNAL_APPS
-            bootstrapRunning -> TermuxSetupStage.BOOTSTRAPPING
-            !bootstrapCompleted -> TermuxSetupStage.READY_TO_BOOTSTRAP
-            else -> TermuxSetupStage.READY_TO_LAUNCH
+            runningJobLabel != null -> TermuxSetupStage.BOOTSTRAPPING
+            !baseUbuntuReady -> TermuxSetupStage.NEED_BASE_UBUNTU
+            else -> TermuxSetupStage.READY
         }
 }
 
 /**
- * Automates installing Termux (GitHub arm64 build) and bootstrapping
- * Ubuntu (proot-distro) + Claude Code / OpenAI Codex CLI pre-wired to
- * me.things's local Streamable-HTTP MCP server (http://127.0.0.1:33390/mcp),
- * with live progress callbacks via POST http://127.0.0.1:33390/termux/progress.
+ * Modular Termux + Ubuntu (proot-distro) manager:
+ * 1. Minimal base Ubuntu arm64 setup (fast).
+ * 2. On-demand 1-click install, MCP auto-registration, 1-click OAuth login, and launch
+ *    for Antigravity (agy), Claude Code (claude), and OpenAI Codex (codex).
  */
 class TermuxBootstrapManager(private val context: Context) {
 
@@ -78,7 +84,8 @@ class TermuxBootstrapManager(private val context: Context) {
 
         private const val PREFS_NAME = "termux_bootstrap_prefs"
         private const val KEY_EXTERNAL_APPS_READY = "external_apps_ready"
-        private const val KEY_BOOTSTRAP_COMPLETED = "bootstrap_completed"
+        private const val KEY_BASE_UBUNTU_READY = "base_ubuntu_ready"
+        private const val KEY_INSTALLED_CLIS = "installed_clis"
 
         private const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/termux/termux-app/releases/latest"
@@ -94,13 +101,18 @@ class TermuxBootstrapManager(private val context: Context) {
         .followRedirects(true)
         .build()
 
-    private val _status = MutableStateFlow(
-        TermuxStatus(
-            externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
-            bootstrapCompleted = prefs.getBoolean(KEY_BOOTSTRAP_COMPLETED, false),
-        )
-    )
+    private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
+
+    private fun loadPersistedStatus(): TermuxStatus {
+        val rawSet = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
+        val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
+        return TermuxStatus(
+            externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
+            baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
+            installedClis = clis,
+        )
+    }
 
     fun refreshStatus(): TermuxStatus {
         val pkgInfo = try {
@@ -120,20 +132,20 @@ class TermuxBootstrapManager(private val context: Context) {
         val granted = ContextCompat.checkSelfPermission(context, PERM_RUN_COMMAND) ==
             PackageManager.PERMISSION_GRANTED
 
-        // If Termux was uninstalled, reset persisted flags cleanly
-        if (!installed && (prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false) || prefs.getBoolean(KEY_BOOTSTRAP_COMPLETED, false))) {
-            prefs.edit()
-                .putBoolean(KEY_EXTERNAL_APPS_READY, false)
-                .putBoolean(KEY_BOOTSTRAP_COMPLETED, false)
-                .apply()
+        if (!installed) {
+            prefs.edit().clear().apply()
         }
+
+        val rawSet = if (installed) (prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()) else emptySet()
+        val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
 
         val next = _status.value.copy(
             termuxInstalled = installed,
             termuxVersion = pkgInfo?.versionName,
             runCommandGranted = granted,
             externalAppsReady = installed && prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
-            bootstrapCompleted = installed && prefs.getBoolean(KEY_BOOTSTRAP_COMPLETED, false),
+            baseUbuntuReady = installed && prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
+            installedClis = clis,
         )
         _status.value = next
         return next
@@ -149,46 +161,58 @@ class TermuxBootstrapManager(private val context: Context) {
             _status.value = _status.value.copy(
                 externalAppsReady = true,
                 errorText = null,
-                statusText = "外部実行の許可を確認しました！次のステップへ進めます。",
+                statusText = "外部実行の許可を確認しました！",
             )
             return
         }
 
-        val pct = json.optInt("pct", _status.value.bootstrapProgress).coerceIn(0, 100)
-        val label = json.optString("label", _status.value.bootstrapStepLabel)
+        val pct = json.optInt("pct", _status.value.jobProgress).coerceIn(0, 100)
+        val label = json.optString("label", _status.value.runningJobLabel ?: "")
         val done = json.optBoolean("done", false)
+        val cliId = json.optString("cli", "")
         val err = json.optString("error", "").takeIf { it.isNotBlank() }
 
         if (err != null) {
             _status.value = _status.value.copy(
-                bootstrapRunning = false,
+                runningJobLabel = null,
                 errorText = err,
-                statusText = "構築エラー: $err",
+                statusText = "エラー: $err",
             )
             return
         }
 
         if (done) {
-            prefs.edit()
-                .putBoolean(KEY_EXTERNAL_APPS_READY, true)
-                .putBoolean(KEY_BOOTSTRAP_COMPLETED, true)
-                .apply()
+            val edit = prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true)
+            var nextBase = _status.value.baseUbuntuReady
+            var nextClis = _status.value.installedClis
+            if (cliId == "base" || cliId.isBlank()) {
+                nextBase = true
+                edit.putBoolean(KEY_BASE_UBUNTU_READY, true)
+            }
+            val matchedCli = CliHarness.entries.firstOrNull { it.id == cliId }
+            if (matchedCli != null) {
+                nextBase = true
+                nextClis = nextClis + matchedCli
+                edit.putBoolean(KEY_BASE_UBUNTU_READY, true)
+                edit.putStringSet(KEY_INSTALLED_CLIS, nextClis.map { it.id }.toSet())
+            }
+            edit.apply()
+
             _status.value = _status.value.copy(
                 externalAppsReady = true,
-                bootstrapCompleted = true,
-                bootstrapRunning = false,
-                bootstrapProgress = 100,
-                bootstrapStepLabel = label.ifBlank { "セットアップ完了！" },
+                baseUbuntuReady = nextBase,
+                installedClis = nextClis,
+                runningJobLabel = null,
+                jobProgress = 100,
                 errorText = null,
-                statusText = "Ubuntu + Claude Code / Codex + MCP の構築が完了しました！",
+                statusText = label.ifBlank { "完了しました！" },
             )
         } else {
             prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
             _status.value = _status.value.copy(
                 externalAppsReady = true,
-                bootstrapRunning = true,
-                bootstrapProgress = pct,
-                bootstrapStepLabel = label,
+                runningJobLabel = label.ifBlank { "処理中..." },
+                jobProgress = pct,
                 errorText = null,
                 statusText = label,
             )
@@ -200,26 +224,19 @@ class TermuxBootstrapManager(private val context: Context) {
         _status.value = _status.value.copy(
             externalAppsReady = true,
             errorText = null,
-            statusText = "設定完了として次へ進みます。",
+            statusText = "次へ進みます。",
         )
     }
 
-    fun resetBootstrapForRebuild() {
-        prefs.edit().putBoolean(KEY_BOOTSTRAP_COMPLETED, false).apply()
+    fun cancelRunningJobState() {
         _status.value = _status.value.copy(
-            bootstrapCompleted = false,
-            bootstrapRunning = false,
-            bootstrapProgress = 0,
-            bootstrapStepLabel = "",
+            runningJobLabel = null,
+            jobProgress = 0,
             errorText = null,
             statusText = "",
         )
     }
 
-    /**
-     * Downloads the latest official GitHub arm64-v8a Termux APK into cache/updates/
-     * and opens Android's standard package installer.
-     */
     suspend fun downloadAndInstallTermux(): Result<Unit> = withContext(Dispatchers.IO) {
         if (_status.value.busy) return@withContext Result.failure(IllegalStateException("Busy"))
         _status.value = _status.value.copy(
@@ -278,7 +295,7 @@ class TermuxBootstrapManager(private val context: Context) {
             _status.value = _status.value.copy(
                 busy = false,
                 downloadProgress = null,
-                statusText = "インストーラを開きました。「インストール」完了後にこの画面へ戻ってください。",
+                statusText = "インストーラを開きました。完了後に戻ってください。",
             )
             Result.success(Unit)
         } catch (e: Exception) {
@@ -317,9 +334,6 @@ class TermuxBootstrapManager(private val context: Context) {
         }
     }
 
-    /**
-     * Copies the one-liner that enables `allow-external-apps=true` in Termux and opens Termux.
-     */
     fun copyEnableExternalAppsAndOpenTermux(): Result<Unit> {
         return try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -330,7 +344,7 @@ class TermuxBootstrapManager(private val context: Context) {
             context.startActivity(launch)
             _status.value = _status.value.copy(
                 errorText = null,
-                statusText = "コマンドをコピーしました。Termux画面を長押し→貼り付け→Enter を押して戻ってください。",
+                statusText = "コピーしました。Termuxで長押し→貼り付け→Enter を押して戻ってください。",
             )
             Result.success(Unit)
         } catch (e: Exception) {
@@ -340,46 +354,175 @@ class TermuxBootstrapManager(private val context: Context) {
     }
 
     /**
-     * Runs automated bootstrap inside Termux via RUN_COMMAND Intent with live progress reporting.
+     * Step 3: Minimal fast base setup (proot-distro + Ubuntu arm64 + curl/git/ripgrep).
      */
-    fun runBootstrapInTermux(
-        installClaude: Boolean = true,
-        installCodex: Boolean = true,
-        background: Boolean = true,
-    ): Result<Unit> {
+    fun installBaseUbuntu(): Result<Unit> {
         _status.value = _status.value.copy(
-            bootstrapRunning = true,
-            bootstrapProgress = 5,
-            bootstrapStepLabel = "[1/5] Termux に構築ジョブを送信中...",
+            runningJobLabel = "[1/3] Termux に proot-distro を導入中...",
+            jobProgress = 10,
             errorText = null,
-            statusText = "[1/5] Termux に構築ジョブを送信中...",
         )
-        val script = buildBootstrapScript(installClaude, installCodex)
-        val res = runTermuxBash(
-            bashCommand = script,
-            label = "[1/5] Termux パッケージを準備中...",
-            background = background,
-        )
-        if (res.isFailure) {
-            _status.value = _status.value.copy(
-                bootstrapRunning = false,
-                errorText = res.exceptionOrNull()?.message,
-            )
-        }
+        val inner = """
+            set -eE
+            export DEBIAN_FRONTEND=noninteractive
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"cli\":\"base\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            trap 'curl -sS -X POST "$PROGRESS_URL" -H "Content-Type: application/json" -d "{\"error\":\"Ubuntu base failed (line ${'$'}LINENO)\"}" >/dev/null 2>&1 || true' ERR
+            report 70 "[3/3] Ubuntu 基本パッケージを導入中..." false
+            apt-get update -y
+            apt-get install -y -o Dpkg::Options::="--force-confold" curl git ripgrep ca-certificates gnupg
+            report 100 "ベース環境 (Ubuntu) の準備完了！" true
+        """.trimIndent()
+
+        val script = """
+            exec > "${'$'}HOME/methings_base.log" 2>&1
+            set -eE
+            export DEBIAN_FRONTEND=noninteractive
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"cli\":\"base\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            on_err() {
+              local line=${'$'}1
+              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_base.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"base line ${'$'}line: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err ${'$'}LINENO' ERR
+            termux-wake-lock 2>/dev/null || true
+            report 15 "[1/3] Termux に proot-distro を導入中..." false
+            apt-get update -y
+            apt-get install -y -o Dpkg::Options::="--force-confold" proot-distro curl git
+            if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
+              report 40 "[2/3] Ubuntu arm64 をダウンロード＆展開中..." false
+              proot-distro install ubuntu
+            else
+              report 55 "[2/3] Ubuntu arm64 は導入済み" false
+            fi
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+        """.trimIndent()
+
+        val res = runTermuxBash(script, "[1/3] ベース環境を構築中...", background = true)
+        if (res.isFailure) _status.value = _status.value.copy(runningJobLabel = null)
         return res
     }
 
-    fun launchClaudeInTermux(): Result<Unit> = runTermuxBash(
-        bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc 'claude'",
-        label = "Claude Code を起動しました",
-        background = false,
-    )
+    /**
+     * On-demand 1-click install for a single chosen CLI (Antigravity, Claude Code, or Codex)
+     * plus automatic registration of http://127.0.0.1:33390/mcp.
+     */
+    fun installCli(cli: CliHarness): Result<Unit> {
+        _status.value = _status.value.copy(
+            runningJobLabel = "${cli.displayName} を導入中...",
+            jobProgress = 12,
+            errorText = null,
+        )
+        val ensureNode = """
+            if ! command -v node >/dev/null 2>&1 || [ "${'$'}(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
+              report 35 "${cli.displayName}: Node.js 22 を導入中..." false
+              curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+              apt-get install -y -o Dpkg::Options::="--force-confold" nodejs
+            fi
+        """.trimIndent()
 
-    fun launchCodexInTermux(): Result<Unit> = runTermuxBash(
-        bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc 'codex --no-daemon'",
-        label = "Codex CLI を起動しました",
-        background = false,
-    )
+        val installBlock = when (cli) {
+            CliHarness.ANTIGRAVITY -> """
+                report 40 "Antigravity CLI (agy) をダウンロード中..." false
+                curl -fsSL https://antigravity.google/cli/install.sh | bash
+                export PATH="${'$'}HOME/.local/bin:${'$'}PATH"
+                grep -q '.local/bin' ~/.bashrc 2>/dev/null || echo 'export PATH="${'$'}HOME/.local/bin:${'$'}PATH"' >> ~/.bashrc
+                report 85 "me.things MCP を Antigravity に登録中..." false
+                mkdir -p ~/.gemini/antigravity-cli
+                if [ ! -f ~/.gemini/antigravity-cli/settings.json ]; then
+                  printf '{"mcpServers":{"methings":{"httpUrl":"%s"}}}\n' "$MCP_URL" > ~/.gemini/antigravity-cli/settings.json
+                fi
+            """.trimIndent()
+
+            CliHarness.CLAUDE -> """
+                $ensureNode
+                report 60 "Claude Code をインストール中..." false
+                npm install -g @anthropic-ai/claude-code
+                report 88 "me.things MCP を Claude Code に登録中..." false
+                claude mcp remove methings 2>/dev/null || true
+                claude mcp add --transport http methings $MCP_URL || true
+            """.trimIndent()
+
+            CliHarness.CODEX -> """
+                $ensureNode
+                report 60 "OpenAI Codex CLI をインストール中..." false
+                npm install -g @openai/codex
+                report 88 "me.things MCP を Codex に登録中..." false
+                mkdir -p ~/.codex
+                grep -q 'methings' ~/.codex/config.toml 2>/dev/null || cat <<'EOF' >> ~/.codex/config.toml
+
+[mcp_servers.methings]
+url = "$MCP_URL"
+EOF
+            """.trimIndent()
+        }
+
+        val inner = """
+            set -eE
+            export DEBIAN_FRONTEND=noninteractive
+            report() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
+            }
+            on_err() {
+              local line=${'$'}1
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"${cli.id} install failed (line ${'$'}line)\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err ${'$'}LINENO' ERR
+            $installBlock
+            report 100 "${cli.displayName} の導入＆MCP登録が完了！" true
+        """.trimIndent()
+
+        val script = """
+            exec > "${'$'}HOME/methings_cli_${cli.id}.log" 2>&1
+            set -eE
+            termux-wake-lock 2>/dev/null || true
+            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
+        """.trimIndent()
+
+        val res = runTermuxBash(script, "${cli.displayName} を導入中...", background = true)
+        if (res.isFailure) _status.value = _status.value.copy(runningJobLabel = null)
+        return res
+    }
+
+    /**
+     * 1-click OAuth / Login flow for the selected CLI (opens in foreground Termux so OAuth URL/browser launches cleanly).
+     */
+    fun authenticateCli(cli: CliHarness): Result<Unit> {
+        val cmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy"
+            CliHarness.CLAUDE -> "claude"
+            CliHarness.CODEX -> "codex login"
+        }
+        return runTermuxBash(
+            bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc '$cmd'",
+            label = "${cli.displayName} の認証を開始しました",
+            background = false,
+        )
+    }
+
+    /**
+     * 1-click launch for the selected CLI inside Ubuntu with me.things MCP ready.
+     */
+    fun launchCli(cli: CliHarness): Result<Unit> {
+        val cmd = when (cli) {
+            CliHarness.ANTIGRAVITY -> "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy"
+            CliHarness.CLAUDE -> "claude"
+            CliHarness.CODEX -> "codex --no-daemon"
+        }
+        return runTermuxBash(
+            bashCommand = "termux-wake-lock 2>/dev/null || true; proot-distro login ubuntu -- bash -lc '$cmd'",
+            label = "${cli.displayName} を起動しました",
+            background = false,
+        )
+    }
 
     fun runTermuxBash(bashCommand: String, label: String, background: Boolean = false): Result<Unit> {
         refreshStatus()
@@ -409,77 +552,5 @@ class TermuxBootstrapManager(private val context: Context) {
             )
             Result.failure(e)
         }
-    }
-
-    internal fun buildBootstrapScript(installClaude: Boolean, installCodex: Boolean): String {
-        val cliSteps = buildString {
-            if (installClaude) {
-                appendLine("""report 70 "[4/5] Claude Code をインストール中..." false""")
-                appendLine("npm install -g @anthropic-ai/claude-code")
-                appendLine("claude mcp remove methings 2>/dev/null || true")
-                appendLine("claude mcp add --transport http methings $MCP_URL || true")
-            }
-            if (installCodex) {
-                appendLine("""report 88 "[5/5] OpenAI Codex CLI と MCP を設定中..." false""")
-                appendLine("npm install -g @openai/codex")
-                appendLine("mkdir -p ~/.codex")
-                appendLine(
-                    "grep -q 'methings' ~/.codex/config.toml 2>/dev/null || cat <<'EOF' >> ~/.codex/config.toml\n" +
-                        "\n[mcp_servers.methings]\nurl = \"$MCP_URL\"\nEOF"
-                )
-            }
-        }.trim()
-
-        val innerUbuntuScript = """
-            set -eE
-            export DEBIAN_FRONTEND=noninteractive
-            report() {
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
-            }
-            on_err() {
-              local line=${'$'}1
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"error\":\"Ubuntu setup failed (line ${'$'}line)\"}" >/dev/null 2>&1 || true
-            }
-            trap 'on_err ${'$'}LINENO' ERR
-            report 45 "[3/5] Ubuntu パッケージと Node.js 22 を導入中..." false
-            apt-get update -y
-            apt-get install -y -o Dpkg::Options::="--force-confold" curl git ripgrep ca-certificates gnupg
-            if ! command -v node >/dev/null 2>&1 || [ "${'$'}(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
-              curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-              apt-get install -y -o Dpkg::Options::="--force-confold" nodejs
-            fi
-            $cliSteps
-            report 100 "セットアップ完了！" true
-        """.trimIndent()
-
-        return """
-            exec > "${'$'}HOME/methings_bootstrap.log" 2>&1
-            set -eE
-            export DEBIAN_FRONTEND=noninteractive
-            report() {
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
-            }
-            on_err() {
-              local line=${'$'}1
-              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_bootstrap.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"error\":\"line ${'$'}line: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
-            }
-            trap 'on_err ${'$'}LINENO' ERR
-            termux-wake-lock 2>/dev/null || true
-            report 12 "[1/5] Termux に proot-distro を導入中..." false
-            apt-get update -y
-            apt-get install -y -o Dpkg::Options::="--force-confold" proot-distro curl git
-            if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-              report 28 "[2/5] Ubuntu arm64 をダウンロード＆展開中..." false
-              proot-distro install ubuntu
-            else
-              report 35 "[2/5] Ubuntu arm64 は導入済み" false
-            fi
-            proot-distro login ubuntu -- bash -lc '${innerUbuntuScript.replace("'", "'\"'\"'")}'
-        """.trimIndent()
     }
 }

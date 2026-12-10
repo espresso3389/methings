@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import jp.espresso3389.methings.service.CliHarness
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.service.TermuxSetupStage
 import kotlinx.coroutines.launch
@@ -539,10 +540,9 @@ private fun TermuxCliHarnessCard(
     val stage = termuxState.stage
     val stepIndex = when (stage) {
         TermuxSetupStage.NEED_TERMUX -> 1
-        TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION -> 2
-        TermuxSetupStage.NEED_EXTERNAL_APPS -> 2
-        TermuxSetupStage.READY_TO_BOOTSTRAP, TermuxSetupStage.BOOTSTRAPPING -> 3
-        TermuxSetupStage.READY_TO_LAUNCH -> 4
+        TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION, TermuxSetupStage.NEED_EXTERNAL_APPS -> 2
+        TermuxSetupStage.NEED_BASE_UBUNTU, TermuxSetupStage.BOOTSTRAPPING -> 3
+        TermuxSetupStage.READY -> 4
     }
 
     PanelCard {
@@ -555,13 +555,13 @@ private fun TermuxCliHarnessCard(
                 SectionLabel("External CLI Harness (MCP)")
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Termux + Claude Code / Codex",
+                    text = "Antigravity / Claude / Codex",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MethingsColors.TextPrimary,
                 )
             }
             Surface(
-                color = if (stage == TermuxSetupStage.READY_TO_LAUNCH) {
+                color = if (stage == TermuxSetupStage.READY) {
                     MethingsColors.Emerald.copy(alpha = 0.16f)
                 } else {
                     MethingsColors.Cyan.copy(alpha = 0.14f)
@@ -569,16 +569,16 @@ private fun TermuxCliHarnessCard(
                 shape = RoundedCornerShape(8.dp),
             ) {
                 Text(
-                    text = if (stage == TermuxSetupStage.READY_TO_LAUNCH) "準備完了" else "Step $stepIndex / 3",
+                    text = if (stage == TermuxSetupStage.READY) "準備完了" else "Step $stepIndex / 3",
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (stage == TermuxSetupStage.READY_TO_LAUNCH) MethingsColors.Emerald else MethingsColors.Cyan,
+                    color = if (stage == TermuxSetupStage.READY) MethingsColors.Emerald else MethingsColors.Cyan,
                 )
             }
         }
 
-        // Only show the ONE action the user needs right now
+        // Show ONLY the next required action, or per-CLI install/auth/launch cards once base is ready
         when (stage) {
             TermuxSetupStage.NEED_TERMUX -> {
                 Text(
@@ -623,7 +623,7 @@ private fun TermuxCliHarnessCard(
             TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION -> {
                 Text(
                     text = "Termux (${termuxState.termuxVersion ?: "導入済み"}) を検出しました。\n" +
-                        "次に、me.things から Termux のコマンドを実行するための Android 権限を許可してください。",
+                        "次に、me.things から Termux を操作するための Android 権限を許可してください。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MethingsColors.TextSecondary,
                 )
@@ -642,20 +642,13 @@ private fun TermuxCliHarnessCard(
 
             TermuxSetupStage.NEED_EXTERNAL_APPS -> {
                 Text(
-                    text = "あと1つだけ初回設定が必要です（Termux 側のセキュリティ解除）：\n" +
-                        "1. 下のボタンをタップ（設定コマンドが自動でコピーされ、Termux が開きます）\n" +
-                        "2. 開いた黒い画面を【長押し → Paste（貼り付け）→ Enter】\n" +
-                        "3.「OK! me.things に戻ってください」と出たらこの画面に戻る",
+                    text = "初回だけ Termux 側の外部実行を許可します：\n" +
+                        "1. 下のボタンをタップ（コマンド自動コピー＋Termux起動）\n" +
+                        "2. 黒い画面を【長押し → Paste（貼り付け）→ Enter】\n" +
+                        "3.「OK! me.things に戻ってください」と出たら戻る",
                     style = MaterialTheme.typography.bodySmall,
                     color = MethingsColors.TextSecondary,
                 )
-                if (termuxState.statusText.isNotBlank()) {
-                    Text(
-                        text = termuxState.statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MethingsColors.Cyan,
-                    )
-                }
                 Button(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
@@ -683,9 +676,9 @@ private fun TermuxCliHarnessCard(
                 }
             }
 
-            TermuxSetupStage.READY_TO_BOOTSTRAP -> {
+            TermuxSetupStage.NEED_BASE_UBUNTU -> {
                 Text(
-                    text = "準備が整いました！下のボタンを押すと、裏側で Ubuntu (arm64)・Node.js 22・Claude Code・Codex CLI・me.things MCP 接続を全自動で構築します（約3〜5分）。",
+                    text = "最小限のベース環境（Ubuntu arm64）だけを先に構築します（約1〜2分）。完了後、使いたい CLI だけ選んで導入できます。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MethingsColors.TextSecondary,
                 )
@@ -703,16 +696,10 @@ private fun TermuxCliHarnessCard(
                         containerColor = MethingsColors.Emerald,
                         contentColor = Color(0xFF041A13),
                     ),
-                    onClick = {
-                        app.termuxBootstrap.runBootstrapInTermux(
-                            installClaude = true,
-                            installCodex = true,
-                            background = true,
-                        )
-                    },
+                    onClick = { app.termuxBootstrap.installBaseUbuntu() },
                 ) {
                     Text(
-                        text = if (termuxState.errorText != null) "自動構築を再試行する" else "Ubuntu + Claude / Codex + MCP を自動構築",
+                        text = if (termuxState.errorText != null) "ベース環境構築を再試行" else "ベース環境 (Ubuntu) を構築する",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -720,14 +707,14 @@ private fun TermuxCliHarnessCard(
             }
 
             TermuxSetupStage.BOOTSTRAPPING -> {
-                val pct = termuxState.bootstrapProgress.coerceIn(0, 100)
+                val pct = termuxState.jobProgress.coerceIn(0, 100)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = termuxState.bootstrapStepLabel.ifBlank { "自動構築を実行中..." },
+                        text = termuxState.runningJobLabel ?: "処理中...",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = MethingsColors.Cyan,
                         modifier = Modifier.weight(1f),
@@ -756,51 +743,89 @@ private fun TermuxCliHarnessCard(
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    onClick = { app.termuxBootstrap.resetBootstrapForRebuild() },
+                    onClick = { app.termuxBootstrap.cancelRunningJobState() },
                 ) {
-                    Text("進捗が止まった場合はやり直す", fontSize = 11.sp, color = MethingsColors.TextSecondary)
+                    Text("進捗が止まった場合はキャンセル", fontSize = 11.sp, color = MethingsColors.TextSecondary)
                 }
             }
 
-            TermuxSetupStage.READY_TO_LAUNCH -> {
+            TermuxSetupStage.READY -> {
                 Text(
-                    text = "Ubuntu + Claude Code / Codex + me.things MCP (${TermuxBootstrapManager.MCP_URL}) の準備が完了しています。",
+                    text = "使いたい CLI を選んで導入・認証してください（MCP ${TermuxBootstrapManager.MCP_URL} は自動登録されます）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MethingsColors.TextSecondary,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MethingsColors.Cyan,
-                            contentColor = Color(0xFF04131D),
-                        ),
-                        onClick = { app.termuxBootstrap.launchClaudeInTermux() },
-                    ) {
-                        Text("Claude 起動", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MethingsColors.Emerald,
-                            contentColor = Color(0xFF041A13),
-                        ),
-                        onClick = { app.termuxBootstrap.launchCodexInTermux() },
-                    ) {
-                        Text("Codex 起動", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                if (termuxState.errorText != null) {
+                    Text(
+                        text = "エラー: ${termuxState.errorText}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MethingsColors.Amber,
+                    )
                 }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    onClick = { app.termuxBootstrap.resetBootstrapForRebuild() },
-                ) {
-                    Text("環境を再構築する", fontSize = 11.sp, color = MethingsColors.TextSecondary)
+                CliHarness.entries.forEach { cli ->
+                    val installed = cli in termuxState.installedClis
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFF0E131D),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (installed) MethingsColors.Emerald.copy(alpha = 0.4f) else MethingsColors.Border,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cli.displayName,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MethingsColors.TextPrimary,
+                                )
+                                Text(
+                                    text = if (installed) "導入済み・MCP登録済み" else cli.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (installed) MethingsColors.Emerald else MethingsColors.TextSecondary,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (!installed) {
+                                Button(
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MethingsColors.Cyan,
+                                        contentColor = Color(0xFF04131D),
+                                    ),
+                                    onClick = { app.termuxBootstrap.installCli(cli) },
+                                ) {
+                                    Text("導入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        shape = RoundedCornerShape(8.dp),
+                                        onClick = { app.termuxBootstrap.authenticateCli(cli) },
+                                    ) {
+                                        Text("認証", fontSize = 12.sp)
+                                    }
+                                    Button(
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MethingsColors.Emerald,
+                                            contentColor = Color(0xFF041A13),
+                                        ),
+                                        onClick = { app.termuxBootstrap.launchCli(cli) },
+                                    ) {
+                                        Text("起動", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
