@@ -484,14 +484,11 @@ class TermuxBootstrapManager(private val context: Context) {
                 -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
             }
             $updateCmd
+            report 100 "${cli.displayName} を最新版へアップデートしました！" true
         """.trimIndent()
         val script = """
             exec > "${'$'}HOME/methings_update_${cli.id}.log" 2>&1
             set -eE
-            report() {
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
-            }
             on_err() {
               local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_update_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
@@ -500,7 +497,6 @@ class TermuxBootstrapManager(private val context: Context) {
             trap 'on_err' ERR
             termux-wake-lock 2>/dev/null || true
             proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-            report 100 "${cli.displayName} を最新版へアップデートしました！" true
         """.trimIndent()
         val res = runTermuxBash(script, "${cli.displayName} をアップデート中...", background = true)
         if (res.isFailure) _status.value = _status.value.copy(installingCli = null, runningJobLabel = null)
@@ -674,7 +670,7 @@ class TermuxBootstrapManager(private val context: Context) {
             termux-wake-lock 2>/dev/null || true
             report 15 "[1/3] Termux に proot-distro を導入中..." false
             apt-get update -y
-            apt-get install -y -o Dpkg::Options::="--force-confold" proot-distro curl
+            apt-get install -y -o Dpkg::Options::="--force-confold" openssl proot-distro curl
             if [ ! -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
               report 40 "[2/3] Ubuntu arm64 をダウンロード＆展開中..." false
               proot-distro install ubuntu
