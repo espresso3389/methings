@@ -4310,28 +4310,40 @@
       b.onclick = () => {
         const cid = b.dataset.signin;
         const cname = CLIS.find(x => x.id === cid)?.name || cid;
-        const isRe = auth.has(cid);
-        openModal(`
-          <h3>${esc(tr(isRe ? 'cli_resignin_h3' : 'cli_signin_h3', { name: cname }))}</h3>
-          <p class="muted">${esc(tr(isRe ? 'cli_resignin_desc' : 'cli_signin_desc'))}</p>
-          <button class="btn cyan full" id="siOauth">${esc(tr('oauth_btn'))}</button>
-          <button class="btn outline full" id="siKeyMode">${esc(tr('apikey_btn'))}</button>
-          <div id="siKeyWrap" style="display:none;flex-direction:column;gap:8px">
-            <input class="field" id="siKeyVal" placeholder="${esc(tr('apikey_ph'))}" />
-            <button class="btn emerald full" id="siKeySave">${esc(tr('apikey_save'))}</button>
-          </div>
-          <button class="btn outline full" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
-        `);
-        $('siOauth').onclick = () => { closeModal(); api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'oauth' }) }); };
-        $('siKeyMode').onclick = () => { $('siKeyWrap').style.display = 'flex'; };
-        $('siKeySave').onclick = () => {
-          const k = $('siKeyVal').value.trim();
-          if (!k) return;
-          closeModal();
-          api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'apikey', api_key: k }) });
-        };
+        openCliSignInModal(cid, cname, auth.has(cid));
       };
     });
+  }
+
+  function openCliSignInModal(cid, cname, isRe) {
+    openModal(`
+      <h3>${esc(tr(isRe ? 'cli_resignin_h3' : 'cli_signin_h3', { name: cname }))}</h3>
+      <p class="muted">${esc(tr(isRe ? 'cli_resignin_desc' : 'cli_signin_desc'))}</p>
+      <button class="btn cyan full" id="siOauth">${esc(tr('oauth_btn'))}</button>
+      <button class="btn outline full" id="siKeyMode">${esc(tr('apikey_btn'))}</button>
+      <div id="siKeyWrap" style="display:none;flex-direction:column;gap:8px">
+        <input class="field" id="siKeyVal" placeholder="${esc(tr('apikey_ph'))}" />
+        <button class="btn emerald full" id="siKeySave">${esc(tr('apikey_save'))}</button>
+      </div>
+      <button class="btn outline full" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+    `);
+    $('siOauth').onclick = () => {
+      closeModal();
+      api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'oauth' }) });
+      lastWizSig = '';
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    $('siKeyMode').onclick = () => { $('siKeyWrap').style.display = 'flex'; };
+    $('siKeySave').onclick = () => {
+      const k = $('siKeyVal').value.trim();
+      if (!k) return;
+      closeModal();
+      api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'apikey', api_key: k }) });
+      lastWizSig = '';
+      lastSettingsSig = '';
+      pollOnce();
+    };
   }
 
   /* Main Polling Loop (fast loopback 750ms) */
@@ -4744,8 +4756,8 @@
     box.querySelectorAll('[data-wiz-signin]').forEach((btn) => {
       btn.onclick = () => {
         const cid = btn.dataset.wizSignin;
-        const c = CLIS.find((x) => x.id === cid);
-        if (c) openSignInModal(c, false);
+        const cname = CLIS.find((x) => x.id === cid)?.name || cid;
+        openCliSignInModal(cid, cname, auth.has(cid));
       };
     });
     if ($('wizBtnSubmitCode')) $('wizBtnSubmitCode').onclick = async () => {
