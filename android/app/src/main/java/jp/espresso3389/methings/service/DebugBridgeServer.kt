@@ -251,6 +251,11 @@ class DebugBridgeServer(
                     HttpResp(200, "image/png", bytes)
                 }
 
+                method == "GET" && path == "/avf/bootstrap.sh" -> {
+                    val script = app.termuxBootstrap.buildAvfBootstrapScript(accessToken)
+                    HttpResp(200, "text/x-shellscript; charset=utf-8", script.toByteArray(StandardCharsets.UTF_8))
+                }
+
                 method == "GET" && path == "/ui/remote_qr.svg" -> {
                     val targetUrl = if (query["target"] == "tailscale") {
                         app.tailscaleController.getServeUrlWithToken(accessToken)
@@ -876,9 +881,37 @@ class DebugBridgeServer(
 
                 method == "POST" && path == "/ui/termux/sync" -> {
                     app.termuxBootstrap.refreshStatus()
+                    if (app.termuxBootstrap.status.value.backend == jp.espresso3389.methings.service.LinuxBackend.LINUX_TERMINAL) {
+                        app.termuxBootstrap.probeLinuxTerminal()
+                    }
                     app.termuxBootstrap.syncRealCliStates(force = true)
                     app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
                     200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/linux/backend" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val id = req.optString("backend", "termux")
+                    val b = jp.espresso3389.methings.service.LinuxBackend.entries.firstOrNull { it.id == id }
+                        ?: jp.espresso3389.methings.service.LinuxBackend.TERMUX
+                    app.termuxBootstrap.setBackend(b)
+                    200 to JSONObject().put("ok", true).put("backend", b.id).toString()
+                }
+
+                method == "POST" && path == "/ui/linux/avf_probe" -> {
+                    val ok = app.termuxBootstrap.probeLinuxTerminal()
+                    if (ok) app.termuxBootstrap.syncRealCliStates(force = true)
+                    val st = app.termuxBootstrap.status.value
+                    200 to JSONObject()
+                        .put("ok", ok)
+                        .put("ready", st.linuxTerminalReady)
+                        .put("info", st.linuxTerminalInfo ?: JSONObject.NULL)
+                        .toString()
+                }
+
+                method == "POST" && path == "/ui/linux/avf_open_terminal" -> {
+                    val r = app.termuxBootstrap.copyAvfSetupAndOpenTerminal(accessToken)
+                    200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
                 }
 
                 method == "POST" && path == "/mcp" -> handleMcpJsonRpc(body)
@@ -1078,6 +1111,12 @@ class DebugBridgeServer(
             put("overlay", Settings.canDrawOverlays(app))
         }
         val termuxObj = JSONObject().apply {
+            put("backend", t.backend.id)
+            put("linux_terminal_installed", t.linuxTerminalInstalled)
+            put("linux_terminal_ready", t.linuxTerminalReady)
+            put("linux_terminal_info", t.linuxTerminalInfo ?: JSONObject.NULL)
+            put("linux_ready", t.linuxReady)
+            put("avf_setup_cmd", app.termuxBootstrap.buildAvfSetupCommand(accessToken))
             put("stage", t.stage.name)
             put("termux_installed", t.termuxInstalled)
             put("run_command_granted", t.runCommandGranted)

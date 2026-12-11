@@ -339,7 +339,7 @@ class AgentRunner(
                 st.installedClis.isNotEmpty() -> st.installedClis.first()
                 else -> null
             }
-            if (!st.baseUbuntuReady || chosenCli == null) {
+            if (!st.linuxReady || chosenCli == null) {
                 appendEntry(
                     ChatEntry(
                         role = ChatRole.ERROR,

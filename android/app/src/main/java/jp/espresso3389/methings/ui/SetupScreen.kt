@@ -133,7 +133,7 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    return remember(resumeTick, a11y, notif, termuxState.baseUbuntuReady, termuxState.authenticatedClis) {
+    return remember(resumeTick, a11y, notif, termuxState.linuxReady, termuxState.authenticatedClis) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
         val postNotifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -147,7 +147,7 @@ fun rememberSetupSnapshot(app: MethingsApp): SetupSnapshot {
         val locationOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         val overlayOk = Settings.canDrawOverlays(context)
-        val cliReady = termuxState.baseUbuntuReady && termuxState.authenticatedClis.isNotEmpty()
+        val cliReady = termuxState.linuxReady && termuxState.authenticatedClis.isNotEmpty()
         SetupSnapshot(
             accessibilityReady = a11y != null,
             notificationsReady = notif != null,

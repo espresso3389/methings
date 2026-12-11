@@ -1535,6 +1535,13 @@
       upd_fail: 'Update failed: {err}',
       upd_already_latest: 'Already up to date.',
       upd_up_to_date_btn: 'Up to Date',
+      backend_termux: 'Termux',
+      backend_avf: 'Linux Terminal (AVF · Experimental)',
+      avf_not_inst: 'Android Linux Terminal is not enabled on this device. Enable "Linux development environment" in Developer Options.',
+      avf_setup_desc: 'Experimental: Android Linux Terminal may suspend the VM in the background. Paste this 1-line command into Terminal to install the Debian runner (port 33395 + local MCP proxy).',
+      avf_copy_open: 'Copy Command & Open Terminal',
+      avf_check_conn: 'Check Connection',
+      avf_connected: 'Native Debian VM connected: {info}',
       upd_restarting: 'Self-updating to v{ver}... Restarting automatically in a few seconds.',
       upd_started: 'Update started / restarting ({err})',
       lan_qr_title: 'LAN Remote QR Code',
@@ -1778,6 +1785,13 @@
       upd_fail: '更新失敗: {err}',
       upd_already_latest: 'すでに最新版です。',
       upd_up_to_date_btn: '最新版です',
+      backend_termux: 'Termux',
+      backend_avf: 'Linux Terminal (AVF・実験的)',
+      avf_not_inst: 'この端末では Android 標準 Linux Terminal が有効になっていません。開発者オプションで「Linux 開発環境」を ON にしてください。',
+      avf_setup_desc: '実験的機能：Android 標準 Linux Terminal はバックグラウンドで VM が一時停止することがあります。以下の 1 行を Terminal に貼り付けて実行すると、Debian ランナー（ポート 33395＋ローカル MCP プロキシ）を導入します。',
+      avf_copy_open: 'コマンドをコピーして Terminal を開く',
+      avf_check_conn: '接続を確認',
+      avf_connected: 'ネイティブ Debian VM 接続中: {info}',
       upd_restarting: 'v{ver} へ自己更新中... 数秒後に自動再起動します。',
       upd_started: '更新開始または再起動中 ({err})',
       lan_qr_title: 'LAN リモート接続 QR',
@@ -2790,7 +2804,7 @@
   function isAgentReady(st) {
     if (!st) return false;
     const t = st.termux || {};
-    const hasCli = !!(t.base_ubuntu_ready && (t.authenticated_clis || []).length > 0);
+    const hasCli = !!((t.linux_ready || t.base_ubuntu_ready) && (t.authenticated_clis || []).length > 0);
     return hasCli || !!st.has_builtin_llm;
   }
 
@@ -3272,37 +3286,55 @@
     const anyBusy = !!(t.installing_cli || t.checking_cli);
     const updates = Object.entries(t.cli_updates || {}).filter(([, u]) => u.has_update);
 
+    const isAvf = t.backend === 'linux_terminal';
+    const backendSwitcherHtml = `
+      <div class="btn-row" style="margin-bottom:8px">
+        <button class="btn ${!isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="termux">${esc(tr('backend_termux'))}</button>
+        <button class="btn ${isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="linux_terminal">${esc(tr('backend_avf'))}</button>
+      </div>
+    `;
+
     let harnessHtml = '';
-    if (t.stage === 'NEED_TERMUX') {
+    if (isAvf && !t.linux_terminal_installed) {
+      harnessHtml = `<p class="muted">${esc(tr('avf_not_inst'))}</p>`;
+    } else if (isAvf && !t.linux_terminal_ready) {
+      harnessHtml = `
+        <p class="muted">${esc(tr('avf_setup_desc'))}</p>
+        <div class="terminal" style="user-select:all">${esc(t.avf_setup_cmd || '')}</div>
+        <button class="btn cyan full" id="btnAvfCopyOpen">${esc(tr('avf_copy_open'))}</button>
+        <button class="btn outline full" id="btnAvfProbe">${esc(tr('avf_check_conn'))}</button>
+      `;
+    } else if (!isAvf && t.stage === 'NEED_TERMUX') {
       harnessHtml = `
         <p class="muted">${esc(tr('termux_need_apk'))}</p>
         ${t.download_progress != null ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.download_progress}%"></div></div>` : ''}
         <button class="btn cyan full" id="tDlApk">${esc(tr('termux_dl_apk'))}</button>
       `;
-    } else if (t.stage === 'NEED_RUN_COMMAND_PERMISSION') {
+    } else if (!isAvf && t.stage === 'NEED_RUN_COMMAND_PERMISSION') {
       harnessHtml = `
         <p class="muted">${esc(tr('termux_need_perm'))}</p>
         <button class="btn cyan full" id="tGrantRun">${esc(tr('termux_grant_perm'))}</button>
       `;
-    } else if (t.stage === 'NEED_EXTERNAL_APPS') {
+    } else if (!isAvf && t.stage === 'NEED_EXTERNAL_APPS') {
       harnessHtml = `
         <p class="muted">${esc(tr('termux_ext_desc'))}</p>
         <div class="terminal">${esc(t.enable_cmd)}</div>
         <button class="btn cyan full" id="tCopyOpen">${esc(tr('termux_copy_open'))}</button>
         <button class="btn outline full" id="tMarkExt">${esc(tr('termux_already_set'))}</button>
       `;
-    } else if (t.stage === 'NEED_BASE_UBUNTU') {
+    } else if (!isAvf && t.stage === 'NEED_BASE_UBUNTU') {
       harnessHtml = `
         <p class="muted">${esc(tr('termux_base_desc'))}</p>
         <button class="btn emerald full" id="tInstallBase">${esc(tr('termux_install_base'))}</button>
       `;
-    } else if (t.stage === 'BOOTSTRAPPING') {
+    } else if (!isAvf && t.stage === 'BOOTSTRAPPING') {
       harnessHtml = `
         <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(t.running_job_label || tr('processing'))}</span><strong style="color:var(--green)">${t.job_progress}%</strong></div>
         <div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>
         <button class="btn outline full" id="tCancelJob">${esc(tr('cancel'))}</button>
       `;
     } else {
+      const avfBanner = isAvf ? `<p class="muted" style="color:var(--green);margin-bottom:6px">${esc(tr('avf_connected', { info: t.linux_terminal_info || 'debian' }))}</p>` : '';
       const updateBanner = updates.length ? `
         <div class="cli-item" style="border-color:rgba(245,158,11,0.5);background:var(--amber-soft)">
           <div class="card-header">
@@ -3319,6 +3351,7 @@
       ` : '';
 
       harnessHtml = `
+        ${avfBanner}
         ${updateBanner}
         ${CLIS.map((c) => {
           const isInst = inst.has(c.id);
@@ -3586,6 +3619,7 @@
           <div class="section-label">External CLI Harness</div>
           ${t.stage === 'READY' ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="tCheckUpd" ${anyBusy || t.checking_updates ? 'disabled' : ''}>${t.checking_updates ? esc(tr('checking')) : esc(tr('check_updates'))}</button>` : ''}
         </div>
+        ${backendSwitcherHtml}
         ${harnessHtml}
       </div>
 
@@ -3834,6 +3868,24 @@
     };
 
     // Bind Settings actions
+    wrap.querySelectorAll('[data-set-backend]').forEach((b) => {
+      b.onclick = async () => {
+        await api('/ui/linux/backend', { method: 'POST', body: JSON.stringify({ backend: b.dataset.setBackend }) });
+        lastSettingsSig = '';
+        pollOnce();
+      };
+    });
+    if ($('btnAvfCopyOpen')) $('btnAvfCopyOpen').onclick = async () => {
+      navigator.clipboard?.writeText(t.avf_setup_cmd || '').catch(() => {});
+      await api('/ui/linux/avf_open_terminal', { method: 'POST' });
+    };
+    if ($('btnAvfProbe')) $('btnAvfProbe').onclick = async () => {
+      $('btnAvfProbe').disabled = true;
+      $('btnAvfProbe').textContent = tr('checking');
+      await api('/ui/linux/avf_probe', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
     if ($('tDlApk')) $('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
     if ($('tGrantRun')) $('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
     if ($('tCopyOpen')) $('tCopyOpen').onclick = () => {

@@ -19,11 +19,18 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
+
+enum class LinuxBackend(val id: String) {
+    TERMUX("termux"),
+    LINUX_TERMINAL("linux_terminal"),
+}
 
 enum class CliHarness(val id: String, val displayName: String, val subtitle: String) {
     ANTIGRAVITY("agy", "Antigravity CLI (agy)", "Google 公式バイナリ・最速導入"),
@@ -48,6 +55,10 @@ data class CliUpdateInfo(
 )
 
 data class TermuxStatus(
+    val backend: LinuxBackend = LinuxBackend.TERMUX,
+    val linuxTerminalInstalled: Boolean = false,
+    val linuxTerminalReady: Boolean = false,
+    val linuxTerminalInfo: String? = null,
     val termuxInstalled: Boolean = false,
     val termuxVersion: String? = null,
     val runCommandGranted: Boolean = false,
@@ -75,14 +86,26 @@ data class TermuxStatus(
     val errorText: String? = null,
     val downloadProgress: Int? = null,
 ) {
+    val linuxReady: Boolean
+        get() = when (backend) {
+            LinuxBackend.LINUX_TERMINAL -> linuxTerminalReady
+            LinuxBackend.TERMUX -> baseUbuntuReady
+        }
+
     val stage: TermuxSetupStage
-        get() = when {
-            !termuxInstalled -> TermuxSetupStage.NEED_TERMUX
-            !runCommandGranted -> TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION
-            !externalAppsReady -> TermuxSetupStage.NEED_EXTERNAL_APPS
-            !baseUbuntuReady && runningJobLabel != null -> TermuxSetupStage.BOOTSTRAPPING
-            !baseUbuntuReady -> TermuxSetupStage.NEED_BASE_UBUNTU
-            else -> TermuxSetupStage.READY
+        get() = when (backend) {
+            LinuxBackend.LINUX_TERMINAL -> when {
+                !linuxTerminalReady -> TermuxSetupStage.NEED_BASE_UBUNTU
+                else -> TermuxSetupStage.READY
+            }
+            LinuxBackend.TERMUX -> when {
+                !termuxInstalled -> TermuxSetupStage.NEED_TERMUX
+                !runCommandGranted -> TermuxSetupStage.NEED_RUN_COMMAND_PERMISSION
+                !externalAppsReady -> TermuxSetupStage.NEED_EXTERNAL_APPS
+                !baseUbuntuReady && runningJobLabel != null -> TermuxSetupStage.BOOTSTRAPPING
+                !baseUbuntuReady -> TermuxSetupStage.NEED_BASE_UBUNTU
+                else -> TermuxSetupStage.READY
+            }
         }
 }
 
@@ -96,6 +119,9 @@ class TermuxBootstrapManager(private val context: Context) {
 
     companion object {
         const val TERMUX_PACKAGE = "com.termux"
+        const val LINUX_TERMINAL_PACKAGE = "com.android.virtualization.terminal"
+        const val AVF_RUNNER_PORT = 33395
+        const val AVF_RUNNER_BASE = "http://127.0.0.1:$AVF_RUNNER_PORT"
         const val PERM_RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
         const val ACTION_RUN_COMMAND = "com.termux.RUN_COMMAND"
         const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
@@ -161,6 +187,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 "am start -n jp.espresso3389.methings.v2/jp.espresso3389.methings.ui.MainActivity >/dev/null 2>&1"
 
         private const val PREFS_NAME = "termux_bootstrap_prefs"
+        private const val KEY_LINUX_BACKEND = "linux_backend"
         private const val KEY_EXTERNAL_APPS_READY = "external_apps_ready"
         private const val KEY_BASE_UBUNTU_READY = "base_ubuntu_ready"
         private const val KEY_INSTALLED_CLIS = "installed_clis"
@@ -187,31 +214,400 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
 
+    init {
+        if (_status.value.backend == LinuxBackend.LINUX_TERMINAL) {
+            Thread {
+                if (probeLinuxTerminal()) {
+                    syncRealCliStates(force = true)
+                }
+            }.start()
+        }
+    }
+
     private var lastOpenedUrl: String = ""
     private var lastOpenedAtMs: Long = 0L
     private var lastStateSyncMs: Long = 0L
 
+    private val avfClient = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
+
+    private fun getSharedAccessToken(): String {
+        return context.getSharedPreferences("remote_access_prefs", Context.MODE_PRIVATE)
+            .getString("access_token", "")
+            .orEmpty()
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(pkg, 0)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    fun setBackend(backend: LinuxBackend): TermuxStatus {
+        prefs.edit().putString(KEY_LINUX_BACKEND, backend.id).apply()
+        _status.value = _status.value.copy(
+            backend = backend,
+            errorText = null,
+            installedClis = emptySet(),
+            authenticatedClis = emptySet(),
+            cliVersions = emptyMap(),
+            cliUpdates = emptyMap(),
+            healthResults = emptyMap(),
+        )
+        refreshStatus()
+        if (backend == LinuxBackend.LINUX_TERMINAL) {
+            Thread {
+                val ok = probeLinuxTerminal()
+                if (ok) syncRealCliStates(force = true)
+            }.start()
+        } else {
+            val savedInst = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
+            val savedAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
+            _status.value = _status.value.copy(
+                installedClis = CliHarness.entries.filter { it.id in savedInst }.toSet(),
+                authenticatedClis = CliHarness.entries.filter { it.id in savedAuth }.toSet(),
+            )
+            syncRealCliStates(force = true)
+        }
+        return _status.value
+    }
+
+    fun probeLinuxTerminal(): Boolean {
+        val tok = getSharedAccessToken()
+        val req = Request.Builder()
+            .url("$AVF_RUNNER_BASE/health")
+            .apply { if (tok.isNotEmpty()) header("X-Methings-Token", tok) }
+            .get()
+            .build()
+        return try {
+            avfClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    _status.value = _status.value.copy(linuxTerminalReady = false, linuxTerminalInfo = null)
+                    return false
+                }
+                val body = resp.body?.string().orEmpty()
+                val j = runCatching { JSONObject(body) }.getOrNull()
+                val user = j?.optString("user", "droid").orEmpty().ifEmpty { "droid" }
+                val gw = j?.optString("host_gw", "").orEmpty()
+                val info = if (gw.isNotEmpty()) "$user@debian (gw $gw)" else "$user@debian"
+                _status.value = _status.value.copy(
+                    linuxTerminalReady = true,
+                    linuxTerminalInfo = info,
+                    errorText = null,
+                )
+                true
+            }
+        } catch (_: Exception) {
+            _status.value = _status.value.copy(linuxTerminalReady = false, linuxTerminalInfo = null)
+            false
+        }
+    }
+
+    fun buildAvfSetupCommand(accessToken: String): String {
+        return "curl -fsSL \"http://\$(ip route|awk '/default/{print \$3}'):33390/avf/bootstrap.sh?token=$accessToken\" | bash"
+    }
+
+    fun copyAvfSetupAndOpenTerminal(accessToken: String): Result<Unit> {
+        return try {
+            val cmd = buildAvfSetupCommand(accessToken)
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("me.things Linux Terminal Setup", cmd))
+            val launch = context.packageManager.getLaunchIntentForPackage(LINUX_TERMINAL_PACKAGE)
+                ?: return Result.failure(IllegalStateException("Android Linux Terminal is not installed"))
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            _status.value = _status.value.copy(
+                statusText = "セットアップコマンドをコピーしました。Terminal に貼り付けて実行してください。",
+                errorText = null,
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun buildAvfBootstrapScript(accessToken: String): String {
+        val safeTok = accessToken.replace("'", "")
+        return """
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== me.things Android Linux Terminal (AVF) Setup ==="
+SUDO=""
+if [ "${'$'}(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then
+  SUDO="sudo"
+fi
+
+NEED_PKGS=""
+for cmd in curl git python3; do
+  command -v "${'$'}cmd" >/dev/null 2>&1 || NEED_PKGS="${'$'}NEED_PKGS ${'$'}cmd"
+done
+if [ -n "${'$'}NEED_PKGS" ]; then
+  echo "Installing prerequisites:${'$'}NEED_PKGS ..."
+  ${'$'}SUDO apt-get update -y
+  ${'$'}SUDO apt-get install -y -o Dpkg::Options::="--force-confold" curl git ca-certificates gnupg python3
+fi
+
+mkdir -p "${'$'}HOME/.methings" "${'$'}HOME/.local/bin" "${'$'}HOME/workspace"
+chmod 700 "${'$'}HOME/.methings"
+
+cat <<'PYEOF' > "${'$'}HOME/.methings/runner.py"
+#!/usr/bin/env python3
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKEN = os.environ.get("METHINGS_TOKEN", "")
+RUNNER_PORT = int(os.environ.get("METHINGS_RUNNER_PORT", "33395"))
+PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "33390"))
+
+_gw_cache = {"ip": None, "ts": 0.0}
+
+def get_host_gw():
+    now = time.time()
+    if _gw_cache["ip"] and (now - _gw_cache["ts"]) < 5.0:
+        return _gw_cache["ip"]
+    try:
+        out = subprocess.check_output(["ip", "route", "show", "default"], text=True, timeout=2)
+        for line in out.splitlines():
+            parts = line.split()
+            if "via" in parts:
+                ip = parts[parts.index("via") + 1]
+                _gw_cache["ip"] = ip
+                _gw_cache["ts"] = now
+                return ip
+    except Exception:
+        pass
+    return _gw_cache["ip"] or "10.0.2.2"
+
+def _pump(src, dst):
+    try:
+        while True:
+            data = src.recv(16384)
+            if not data:
+                break
+            dst.sendall(data)
+    except Exception:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except Exception:
+            pass
+
+def handle_proxy_client(cli_sock):
+    up = None
+    try:
+        cli_sock.settimeout(10.0)
+        buf = b""
+        while b"\r\n\r\n" not in buf and len(buf) < 65536:
+            chunk = cli_sock.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        if not buf:
+            return
+        idx = buf.find(b"\r\n\r\n")
+        if idx != -1 and TOKEN:
+            head = buf[:idx]
+            rest = buf[idx + 4:]
+            if b"\r\nauthorization:" not in head.lower():
+                head = head + ("\r\nAuthorization: Bearer " + TOKEN).encode("utf-8")
+            buf = head + b"\r\n\r\n" + rest
+        gw = get_host_gw()
+        up = socket.create_connection((gw, PROXY_PORT), timeout=10.0)
+        cli_sock.settimeout(None)
+        up.settimeout(None)
+        up.sendall(buf)
+        t1 = threading.Thread(target=_pump, args=(cli_sock, up), daemon=True)
+        t2 = threading.Thread(target=_pump, args=(up, cli_sock), daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+    except Exception:
+        pass
+    finally:
+        for s in (cli_sock, up):
+            if s:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+
+def start_local_proxy():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", PROXY_PORT))
+    srv.listen(64)
+    while True:
+        try:
+            c, _ = srv.accept()
+            threading.Thread(target=handle_proxy_client, args=(c,), daemon=True).start()
+        except Exception:
+            time.sleep(0.1)
+
+class RunnerHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _auth_ok(self):
+        if not TOKEN:
+            return True
+        return self.headers.get("X-Methings-Token", "") == TOKEN
+
+    def _send_json(self, code, obj):
+        data = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not self._auth_ok():
+            return self._send_json(401, {"error": "unauthorized"})
+        if self.path == "/health":
+            return self._send_json(200, {
+                "ok": True,
+                "user": os.environ.get("USER", "droid"),
+                "home": os.path.expanduser("~"),
+                "host_gw": get_host_gw(),
+                "proxy_port": PROXY_PORT,
+            })
+        return self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self):
+        if not self._auth_ok():
+            return self._send_json(401, {"error": "unauthorized"})
+        if self.path != "/exec":
+            return self._send_json(404, {"error": "not_found"})
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(n) if n > 0 else b"{}"
+            req = json.loads(raw.decode("utf-8"))
+            script = req.get("script", "")
+            log_name = req.get("log_name") or "methings_exec.log"
+            safe_log = os.path.basename(log_name)
+            log_path = os.path.join(os.path.expanduser("~"), ".methings", safe_log)
+            env = os.environ.copy()
+            home = os.path.expanduser("~")
+            env["HOME"] = home
+            env["PATH"] = f"{home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            env["METHINGS_BACKEND"] = "linux_terminal"
+            fp = open(log_path, "wb")
+            proc = subprocess.Popen(
+                ["/bin/bash", "-lc", script],
+                stdout=fp,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                env=env,
+            )
+            fp.close()
+            return self._send_json(200, {"ok": True, "pid": proc.pid, "log": log_path})
+        except Exception as e:
+            return self._send_json(500, {"ok": False, "error": str(e)})
+
+if __name__ == "__main__":
+    threading.Thread(target=start_local_proxy, daemon=True).start()
+    httpd = ThreadingHTTPServer(("0.0.0.0", RUNNER_PORT), RunnerHandler)
+    httpd.serve_forever()
+PYEOF
+chmod 700 "${'$'}HOME/.methings/runner.py"
+
+cat <<ENVEOF > "${'$'}HOME/.methings/runner.env"
+METHINGS_TOKEN=$safeTok
+METHINGS_RUNNER_PORT=$AVF_RUNNER_PORT
+METHINGS_PROXY_PORT=33390
+ENVEOF
+chmod 600 "${'$'}HOME/.methings/runner.env"
+
+USER_NAME="${'$'}(whoami)"
+HOME_DIR="${'$'}HOME"
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  ${'$'}SUDO tee /etc/systemd/system/methings-runner.service >/dev/null <<SVCEOF
+[Unit]
+Description=me.things AVF Linux Terminal Runner
+After=network-online.target
+
+[Service]
+Type=simple
+User=${'$'}USER_NAME
+Environment=HOME=${'$'}HOME_DIR
+EnvironmentFile=${'$'}HOME_DIR/.methings/runner.env
+ExecStart=/usr/bin/python3 ${'$'}HOME_DIR/.methings/runner.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+SVCEOF
+  ${'$'}SUDO systemctl daemon-reload
+  ${'$'}SUDO systemctl enable --now methings-runner.service
+  ${'$'}SUDO systemctl restart methings-runner.service
+else
+  pkill -f "${'$'}HOME/.methings/runner.py" 2>/dev/null || true
+  set -a; source "${'$'}HOME/.methings/runner.env"; set +a
+  nohup /usr/bin/python3 "${'$'}HOME/.methings/runner.py" > "${'$'}HOME/.methings/runner.log" 2>&1 &
+fi
+
+for _i in 1 2 3 4 5 6; do
+  if curl -fsS -H "X-Methings-Token: $safeTok" "http://127.0.0.1:$AVF_RUNNER_PORT/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+GW="${'$'}(ip route | awk '/default/{print ${'$'}3}' | head -n 1)"
+curl -fsS -X POST "http://127.0.0.1:33390/termux/progress" \
+  -H 'Content-Type: application/json' \
+  -d "{\"event\":\"avf_ready\",\"user\":\"${'$'}USER_NAME\",\"host_gw\":\"${'$'}GW\"}" >/dev/null 2>&1 || true
+
+echo ""
+echo "OK! me.things Linux Terminal (AVF) runner is active on port $AVF_RUNNER_PORT."
+echo "Returning to me.things automatically (tap Allow if a port-forward prompt appears)..."
+        """.trimIndent()
+    }
+
     /**
-     * Queries ground-truth installed & signed-in status directly from Ubuntu's filesystem
+     * Queries ground-truth installed & signed-in status directly from the active Linux environment
      * (binary presence + actual OAuth token / credentials files / ~/.methings_env).
      */
     fun syncRealCliStates(force: Boolean = false) {
         val st = _status.value
-        if (!st.termuxInstalled || !st.runCommandGranted || !st.externalAppsReady) return
+        if (st.backend == LinuxBackend.TERMUX) {
+            if (!st.termuxInstalled || !st.runCommandGranted || !st.externalAppsReady) return
+        } else {
+            if (!st.linuxTerminalReady) return
+        }
         if (st.installingCli != null || st.authenticatingCli != null) return
         val now = System.currentTimeMillis()
         if (!force && (now - lastStateSyncMs) < 8_000L) return
         lastStateSyncMs = now
 
         val inner = """
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             INST=""; AUTH=""; VERS=""
             add_i() { [ -n "${'$'}INST" ] && INST="${'$'}INST,"; INST="${'$'}INST\"${'$'}1\""; }
             add_a() { [ -n "${'$'}AUTH" ] && AUTH="${'$'}AUTH,"; AUTH="${'$'}AUTH\"${'$'}1\""; }
             add_v() { [ -z "${'$'}2" ] && return; [ -n "${'$'}VERS" ] && VERS="${'$'}VERS,"; VERS="${'$'}VERS\"${'$'}1\":\"${'$'}2\""; }
-            if [ -x /root/.local/bin/agy ]; then
+            if [ -x "${'$'}HOME/.local/bin/agy" ]; then
               add_i agy
-              V=${'$'}(/root/.local/bin/agy --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              V=${'$'}("${'$'}HOME/.local/bin/agy" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
               add_v agy "${'$'}V"
             fi
             if command -v claude >/dev/null 2>&1; then
@@ -224,20 +620,19 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
               V=${'$'}(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
               add_v codex "${'$'}V"
             fi
-            if [ -s /root/.gemini/antigravity-cli/antigravity-oauth-token ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a agy; fi
-            if [ -s /root/.claude/.credentials.json ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
-            if [ -s /root/.codex/auth.json ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
+            if [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a agy; fi
+            if [ -s "${'$'}HOME/.claude/.credentials.json" ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
+            if [ -s "${'$'}HOME/.codex/auth.json" ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
               -d "{\"event\":\"state_sync\",\"base\":true,\"installed\":[${'$'}INST],\"authed\":[${'$'}AUTH],\"versions\":{${'$'}VERS}}" >/dev/null 2>&1 || true
         """.trimIndent()
-        val script = """
-            exec > "${'$'}HOME/methings_sync.log" 2>&1
-            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' || true
-        """.trimIndent()
-        runTermuxBash(script, _status.value.statusText, background = true)
+        runLinuxBash(inner, _status.value.statusText, logName = "methings_sync.log", background = true)
     }
 
     private fun loadPersistedStatus(): TermuxStatus {
+        val savedBackend = LinuxBackend.entries.firstOrNull {
+            it.id == prefs.getString(KEY_LINUX_BACKEND, null)
+        } ?: LinuxBackend.TERMUX
         val rawSet = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
         val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
         val rawAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
@@ -254,6 +649,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             }
         }
         return TermuxStatus(
+            backend = savedBackend,
+            linuxTerminalInstalled = isPackageInstalled(LINUX_TERMINAL_PACKAGE),
             externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
@@ -278,7 +675,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
     fun fetchAgyModelsIfNeeded(force: Boolean = false) {
         val st = _status.value
-        if (!st.baseUbuntuReady || CliHarness.ANTIGRAVITY !in st.installedClis) return
+        if (!st.linuxReady || CliHarness.ANTIGRAVITY !in st.installedClis) return
         if (!force && st.availableAgyModels.isNotEmpty()) return
         val inner = """
             ITEMS=""
@@ -290,12 +687,11 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
               [ -z "${'$'}LB_E" ] && LB_E="${'$'}ID_E"
               [ -n "${'$'}ITEMS" ] && ITEMS="${'$'}ITEMS,"
               ITEMS="${'$'}ITEMS{\"id\":\"${'$'}ID_E\",\"label\":\"${'$'}LB_E\"}"
-            done < <(/root/.local/bin/agy models 2>/dev/null)
+            done < <("${'$'}HOME/.local/bin/agy" models 2>/dev/null)
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
               -d "{\"event\":\"agy_models\",\"models\":[${'$'}ITEMS]}" >/dev/null 2>&1 || true
         """.trimIndent()
-        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
-        runTermuxBash(script, _status.value.statusText, background = true)
+        runLinuxBash(inner, _status.value.statusText, logName = "methings_models.log", background = true)
     }
 
     private val pendingFastVision = ConcurrentHashMap<String, CompletableDeferred<String>>()
@@ -315,7 +711,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         timeoutMs: Long = 22_000L,
     ): String? {
         val st = _status.value
-        if (!st.baseUbuntuReady || st.authenticatedClis.isEmpty()) return null
+        if (!st.linuxReady || st.authenticatedClis.isEmpty()) return null
         val cli = when {
             CliHarness.ANTIGRAVITY in st.authenticatedClis -> CliHarness.ANTIGRAVITY
             CliHarness.CLAUDE in st.authenticatedClis -> CliHarness.CLAUDE
@@ -344,14 +740,14 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         } else ""
         val runCmd = when (cli) {
             CliHarness.ANTIGRAVITY ->
-                "timeout 20 /root/.local/bin/agy -p \"${'$'}FULL_PROMPT\" --model gemini-4-hydrogen-low --print-timeout 18s </dev/null 2>/dev/null"
+                "timeout 20 \"${'$'}HOME/.local/bin/agy\" -p \"${'$'}FULL_PROMPT\" --model gemini-4-hydrogen-low --print-timeout 18s </dev/null 2>/dev/null"
             CliHarness.CLAUDE ->
                 "timeout 20 claude -p \"${'$'}FULL_PROMPT\" --model haiku </dev/null 2>/dev/null"
             CliHarness.CODEX ->
                 "timeout 20 codex exec --skip-git-repo-check \"${'$'}FULL_PROMPT\" </dev/null 2>/dev/null"
         }
         val inner = """
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             [ -f ~/.methings_env ] && source ~/.methings_env
             $imgFetchLine
             PROMPT_BODY=${'$'}(curl -fsS "$ATTACHMENTS_BASE_URL/$promptFile" 2>/dev/null || true)
@@ -360,8 +756,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             curl -sS -X POST "$FAST_VISION_URL?req_id=$reqId" -H 'Content-Type: text/plain; charset=utf-8' --data-binary "${'$'}OUT" >/dev/null 2>&1 || true
             rm -f /tmp/$imgFile 2>/dev/null || true
         """.trimIndent()
-        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
-        runTermuxBash(script, _status.value.statusText, background = true)
+        runLinuxBash(inner, _status.value.statusText, logName = "methings_fv.log", background = true)
 
         return try {
             withTimeoutOrNull(timeoutMs.coerceIn(5_000L, 35_000L)) { deferred.await() }
@@ -416,9 +811,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         val modelFlag = if (safeModel.isNotEmpty()) "--model '$safeModel' " else ""
         val cliCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
-                "/root/.local/bin/agy ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
+                "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
             } else {
-                "/root/.local/bin/agy ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
+                "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
             }
             CliHarness.CLAUDE -> if (safeSessId.isNotEmpty()) {
                 "claude ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
@@ -437,13 +832,13 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             android.util.Base64.NO_WRAP,
         )
         val inner = """
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             [ -f ~/.methings_env ] && source ~/.methings_env
-            mkdir -p /root/workspace
-            cd /root/workspace
-            if ! grep -q 'methings-guide:$WORKSPACE_GUIDE_VERSION' /root/workspace/AGENTS.md 2>/dev/null; then
-              printf '%s' '$guideB64' | base64 -d > /root/workspace/AGENTS.md
-              cp /root/workspace/AGENTS.md /root/workspace/CLAUDE.md
+            mkdir -p "${'$'}HOME/workspace"
+            cd "${'$'}HOME/workspace"
+            if ! grep -q 'methings-guide:$WORKSPACE_GUIDE_VERSION' "${'$'}HOME/workspace/AGENTS.md" 2>/dev/null; then
+              printf '%s' '$guideB64' | base64 -d > "${'$'}HOME/workspace/AGENTS.md"
+              cp "${'$'}HOME/workspace/AGENTS.md" "${'$'}HOME/workspace/CLAUDE.md"
             fi
             curl -fsSL "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
@@ -469,12 +864,13 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             curl -sS -X POST "$eventEndpoint" -H 'Content-Type: application/json' \
               -d "{\"_methings_done\":true,\"rc\":${'$'}RC,\"stderr_tail\":\"${'$'}ERR_TAIL\"}" >/dev/null 2>&1 || true
         """.trimIndent()
-        val script = """
-            exec > "${'$'}HOME/methings_chat_${cli.id}.log" 2>&1
-            termux-wake-lock 2>/dev/null || true
-            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-        """.trimIndent()
-        return runTermuxBash(script, "${cli.displayName} 実行中...", background = true)
+        return runLinuxBash(
+            innerScript = inner,
+            label = "${cli.displayName} 実行中...",
+            logName = "methings_chat_${cli.id}.log",
+            background = true,
+            useWakeLock = true,
+        )
     }
 
     /**
@@ -492,8 +888,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             fi
             pkill -f 'agy -p|claude -p|codex exec' 2>/dev/null || true
         """.trimIndent()
-        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}' >/dev/null 2>&1 || true"
-        runTermuxBash(script, "停止しました", background = true)
+        runLinuxBash(inner, "停止しました", logName = "methings_cancel.log", background = true)
     }
 
     fun refreshStatus(): TermuxStatus {
@@ -513,17 +908,25 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         val installed = pkgInfo != null
         val granted = ContextCompat.checkSelfPermission(context, PERM_RUN_COMMAND) ==
             PackageManager.PERMISSION_GRANTED
+        val avfInstalled = isPackageInstalled(LINUX_TERMINAL_PACKAGE)
 
-        if (!installed) {
-            prefs.edit().clear().apply()
-        }
+        val cur = _status.value
+        val useTermuxPersisted = cur.backend == LinuxBackend.TERMUX
+        val clis = if (useTermuxPersisted) {
+            if (installed) {
+                val rawSet = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
+                CliHarness.entries.filter { it.id in rawSet }.toSet()
+            } else emptySet()
+        } else cur.installedClis
+        val authClis = if (useTermuxPersisted) {
+            if (installed) {
+                val rawAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
+                CliHarness.entries.filter { it.id in rawAuth }.toSet()
+            } else emptySet()
+        } else cur.authenticatedClis
 
-        val rawSet = if (installed) (prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()) else emptySet()
-        val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
-        val rawAuth = if (installed) (prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()) else emptySet()
-        val authClis = CliHarness.entries.filter { it.id in rawAuth }.toSet()
-
-        val next = _status.value.copy(
+        val next = cur.copy(
+            linuxTerminalInstalled = avfInstalled,
             termuxInstalled = installed,
             termuxVersion = pkgInfo?.versionName,
             runCommandGranted = granted,
@@ -567,8 +970,51 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         return true
     }
 
+    private fun bringAppToForeground() {
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val backIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    )
+                }
+                if (backIntent != null) context.startActivity(backIntent)
+            }
+        }
+    }
+
     fun onProgressReport(json: JSONObject) {
         val event = json.optString("event", "")
+        if (event == "avf_ready") {
+            val user = json.optString("user", "droid").ifEmpty { "droid" }
+            val gw = json.optString("host_gw", "")
+            val info = if (gw.isNotEmpty()) "$user@debian (gw $gw)" else "$user@debian"
+            prefs.edit().putString(KEY_LINUX_BACKEND, LinuxBackend.LINUX_TERMINAL.id).apply()
+            _status.value = _status.value.copy(
+                backend = LinuxBackend.LINUX_TERMINAL,
+                linuxTerminalInfo = info,
+                errorText = null,
+                statusText = "Linux Terminal (AVF) 接続を確認中...",
+            )
+            Thread {
+                var ready = false
+                for (attempt in 0 until 20) {
+                    if (probeLinuxTerminal()) {
+                        ready = true
+                        break
+                    }
+                    Thread.sleep(750L)
+                }
+                if (ready) {
+                    _status.value = _status.value.copy(statusText = "Linux Terminal (AVF) 準備完了！")
+                    syncRealCliStates(force = true)
+                    bringAppToForeground()
+                }
+            }.start()
+            return
+        }
         if (event == "external_apps_ready") {
             prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
             _status.value = _status.value.copy(
@@ -604,19 +1050,28 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                     if (v.isNotEmpty()) verMap[cli] = v
                 }
             }
-            prefs.edit()
-                .putBoolean(KEY_EXTERNAL_APPS_READY, true)
-                .putBoolean(KEY_BASE_UBUNTU_READY, baseReady)
-                .putStringSet(KEY_INSTALLED_CLIS, instSet.map { it.id }.toSet())
-                .putStringSet(KEY_AUTH_CLIS, authSet.map { it.id }.toSet())
-                .apply()
-            _status.value = _status.value.copy(
-                externalAppsReady = true,
-                baseUbuntuReady = baseReady,
-                installedClis = instSet,
-                authenticatedClis = authSet,
-                cliVersions = verMap,
-            )
+            if (_status.value.backend == LinuxBackend.TERMUX) {
+                prefs.edit()
+                    .putBoolean(KEY_EXTERNAL_APPS_READY, true)
+                    .putBoolean(KEY_BASE_UBUNTU_READY, baseReady)
+                    .putStringSet(KEY_INSTALLED_CLIS, instSet.map { it.id }.toSet())
+                    .putStringSet(KEY_AUTH_CLIS, authSet.map { it.id }.toSet())
+                    .apply()
+                _status.value = _status.value.copy(
+                    externalAppsReady = true,
+                    baseUbuntuReady = baseReady,
+                    installedClis = instSet,
+                    authenticatedClis = authSet,
+                    cliVersions = verMap,
+                )
+            } else {
+                _status.value = _status.value.copy(
+                    linuxTerminalReady = true,
+                    installedClis = instSet,
+                    authenticatedClis = authSet,
+                    cliVersions = verMap,
+                )
+            }
             return
         }
         if (event == "agy_models") {
@@ -829,7 +1284,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
      */
     fun checkCliUpdatesIfDue(force: Boolean = false) {
         val st = _status.value
-        if (!st.baseUbuntuReady || st.installedClis.isEmpty()) return
+        if (!st.linuxReady || st.installedClis.isEmpty()) return
         if (st.checkingUpdates || st.installingCli != null) return
         val lastMs = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
         if (!force && (System.currentTimeMillis() - lastMs) < UPDATE_CHECK_INTERVAL_MS) return
@@ -841,7 +1296,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             if (CliHarness.ANTIGRAVITY in st.installedClis) {
                 appendLine(
                     """
-                    CUR=${'$'}(/root/.local/bin/agy --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                    CUR=${'$'}("${'$'}HOME/.local/bin/agy" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
                     LAT=${'$'}(curl -fsSL https://antigravity.google/cli/install.sh 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
                     [ -z "${'$'}LAT" ] && LAT="${'$'}CUR"
                     UPD=false; [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" != "${'$'}LAT" ] && UPD=true
@@ -873,13 +1328,12 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             }
         }
         val inner = """
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             $checks
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
               -d "{\"event\":\"update_check_result\",\"items\":[${'$'}ITEMS]}" >/dev/null 2>&1 || true
         """.trimIndent()
-        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
-        val res = runTermuxBash(script, "CLI のアップデートを確認中...", background = true)
+        val res = runLinuxBash(inner, "CLI のアップデートを確認中...", logName = "methings_updcheck.log", background = true)
         if (res.isFailure) _status.value = _status.value.copy(checkingUpdates = false)
     }
 
@@ -899,14 +1353,14 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         val updateCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> """
                 report 25 "最新バージョンを確認中..." false
-                CUR=${'$'}(/root/.local/bin/agy --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+                CUR=${'$'}("${'$'}HOME/.local/bin/agy" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
                 LAT=${'$'}(curl -fsSL https://antigravity.google/cli/install.sh 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
                 if [ -n "${'$'}CUR" ] && [ -n "${'$'}LAT" ] && [ "${'$'}CUR" = "${'$'}LAT" ]; then
                   report 100 "Antigravity CLI はすでに最新です (v${'$'}CUR)" true
                   exit 0
                 fi
                 report 50 "Antigravity CLI (v${'$'}CUR → v${'$'}LAT) を更新中..." false
-                /root/.local/bin/agy update || (curl -fsSL https://antigravity.google/cli/install.sh | bash)
+                "${'$'}HOME/.local/bin/agy" update || (curl -fsSL https://antigravity.google/cli/install.sh | bash)
             """.trimIndent()
             CliHarness.CLAUDE -> """
                 report 25 "最新バージョンを確認中..." false
@@ -917,7 +1371,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                   exit 0
                 fi
                 report 50 "Claude Code (v${'$'}CUR → v${'$'}LAT) を更新中..." false
-                npm install -g @anthropic-ai/claude-code@latest
+                ${'$'}SUDO npm install -g @anthropic-ai/claude-code@latest
             """.trimIndent()
             CliHarness.CODEX -> """
                 report 25 "最新バージョンを確認中..." false
@@ -928,32 +1382,32 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                   exit 0
                 fi
                 report 50 "OpenAI Codex (v${'$'}CUR → v${'$'}LAT) を更新中..." false
-                npm install -g @openai/codex@latest
+                ${'$'}SUDO npm install -g @openai/codex@latest
             """.trimIndent()
         }
         val inner = """
             set -eE
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            SUDO=""; [ "${'$'}(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
             report() {
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
                 -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
             }
+            on_err() {
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"error\":\"update ${cli.id} failed (line ${'$'}1)\"}" >/dev/null 2>&1 || true
+            }
+            trap 'on_err ${'$'}LINENO' ERR
             $updateCmd
             report 100 "${cli.displayName} を最新版へアップデートしました！" true
         """.trimIndent()
-        val script = """
-            exec > "${'$'}HOME/methings_update_${cli.id}.log" 2>&1
-            set -eE
-            on_err() {
-              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_update_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"error\":\"update ${cli.id}: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
-            }
-            trap 'on_err' ERR
-            termux-wake-lock 2>/dev/null || true
-            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-        """.trimIndent()
-        val res = runTermuxBash(script, "${cli.displayName} をアップデート中...", background = true)
+        val res = runLinuxBash(
+            innerScript = inner,
+            label = "${cli.displayName} をアップデート中...",
+            logName = "methings_update_${cli.id}.log",
+            background = true,
+            useWakeLock = true,
+        )
         if (res.isFailure) _status.value = _status.value.copy(installingCli = null, runningJobLabel = null)
         return res
     }
@@ -1159,8 +1613,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         val ensureNode = """
             if ! command -v node >/dev/null 2>&1 || [ "${'$'}(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
               report 35 "${cli.displayName}: Node.js 22 を導入中..." false
-              curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-              apt-get install -y -o Dpkg::Options::="--force-confold" nodejs
+              curl -fsSL https://deb.nodesource.com/setup_22.x | ${'$'}SUDO -E bash -
+              ${'$'}SUDO apt-get install -y -o Dpkg::Options::="--force-confold" nodejs
             fi
         """.trimIndent()
 
@@ -1171,13 +1625,13 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 export PATH="${'$'}HOME/.local/bin:${'$'}PATH"
                 grep -q '.local/bin' ~/.bashrc 2>/dev/null || echo 'export PATH="${'$'}HOME/.local/bin:${'$'}PATH"' >> ~/.bashrc
                 report 85 "me.things MCP を Antigravity に登録中..." false
-                /root/.local/bin/agy mcp add --type http methings "$MCP_URL" || true
+                "${'$'}HOME/.local/bin/agy" mcp add --type http methings "$MCP_URL" || true
             """.trimIndent()
 
             CliHarness.CLAUDE -> """
                 $ensureNode
                 report 60 "Claude Code をインストール中..." false
-                npm install -g @anthropic-ai/claude-code
+                ${'$'}SUDO npm install -g @anthropic-ai/claude-code
                 report 88 "me.things MCP を Claude Code に登録中..." false
                 claude mcp remove methings 2>/dev/null || true
                 claude mcp add --transport http methings $MCP_URL || true
@@ -1186,7 +1640,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             CliHarness.CODEX -> """
                 $ensureNode
                 report 60 "OpenAI Codex CLI をインストール中..." false
-                npm install -g @openai/codex
+                ${'$'}SUDO npm install -g @openai/codex
                 report 88 "me.things MCP を Codex に登録中..." false
                 mkdir -p ~/.codex
                 grep -q 'methings' ~/.codex/config.toml 2>/dev/null || cat <<'EOF' >> ~/.codex/config.toml
@@ -1200,6 +1654,7 @@ EOF
         val inner = """
             set -eE
             export DEBIAN_FRONTEND=noninteractive
+            SUDO=""; [ "${'$'}(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
             report() {
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
                 -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
@@ -1214,26 +1669,13 @@ EOF
             report 100 "${cli.displayName} の導入＆MCP登録が完了！" true
         """.trimIndent()
 
-        val script = """
-            exec > "${'$'}HOME/methings_cli_${cli.id}.log" 2>&1
-            set -eE
-            report() {
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"cli\":\"${cli.id}\",\"pct\":${'$'}1,\"label\":\"${'$'}2\",\"done\":${'$'}3}" >/dev/null 2>&1 || true
-            }
-            on_err() {
-              local line=${'$'}1
-              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_cli_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"error\":\"${cli.id} line ${'$'}line: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
-            }
-            trap 'on_err ${'$'}LINENO' ERR
-            termux-wake-lock 2>/dev/null || true
-            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-            report 100 "${cli.displayName} の導入＆MCP登録が完了！" true
-        """.trimIndent()
-
-        val res = runTermuxBash(script, "${cli.displayName} を導入中...", background = true)
+        val res = runLinuxBash(
+            innerScript = inner,
+            label = "${cli.displayName} を導入中...",
+            logName = "methings_cli_${cli.id}.log",
+            background = true,
+            useWakeLock = true,
+        )
         if (res.isFailure) _status.value = _status.value.copy(installingCli = null, runningJobLabel = null)
         return res
     }
@@ -1256,7 +1698,7 @@ EOF
         // from me.things is piped straight into the waiting CLI with zero Termux UI!
         val fifo = "/tmp/methings_auth_in_${cli.id}"
         val targetCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "/root/.local/bin/agy"
+            CliHarness.ANTIGRAVITY -> "\"${'$'}HOME/.local/bin/agy\""
             CliHarness.CLAUDE -> "claude auth login"
             CliHarness.CODEX -> "codex login"
         }
@@ -1266,13 +1708,14 @@ EOF
             ""
         }
         val credCheck = when (cli) {
-            CliHarness.ANTIGRAVITY -> "[ -s /root/.gemini/antigravity-cli/antigravity-oauth-token ]"
-            CliHarness.CLAUDE -> "[ -s /root/.claude/.credentials.json ]"
-            CliHarness.CODEX -> "[ -s /root/.codex/auth.json ]"
+            CliHarness.ANTIGRAVITY -> "[ -s \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ]"
+            CliHarness.CLAUDE -> "[ -s \"${'$'}HOME/.claude/.credentials.json\" ]"
+            CliHarness.CODEX -> "[ -s \"${'$'}HOME/.codex/auth.json\" ]"
         }
         val inner = """
             set -e
-            cat <<'EOF' > /usr/local/bin/methings-open
+            mkdir -p "${'$'}HOME/.local/bin"
+            cat <<'EOF' > "${'$'}HOME/.local/bin/methings-open"
 #!/bin/sh
 URL="${'$'}1"
 if [ -n "${'$'}URL" ]; then
@@ -1280,11 +1723,11 @@ if [ -n "${'$'}URL" ]; then
     -d "{\"url\":\"${'$'}URL\"}" >/dev/null 2>&1 || true
 fi
 EOF
-            chmod +x /usr/local/bin/methings-open
-            ln -sf /usr/local/bin/methings-open /usr/local/bin/xdg-open
-            export BROWSER=/usr/local/bin/methings-open
+            chmod +x "${'$'}HOME/.local/bin/methings-open"
+            ln -sf "${'$'}HOME/.local/bin/methings-open" "${'$'}HOME/.local/bin/xdg-open"
+            export BROWSER="${'$'}HOME/.local/bin/methings-open"
             export DISPLAY=:0
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export TERM=xterm-256color
             rm -f $fifo /tmp/methings_auth_tty_${cli.id}.log
             touch /tmp/methings_auth_tty_${cli.id}.log
@@ -1295,14 +1738,14 @@ EOF
                 sleep 1
                 U=${'$'}(tr '\r' '\n' < /tmp/methings_auth_tty_${cli.id}.log | grep -oE 'https://(auth\.openai\.com|claude\.ai|accounts\.google\.com)[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
                 if [ -n "${'$'}U" ]; then
-                  /usr/local/bin/methings-open "${'$'}U"
+                  "${'$'}HOME/.local/bin/methings-open" "${'$'}U"
                   break
                 fi
               done
             ) &
             WATCH_PID=${'$'}!
             $autoEnter
-            timeout 240 script -qfc '$targetCmd' /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
+            timeout 240 script -qfc "$targetCmd" /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
             kill ${'$'}WATCH_PID 2>/dev/null || true
             exec 3>&-
             rm -f $fifo
@@ -1315,23 +1758,12 @@ EOF
             fi
         """.trimIndent()
 
-        val script = """
-            exec > "${'$'}HOME/methings_auth_${cli.id}.log" 2>&1
-            set -eE
-            on_err() {
-              local tail_msg=${'$'}(tail -n 1 "${'$'}HOME/methings_auth_${cli.id}.log" 2>/dev/null | tr '"' "'" | tr -d '\r\n' | cut -c1-140)
-              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d "{\"error\":\"auth failed: ${'$'}tail_msg\"}" >/dev/null 2>&1 || true
-            }
-            trap 'on_err' ERR
-            termux-wake-lock 2>/dev/null || true
-            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-        """.trimIndent()
-
-        return runTermuxBash(
-            bashCommand = script,
+        return runLinuxBash(
+            innerScript = inner,
             label = "${cli.displayName} のサインインページを開いています...",
+            logName = "methings_auth_${cli.id}.log",
             background = true,
+            useWakeLock = true,
         )
     }
 
@@ -1354,11 +1786,10 @@ EOF
               printf '\004\004' > $fifo 2>/dev/null || true
             fi
         """.trimIndent()
-        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
         _status.value = _status.value.copy(
             statusText = "サインインコードを送信しました。完了を確認中...",
         )
-        return runTermuxBash(script, "サインインコードを送信中...", background = true)
+        return runLinuxBash(inner, "サインインコードを送信中...", logName = "methings_authcode.log", background = true)
     }
 
     /**
@@ -1391,11 +1822,10 @@ EOF
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
               -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
         """.trimIndent()
-        val script = "proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'"
         _status.value = _status.value.copy(
             statusText = "${cli.displayName} のAPIキーを保存中...",
         )
-        return runTermuxBash(script, "${cli.displayName} にAPIキーでサインイン中...", background = true)
+        return runLinuxBash(inner, "${cli.displayName} にAPIキーでサインイン中...", logName = "methings_apikey.log", background = true)
     }
 
     fun cancelAuthState() {
@@ -1420,12 +1850,11 @@ EOF
             statusText = "${cli.displayName} からサインアウトしました",
         )
         val clearCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf /root/.gemini/antigravity-cli/antigravity-oauth-token /root/.gemini/antigravity-cli/oauth* /root/.gemini/antigravity-cli/credentials* 2>/dev/null || true"
-            CliHarness.CLAUDE -> "sed -i '/^export ANTHROPIC_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (claude auth logout 2>/dev/null || true); rm -rf /root/.claude/.credentials.json /root/.claude/auth* 2>/dev/null || true"
-            CliHarness.CODEX -> "sed -i '/^export OPENAI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (codex logout 2>/dev/null || true); rm -rf /root/.codex/auth.json 2>/dev/null || true"
+            CliHarness.ANTIGRAVITY -> "sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" \"${'$'}HOME/.gemini/antigravity-cli/oauth\"* \"${'$'}HOME/.gemini/antigravity-cli/credentials\"* 2>/dev/null || true"
+            CliHarness.CLAUDE -> "sed -i '/^export ANTHROPIC_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (claude auth logout 2>/dev/null || true); rm -rf \"${'$'}HOME/.claude/.credentials.json\" \"${'$'}HOME/.claude/auth\"* 2>/dev/null || true"
+            CliHarness.CODEX -> "sed -i '/^export OPENAI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (codex logout 2>/dev/null || true); rm -rf \"${'$'}HOME/.codex/auth.json\" 2>/dev/null || true"
         }
-        val script = "proot-distro login ubuntu -- bash -lc '$clearCmd'"
-        return runTermuxBash(script, "${cli.displayName} からサインアウトしました", background = true)
+        return runLinuxBash(clearCmd, "${cli.displayName} からサインアウトしました", logName = "methings_signout.log", background = true)
     }
 
     /**
@@ -1442,12 +1871,12 @@ EOF
             statusText = "${cli.displayName} の疎通確認を実行中...",
         )
         val probeCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "timeout 35 /root/.local/bin/agy -p 'Reply with exactly: OK' --print-timeout 30s </dev/null"
+            CliHarness.ANTIGRAVITY -> "timeout 35 \"${'$'}HOME/.local/bin/agy\" -p 'Reply with exactly: OK' --print-timeout 30s </dev/null"
             CliHarness.CLAUDE -> "timeout 35 claude -p 'Reply with exactly: OK' </dev/null"
             CliHarness.CODEX -> "timeout 35 codex exec --skip-git-repo-check 'Reply with exactly: OK' </dev/null"
         }
         val inner = """
-            export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             [ -f ~/.methings_env ] && source ~/.methings_env
             MCP_OK=0
             if curl -fsS -X POST "$MCP_URL" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' >/dev/null 2>&1; then
@@ -1464,13 +1893,71 @@ EOF
                 -d "{\"event\":\"health_result\",\"cli\":\"${cli.id}\",\"ok\":false,\"message\":\"NG (rc=${'$'}RC, mcp=${'$'}MCP_OK: ${'$'}CLEAN)\"}" >/dev/null 2>&1 || true
             fi
         """.trimIndent()
-        val script = """
-            exec > "${'$'}HOME/methings_health_${cli.id}.log" 2>&1
-            proot-distro login ubuntu -- bash -lc '${inner.replace("'", "'\"'\"'")}'
-        """.trimIndent()
-        val res = runTermuxBash(script, "${cli.displayName} の疎通確認中...", background = true)
+        val res = runLinuxBash(inner, "${cli.displayName} の疎通確認中...", logName = "methings_health_${cli.id}.log", background = true)
         if (res.isFailure) _status.value = _status.value.copy(checkingCli = null)
         return res
+    }
+
+    /**
+     * Unified Linux script dispatcher:
+     * - LinuxBackend.LINUX_TERMINAL -> POST http://127.0.0.1:33395/exec inside Pixel's AVF Debian VM
+     * - LinuxBackend.TERMUX         -> proot-distro login ubuntu inside Termux RUN_COMMAND
+     */
+    fun runLinuxBash(
+        innerScript: String,
+        label: String,
+        logName: String = "methings_exec.log",
+        background: Boolean = true,
+        useWakeLock: Boolean = false,
+    ): Result<Unit> {
+        if (_status.value.backend == LinuxBackend.LINUX_TERMINAL) {
+            return runAvfBash(innerScript, label, logName)
+        }
+        val safeLog = logName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val wakeLine = if (useWakeLock) "termux-wake-lock 2>/dev/null || true\n" else ""
+        val script = """
+            exec > "${'$'}HOME/$safeLog" 2>&1
+            ${wakeLine}proot-distro login ubuntu -- bash -lc '${innerScript.replace("'", "'\"'\"'")}'
+        """.trimIndent()
+        return runTermuxBash(script, label, background = background)
+    }
+
+    private fun runAvfBash(innerScript: String, label: String, logName: String): Result<Unit> {
+        val tok = getSharedAccessToken()
+        val payload = JSONObject().apply {
+            put("script", innerScript)
+            put("log_name", logName)
+        }.toString()
+        val execCall: () -> Result<Unit> = {
+            try {
+                val req = Request.Builder()
+                    .url("$AVF_RUNNER_BASE/exec")
+                    .apply { if (tok.isNotEmpty()) header("X-Methings-Token", tok) }
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                avfClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val err = "Linux Terminal runner HTTP ${resp.code}"
+                        _status.value = _status.value.copy(errorText = err, statusText = err)
+                        Result.failure(IllegalStateException(err))
+                    } else {
+                        _status.value = _status.value.copy(linuxTerminalReady = true, statusText = label)
+                        Result.success(Unit)
+                    }
+                }
+            } catch (e: Exception) {
+                val err = "Linux Terminal (AVF) に接続できません (port $AVF_RUNNER_PORT): ${e.message}"
+                _status.value = _status.value.copy(linuxTerminalReady = false, errorText = err, statusText = err)
+                Result.failure(e)
+            }
+        }
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            Thread { execCall() }.start()
+            _status.value = _status.value.copy(statusText = label)
+            Result.success(Unit)
+        } else {
+            execCall()
+        }
     }
 
     fun runTermuxBash(bashCommand: String, label: String, background: Boolean = false): Result<Unit> {

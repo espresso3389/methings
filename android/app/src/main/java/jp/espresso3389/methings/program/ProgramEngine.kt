@@ -264,7 +264,7 @@ class ProgramEngine(
                 st.authenticatedClis.isNotEmpty() -> st.authenticatedClis.first()
                 else -> null
             }
-            if (!st.baseUbuntuReady || chosenCli == null) {
+            if (!st.linuxReady || chosenCli == null) {
                 updateProgramState(id) {
                     it.copy(
                         isRunning = false,
