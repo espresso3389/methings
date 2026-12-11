@@ -1,28 +1,24 @@
 package jp.espresso3389.methings.device
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import jp.espresso3389.methings.BuildConfig
-import jp.espresso3389.methings.shizuku.IShizukuShellService
-import jp.espresso3389.methings.shizuku.ShizukuShellUserService
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import moe.shizuku.server.IShizukuService
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Manages optional Shizuku integration for standalone on-device ADB-shell (UID 2000) execution.
@@ -38,11 +34,6 @@ class ShizukuController(private val context: Context) {
 
     @Volatile
     private var binderAlive: Boolean = false
-
-    @Volatile
-    private var shellService: IShizukuShellService? = null
-
-    private val pendingBind = AtomicReference<CompletableDeferred<IShizukuShellService?>?>(null)
 
     @Volatile
     var enabled: Boolean = prefs.getBoolean("enabled", false)
@@ -68,39 +59,11 @@ class ShizukuController(private val context: Context) {
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         binderAlive = false
-        shellService = null
     }
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == REQ_CODE_SHIZUKU && grantResult == PackageManager.PERMISSION_GRANTED) {
-            // Keep explicit user toggle honored; user can also turn ON immediately
             setEnabled(true)
-        }
-    }
-
-    private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
-        Shizuku.UserServiceArgs(
-            ComponentName(BuildConfig.APPLICATION_ID, ShizukuShellUserService::class.java.name)
-        )
-            .daemon(false)
-            .processNameSuffix("shizuku_shell")
-            .debuggable(BuildConfig.DEBUG)
-            .version(BuildConfig.VERSION_CODE)
-    }
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val svc = if (binder != null && binder.pingBinder()) {
-                IShizukuShellService.Stub.asInterface(binder)
-            } else {
-                null
-            }
-            shellService = svc
-            pendingBind.getAndSet(null)?.complete(svc)
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            shellService = null
         }
     }
 
@@ -121,7 +84,6 @@ class ShizukuController(private val context: Context) {
     fun isBinderAliveNow(): Boolean {
         val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         binderAlive = alive
-        if (!alive) shellService = null
         return alive
     }
 
@@ -140,9 +102,6 @@ class ShizukuController(private val context: Context) {
     fun setEnabled(value: Boolean) {
         enabled = value
         prefs.edit().putBoolean("enabled", value).apply()
-        if (!value) {
-            unbindServiceQuietly()
-        }
     }
 
     fun requestPermission(): JSONObject {
@@ -197,14 +156,13 @@ class ShizukuController(private val context: Context) {
             uid == 2000 -> "adb_shell"
             else -> "uid_$uid"
         }
-        val bound = shellService?.asBinder()?.pingBinder() == true
         return JSONObject().apply {
             put("installed", installed)
             put("binder_alive", alive)
             put("permission_granted", granted)
             put("enabled", enabled)
             put("ready", installed && alive && granted && enabled)
-            put("service_bound", bound)
+            put("service_bound", alive && granted)
             put("uid", uid)
             put("mode", mode)
             if (downloadProgress != null) put("download_progress", downloadProgress)
@@ -295,29 +253,6 @@ class ShizukuController(private val context: Context) {
         }
     }
 
-    private suspend fun ensureService(): IShizukuShellService? {
-        val existing = shellService
-        if (existing != null && existing.asBinder().pingBinder()) {
-            return existing
-        }
-        shellService = null
-        val deferred = CompletableDeferred<IShizukuShellService?>()
-        pendingBind.getAndSet(deferred)?.complete(null)
-        val bindRes = runCatching {
-            Shizuku.bindUserService(userServiceArgs, serviceConnection)
-        }
-        if (bindRes.isFailure) {
-            pendingBind.compareAndSet(deferred, null)
-            return null
-        }
-        return withTimeoutOrNull(4_500L) { deferred.await() }
-    }
-
-    private fun unbindServiceQuietly() {
-        runCatching { Shizuku.unbindUserService(userServiceArgs, serviceConnection, true) }
-        shellService = null
-    }
-
     suspend fun exec(command: String, timeoutSec: Int = 15): JSONObject = withContext(Dispatchers.IO) {
         val cmd = command.trim()
         if (cmd.isEmpty()) {
@@ -345,27 +280,74 @@ class ShizukuController(private val context: Context) {
         }
 
         val t0 = System.currentTimeMillis()
-        val svc = ensureService()
-            ?: return@withContext JSONObject()
-                .put("ok", false)
-                .put("error", "Failed to bind Shizuku UserService (check Shizuku app status)")
+        val limitMs = timeoutSec.coerceIn(1, 60) * 1000L
+        val res = runCatching {
+            val binder = Shizuku.getBinder()
+                ?: throw IllegalStateException("Shizuku binder is null")
+            val svc = IShizukuService.Stub.asInterface(binder)
+                ?: throw IllegalStateException("IShizukuService unavailable")
+            val proc = svc.newProcess(arrayOf("sh", "-c", cmd), null, null)
+                ?: throw IllegalStateException("Shizuku newProcess returned null")
 
-        val raw = runCatching {
-            svc.exec(cmd, timeoutSec.coerceIn(1, 60))
+            val outBuf = ByteArrayOutputStream()
+            val errBuf = ByteArrayOutputStream()
+            val tOut = Thread {
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseInputStream(proc.inputStream).use { copyCapped(it, outBuf, MAX_CAPTURE_BYTES) }
+                }
+            }.apply { start() }
+            val tErr = Thread {
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseInputStream(proc.errorStream).use { copyCapped(it, errBuf, MAX_CAPTURE_BYTES) }
+                }
+            }.apply { start() }
+
+            val exitHolder = AtomicInteger(-1)
+            val tWait = Thread {
+                runCatching { exitHolder.set(proc.waitFor()) }
+            }.apply { start() }
+            tWait.join(limitMs)
+            val timedOut = tWait.isAlive
+            if (timedOut) {
+                runCatching { proc.destroy() }
+            }
+            tOut.join(1_500L)
+            tErr.join(1_500L)
+            runCatching { proc.destroy() }
+
+            val exitCode = if (timedOut) -1 else exitHolder.get()
+            JSONObject()
+                .put("ok", !timedOut && exitCode == 0)
+                .put("exit_code", exitCode)
+                .put("timed_out", timedOut)
+                .put("uid", getUid())
+                .put("stdout", outBuf.toString("UTF-8"))
+                .put("stderr", errBuf.toString("UTF-8"))
         }.getOrElse { ex ->
-            shellService = null
             JSONObject()
                 .put("ok", false)
                 .put("error", ex.message ?: ex.javaClass.simpleName)
-                .toString()
         }
-        val res = runCatching { JSONObject(raw) }.getOrElse {
-            JSONObject().put("ok", false).put("error", "Invalid response from Shizuku service")
-        }
+
         val durMs = System.currentTimeMillis() - t0
         res.put("duration_ms", durMs)
         appendAudit(cmd, res.optBoolean("ok", false), res.optInt("exit_code", -1), durMs)
         res
+    }
+
+    private fun copyCapped(input: InputStream, out: ByteArrayOutputStream, maxBytes: Int) {
+        val chunk = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val n = input.read(chunk)
+            if (n <= 0) break
+            val remain = maxBytes - total
+            if (remain > 0) {
+                val toWrite = minOf(n, remain)
+                out.write(chunk, 0, toWrite)
+                total += toWrite
+            }
+        }
     }
 
     private fun appendAudit(command: String, ok: Boolean, exitCode: Int, durationMs: Long) {
@@ -384,5 +366,6 @@ class ShizukuController(private val context: Context) {
     companion object {
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val REQ_CODE_SHIZUKU = 33891
+        private const val MAX_CAPTURE_BYTES = 16_384
     }
 }
