@@ -1157,6 +1157,7 @@ class DebugBridgeServer(
             put("checking_updates", t.checkingUpdates)
             put("authenticating_cli", t.authenticatingCli?.id ?: JSONObject.NULL)
             put("pending_auth_url", t.pendingAuthUrl ?: JSONObject.NULL)
+            put("auth_code_submitted", t.authCodeSubmitted)
             put("job_progress", t.jobProgress)
             put("running_job_label", t.runningJobLabel ?: JSONObject.NULL)
             put("status_text", t.statusText)

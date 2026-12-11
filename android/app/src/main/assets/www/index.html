@@ -1543,6 +1543,10 @@
       avf_check_conn: 'Check Connection',
       avf_connected: 'Native Debian VM connected: {info}',
       auth_waiting_title: 'Waiting for browser sign-in...',
+      auth_preparing_title: 'Opening sign-in page...',
+      auth_preparing_desc: 'Preparing browser authentication. Your browser will open in a moment.',
+      auth_verifying_title: 'Verifying authorization code...',
+      auth_verifying_desc: 'Completing sign-in and saving credentials. Please wait a few seconds.',
       auth_waiting_desc: 'If the browser displayed an authorization code, paste it below and tap Submit.',
       auth_code_ph: 'Paste authorization code here...',
       auth_submit_code: 'Submit Code',
@@ -1798,6 +1802,10 @@
       avf_check_conn: '接続を確認',
       avf_connected: 'ネイティブ Debian VM 接続中: {info}',
       auth_waiting_title: 'ブラウザでのサインイン待ち...',
+      auth_preparing_title: 'サインインページを準備中...',
+      auth_preparing_desc: '認証セッションを開始しています。まもなくブラウザが開きます…',
+      auth_verifying_title: '認証コードを確認中...',
+      auth_verifying_desc: 'サインインを完了しています。このまま数秒お待ちください…',
       auth_waiting_desc: 'ブラウザに認証コードが表示された場合は、以下に貼り付けて送信してください。',
       auth_code_ph: '認証コードを貼り付け...',
       auth_submit_code: 'コードを送信',
@@ -3376,7 +3384,12 @@
           let sub = '';
           let subColor = 'var(--ink-secondary)';
           if (isInstNow) { sub = t.running_job_label || tr('processing'); subColor = 'var(--cyan)'; }
-          else if (isAuthNow) { sub = tr('auth_waiting_title'); subColor = 'var(--cyan)'; }
+          else if (isAuthNow) {
+            sub = t.auth_code_submitted
+              ? tr('auth_verifying_title')
+              : (t.pending_auth_url ? tr('auth_waiting_title') : tr('auth_preparing_title'));
+            subColor = 'var(--cyan)';
+          }
           else if (isChkNow) { sub = tr('checking_mcp'); subColor = 'var(--cyan)'; }
           else if (hlth) { sub = hlth.message; subColor = hlth.ok ? 'var(--green)' : 'var(--amber)'; }
           else if (upd?.has_update) { sub = tr('update_avail_sub', { cur: upd.current, lat: upd.latest }); subColor = 'var(--amber)'; }
@@ -3419,17 +3432,39 @@
                 </div>
               ` : ''}
               ${isInstNow ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>` : ''}
-              ${isAuthNow ? `
-                <div style="margin-top:6px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
-                  <div class="muted" style="font-size:12px">${esc(tr('auth_waiting_desc'))}</div>
-                  <input class="field" id="authCodeInput" placeholder="${esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-                  <div class="btn-row">
-                    <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
-                    <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+              ${isAuthNow ? (
+                t.auth_code_submitted ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--green);font-weight:700">
+                      <span class="dot running" style="flex-shrink:0"></span>
+                      <span>${esc(tr('auth_verifying_title'))}</span>
+                    </div>
+                    <div class="muted" style="font-size:12px">${esc(tr('auth_verifying_desc'))}</div>
+                    <div class="progress-bar"><div class="progress-fill" style="width:72%;animation:pulse 1.2s ease-in-out infinite"></div></div>
+                    <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
                   </div>
-                  ${t.pending_auth_url ? `<button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnReopenAuthUrl">${esc(tr('auth_reopen_browser'))}</button>` : ''}
-                </div>
-              ` : ''}
+                ` : !t.pending_auth_url ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--cyan);font-weight:700">
+                      <span class="dot running" style="flex-shrink:0"></span>
+                      <span>${esc(tr('auth_preparing_title'))}</span>
+                    </div>
+                    <div class="muted" style="font-size:12px">${esc(tr('auth_preparing_desc'))}</div>
+                    <div class="progress-bar"><div class="progress-fill" style="width:38%;animation:pulse 1.2s ease-in-out infinite"></div></div>
+                    <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                  </div>
+                ` : `
+                  <div style="margin-top:6px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div class="muted" style="font-size:12px">${esc(tr('auth_waiting_desc'))}</div>
+                    <input class="field" id="authCodeInput" placeholder="${esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                    <div class="btn-row">
+                      <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
+                    <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnReopenAuthUrl">${esc(tr('auth_reopen_browser'))}</button>
+                  </div>
+                `
+              ) : ''}
             </div>
           `;
         }).join('')}
@@ -3915,8 +3950,13 @@
       const code = inp ? inp.value.trim() : '';
       if (!code) return;
       const cid = $('btnSubmitAuthCode').dataset.authCli;
+      if (inp) inp.blur();
       $('btnSubmitAuthCode').disabled = true;
-      $('btnSubmitAuthCode').textContent = tr('processing');
+      $('btnSubmitAuthCode').textContent = tr('auth_verifying_title');
+      if (uiState && uiState.termux) {
+        uiState.termux.auth_code_submitted = true;
+        renderSettings(uiState, true);
+      }
       await api('/ui/cli/submit_code', { method: 'POST', body: JSON.stringify({ cli: cid, code }) });
       lastSettingsSig = '';
       pollOnce();

@@ -79,6 +79,7 @@ data class TermuxStatus(
     val healthResults: Map<CliHarness, Pair<Boolean, String>> = emptyMap(),
     val pendingAuthUrl: String? = null,
     val pendingDeviceCode: String? = null,
+    val authCodeSubmitted: Boolean = false,
     val runningJobLabel: String? = null,
     val jobProgress: Int = 0,
     val busy: Boolean = false,
@@ -1114,6 +1115,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                 authenticatingCli = null,
                 pendingAuthUrl = null,
                 pendingDeviceCode = null,
+                authCodeSubmitted = false,
                 statusText = msg,
             )
             return
@@ -1128,6 +1130,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                 authenticatingCli = null,
                 pendingAuthUrl = null,
                 pendingDeviceCode = null,
+                authCodeSubmitted = false,
                 errorText = null,
                 statusText = "${matched?.displayName ?: "CLI"} にサインインしました！",
             )
@@ -1708,6 +1711,7 @@ EOF
             authenticatingCli = cli,
             pendingAuthUrl = null,
             pendingDeviceCode = null,
+            authCodeSubmitted = false,
             errorText = null,
             statusText = "${cli.displayName} のサインインページを準備中...",
         )
@@ -1813,6 +1817,7 @@ EOF
             fi
         """.trimIndent()
         _status.value = _status.value.copy(
+            authCodeSubmitted = true,
             statusText = "サインインコードを送信しました。完了を確認中...",
         )
         return runLinuxBash(inner, "サインインコードを送信中...", logName = "methings_authcode.log", background = true)
@@ -1859,6 +1864,7 @@ EOF
             authenticatingCli = null,
             pendingAuthUrl = null,
             pendingDeviceCode = null,
+            authCodeSubmitted = false,
         )
     }
 
