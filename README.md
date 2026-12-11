@@ -63,15 +63,57 @@ curl -fsSL https://methings.org/install.sh | bash
 
 ## Architecture
 
+**me.things v2** coordinates four cooperating components on an unrooted Android 14+ phone — **me.things v2**, **Termux (Ubuntu proot)**, **Shizuku**, and **USB-C OTG hardware** — so AI agents can control both the phone and physical hardware, be accessed remotely over Tailscale, and self-update without PC ADB.
+
 ```mermaid
-flowchart LR
-  User["User / Remote Browser\n(LAN or Tailscale HTTPS)"] <--> Bridge["DebugBridgeServer\n(127.0.0.1:33390)"]
-  Bridge <--> Agent["AgentRunner / MCP\n+ QuickJS ScriptEngine"]
-  Agent --> SLAM["ARCore 6-DoF SLAM\n+ MiniSlamEngine (2D Grid / Submaps)"]
-  Agent --> HW["USB-Serial / MicroPython\n(M5Stack / ESP32 / Motors)"]
-  Agent --> OS["Android OS\n(Camera / Sensors / A11y / Shizuku)"]
-  OTA["https://methings.org\n(Cloudflare Worker + KV)"] -->|"SHA-256 Verified OTA"| OS
+flowchart TB
+  subgraph External["Remote & Cloud"]
+    Remote["PC / Tablet Browser\n(LAN or Tailscale HTTPS)"]
+    CloudOTA["https://methings.org\n(Cloudflare Worker + KV)"]
+  end
+
+  subgraph Phone["Android 14+ Device (Unrooted)"]
+    subgraph Termux["Termux (com.termux · Ubuntu proot)"]
+      CLIs["Agent CLIs\n(Claude Code / Codex / Antigravity)"]
+      TS["Userspace Tailscale\n(tailscaled + tailscale serve)"]
+    end
+
+    subgraph App["me.things v2 App"]
+      Bridge["DebugBridgeServer & MCP\n(127.0.0.1:33390)"]
+      Runtime["ToolRegistry + QuickJS Engine\n(run_script / Bitmap CV)"]
+      SLAM["ARCore 6-DoF SLAM\n+ MiniSlamEngine (2D Grid / Submaps)"]
+      AndroidAPI["Camera / Sensors / A11y\nNotifications / WebView UI"]
+      USBHost["Android USB Host\n(usb-serial-for-android / MicroPython REPL)"]
+    end
+
+    Shizuku["Shizuku Daemon\n(uid=2000 · adb_shell)"]
+  end
+
+  HW["USB-C OTG Hardware\n(M5Stack / ESP32 / Motor Drivers / Sensors)"]
+
+  Remote <-->|"Tailscale HTTPS\n(no Android VPN slot)"| TS
+  TS <-->|"Reverse Proxy\n127.0.0.1:33390"| Bridge
+  Remote <-.->|"LAN HTTP + QR Token"| Bridge
+
+  App -->|"RUN_COMMAND Intent"| Termux
+  CLIs <-->|"Local MCP over HTTP\n(127.0.0.1:33390/mcp)"| Bridge
+  Bridge <--> Runtime
+  Runtime --> SLAM
+  Runtime --> AndroidAPI
+  Runtime --> USBHost
+  USBHost <-->|"USB-C Serial\n115200bps / PWM / PID"| HW
+
+  Runtime <-->|"Binder IPC\n(IShizukuService.newProcess)"| Shizuku
+  CloudOTA -->|"SHA-256 Verified APK"| App
+  Shizuku -.->|"Detached pm install -r ;\nam start (Self-OTA)"| App
 ```
+
+### How the Components Connect
+
+- **Termux & Agent CLIs (`Claude Code` / `Codex` / `Antigravity`)**: Launched and bootstrapped by `me.things v2` via Termux's `RUN_COMMAND` intent. Each CLI runs inside Termux and talks back to `me.things v2` over the local **MCP server** (`http://127.0.0.1:33390/mcp`) to call camera, SLAM, QuickJS, USB-Serial, and Android OS tools.
+- **Tailscale (App-Scoped Remote Access)**: Runs official arm64 `tailscaled --tun=userspace-networking` + `tailscale serve` inside Termux Ubuntu proot, proxying only `127.0.0.1:33390` over HTTPS to your Tailnet (zero Android VPN slot consumed, and the tunnel stays alive in Termux even while `me.things v2` restarts during an OTA update).
+- **Shizuku (`uid=2000` Standalone ADB & Self-OTA)**: Bound over Android Binder (`IShizukuService.newProcess`) for audited privileged shell commands (`shizuku_exec`) and detached self-updates (`app_self_update`) — staging a SHA-256-verified APK from `methings.org`, running `pm install -r -d`, and automatically relaunching `me.things v2` via `am start`.
+- **USB-C OTG Hardware (`M5Stack` / `ESP32` / `Arduino`)**: Connected directly to Android's USB Host API via `usb-serial-for-android` (`CP210x`, `CH34x/CH9102`, `FTDI`, native `CDC-ACM`), exposing raw serial, MicroPython Raw REPL, and 20Hz closed-loop PID motor driving synchronized with ARCore SLAM.
 
 ### Repository Layout
 
