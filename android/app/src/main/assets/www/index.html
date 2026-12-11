@@ -929,6 +929,15 @@
       background: var(--green);
       transition: width 220ms ease;
     }
+    .progress-bar.indeterminate .progress-fill {
+      width: 35%;
+      border-radius: 999px;
+      animation: indeterminateSlide 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes indeterminateSlide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(310%); }
+    }
 
     .perm-row {
       display: flex;
@@ -3440,7 +3449,7 @@
                       <span>${esc(tr('auth_verifying_title'))}</span>
                     </div>
                     <div class="muted" style="font-size:12px">${esc(tr('auth_verifying_desc'))}</div>
-                    <div class="progress-bar"><div class="progress-fill" style="width:72%;animation:pulse 1.2s ease-in-out infinite"></div></div>
+                    <div class="progress-bar indeterminate"><div class="progress-fill"></div></div>
                     <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
                   </div>
                 ` : !t.pending_auth_url ? `
@@ -3450,7 +3459,7 @@
                       <span>${esc(tr('auth_preparing_title'))}</span>
                     </div>
                     <div class="muted" style="font-size:12px">${esc(tr('auth_preparing_desc'))}</div>
-                    <div class="progress-bar"><div class="progress-fill" style="width:38%;animation:pulse 1.2s ease-in-out infinite"></div></div>
+                    <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
                     <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
                   </div>
                 ` : `
