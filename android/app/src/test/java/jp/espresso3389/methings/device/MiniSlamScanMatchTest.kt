@@ -176,6 +176,10 @@ class MiniSlamScanMatchTest {
         val startRes = slam.startSubmap(hintX = -0.40, hintY = 0.35)
         assertTrue("startSubmap must succeed: $startRes", startRes.optBoolean("submap_active"))
         assertTrue(slam.isSubmapActive())
+        // Consecutive startSubmap without explicit hint must preserve original main-map hint (-0.40, 0.35)
+        val startRes2 = slam.startSubmap()
+        val hint2 = startRes2.getJSONObject("hint")
+        assertTrue("Consecutive submap must preserve main hint, got $hint2", abs(hint2.getDouble("x") - (-0.40)) < 0.02 && abs(hint2.getDouble("y") - 0.35) < 0.02)
 
         // Robot walks in submap local frame from (0, 0) to (0.30, 0.40) and takes a photo pin
         val radT = Math.toRadians(trueDyaw)
@@ -194,6 +198,7 @@ class MiniSlamScanMatchTest {
         // 3. Merge submap back into main map via SE(2) alignment
         val mergeRes = slam.mergeSubmap(searchRadiusM = 1.5, minScore = 0.55, minMargin = 0.03, apply = true)
         assertTrue("Expected submap merge ok & applied, got $mergeRes", mergeRes.ok && mergeRes.applied && mergeRes.best != null)
+        assertTrue("Expected matchedObstacles >= 8 and freeOverlapRatio >= 0.30, got $mergeRes", mergeRes.matchedObstacles >= 8 && mergeRes.freeOverlapRatio >= 0.30)
         assertTrue("Submap must exit active state after merge", !slam.isSubmapActive())
 
         val tr = mergeRes.best!!
@@ -209,11 +214,17 @@ class MiniSlamScanMatchTest {
         val pinErr = hypot(subPin.x - w1x, subPin.y - w1y)
         assertTrue("Merged photo pin position error too large: $pinErr m ($subPin vs $w1x,$w1y)", pinErr <= 0.25)
 
-        // 4. Verify discardSubmap restores main map cleanly
+        // 4. Verify undoLastMerge rolls back cleanly to pre-merge main map (only main_pin)
+        assertTrue("Undo backup must exist right after merge", slam.hasUndoMerge())
+        val undoRes = slam.undoLastMerge()
+        assertTrue("undoLastMerge must succeed: $undoRes", undoRes.optBoolean("ok") && undoRes.optBoolean("undone"))
+        assertTrue("Photo keyframes must roll back to 1 (main_pin), got ${slam.getPhotoKeyframes().size}", slam.getPhotoKeyframes().size == 1)
+
+        // 5. Verify discardSubmap restores main map cleanly
         slam.startSubmap()
         assertTrue(slam.isSubmapActive())
         val disc = slam.discardSubmap()
         assertTrue("discardSubmap must succeed: $disc", disc.optBoolean("ok") && !slam.isSubmapActive())
-        assertTrue("Main map photo pins must remain intact after discard", slam.getPhotoKeyframes().size == 2)
+        assertTrue("Main map photo pins must remain intact after discard", slam.getPhotoKeyframes().size == 1)
     }
 }

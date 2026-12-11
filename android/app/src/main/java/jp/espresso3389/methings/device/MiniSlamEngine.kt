@@ -142,6 +142,7 @@ class MiniSlamEngine(
     private var consecutiveLeftDrift: Int = 0
     private var consecutiveRightDrift: Int = 0
     private var frozenMain: FrozenMainMap? = null
+    private var lastPreMergeBackup: FrozenMainMap? = null
     private var submapSeq: Int = 0
     private var activeSubmapId: String? = null
     private var submapHintX: Double? = null
@@ -409,6 +410,7 @@ class MiniSlamEngine(
         consecutiveLeftDrift = 0
         consecutiveRightDrift = 0
         frozenMain = null
+        lastPreMergeBackup = null
         activeSubmapId = null
         submapHintX = null
         submapHintY = null
@@ -1761,6 +1763,8 @@ class MiniSlamEngine(
         val margin: Double,
         val submapObstacles: Int,
         val submapFree: Int,
+        val matchedObstacles: Int = 0,
+        val freeOverlapRatio: Double = 0.0,
         val mergedPose: Triple<Double, Double, Double>? = null,
         val mergedCellsCount: Int = 0,
         val mergedPhotosCount: Int = 0,
@@ -1770,13 +1774,51 @@ class MiniSlamEngine(
 
     fun isSubmapActive(): Boolean = synchronized(lock) { frozenMain != null }
 
+    fun getFrozenMainPhotoKeyframes(): List<SpatialPhotoKeyframe> = synchronized(lock) {
+        frozenMain?.photoKeyframes?.toList() ?: emptyList()
+    }
+
+    fun hasUndoMerge(): Boolean = synchronized(lock) { lastPreMergeBackup != null }
+
+    /**
+     * Rolls back the last applied submap merge, restoring the exact pre-merge main map snapshot.
+     */
+    fun undoLastMerge(): JSONObject = synchronized(lock) {
+        val backup = lastPreMergeBackup
+            ?: return@synchronized JSONObject().put("ok", false).put("error", "no_merge_backup_available")
+        grid.clear(); grid.putAll(backup.grid)
+        obsVotes.clear(); obsVotes.putAll(backup.obsVotes)
+        trail.clear(); trail.addAll(backup.trail)
+        landmarks.clear(); landmarks.addAll(backup.landmarks)
+        lostMarkers.clear(); lostMarkers.addAll(backup.lostMarkers)
+        photoKeyframes.clear(); photoKeyframes.addAll(backup.photoKeyframes)
+        checkpointHistory.clear()
+        lastCheckpointMs = 0L
+        robotX = backup.robotX
+        robotY = backup.robotY
+        robotYawDeg = backup.robotYawDeg
+        lastSuggestion = null
+        activeGoal = null
+        activeGoalSetAtMs = 0L
+        recentGoals.clear()
+        frozenMain = null
+        activeSubmapId = null
+        submapHintX = null
+        submapHintY = null
+        lastPreMergeBackup = null
+        publishLiveLocked()
+        saveToFileLocked()
+        statusJsonLocked().put("ok", true).put("undone", true)
+    }
+
     /**
      * Freezes the current main map (saving it to disk untouched) and starts a fresh temporary
      * local submap at origin `(0, 0, 0)` so exploration can continue immediately after localization loss
      * and later merge back into the main map via SE(2) map-to-map alignment.
      */
     fun startSubmap(hintX: Double? = null, hintY: Double? = null): JSONObject = synchronized(lock) {
-        if (frozenMain == null) {
+        val wasAlreadySubmap = frozenMain != null
+        if (!wasAlreadySubmap) {
             saveToFileLocked()
             frozenMain = FrozenMainMap(
                 grid = HashMap(grid),
@@ -1794,8 +1836,14 @@ class MiniSlamEngine(
         submapSeq++
         val id = "sub_$submapSeq"
         activeSubmapId = id
-        submapHintX = hintX ?: fm.robotX
-        submapHintY = hintY ?: fm.robotY
+        // Preserve original main-map hint across consecutive submaps unless explicitly overridden
+        if (!wasAlreadySubmap) {
+            submapHintX = hintX ?: fm.robotX
+            submapHintY = hintY ?: fm.robotY
+        } else {
+            if (hintX != null) submapHintX = hintX
+            if (hintY != null) submapHintY = hintY
+        }
 
         grid.clear()
         obsVotes.clear()
@@ -2190,12 +2238,43 @@ class MiniSlamEngine(
         val best = distinctRefined.first()
         val secondDistinct = distinctRefined.getOrNull(1)?.score ?: 0.0
         val margin = (best.score - secondDistinct).coerceAtLeast(0.0)
+
+        // Compute explicit obstacle & free-space overlap counts for the best candidate
+        var matchedObsCount = 0
+        var matchedFreeCount = 0
+        run {
+            val rad = Math.toRadians(best.dyawDeg)
+            val cosT = cos(rad)
+            val sinT = sin(rad)
+            for ((ox, oy) in subObsPts) {
+                val mx = ox * cosT + oy * sinT + best.dx
+                val my = -ox * sinT + oy * cosT + best.dy
+                val near = nearestMainObs[toCell(mx, my)]
+                if (near != null) {
+                    val d = hypot(mx - near.gx * cellSizeM, my - near.gy * cellSizeM)
+                    if (d <= sigmaM * 1.45) matchedObsCount++
+                }
+            }
+            for ((fx, fy) in subFreeSample) {
+                val mx = fx * cosT + fy * sinT + best.dx
+                val my = -fx * sinT + fy * cosT + best.dy
+                val st = fm.grid[toCell(mx, my)]
+                if (st == CellState.FREE || st == CellState.VISITED) matchedFreeCount++
+            }
+        }
+        val freeOverlapRatio = if (subFreeSample.isEmpty()) 1.0 else matchedFreeCount.toDouble() / subFreeSample.size
+        val minRequiredObs = max(8, (subObsPts.size * 0.35).toInt())
+
         val scoreOk = best.score >= minScore
         val marginOk = secondDistinct <= 0.0 || margin >= minMargin
-        val okMatch = scoreOk && marginOk
+        val obsOverlapOk = matchedObsCount >= minRequiredObs
+        val freeOverlapOk = freeOverlapRatio >= 0.30
+        val okMatch = scoreOk && marginOk && obsOverlapOk && freeOverlapOk
         val failReason = when {
             !scoreOk -> "score_below_threshold (${round3(best.score)} < $minScore)"
             !marginOk -> "ambiguous_alignment (margin=${round3(margin)} < $minMargin)"
+            !obsOverlapOk -> "insufficient_obstacle_overlap ($matchedObsCount < $minRequiredObs)"
+            !freeOverlapOk -> "insufficient_free_overlap (${round2(freeOverlapRatio)} < 0.30)"
             else -> null
         }
 
@@ -2214,17 +2293,68 @@ class MiniSlamEngine(
                 margin = round3(margin),
                 submapObstacles = subObsPts.size,
                 submapFree = allFreePts.size,
+                matchedObstacles = matchedObsCount,
+                freeOverlapRatio = round2(freeOverlapRatio),
                 reason = failReason,
                 topCandidates = topOut,
             )
         }
 
-        // 3. Apply SE(2) transform and merge submap into frozenMain
-        val rad = Math.toRadians(best.dyawDeg)
+        val (mergedPose, mergedCells, mergedPhotos) = applySubmapMergeLocked(fm, best.dx, best.dy, best.dyawDeg)
+
+        SubmapMergeResult(
+            ok = true,
+            applied = true,
+            submapId = curSubId,
+            best = bestOut,
+            secondDistinctScore = round3(secondDistinct),
+            margin = round3(margin),
+            submapObstacles = subObsPts.size,
+            submapFree = allFreePts.size,
+            matchedObstacles = matchedObsCount,
+            freeOverlapRatio = round2(freeOverlapRatio),
+            mergedPose = mergedPose,
+            mergedCellsCount = mergedCells,
+            mergedPhotosCount = mergedPhotos,
+            reason = null,
+            topCandidates = topOut,
+        )
+    }
+
+    /**
+     * Applies a verified SE(2) transform `(dx, dy, dyawDeg)` to merge the active submap into the
+     * frozen main map, saving a 1-step pre-merge undo backup first.
+     */
+    fun applySubmapMerge(dx: Double, dy: Double, dyawDeg: Double): Triple<Triple<Double, Double, Double>, Int, Int>? =
+        synchronized(lock) {
+            val fm = frozenMain ?: return@synchronized null
+            applySubmapMergeLocked(fm, dx, dy, dyawDeg)
+        }
+
+    private fun applySubmapMergeLocked(
+        fm: FrozenMainMap,
+        dx: Double,
+        dy: Double,
+        dyawDeg: Double,
+    ): Triple<Triple<Double, Double, Double>, Int, Int> {
+        // Save 1-step pre-merge backup of untouched main map for slam_undo_merge()
+        lastPreMergeBackup = FrozenMainMap(
+            grid = HashMap(fm.grid),
+            obsVotes = HashMap(fm.obsVotes),
+            trail = fm.trail.toMutableList(),
+            landmarks = fm.landmarks.toMutableList(),
+            lostMarkers = fm.lostMarkers.toMutableList(),
+            photoKeyframes = fm.photoKeyframes.toMutableList(),
+            robotX = fm.robotX,
+            robotY = fm.robotY,
+            robotYawDeg = fm.robotYawDeg,
+        )
+
+        val rad = Math.toRadians(dyawDeg)
         val cosT = cos(rad)
         val sinT = sin(rad)
         fun xformPt(sx: Double, sy: Double): Pair<Double, Double> =
-            (sx * cosT + sy * sinT + best.dx) to (-sx * sinT + sy * cosT + best.dy)
+            (sx * cosT + sy * sinT + dx) to (-sx * sinT + sy * cosT + dy)
 
         var mergedCells = 0
         for ((cell, st) in grid) {
@@ -2262,7 +2392,7 @@ class MiniSlamEngine(
 
         for (lm in landmarks) {
             val (mx, my) = xformPt(lm.x, lm.y)
-            fm.landmarks.add(lm.copy(x = round2(mx), y = round2(my), yawDeg = round1(normalizeYaw(lm.yawDeg + best.dyawDeg))))
+            fm.landmarks.add(lm.copy(x = round2(mx), y = round2(my), yawDeg = round1(normalizeYaw(lm.yawDeg + dyawDeg))))
         }
         while (fm.landmarks.size > 40) fm.landmarks.removeAt(0)
 
@@ -2273,14 +2403,14 @@ class MiniSlamEngine(
                 kf.copy(
                     x = round3(mx),
                     y = round3(my),
-                    yawDeg = round1(normalizeYaw(kf.yawDeg + best.dyawDeg)),
+                    yawDeg = round1(normalizeYaw(kf.yawDeg + dyawDeg)),
                 )
             )
         }
         while (fm.photoKeyframes.size > 120) fm.photoKeyframes.removeAt(0)
 
         val (mergedRobotX, mergedRobotY) = xformPt(robotX, robotY)
-        val mergedRobotYaw = normalizeYaw(robotYawDeg + best.dyawDeg)
+        val mergedRobotYaw = normalizeYaw(robotYawDeg + dyawDeg)
         fm.grid[toCell(mergedRobotX, mergedRobotY)] = CellState.VISITED
 
         // Swap unified main map back into live state
@@ -2307,20 +2437,10 @@ class MiniSlamEngine(
         publishLiveLocked()
         saveToFileLocked()
 
-        SubmapMergeResult(
-            ok = true,
-            applied = true,
-            submapId = curSubId,
-            best = bestOut,
-            secondDistinctScore = round3(secondDistinct),
-            margin = round3(margin),
-            submapObstacles = subObsPts.size,
-            submapFree = allFreePts.size,
-            mergedPose = Triple(round2(mergedRobotX), round2(mergedRobotY), round1(mergedRobotYaw)),
-            mergedCellsCount = mergedCells,
-            mergedPhotosCount = mergedPhotos,
-            reason = null,
-            topCandidates = topOut,
+        return Triple(
+            Triple(round2(mergedRobotX), round2(mergedRobotY), round1(mergedRobotYaw)),
+            mergedCells,
+            mergedPhotos,
         )
     }
 

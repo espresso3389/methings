@@ -586,18 +586,25 @@ class ToolRegistry(
         ),
         tool(
             "slam_merge_submap",
-            "Align the active temporary submap against the frozen main map using 2D SE(2) correlative map-to-map matching (dx, dy, dyaw_deg). When confident (score >= min_score and margin >= min_margin) and apply=true, transforms and merges all submap cells, trail, photo pins, and current robot pose back into the main map and re-anchors ARCore seamlessly.",
+            "Align the active temporary submap against the frozen main map using 2D SE(2) correlative map-to-map matching (dx, dy, dyaw_deg) with obstacle/free-space overlap checks and optional photo keyframe visual cross-check. Defaults are stricter for global=true (min_score=0.74, min_margin=0.07) vs local (0.65 / 0.05). Saves a 1-step pre-merge backup so slam_undo_merge can roll back if needed.",
             obj(
                 "search_radius_m" to prop("number", "Search radius around hint in meters (default 2.0, range 0.4..5.0). Ignored if global=true."),
                 "global" to prop("boolean", "If true, search across the entire main map bounding box instead of around hint (default false)."),
-                "min_score" to prop("number", "Minimum alignment score [0.3..0.99] required to apply merge (default 0.58)."),
-                "min_margin" to prop("number", "Minimum score margin above 2nd distinct SE(2) alignment (default 0.03)."),
+                "min_score" to prop("number", "Minimum alignment score [0.3..0.99] required to apply merge (default 0.65 local, 0.74 global)."),
+                "min_margin" to prop("number", "Minimum score margin above 2nd distinct SE(2) alignment (default 0.05 local, 0.07 global)."),
+                "visual_verify" to prop("boolean", "Cross-check overlapping submap/main photo keyframes visually before applying merge (default true)."),
+                "min_visual_score" to prop("number", "Minimum visual similarity [0.2..0.95] required when overlapping photo keyframes exist (default 0.55)."),
                 "apply" to prop("boolean", "Whether to apply the merge into the main map immediately when thresholds pass (default true)."),
             ),
         ),
         tool(
             "slam_discard_submap",
             "Discard the active temporary submap without merging and restore the untouched frozen main map.",
+            obj(),
+        ),
+        tool(
+            "slam_undo_merge",
+            "Roll back the most recently applied submap merge, restoring the exact pre-merge main map and pose.",
             obj(),
         ),
         tool(
@@ -1380,7 +1387,10 @@ class ToolRegistry(
                         val rx = args.getDouble("x")
                         val ry = args.getDouble("y")
                         val ryaw = args.getDouble("yaw_deg")
-                        if (apply) arCoreSlam.reanchorMapPose(rx, ry, ryaw)
+                        if (apply) {
+                            arCoreSlam.reanchorMapPose(rx, ry, ryaw)
+                            if (arCoreSlam.isRunning) delay(90L)
+                        }
                         ok(
                             call,
                             JSONObject()
@@ -1399,7 +1409,10 @@ class ToolRegistry(
                         if (kf == null) {
                             err(call, "keyframe_not_found: $explicitKf")
                         } else {
-                            if (apply) arCoreSlam.reanchorMapPose(kf.x, kf.y, kf.yawDeg)
+                            if (apply) {
+                                arCoreSlam.reanchorMapPose(kf.x, kf.y, kf.yawDeg)
+                                if (arCoreSlam.isRunning) delay(90L)
+                            }
                             ok(
                                 call,
                                 JSONObject()
@@ -1546,9 +1559,19 @@ class ToolRegistry(
                 }
 
                 "slam_start_submap" -> {
+                    val alreadySubmap = slamEngine.isSubmapActive()
                     val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
-                    val hintX = if (args.has("hint_x")) args.optDouble("hint_x") else arPose?.lostX
-                    val hintY = if (args.has("hint_y")) args.optDouble("hint_y") else arPose?.lostY
+                    // Never overwrite the original main-map hint with submap-local lost_pose coordinates
+                    val hintX = when {
+                        args.has("hint_x") -> args.optDouble("hint_x")
+                        !alreadySubmap -> arPose?.lostX
+                        else -> null
+                    }
+                    val hintY = when {
+                        args.has("hint_y") -> args.optDouble("hint_y")
+                        !alreadySubmap -> arPose?.lostY
+                        else -> null
+                    }
                     val res = slamEngine.startSubmap(hintX = hintX, hintY = hintY)
                     // Re-anchor live ARCore to submap local origin (0, 0, 0) & clear localization_lost
                     arCoreSlam.reanchorMapPose(0.0, 0.0, 0.0)
@@ -1559,20 +1582,91 @@ class ToolRegistry(
                 "slam_merge_submap" -> {
                     val searchRadius = args.optDouble("search_radius_m", 2.0).coerceIn(0.40, 5.0)
                     val globalSearch = args.optBoolean("global", false)
-                    val minScore = args.optDouble("min_score", 0.58).coerceIn(0.30, 0.99)
-                    val minMargin = args.optDouble("min_margin", 0.03).coerceIn(0.0, 0.50)
+                    val defaultMinScore = if (globalSearch) 0.74 else 0.65
+                    val defaultMinMargin = if (globalSearch) 0.07 else 0.05
+                    val minScore = args.optDouble("min_score", defaultMinScore).coerceIn(0.30, 0.99)
+                    val minMargin = args.optDouble("min_margin", defaultMinMargin).coerceIn(0.0, 0.50)
+                    val visualVerify = args.optBoolean("visual_verify", true)
+                    val minVisualScore = args.optDouble("min_visual_score", 0.55).coerceIn(0.20, 0.95)
                     val apply = args.optBoolean("apply", true)
+
+                    // 1. Evaluate 2D SE(2) geometry alignment without mutating yet
                     val mr = slamEngine.mergeSubmap(
                         searchRadiusM = searchRadius,
                         globalSearch = globalSearch,
                         minScore = minScore,
                         minMargin = minMargin,
-                        apply = apply,
+                        apply = false,
                     )
-                    if (mr.applied && mr.mergedPose != null) {
-                        arCoreSlam.reanchorMapPose(mr.mergedPose.first, mr.mergedPose.second, mr.mergedPose.third)
-                        if (arCoreSlam.isRunning) delay(90L)
+
+                    var finalApplied = false
+                    var finalReason = mr.reason
+                    var mergedPose: Triple<Double, Double, Double>? = null
+                    var mergedCells = 0
+                    var mergedPhotos = 0
+                    var visualPairsChecked = 0
+                    var bestVisualScore: Double? = null
+
+                    // 2. If geometry passed, optionally cross-check overlapping photo keyframes visually
+                    if (mr.ok && mr.reason == null && mr.best != null) {
+                        var visualOk = true
+                        if (visualVerify) {
+                            val subKfs = slamEngine.getPhotoKeyframes().filter { File(it.path).exists() }
+                            val mainKfs = slamEngine.getFrozenMainPhotoKeyframes().filter { File(it.path).exists() }
+                            if (subKfs.isNotEmpty() && mainKfs.isNotEmpty()) {
+                                val rad = Math.toRadians(mr.best.dyawDeg)
+                                val cosT = kotlin.math.cos(rad)
+                                val sinT = kotlin.math.sin(rad)
+                                val candidatePairs = ArrayList<Triple<jp.espresso3389.methings.device.MiniSlamEngine.SpatialPhotoKeyframe, jp.espresso3389.methings.device.MiniSlamEngine.SpatialPhotoKeyframe, Double>>()
+                                for (sk in subKfs) {
+                                    val mx = sk.x * cosT + sk.y * sinT + mr.best.dx
+                                    val my = -sk.x * sinT + sk.y * cosT + mr.best.dy
+                                    val myaw = ((sk.yawDeg + mr.best.dyawDeg) % 360.0 + 360.0) % 360.0
+                                    for (mk in mainKfs) {
+                                        val d = kotlin.math.hypot(mx - mk.x, my - mk.y)
+                                        val dy = abs(((myaw - mk.yawDeg + 540.0) % 360.0) - 180.0)
+                                        if (d <= 0.85 && dy <= 45.0) {
+                                            candidatePairs.add(Triple(sk, mk, d + dy / 90.0))
+                                        }
+                                    }
+                                }
+                                candidatePairs.sortBy { it.third }
+                                var maxSim = -1.0
+                                for ((sk, mk, _) in candidatePairs.take(6)) {
+                                    val subBmp = BitmapFactory.decodeFile(sk.path) ?: continue
+                                    try {
+                                        val sim = computeVisualSimilarity(subBmp, mk.path)
+                                        if (sim >= 0.0) {
+                                            visualPairsChecked++
+                                            if (sim > maxSim) maxSim = sim
+                                        }
+                                    } finally {
+                                        if (!subBmp.isRecycled) subBmp.recycle()
+                                    }
+                                }
+                                if (visualPairsChecked > 0) {
+                                    bestVisualScore = kotlin.math.round(maxSim * 1000.0) / 1000.0
+                                    if (maxSim < minVisualScore) {
+                                        visualOk = false
+                                        finalReason = "visual_crosscheck_failed (best_sim=$bestVisualScore < $minVisualScore over $visualPairsChecked pairs)"
+                                    }
+                                }
+                            }
+                        }
+
+                        if (apply && visualOk) {
+                            val appliedRes = slamEngine.applySubmapMerge(mr.best.dx, mr.best.dy, mr.best.dyawDeg)
+                            if (appliedRes != null) {
+                                finalApplied = true
+                                mergedPose = appliedRes.first
+                                mergedCells = appliedRes.second
+                                mergedPhotos = appliedRes.third
+                                arCoreSlam.reanchorMapPose(mergedPose.first, mergedPose.second, mergedPose.third)
+                                if (arCoreSlam.isRunning) delay(90L)
+                            }
+                        }
                     }
+
                     val topArr = JSONArray()
                     for (c in mr.topCandidates) {
                         topArr.put(
@@ -1587,14 +1681,20 @@ class ToolRegistry(
                         call,
                         JSONObject().apply {
                             put("ok", mr.ok)
-                            put("applied", mr.applied)
+                            put("applied", finalApplied)
                             if (mr.submapId != null) put("submap_id", mr.submapId)
+                            put("global", globalSearch)
                             put("min_score", minScore)
                             put("min_margin", minMargin)
                             put("score", mr.best?.score ?: 0.0)
                             put("margin", mr.margin)
                             put("submap_obstacles", mr.submapObstacles)
                             put("submap_free", mr.submapFree)
+                            put("matched_obstacles", mr.matchedObstacles)
+                            put("free_overlap_ratio", mr.freeOverlapRatio)
+                            put("visual_verify", visualVerify)
+                            put("visual_pairs_checked", visualPairsChecked)
+                            if (bestVisualScore != null) put("visual_score", bestVisualScore)
                             if (mr.best != null) {
                                 put(
                                     "transform",
@@ -1604,18 +1704,18 @@ class ToolRegistry(
                                         .put("dyaw_deg", mr.best.dyawDeg)
                                 )
                             }
-                            if (mr.mergedPose != null) {
+                            if (mergedPose != null) {
                                 put(
                                     "merged_pose",
                                     JSONObject()
-                                        .put("x", mr.mergedPose.first)
-                                        .put("y", mr.mergedPose.second)
-                                        .put("yaw_deg", mr.mergedPose.third)
+                                        .put("x", mergedPose.first)
+                                        .put("y", mergedPose.second)
+                                        .put("yaw_deg", mergedPose.third)
                                 )
-                                put("merged_cells", mr.mergedCellsCount)
-                                put("merged_photos", mr.mergedPhotosCount)
+                                put("merged_cells", mergedCells)
+                                put("merged_photos", mergedPhotos)
                             }
-                            if (mr.reason != null) put("reason", mr.reason)
+                            if (finalReason != null) put("reason", finalReason)
                             put("candidates", topArr)
                         }.toString()
                     )
@@ -1623,6 +1723,16 @@ class ToolRegistry(
 
                 "slam_discard_submap" -> {
                     val res = slamEngine.discardSubmap()
+                    if (res.optBoolean("ok", false)) {
+                        val (rx, ry, ryaw) = slamEngine.getCurrentPoseTriple()
+                        arCoreSlam.reanchorMapPose(rx, ry, ryaw)
+                        if (arCoreSlam.isRunning) delay(90L)
+                    }
+                    ok(call, res.toString())
+                }
+
+                "slam_undo_merge" -> {
+                    val res = slamEngine.undoLastMerge()
                     if (res.optBoolean("ok", false)) {
                         val (rx, ry, ryaw) = slamEngine.getCurrentPoseTriple()
                         arCoreSlam.reanchorMapPose(rx, ry, ryaw)
