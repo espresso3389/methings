@@ -123,4 +123,97 @@ class MiniSlamScanMatchTest {
         assertTrue("Position error too large: $posErr m (best=$best, top=${res.topCandidates})", posErr <= 0.18)
         assertTrue("Yaw error too large: $yawErr deg (best=$best, top=${res.topCandidates})", yawErr <= 12.0)
     }
+
+    @Test
+    fun submapAlignsAndMergesWithRotatedTranslation() {
+        val slam = MiniSlamEngine(cellSizeM = 0.12)
+        slam.reset(0.0)
+
+        // Helper: scan an asymmetric L-shaped corridor/room from any true world pose (wx, wy)
+        // Room geometry: west wall x=-1.0, north wall y=1.1, east wall x=1.2, south wall y=-0.9,
+        // plus an inner pillar/alcove corner at x=0.2..1.2, y=-0.9..-0.2 to break 180-deg symmetry.
+        fun scanRoomAt(wx: Double, wy: Double, yawOffsetDeg: Double, engine: MiniSlamEngine, localX: Double, localY: Double) {
+            engine.updateTruePose(localX, localY, 0.0)
+            for (rep in 0 until 4) {
+                for (deg in 0 until 360 step 8) {
+                    val worldYaw = deg.toDouble()
+                    val rad = Math.toRadians(worldYaw)
+                    val sx = sin(rad)
+                    val sy = cos(rad)
+                    var bestD = 9.0
+                    if (sx > 0.05) bestD = minOf(bestD, (1.2 - wx) / sx)
+                    if (sx < -0.05) bestD = minOf(bestD, (-1.0 - wx) / sx)
+                    if (sy > 0.05) bestD = minOf(bestD, (1.1 - wy) / sy)
+                    if (sy < -0.05) bestD = minOf(bestD, (-0.9 - wy) / sy)
+                    // Inner block: x in [0.25, 1.2], y in [-0.9, -0.15]
+                    if (sx > 0.05 && wx < 0.25) {
+                        val d = (0.25 - wx) / sx
+                        val iy = wy + sy * d
+                        if (d > 0.0 && iy in -0.9..-0.15) bestD = minOf(bestD, d)
+                    }
+                    if (sy < -0.05 && wy > -0.15) {
+                        val d = (-0.15 - wy) / sy
+                        val ix = wx + sx * d
+                        if (d > 0.0 && ix in 0.25..1.2) bestD = minOf(bestD, d)
+                    }
+                    if (bestD in 0.24..1.80) {
+                        val localDeg = ((worldYaw - yawOffsetDeg) % 360.0 + 360.0) % 360.0
+                        engine.markDepthRay(localDeg, bestD, isObstacle = true)
+                    }
+                }
+            }
+        }
+
+        // 1. Build main map from two world positions
+        scanRoomAt(0.0, 0.0, 0.0, slam, 0.0, 0.0)
+        scanRoomAt(-0.40, 0.35, 0.0, slam, -0.40, 0.35)
+        slam.recordPhotoKeyframe(path = "/tmp/main_1.jpg", x = -0.40, y = 0.35, yawDeg = 10.0, tag = "main_pin")
+
+        // 2. Start temporary submap at true world pose (trueDx = -0.25, trueDy = 0.20, trueDyaw = +70 deg)
+        val trueDx = -0.25
+        val trueDy = 0.20
+        val trueDyaw = 70.0
+        val startRes = slam.startSubmap(hintX = -0.40, hintY = 0.35)
+        assertTrue("startSubmap must succeed: $startRes", startRes.optBoolean("submap_active"))
+        assertTrue(slam.isSubmapActive())
+
+        // Robot walks in submap local frame from (0, 0) to (0.30, 0.40) and takes a photo pin
+        val radT = Math.toRadians(trueDyaw)
+        val cosT = cos(radT)
+        val sinT = sin(radT)
+        fun localToWorld(lx: Double, ly: Double) =
+            (lx * cosT + ly * sinT + trueDx) to (-lx * sinT + ly * cosT + trueDy)
+
+        val (w0x, w0y) = localToWorld(0.0, 0.0)
+        val (w1x, w1y) = localToWorld(0.30, 0.40)
+        scanRoomAt(w0x, w0y, trueDyaw, slam, 0.0, 0.0)
+        scanRoomAt(w1x, w1y, trueDyaw, slam, 0.30, 0.40)
+        slam.updateTruePose(0.30, 0.40, 15.0)
+        slam.recordPhotoKeyframe(path = "/tmp/sub_1.jpg", x = 0.30, y = 0.40, yawDeg = 15.0, tag = "sub_pin")
+
+        // 3. Merge submap back into main map via SE(2) alignment
+        val mergeRes = slam.mergeSubmap(searchRadiusM = 1.5, minScore = 0.55, minMargin = 0.03, apply = true)
+        assertTrue("Expected submap merge ok & applied, got $mergeRes", mergeRes.ok && mergeRes.applied && mergeRes.best != null)
+        assertTrue("Submap must exit active state after merge", !slam.isSubmapActive())
+
+        val tr = mergeRes.best!!
+        val transErr = hypot(tr.dx - trueDx, tr.dy - trueDy)
+        val yawErr = abs(((tr.dyawDeg - trueDyaw + 540.0) % 360.0) - 180.0)
+        assertTrue("Transform translation error too large: $transErr m (tr=$tr)", transErr <= 0.22)
+        assertTrue("Transform yaw error too large: $yawErr deg (tr=$tr)", yawErr <= 12.0)
+
+        // Verify both main_pin and transformed sub_pin exist in unified main map
+        val kfs = slam.getPhotoKeyframes()
+        assertTrue("Expected both main and submap photo pins after merge, got ${kfs.size}", kfs.size == 2)
+        val subPin = kfs.first { it.tag == "sub_pin" }
+        val pinErr = hypot(subPin.x - w1x, subPin.y - w1y)
+        assertTrue("Merged photo pin position error too large: $pinErr m ($subPin vs $w1x,$w1y)", pinErr <= 0.25)
+
+        // 4. Verify discardSubmap restores main map cleanly
+        slam.startSubmap()
+        assertTrue(slam.isSubmapActive())
+        val disc = slam.discardSubmap()
+        assertTrue("discardSubmap must succeed: $disc", disc.optBoolean("ok") && !slam.isSubmapActive())
+        assertTrue("Main map photo pins must remain intact after discard", slam.getPhotoKeyframes().size == 2)
+    }
 }

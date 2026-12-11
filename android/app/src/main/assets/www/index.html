@@ -1681,6 +1681,8 @@
     const landmarks = data.landmarks || [];
     const lostMarkers = data.lost_markers || [];
     const photos = data.photos || [];
+    const submapActive = !!data.submap_active;
+    const submapId = data.submap_id || 'sub';
 
     // Compute world bounding box
     let minX = pose.x - 1.2, maxX = pose.x + 1.2, minY = pose.y - 1.2, maxY = pose.y + 1.2;
@@ -1871,6 +1873,21 @@
     ctx.font = '10px monospace';
     ctx.fillText(barLabel, 14 + barPx, cssH - 9);
     ctx.fillText('N ↑', 10, 15);
+
+    if (submapActive) {
+      const badge = `SUBMAP (${submapId}) · メイン凍結中`;
+      ctx.font = 'bold 11px monospace';
+      const tw = ctx.measureText(badge).width;
+      const bw = tw + 16, bh = 22, bx = Math.max(46, cssW - bw - 10), by = 8;
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(bx, by, bw, bh, 6) : ctx.rect(bx, by, bw, bh);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(badge, bx + 8, by + 15);
+    }
 
     return { fromPx, photoPins, lmPins, lostPins };
   }

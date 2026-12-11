@@ -577,6 +577,30 @@ class ToolRegistry(
             ),
         ),
         tool(
+            "slam_start_submap",
+            "Freeze the current main map (preserving it safely on disk) and start a fresh temporary local submap at (0, 0, 0), clearing localization_lost / was_tipped so exploration can continue immediately when instant scan_match fails. Later merge back via slam_merge_submap.",
+            obj(
+                "hint_x" to prop("number", "Optional expected main-map X near where localization was lost (defaults to lost_pose.x or main robot X)."),
+                "hint_y" to prop("number", "Optional expected main-map Y near where localization was lost (defaults to lost_pose.y or main robot Y)."),
+            ),
+        ),
+        tool(
+            "slam_merge_submap",
+            "Align the active temporary submap against the frozen main map using 2D SE(2) correlative map-to-map matching (dx, dy, dyaw_deg). When confident (score >= min_score and margin >= min_margin) and apply=true, transforms and merges all submap cells, trail, photo pins, and current robot pose back into the main map and re-anchors ARCore seamlessly.",
+            obj(
+                "search_radius_m" to prop("number", "Search radius around hint in meters (default 2.0, range 0.4..5.0). Ignored if global=true."),
+                "global" to prop("boolean", "If true, search across the entire main map bounding box instead of around hint (default false)."),
+                "min_score" to prop("number", "Minimum alignment score [0.3..0.99] required to apply merge (default 0.58)."),
+                "min_margin" to prop("number", "Minimum score margin above 2nd distinct SE(2) alignment (default 0.03)."),
+                "apply" to prop("boolean", "Whether to apply the merge into the main map immediately when thresholds pass (default true)."),
+            ),
+        ),
+        tool(
+            "slam_discard_submap",
+            "Discard the active temporary submap without merging and restore the untouched frozen main map.",
+            obj(),
+        ),
+        tool(
             "slam_map",
             "Render the current 2D top-down SLAM occupancy map (visited cells, red obstacles, robot trail, frontier ring, landmarks) as a JPEG image for the user and AI.",
             obj(
@@ -1519,6 +1543,92 @@ class ToolRegistry(
                             }
                         }
                     }
+                }
+
+                "slam_start_submap" -> {
+                    val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
+                    val hintX = if (args.has("hint_x")) args.optDouble("hint_x") else arPose?.lostX
+                    val hintY = if (args.has("hint_y")) args.optDouble("hint_y") else arPose?.lostY
+                    val res = slamEngine.startSubmap(hintX = hintX, hintY = hintY)
+                    // Re-anchor live ARCore to submap local origin (0, 0, 0) & clear localization_lost
+                    arCoreSlam.reanchorMapPose(0.0, 0.0, 0.0)
+                    if (arCoreSlam.isRunning) delay(90L)
+                    ok(call, res.toString())
+                }
+
+                "slam_merge_submap" -> {
+                    val searchRadius = args.optDouble("search_radius_m", 2.0).coerceIn(0.40, 5.0)
+                    val globalSearch = args.optBoolean("global", false)
+                    val minScore = args.optDouble("min_score", 0.58).coerceIn(0.30, 0.99)
+                    val minMargin = args.optDouble("min_margin", 0.03).coerceIn(0.0, 0.50)
+                    val apply = args.optBoolean("apply", true)
+                    val mr = slamEngine.mergeSubmap(
+                        searchRadiusM = searchRadius,
+                        globalSearch = globalSearch,
+                        minScore = minScore,
+                        minMargin = minMargin,
+                        apply = apply,
+                    )
+                    if (mr.applied && mr.mergedPose != null) {
+                        arCoreSlam.reanchorMapPose(mr.mergedPose.first, mr.mergedPose.second, mr.mergedPose.third)
+                        if (arCoreSlam.isRunning) delay(90L)
+                    }
+                    val topArr = JSONArray()
+                    for (c in mr.topCandidates) {
+                        topArr.put(
+                            JSONObject()
+                                .put("dx", c.dx)
+                                .put("dy", c.dy)
+                                .put("dyaw_deg", c.dyawDeg)
+                                .put("score", c.score)
+                        )
+                    }
+                    ok(
+                        call,
+                        JSONObject().apply {
+                            put("ok", mr.ok)
+                            put("applied", mr.applied)
+                            if (mr.submapId != null) put("submap_id", mr.submapId)
+                            put("min_score", minScore)
+                            put("min_margin", minMargin)
+                            put("score", mr.best?.score ?: 0.0)
+                            put("margin", mr.margin)
+                            put("submap_obstacles", mr.submapObstacles)
+                            put("submap_free", mr.submapFree)
+                            if (mr.best != null) {
+                                put(
+                                    "transform",
+                                    JSONObject()
+                                        .put("dx", mr.best.dx)
+                                        .put("dy", mr.best.dy)
+                                        .put("dyaw_deg", mr.best.dyawDeg)
+                                )
+                            }
+                            if (mr.mergedPose != null) {
+                                put(
+                                    "merged_pose",
+                                    JSONObject()
+                                        .put("x", mr.mergedPose.first)
+                                        .put("y", mr.mergedPose.second)
+                                        .put("yaw_deg", mr.mergedPose.third)
+                                )
+                                put("merged_cells", mr.mergedCellsCount)
+                                put("merged_photos", mr.mergedPhotosCount)
+                            }
+                            if (mr.reason != null) put("reason", mr.reason)
+                            put("candidates", topArr)
+                        }.toString()
+                    )
+                }
+
+                "slam_discard_submap" -> {
+                    val res = slamEngine.discardSubmap()
+                    if (res.optBoolean("ok", false)) {
+                        val (rx, ry, ryaw) = slamEngine.getCurrentPoseTriple()
+                        arCoreSlam.reanchorMapPose(rx, ry, ryaw)
+                        if (arCoreSlam.isRunning) delay(90L)
+                    }
+                    ok(call, res.toString())
                 }
 
                 "slam_map" -> {

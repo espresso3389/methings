@@ -69,6 +69,18 @@ class MiniSlamEngine(
         val robotYawDeg: Double,
     )
 
+    private data class FrozenMainMap(
+        val grid: HashMap<GridCell, CellState>,
+        val obsVotes: HashMap<GridCell, Int>,
+        val trail: MutableList<Pair<Double, Double>>,
+        val landmarks: MutableList<Landmark>,
+        val lostMarkers: MutableList<LostMarker>,
+        val photoKeyframes: MutableList<SpatialPhotoKeyframe>,
+        val robotX: Double,
+        val robotY: Double,
+        val robotYawDeg: Double,
+    )
+
     data class SpatialPhotoKeyframe(
         val id: String,
         val path: String,
@@ -129,6 +141,11 @@ class MiniSlamEngine(
     private val rng = java.util.Random()
     private var consecutiveLeftDrift: Int = 0
     private var consecutiveRightDrift: Int = 0
+    private var frozenMain: FrozenMainMap? = null
+    private var submapSeq: Int = 0
+    private var activeSubmapId: String? = null
+    private var submapHintX: Double? = null
+    private var submapHintY: Double? = null
 
     private fun publishLiveLocked() {
         revisionCounter++
@@ -182,6 +199,8 @@ class MiniSlamEngine(
     }
 
     private fun saveToFileLocked() {
+        // Never overwrite the persisted main map with a temporary unmerged submap
+        if (frozenMain != null) return
         val f = stateFile ?: return
         runCatching {
             val root = JSONObject().apply {
@@ -389,6 +408,10 @@ class MiniSlamEngine(
         recentGoals.clear()
         consecutiveLeftDrift = 0
         consecutiveRightDrift = 0
+        frozenMain = null
+        activeSubmapId = null
+        submapHintX = null
+        submapHintY = null
         grid[GridCell(0, 0)] = CellState.VISITED
         trail.add(0.0 to 0.0)
         publishLiveLocked()
@@ -1424,6 +1447,12 @@ class MiniSlamEngine(
             }
             put("lost_markers", lostArr)
             put("photos", photoArr)
+            put("submap_active", frozenMain != null)
+            if (activeSubmapId != null) put("submap_id", activeSubmapId)
+            frozenMain?.let { fm ->
+                put("main_map_obstacles", fm.grid.values.count { it == CellState.OBSTACLE })
+                put("main_map_visited", fm.grid.values.count { it == CellState.VISITED })
+            }
             lastSuggestion?.let { s ->
                 if (s.hasFrontier) {
                     put("goal", JSONObject().put("x", s.targetX).put("y", s.targetY).put("reason", s.reason))
@@ -1713,6 +1742,585 @@ class MiniSlamEngine(
             topCandidates = distinctRefined.take(5).map {
                 ScanMatchCandidate(round2(it.x), round2(it.y), round1(it.yawDeg), round3(it.score))
             },
+        )
+    }
+
+    data class SubmapTransform(
+        val dx: Double,
+        val dy: Double,
+        val dyawDeg: Double,
+        val score: Double,
+    )
+
+    data class SubmapMergeResult(
+        val ok: Boolean,
+        val applied: Boolean,
+        val submapId: String?,
+        val best: SubmapTransform?,
+        val secondDistinctScore: Double,
+        val margin: Double,
+        val submapObstacles: Int,
+        val submapFree: Int,
+        val mergedPose: Triple<Double, Double, Double>? = null,
+        val mergedCellsCount: Int = 0,
+        val mergedPhotosCount: Int = 0,
+        val reason: String? = null,
+        val topCandidates: List<SubmapTransform> = emptyList(),
+    )
+
+    fun isSubmapActive(): Boolean = synchronized(lock) { frozenMain != null }
+
+    /**
+     * Freezes the current main map (saving it to disk untouched) and starts a fresh temporary
+     * local submap at origin `(0, 0, 0)` so exploration can continue immediately after localization loss
+     * and later merge back into the main map via SE(2) map-to-map alignment.
+     */
+    fun startSubmap(hintX: Double? = null, hintY: Double? = null): JSONObject = synchronized(lock) {
+        if (frozenMain == null) {
+            saveToFileLocked()
+            frozenMain = FrozenMainMap(
+                grid = HashMap(grid),
+                obsVotes = HashMap(obsVotes),
+                trail = trail.toMutableList(),
+                landmarks = landmarks.toMutableList(),
+                lostMarkers = lostMarkers.toMutableList(),
+                photoKeyframes = photoKeyframes.toMutableList(),
+                robotX = robotX,
+                robotY = robotY,
+                robotYawDeg = robotYawDeg,
+            )
+        }
+        val fm = frozenMain!!
+        submapSeq++
+        val id = "sub_$submapSeq"
+        activeSubmapId = id
+        submapHintX = hintX ?: fm.robotX
+        submapHintY = hintY ?: fm.robotY
+
+        grid.clear()
+        obsVotes.clear()
+        trail.clear()
+        landmarks.clear()
+        lostMarkers.clear()
+        checkpointHistory.clear()
+        lastCheckpointMs = 0L
+        photoKeyframes.clear()
+        robotX = 0.0
+        robotY = 0.0
+        robotYawDeg = 0.0
+        lastSuggestion = null
+        activeGoal = null
+        activeGoalSetAtMs = 0L
+        recentGoals.clear()
+        grid[GridCell(0, 0)] = CellState.VISITED
+        trail.add(0.0 to 0.0)
+        publishLiveLocked()
+
+        JSONObject().apply {
+            put("ok", true)
+            put("submap_active", true)
+            put("submap_id", id)
+            put("hint", JSONObject().put("x", round2(submapHintX!!)).put("y", round2(submapHintY!!)))
+            put(
+                "main_map",
+                JSONObject()
+                    .put("visited_cells", fm.grid.values.count { it == CellState.VISITED })
+                    .put("free_cells", fm.grid.values.count { it == CellState.FREE })
+                    .put("obstacle_cells", fm.grid.values.count { it == CellState.OBSTACLE })
+                    .put("photo_keyframes_count", fm.photoKeyframes.size)
+            )
+        }
+    }
+
+    /**
+     * Discards the temporary active submap and restores the untouched frozen main map.
+     */
+    fun discardSubmap(): JSONObject = synchronized(lock) {
+        val fm = frozenMain
+            ?: return@synchronized JSONObject().put("ok", false).put("error", "no_active_submap")
+        val droppedId = activeSubmapId
+        grid.clear(); grid.putAll(fm.grid)
+        obsVotes.clear(); obsVotes.putAll(fm.obsVotes)
+        trail.clear(); trail.addAll(fm.trail)
+        landmarks.clear(); landmarks.addAll(fm.landmarks)
+        lostMarkers.clear(); lostMarkers.addAll(fm.lostMarkers)
+        photoKeyframes.clear(); photoKeyframes.addAll(fm.photoKeyframes)
+        checkpointHistory.clear()
+        lastCheckpointMs = 0L
+        robotX = fm.robotX
+        robotY = fm.robotY
+        robotYawDeg = fm.robotYawDeg
+        lastSuggestion = null
+        activeGoal = null
+        activeGoalSetAtMs = 0L
+        recentGoals.clear()
+        frozenMain = null
+        activeSubmapId = null
+        submapHintX = null
+        submapHintY = null
+        publishLiveLocked()
+        saveToFileLocked()
+        statusJsonLocked()
+            .put("ok", true)
+            .put("discarded_submap_id", droppedId ?: "")
+    }
+
+    /**
+     * Aligns the active temporary submap against the frozen main map via 2D SE(2) correlative
+     * map-to-map matching (`dx, dy, dyaw_deg`). When `apply == true` and score & margin pass,
+     * transforms and merges all submap cells, trail, landmarks, photo keyframes, and current robot pose
+     * into the main map and exits submap mode.
+     */
+    fun mergeSubmap(
+        searchRadiusM: Double = 2.0,
+        globalSearch: Boolean = false,
+        minScore: Double = 0.58,
+        minMargin: Double = 0.03,
+        apply: Boolean = true,
+    ): SubmapMergeResult = synchronized(lock) {
+        val fm = frozenMain
+            ?: return@synchronized SubmapMergeResult(
+                ok = false,
+                applied = false,
+                submapId = null,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                submapObstacles = 0,
+                submapFree = 0,
+                reason = "no_active_submap",
+            )
+        val curSubId = activeSubmapId
+
+        val subObsPts = grid.entries
+            .filter { it.value == CellState.OBSTACLE }
+            .map { (it.key.gx * cellSizeM) to (it.key.gy * cellSizeM) }
+        val subVisitedPts = grid.entries
+            .filter { it.value == CellState.VISITED }
+            .map { (it.key.gx * cellSizeM) to (it.key.gy * cellSizeM) }
+        val subFreeOnlyPts = grid.entries
+            .filter { it.value == CellState.FREE }
+            .map { (it.key.gx * cellSizeM) to (it.key.gy * cellSizeM) }
+        val allFreePts = subVisitedPts + subFreeOnlyPts
+        val subFreeSample = if (allFreePts.size <= 80) {
+            allFreePts
+        } else {
+            val stride = max(1, allFreePts.size / 80)
+            allFreePts.filterIndexed { idx, _ -> idx % stride == 0 }.take(80)
+        }
+
+        if (subObsPts.size < 6) {
+            return@synchronized SubmapMergeResult(
+                ok = false,
+                applied = false,
+                submapId = curSubId,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                submapObstacles = subObsPts.size,
+                submapFree = allFreePts.size,
+                reason = "insufficient_submap_obstacles (${subObsPts.size} < 6)",
+            )
+        }
+
+        val mainObsCells = fm.grid.entries.filter { it.value == CellState.OBSTACLE }.map { it.key }
+        if (mainObsCells.size < 6) {
+            return@synchronized SubmapMergeResult(
+                ok = false,
+                applied = false,
+                submapId = curSubId,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                submapObstacles = subObsPts.size,
+                submapFree = allFreePts.size,
+                reason = "insufficient_main_obstacles (${mainObsCells.size} < 6)",
+            )
+        }
+
+        // Precompute nearest main obstacle cell within +/-2 cells for fast continuous Gaussian distance
+        val nearestMainObs = HashMap<GridCell, GridCell>(mainObsCells.size * 12)
+        val nearestMainObsD2 = HashMap<GridCell, Int>(mainObsCells.size * 12)
+        for (c in mainObsCells) {
+            for (ox in -2..2) {
+                for (oy in -2..2) {
+                    val d2 = ox * ox + oy * oy
+                    if (d2 <= 5) {
+                        val nc = GridCell(c.gx + ox, c.gy + oy)
+                        val prev = nearestMainObsD2[nc]
+                        if (prev == null || d2 < prev) {
+                            nearestMainObsD2[nc] = d2
+                            nearestMainObs[nc] = c
+                        }
+                    }
+                }
+            }
+        }
+
+        val cx = submapHintX ?: fm.robotX
+        val cy = submapHintY ?: fm.robotY
+        val radM = searchRadiusM.coerceIn(0.40, 5.0)
+        val sigmaM = (cellSizeM * 1.10).coerceIn(0.12, 0.24)
+        val invTwoSigma2 = 1.0 / (2.0 * sigmaM * sigmaM)
+
+        // Subsample submap obstacles to <= 90 for fast coarse search (use all during fine refinement)
+        val coarseObsPts = if (subObsPts.size <= 90) {
+            subObsPts
+        } else {
+            val stride = max(1, subObsPts.size / 90)
+            subObsPts.filterIndexed { idx, _ -> idx % stride == 0 }.take(90)
+        }
+
+        fun evalRotated(
+            rotObsX: DoubleArray,
+            rotObsY: DoubleArray,
+            rotFreeX: DoubleArray,
+            rotFreeY: DoubleArray,
+            dx: Double,
+            dy: Double,
+        ): Double {
+            var obsSum = 0.0
+            var matchedObs = 0
+            for (i in rotObsX.indices) {
+                val mx = rotObsX[i] + dx
+                val my = rotObsY[i] + dy
+                val mc = toCell(mx, my)
+                val near = nearestMainObs[mc]
+                if (near != null) {
+                    val d = hypot(mx - near.gx * cellSizeM, my - near.gy * cellSizeM)
+                    val g = kotlin.math.exp(-(d * d) * invTwoSigma2)
+                    obsSum += g
+                    if (g >= 0.35) matchedObs++
+                } else {
+                    val st = fm.grid[mc]
+                    if (st == CellState.FREE || st == CellState.VISITED) {
+                        obsSum -= 0.25
+                    }
+                }
+            }
+
+            var freeSum = 0.0
+            for (i in rotFreeX.indices) {
+                val st = fm.grid[toCell(rotFreeX[i] + dx, rotFreeY[i] + dy)]
+                when (st) {
+                    CellState.FREE, CellState.VISITED -> freeSum += 1.0
+                    CellState.OBSTACLE -> freeSum -= 0.90
+                    else -> {}
+                }
+            }
+
+            val obsScore = (obsSum / rotObsX.size).coerceIn(0.0, 1.0)
+            val freeScore = if (rotFreeX.isEmpty()) 0.5 else (freeSum / rotFreeX.size).coerceIn(-0.5, 1.0)
+            val overlapScore = min(1.0, matchedObs.toDouble() / max(6.0, rotObsX.size * 0.45))
+            val priorScore = if (globalSearch) {
+                0.5
+            } else {
+                val dHint = hypot(dx - cx, dy - cy)
+                kotlin.math.exp(-(dHint * dHint) / (2.0 * 1.25 * 1.25))
+            }
+            return (0.50 * obsScore + 0.28 * freeScore + 0.14 * overlapScore + 0.08 * priorScore)
+                .coerceIn(0.0, 1.0)
+        }
+
+        fun evalTransformFull(dx: Double, dy: Double, dyawDeg: Double): Double {
+            val rad = Math.toRadians(dyawDeg)
+            val cosT = cos(rad)
+            val sinT = sin(rad)
+            val rObsX = DoubleArray(subObsPts.size)
+            val rObsY = DoubleArray(subObsPts.size)
+            for (i in subObsPts.indices) {
+                val (ox, oy) = subObsPts[i]
+                rObsX[i] = ox * cosT + oy * sinT
+                rObsY[i] = -ox * sinT + oy * cosT
+            }
+            val rFreeX = DoubleArray(subFreeSample.size)
+            val rFreeY = DoubleArray(subFreeSample.size)
+            for (i in subFreeSample.indices) {
+                val (fx, fy) = subFreeSample[i]
+                rFreeX[i] = fx * cosT + fy * sinT
+                rFreeY[i] = -fx * sinT + fy * cosT
+            }
+            return evalRotated(rObsX, rObsY, rFreeX, rFreeY, dx, dy)
+        }
+
+        // Determine coarse search bounds
+        val stepXY: Double
+        val minDx: Double
+        val maxDx: Double
+        val minDy: Double
+        val maxDy: Double
+        if (globalSearch) {
+            var gxMin = Int.MAX_VALUE
+            var gxMax = Int.MIN_VALUE
+            var gyMin = Int.MAX_VALUE
+            var gyMax = Int.MIN_VALUE
+            for (c in fm.grid.keys) {
+                if (c.gx < gxMin) gxMin = c.gx
+                if (c.gx > gxMax) gxMax = c.gx
+                if (c.gy < gyMin) gyMin = c.gy
+                if (c.gy > gyMax) gyMax = c.gy
+            }
+            stepXY = (cellSizeM * 2.0).coerceAtLeast(0.24)
+            minDx = max(gxMin * cellSizeM - 0.5, cx - 5.0)
+            maxDx = min(gxMax * cellSizeM + 0.5, cx + 5.0)
+            minDy = max(gyMin * cellSizeM - 0.5, cy - 5.0)
+            maxDy = min(gyMax * cellSizeM + 0.5, cy + 5.0)
+        } else {
+            stepXY = (cellSizeM * 1.5).coerceAtLeast(0.18)
+            minDx = cx - radM
+            maxDx = cx + radM
+            minDy = cy - radM
+            maxDy = cy + radM
+        }
+
+        // 1. Coarse SE(2) search: pre-rotate points once per yaw angle
+        val coarseTop = ArrayList<SubmapTransform>(24)
+        val rObsX = DoubleArray(coarseObsPts.size)
+        val rObsY = DoubleArray(coarseObsPts.size)
+        val rFreeX = DoubleArray(subFreeSample.size)
+        val rFreeY = DoubleArray(subFreeSample.size)
+
+        var dyaw = 0.0
+        while (dyaw < 360.0) {
+            val rad = Math.toRadians(dyaw)
+            val cosT = cos(rad)
+            val sinT = sin(rad)
+            for (i in coarseObsPts.indices) {
+                val (ox, oy) = coarseObsPts[i]
+                rObsX[i] = ox * cosT + oy * sinT
+                rObsY[i] = -ox * sinT + oy * cosT
+            }
+            for (i in subFreeSample.indices) {
+                val (fx, fy) = subFreeSample[i]
+                rFreeX[i] = fx * cosT + fy * sinT
+                rFreeY[i] = -fx * sinT + fy * cosT
+            }
+
+            var dx = minDx
+            while (dx <= maxDx + 1e-6) {
+                var dy = minDy
+                while (dy <= maxDy + 1e-6) {
+                    if (globalSearch || hypot(dx - cx, dy - cy) <= radM + 0.05) {
+                        val sc = evalRotated(rObsX, rObsY, rFreeX, rFreeY, dx, dy)
+                        if (sc > 0.25) {
+                            val existingIdx = coarseTop.indexOfFirst { c ->
+                                hypot(c.dx - dx, c.dy - dy) <= 0.25 &&
+                                    abs(shortestAngleDelta(c.dyawDeg, dyaw)) <= 20.0
+                            }
+                            if (existingIdx >= 0) {
+                                if (sc > coarseTop[existingIdx].score) {
+                                    coarseTop[existingIdx] = SubmapTransform(dx, dy, dyaw, sc)
+                                    coarseTop.sortByDescending { it.score }
+                                }
+                            } else if (coarseTop.size < 24 || sc > coarseTop.last().score) {
+                                coarseTop.add(SubmapTransform(dx, dy, dyaw, sc))
+                                coarseTop.sortByDescending { it.score }
+                                if (coarseTop.size > 24) coarseTop.removeAt(coarseTop.lastIndex)
+                            }
+                        }
+                    }
+                    dy += stepXY
+                }
+                dx += stepXY
+            }
+            dyaw += 10.0
+        }
+
+        if (coarseTop.isEmpty()) {
+            return@synchronized SubmapMergeResult(
+                ok = false,
+                applied = false,
+                submapId = curSubId,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                submapObstacles = subObsPts.size,
+                submapFree = allFreePts.size,
+                reason = "no_overlapping_alignment_found",
+            )
+        }
+
+        // 2. Fine refinement around top 8 diverse coarse seeds (5cm / 2 deg)
+        val refinedRaw = ArrayList<SubmapTransform>(16)
+        for (seed in coarseTop.take(8)) {
+            var bestLocal = SubmapTransform(seed.dx, seed.dy, seed.dyawDeg, evalTransformFull(seed.dx, seed.dy, seed.dyawDeg))
+            for (da in -4..4) {
+                val yDeg = normalizeYaw(seed.dyawDeg + da * 2.0)
+                val rad = Math.toRadians(yDeg)
+                val cosT = cos(rad)
+                val sinT = sin(rad)
+                val fObsX = DoubleArray(subObsPts.size)
+                val fObsY = DoubleArray(subObsPts.size)
+                for (i in subObsPts.indices) {
+                    val (ox, oy) = subObsPts[i]
+                    fObsX[i] = ox * cosT + oy * sinT
+                    fObsY[i] = -ox * sinT + oy * cosT
+                }
+                val fFreeX = DoubleArray(subFreeSample.size)
+                val fFreeY = DoubleArray(subFreeSample.size)
+                for (i in subFreeSample.indices) {
+                    val (fx, fy) = subFreeSample[i]
+                    fFreeX[i] = fx * cosT + fy * sinT
+                    fFreeY[i] = -fx * sinT + fy * cosT
+                }
+                for (ix in -2..2) {
+                    val tx = seed.dx + ix * 0.05
+                    for (iy in -2..2) {
+                        val ty = seed.dy + iy * 0.05
+                        val sc = evalRotated(fObsX, fObsY, fFreeX, fFreeY, tx, ty)
+                        if (sc > bestLocal.score) {
+                            bestLocal = SubmapTransform(tx, ty, yDeg, sc)
+                        }
+                    }
+                }
+            }
+            refinedRaw.add(bestLocal)
+        }
+        refinedRaw.sortByDescending { it.score }
+
+        val distinctRefined = ArrayList<SubmapTransform>(8)
+        for (cand in refinedRaw) {
+            val dup = distinctRefined.any { kept ->
+                hypot(cand.dx - kept.dx, cand.dy - kept.dy) <= 0.30 &&
+                    abs(shortestAngleDelta(cand.dyawDeg, kept.dyawDeg)) <= 22.0
+            }
+            if (!dup) distinctRefined.add(cand)
+        }
+
+        val best = distinctRefined.first()
+        val secondDistinct = distinctRefined.getOrNull(1)?.score ?: 0.0
+        val margin = (best.score - secondDistinct).coerceAtLeast(0.0)
+        val scoreOk = best.score >= minScore
+        val marginOk = secondDistinct <= 0.0 || margin >= minMargin
+        val okMatch = scoreOk && marginOk
+        val failReason = when {
+            !scoreOk -> "score_below_threshold (${round3(best.score)} < $minScore)"
+            !marginOk -> "ambiguous_alignment (margin=${round3(margin)} < $minMargin)"
+            else -> null
+        }
+
+        val bestOut = SubmapTransform(round2(best.dx), round2(best.dy), round1(best.dyawDeg), round3(best.score))
+        val topOut = distinctRefined.take(5).map {
+            SubmapTransform(round2(it.dx), round2(it.dy), round1(it.dyawDeg), round3(it.score))
+        }
+
+        if (!apply || !okMatch) {
+            return@synchronized SubmapMergeResult(
+                ok = true,
+                applied = false,
+                submapId = curSubId,
+                best = bestOut,
+                secondDistinctScore = round3(secondDistinct),
+                margin = round3(margin),
+                submapObstacles = subObsPts.size,
+                submapFree = allFreePts.size,
+                reason = failReason,
+                topCandidates = topOut,
+            )
+        }
+
+        // 3. Apply SE(2) transform and merge submap into frozenMain
+        val rad = Math.toRadians(best.dyawDeg)
+        val cosT = cos(rad)
+        val sinT = sin(rad)
+        fun xformPt(sx: Double, sy: Double): Pair<Double, Double> =
+            (sx * cosT + sy * sinT + best.dx) to (-sx * sinT + sy * cosT + best.dy)
+
+        var mergedCells = 0
+        for ((cell, st) in grid) {
+            if (st == CellState.UNKNOWN) continue
+            val (mx, my) = xformPt(cell.gx * cellSizeM, cell.gy * cellSizeM)
+            val mc = toCell(mx, my)
+            val existing = fm.grid[mc]
+            when (st) {
+                CellState.VISITED -> {
+                    fm.grid[mc] = CellState.VISITED
+                    mergedCells++
+                }
+                CellState.OBSTACLE -> {
+                    if (existing != CellState.VISITED) {
+                        fm.grid[mc] = CellState.OBSTACLE
+                        fm.obsVotes[mc] = max(fm.obsVotes[mc] ?: 0, obsVotes[cell] ?: 3)
+                        mergedCells++
+                    }
+                }
+                CellState.FREE -> {
+                    if (existing == null || existing == CellState.UNKNOWN) {
+                        fm.grid[mc] = CellState.FREE
+                        mergedCells++
+                    }
+                }
+                CellState.UNKNOWN -> {}
+            }
+        }
+
+        for ((tx, ty) in trail) {
+            val (mx, my) = xformPt(tx, ty)
+            fm.trail.add(mx to my)
+        }
+        while (fm.trail.size > 400) fm.trail.removeAt(0)
+
+        for (lm in landmarks) {
+            val (mx, my) = xformPt(lm.x, lm.y)
+            fm.landmarks.add(lm.copy(x = round2(mx), y = round2(my), yawDeg = round1(normalizeYaw(lm.yawDeg + best.dyawDeg))))
+        }
+        while (fm.landmarks.size > 40) fm.landmarks.removeAt(0)
+
+        val mergedPhotos = photoKeyframes.size
+        for (kf in photoKeyframes) {
+            val (mx, my) = xformPt(kf.x, kf.y)
+            fm.photoKeyframes.add(
+                kf.copy(
+                    x = round3(mx),
+                    y = round3(my),
+                    yawDeg = round1(normalizeYaw(kf.yawDeg + best.dyawDeg)),
+                )
+            )
+        }
+        while (fm.photoKeyframes.size > 120) fm.photoKeyframes.removeAt(0)
+
+        val (mergedRobotX, mergedRobotY) = xformPt(robotX, robotY)
+        val mergedRobotYaw = normalizeYaw(robotYawDeg + best.dyawDeg)
+        fm.grid[toCell(mergedRobotX, mergedRobotY)] = CellState.VISITED
+
+        // Swap unified main map back into live state
+        grid.clear(); grid.putAll(fm.grid)
+        obsVotes.clear(); obsVotes.putAll(fm.obsVotes)
+        trail.clear(); trail.addAll(fm.trail)
+        landmarks.clear(); landmarks.addAll(fm.landmarks)
+        lostMarkers.clear(); lostMarkers.addAll(fm.lostMarkers)
+        photoKeyframes.clear(); photoKeyframes.addAll(fm.photoKeyframes)
+        checkpointHistory.clear()
+        lastCheckpointMs = 0L
+        robotX = mergedRobotX
+        robotY = mergedRobotY
+        robotYawDeg = mergedRobotYaw
+        lastSuggestion = null
+        activeGoal = null
+        activeGoalSetAtMs = 0L
+        recentGoals.clear()
+        frozenMain = null
+        activeSubmapId = null
+        submapHintX = null
+        submapHintY = null
+
+        publishLiveLocked()
+        saveToFileLocked()
+
+        SubmapMergeResult(
+            ok = true,
+            applied = true,
+            submapId = curSubId,
+            best = bestOut,
+            secondDistinctScore = round3(secondDistinct),
+            margin = round3(margin),
+            submapObstacles = subObsPts.size,
+            submapFree = allFreePts.size,
+            mergedPose = Triple(round2(mergedRobotX), round2(mergedRobotY), round1(mergedRobotYaw)),
+            mergedCellsCount = mergedCells,
+            mergedPhotosCount = mergedPhotos,
+            reason = null,
+            topCandidates = topOut,
         )
     }
 
@@ -2028,6 +2636,10 @@ class MiniSlamEngine(
             .put("photo_keyframes_count", photoKeyframes.size)
             .put("landmarks", lmArr)
             .put("lost_markers", lostArr)
+            .put("submap_active", frozenMain != null)
+            .apply {
+                if (activeSubmapId != null) put("submap_id", activeSubmapId)
+            }
     }
 
     private fun toCell(wx: Double, wy: Double): GridCell =
