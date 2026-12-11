@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "jp.espresso3389.methings"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "jp.espresso3389.methings.v2"
@@ -74,7 +74,7 @@ dependencies {
     implementation("com.google.ar:core:1.48.0")
 
     // Embedded QuickJS (ES2023 + native async/await & Promises) for autonomous control scripts (run_script)
-    implementation("io.github.dokar3:quickjs-kt:1.0.0-alpha13")
+    implementation("io.github.dokar3:quickjs-kt:1.0.5")
 
     // Offline QR code generation for LAN remote UI access
     implementation("com.google.zxing:core:3.5.3")

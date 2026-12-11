@@ -3401,7 +3401,7 @@
                   ? `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-inst="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('install_btn'))}</button>`
                   : `<span class="pill ${isAuth ? 'ok' : 'warn'}">${isAuth ? esc(tr('ready_pill')) : esc(tr('not_signed_in_pill'))}</span>`}
               </div>
-              ${isInst && !isInstNow ? `
+              ${isInst && !isInstNow && !isAuthNow ? `
                 <div class="btn-row">
                   ${!isAuth
                     ? `<button class="btn cyan grow" data-signin="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('sign_in'))}</button>`
@@ -3420,8 +3420,7 @@
               ` : ''}
               ${isInstNow ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>` : ''}
               ${isAuthNow ? `
-                <div style="margin-top:8px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
-                  <div style="font-size:12.5px;color:var(--cyan);font-weight:700">${esc(tr('auth_waiting_title'))}</div>
+                <div style="margin-top:6px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
                   <div class="muted" style="font-size:12px">${esc(tr('auth_waiting_desc'))}</div>
                   <input class="field" id="authCodeInput" placeholder="${esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                   <div class="btn-row">
