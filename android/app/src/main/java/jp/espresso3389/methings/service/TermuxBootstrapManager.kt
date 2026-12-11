@@ -620,7 +620,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
               V=${'$'}(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
               add_v codex "${'$'}V"
             fi
-            if [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a agy; fi
+            if [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token" ]; then add_a agy; fi
             if [ -s "${'$'}HOME/.claude/.credentials.json" ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
             if [ -s "${'$'}HOME/.codex/auth.json" ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
@@ -748,6 +748,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         }
         val inner = """
             export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export BROWSER=/bin/true
             [ -f ~/.methings_env ] && source ~/.methings_env
             $imgFetchLine
             PROMPT_BODY=${'$'}(curl -fsS "$ATTACHMENTS_BASE_URL/$promptFile" 2>/dev/null || true)
@@ -833,6 +834,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         )
         val inner = """
             export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export BROWSER=/bin/true
             [ -f ~/.methings_env ] && source ~/.methings_env
             mkdir -p "${'$'}HOME/workspace"
             cd "${'$'}HOME/workspace"
@@ -944,11 +946,24 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
      */
     fun onOpenUrlRequest(url: String, code: String? = null): Boolean {
         if (url.isBlank() && code.isNullOrBlank()) return false
-        val cleanUrl = url
+        val firstToken = url
             .replace(Regex("\u001B\\[[0-9;?]*[A-Za-z]"), "")
             .trim()
             .split(Regex("\\s+"))
             .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+        val cleanUrl = firstToken?.let { u ->
+            val second = u.indexOf("https://", 8).takeIf { it > 0 }
+                ?: u.indexOf("http://", 7).takeIf { it > 0 }
+            if (second != null) u.substring(0, second) else u
+        }
+        val now = System.currentTimeMillis()
+        // If we already opened a valid auth URL for the active sign-in within the last 12s,
+        // ignore any secondary scraped URL so we never open a duplicate/broken tab on top!
+        if (cleanUrl != null && _status.value.authenticatingCli != null &&
+            _status.value.pendingAuthUrl != null && (now - lastOpenedAtMs) < 12_000L
+        ) {
+            return true
+        }
         _status.value = _status.value.copy(
             pendingAuthUrl = cleanUrl ?: _status.value.pendingAuthUrl,
             pendingDeviceCode = code ?: _status.value.pendingDeviceCode,
@@ -956,7 +971,6 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         )
         if (cleanUrl == null) return true
 
-        val now = System.currentTimeMillis()
         if (cleanUrl == lastOpenedUrl && (now - lastOpenedAtMs) < 5_000L) {
             return true
         }
@@ -1701,18 +1715,24 @@ EOF
         // so OAuth URLs open directly in Android's browser AND any pasted auth code/key
         // from me.things is piped straight into the waiting CLI with zero Termux UI!
         val fifo = "/tmp/methings_auth_in_${cli.id}"
+        val openedFlag = "/tmp/methings_auth_opened_${cli.id}"
         val targetCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "\"${'$'}HOME/.local/bin/agy\""
+            CliHarness.ANTIGRAVITY -> "\"${'$'}HOME/.local/bin/agy\" login --no-browser"
             CliHarness.CLAUDE -> "claude auth login"
             CliHarness.CODEX -> "codex login"
         }
-        val autoEnter = if (cli == CliHarness.ANTIGRAVITY || cli == CliHarness.CLAUDE) {
+        val autoEnter = if (cli == CliHarness.CLAUDE) {
             "(sleep 2; printf '\\r' > $fifo) &"
         } else {
             ""
         }
+        val runAuthCmd = if (cli == CliHarness.ANTIGRAVITY) {
+            "timeout 240 $targetCmd < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true"
+        } else {
+            "timeout 240 script -qfc \"$targetCmd\" /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true"
+        }
         val credCheck = when (cli) {
-            CliHarness.ANTIGRAVITY -> "[ -s \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ]"
+            CliHarness.ANTIGRAVITY -> "(\"${'$'}HOME/.local/bin/agy\" login --status >/dev/null 2>&1 || [ -s \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ])"
             CliHarness.CLAUDE -> "[ -s \"${'$'}HOME/.claude/.credentials.json\" ]"
             CliHarness.CODEX -> "[ -s \"${'$'}HOME/.codex/auth.json\" ]"
         }
@@ -1723,6 +1743,7 @@ EOF
 #!/bin/sh
 URL="${'$'}(printf '%s' "${'$'}1" | awk '{print ${'$'}1}')"
 if [ -n "${'$'}URL" ]; then
+  touch "$openedFlag" 2>/dev/null || true
   curl -sS -X POST "$OPEN_URL_ENDPOINT" -H 'Content-Type: application/json' \
     -d "{\"url\":\"${'$'}URL\"}" >/dev/null 2>&1 || true
 fi
@@ -1733,13 +1754,14 @@ EOF
             export DISPLAY=:0
             export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export TERM=xterm-256color
-            rm -f $fifo /tmp/methings_auth_tty_${cli.id}.log
+            rm -f $fifo $openedFlag /tmp/methings_auth_tty_${cli.id}.log
             touch /tmp/methings_auth_tty_${cli.id}.log
             mkfifo $fifo
             exec 3<> $fifo
             (
               for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
                 sleep 1
+                [ -f "$openedFlag" ] && break
                 U=${'$'}(tr '\r' '\n' < /tmp/methings_auth_tty_${cli.id}.log | grep -oE 'https://(auth\.openai\.com|claude\.ai|accounts\.google\.com)[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
                 if [ -n "${'$'}U" ]; then
                   "${'$'}HOME/.local/bin/methings-open" "${'$'}U"
@@ -1749,10 +1771,10 @@ EOF
             ) &
             WATCH_PID=${'$'}!
             $autoEnter
-            timeout 240 script -qfc "$targetCmd" /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
+            $runAuthCmd
             kill ${'$'}WATCH_PID 2>/dev/null || true
             exec 3>&-
-            rm -f $fifo
+            rm -f $fifo $openedFlag
             if $credCheck; then
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
                 -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
@@ -1778,16 +1800,16 @@ EOF
     fun submitAuthCode(cli: CliHarness, code: String): Result<Unit> {
         val clean = code.trim()
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty code"))
+        val eol = if (cli == CliHarness.ANTIGRAVITY) "\n" else "\r"
         val b64 = android.util.Base64.encodeToString(
-            (clean + "\r").toByteArray(Charsets.UTF_8),
+            (clean + eol).toByteArray(Charsets.UTF_8),
             android.util.Base64.NO_WRAP,
         )
         val fifo = "/tmp/methings_auth_in_${cli.id}"
+        val eofTail = if (cli == CliHarness.ANTIGRAVITY) "" else "\n  sleep 4\n  printf '\\004\\004' > $fifo 2>/dev/null || true"
         val inner = """
             if [ -p $fifo ]; then
-              printf '%s' '$b64' | base64 -d > $fifo
-              sleep 4
-              printf '\004\004' > $fifo 2>/dev/null || true
+              printf '%s' '$b64' | base64 -d > $fifo$eofTail
             fi
         """.trimIndent()
         _status.value = _status.value.copy(
@@ -1881,6 +1903,7 @@ EOF
         }
         val inner = """
             export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export BROWSER=/bin/true
             [ -f ~/.methings_env ] && source ~/.methings_env
             MCP_OK=0
             if curl -fsS -X POST "$MCP_URL" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' >/dev/null 2>&1; then
