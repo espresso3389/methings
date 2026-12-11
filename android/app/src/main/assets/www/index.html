@@ -1852,6 +1852,10 @@
       act_enable_now: 'Enable Now',
       act_open_perm: 'Grant / Open Setting',
       act_need_app_bridge: 'Open on Android app to grant this system permission.',
+      ab_title: 'Samsung Auto Blocker',
+      ab_warn_desc: 'Samsung Auto Blocker is ON and blocks Wireless Debugging & APK installs. Turn it OFF first — me.things will automatically return once disabled.',
+      ab_open_btn: 'Open Auto Blocker Settings',
+      ab_off_ok: 'OFF (OK)',
       wiz_title: 'Easy Setup',
       wiz_step_adb: '1. ADB',
       wiz_step_select: '2. Select',
@@ -2152,6 +2156,10 @@
       act_enable_now: '今すぐ ON にする',
       act_open_perm: '許可 / 設定画面を開く',
       act_need_app_bridge: 'システム権限の付与は Android アプリ画面からタップしてください。',
+      ab_title: 'Samsung 自動ブロッカー',
+      ab_warn_desc: 'Galaxy の「自動ブロッカー」が ON のため、ワイヤレスデバッグやアプリ導入がブロックされます。先に OFF にしてください（OFF にすると自動で戻ります）。',
+      ab_open_btn: '自動ブロッカー設定を開く',
+      ab_off_ok: 'OFF（許可済）',
       wiz_title: '簡単セットアップ',
       wiz_step_adb: '1. ADB',
       wiz_step_select: '2. 選択',
@@ -3257,6 +3265,10 @@
         return { icon: '⚡', label: tr('adb_title'), enabled: !!adb.ready, btn: adb.paired ? tr('adb_connect_btn') : tr('adb_open_dev_btn') };
       case 'aicore':
         return { icon: '✨', label: tr('aicore_title'), enabled: !!ac.available, busy: !!ac.downloading, btn: tr('aicore_dl_btn') };
+      case 'auto_blocker': {
+        const ab = st?.auto_blocker || {};
+        return { icon: '🛡️', label: tr('ab_title'), enabled: !ab.enabled, btn: tr('ab_open_btn') };
+      }
       case 'easy_setup':
         return { icon: '🚀', label: tr('easy_setup_btn'), enabled: isAgentReady(st), btn: tr('easy_setup_btn') };
       default:
@@ -3276,6 +3288,7 @@
       uiState.cloudflare?.online, uiState.cloudflare?.busy, uiState.cloudflare?.url,
       uiState.adb?.ready, uiState.adb?.paired,
       uiState.aicore?.available, uiState.aicore?.downloading,
+      uiState.auto_blocker?.enabled,
     ]) : '';
     const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
     if (sig === lastEntriesSig) return;
@@ -3491,6 +3504,8 @@
           else await api('/ui/adb/open_settings', { method: 'POST' });
         } else if (target === 'aicore') {
           await api('/ui/aicore/download', { method: 'POST' });
+        } else if (target === 'auto_blocker') {
+          await api('/ui/device/open_auto_blocker', { method: 'POST' });
         } else if (target === 'easy_setup') {
           openSetupWizard();
         }
@@ -3818,7 +3833,8 @@
     const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
     const cf = st.cloudflare || { installed: false, running: false, busy: false, online: false, url: '', status_text: '', error: '' };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, cf, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const ab = st.auto_blocker || { present: false, enabled: false };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, cf, ac, ab, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
     lastSettingsSig = sig;
@@ -4171,6 +4187,13 @@
         </div>
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${adb.auto_setup_error ? `<p class="muted" style="color:var(--red)">${esc(adb.auto_setup_error)}</p>` : ''}
+        ${ab.present && ab.enabled ? `
+          <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);margin-bottom:8px;display:flex;flex-direction:column;gap:8px">
+            <div style="font-size:12.5px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))} ON</div>
+            <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
+            <button class="btn amber full" style="padding:7px 12px;font-size:12px" id="btnOpenAutoBlocker">${esc(tr('ab_open_btn'))}</button>
+          </div>
+        ` : ''}
         ${adb.auto_setup_running ? `
           <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(adb.auto_setup_label || tr('processing'))}</span><strong style="color:var(--green)">${adb.auto_setup_progress || 0}%</strong></div>
           <div class="progress-bar"><div class="progress-fill" style="width:${adb.auto_setup_progress || 10}%"></div></div>
@@ -4477,6 +4500,7 @@
     };
 
     // Bind Built-in Wireless ADB actions
+    if ($('btnOpenAutoBlocker')) $('btnOpenAutoBlocker').onclick = () => api('/ui/device/open_auto_blocker', { method: 'POST' });
     if ($('btnAdbAutoSetup')) $('btnAdbAutoSetup').onclick = () => openSetupWizard();
     if ($('btnAdbOpenDev')) $('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if ($('btnAdbShowPair')) $('btnAdbShowPair').onclick = async () => {
@@ -4841,6 +4865,7 @@
 
     const adb = st.adb || {};
     const t = st.termux || {};
+    const ab = st.auto_blocker || { present: false, enabled: false };
     const inst = new Set(t.installed_clis || []);
     const auth = new Set(t.authenticated_clis || []);
     const isAvf = t.backend === 'linux_terminal';
@@ -4894,6 +4919,8 @@
       t.pending_auth_url,
       t.auth_code_submitted,
       t.status_text,
+      ab.present,
+      ab.enabled,
       currentLang(),
     ]);
     if (!force && sig === lastWizSig) return;
@@ -4912,6 +4939,13 @@
     if (wizStep === 1) {
       bodyHtml = `
         <div class="card-title" style="font-size:16px">${esc(tr('wiz_adb_title'))}</div>
+        ${ab.present && ab.enabled ? `
+          <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);display:flex;flex-direction:column;gap:8px">
+            <div style="font-size:13px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))} ON</div>
+            <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
+            <button class="btn amber full" id="wizBtnAutoBlocker">${esc(tr('ab_open_btn'))}</button>
+          </div>
+        ` : ''}
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${!adb.paired ? `
           <p class="muted">${esc(tr('wiz_adb_desc'))}</p>
@@ -5057,6 +5091,7 @@
     if ($('wizTermLog')) $('wizTermLog').scrollTop = $('wizTermLog').scrollHeight;
 
     $('wizBtnClose').onclick = closeSetupWizard;
+    if ($('wizBtnAutoBlocker')) $('wizBtnAutoBlocker').onclick = () => api('/ui/device/open_auto_blocker', { method: 'POST' });
     if ($('wizBtnOpenDev')) $('wizBtnOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if ($('wizBtnConnect')) $('wizBtnConnect').onclick = async () => {
       $('wizBtnConnect').disabled = true;

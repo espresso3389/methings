@@ -294,7 +294,7 @@ class ToolRegistry(
             obj(
                 "target" to prop(
                     "string",
-                    "Target capability key: accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages, remote_lan, tailscale, cloudflare_tunnel, wireless_adb, aicore, or easy_setup.",
+                    "Target capability key: accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages, remote_lan, tailscale, cloudflare_tunnel, wireless_adb, aicore, auto_blocker, or easy_setup.",
                 ),
                 "reason" to prop(
                     "string",
@@ -1036,7 +1036,7 @@ class ToolRegistry(
                         "accessibility", "notifications", "camera", "location",
                         "battery", "post_notifications", "overlay", "install_packages",
                         "remote_lan", "tailscale", "cloudflare_tunnel",
-                        "wireless_adb", "aicore", "easy_setup",
+                        "wireless_adb", "aicore", "auto_blocker", "easy_setup",
                     )
                     val target = args.optString("target", "").trim().lowercase()
                     if (target !in validTargets) {
@@ -1059,6 +1059,7 @@ class ToolRegistry(
                         "cloudflare_tunnel" -> feats?.optJSONObject("cloudflare_tunnel")?.optBoolean("online", false) == true
                         "wireless_adb" -> feats?.optJSONObject("wireless_adb")?.optBoolean("ready", false) == true
                         "aicore" -> feats?.optJSONObject("aicore")?.optBoolean("available", false) == true
+                        "auto_blocker" -> feats?.optJSONObject("auto_blocker")?.optBoolean("enabled", false) == false
                         else -> false
                     }
                     val payload = JSONObject().apply {

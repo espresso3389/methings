@@ -74,6 +74,7 @@ class DebugBridgeServer(
     @Volatile private var boundAllInterfaces: Boolean = false
     @Volatile private var accessToken: String = prefs.getString("access_token", null)?.takeIf { it.length >= 6 }
         ?: generateToken().also { prefs.edit().putString("access_token", it).apply() }
+    @Volatile private var autoBlockerWatchJob: kotlinx.coroutines.Job? = null
 
     init {
         app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
@@ -902,6 +903,14 @@ class DebugBridgeServer(
                     200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
                 }
 
+                method == "POST" && path == "/ui/device/open_auto_blocker" -> {
+                    val opened = openAutoBlockerSettingsAndWatch()
+                    200 to JSONObject()
+                        .put("ok", opened)
+                        .put("auto_blocker", buildAutoBlockerJson())
+                        .toString()
+                }
+
                 method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
 
                 method == "POST" && path == "/ui/cli/select" -> {
@@ -1311,8 +1320,96 @@ class DebugBridgeServer(
             put("tailscale", app.tailscaleController.getStatusJson(accessToken))
             put("cloudflare", app.cloudflareTunnelController.getStatusJson(accessToken))
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
+            put("auto_blocker", buildAutoBlockerJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
         }
+    }
+
+    private fun isSamsungAutoBlockerPresent(): Boolean = runCatching {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            app.packageManager.getPackageInfo(
+                "com.samsung.android.rampart",
+                android.content.pm.PackageManager.PackageInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            app.packageManager.getPackageInfo("com.samsung.android.rampart", 0)
+        }
+        true
+    }.getOrDefault(false)
+
+    private fun buildAutoBlockerJson(): JSONObject {
+        val present = isSamsungAutoBlockerPresent()
+        if (!present) {
+            return JSONObject()
+                .put("present", false)
+                .put("enabled", false)
+                .put("strict", false)
+                .put("blocking_adb", false)
+                .put("blocking_unknown_apps", false)
+        }
+        val cr = app.contentResolver
+        val mainOn = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1 }.getOrDefault(false)
+        val strictOn = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_strict_protection_switch_enabled", 0) == 1 }.getOrDefault(false)
+        val blockAdb = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_blocked_adb_cmd", 0) == 1 }.getOrDefault(false)
+        val blockUnknown = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_blocked_unknown_apps", 0) == 1 }.getOrDefault(false)
+        return JSONObject()
+            .put("present", true)
+            .put("enabled", mainOn)
+            .put("strict", strictOn)
+            .put("blocking_adb", mainOn || blockAdb)
+            .put("blocking_unknown_apps", mainOn || blockUnknown)
+    }
+
+    private fun openAutoBlockerSettingsAndWatch(): Boolean {
+        val opened = runCatching {
+            val intent = android.content.Intent("com.samsung.android.rampart.action.MAIN_SETTING_ACTIVITY").apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            true
+        }.getOrElse {
+            runCatching {
+                val fallback = android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(fallback)
+                true
+            }.getOrDefault(false)
+        }
+        if (opened) {
+            autoBlockerWatchJob?.cancel()
+            autoBlockerWatchJob = bgScope.launch {
+                val cr = app.contentResolver
+                val deadline = System.currentTimeMillis() + 180_000L
+                while (System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(1500L)
+                    val stillOn = runCatching {
+                        android.provider.Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
+                    }.getOrDefault(false)
+                    if (!stillOn) {
+                        val pkg = app.packageName
+                        if (app.toolRegistry.localAdbController.isReady()) {
+                            runCatching {
+                                app.toolRegistry.localAdbController.execShell(
+                                    "am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
+                                    timeoutMs = 5_000L,
+                                )
+                            }
+                        } else {
+                            runCatching {
+                                val back = android.content.Intent(app, jp.espresso3389.methings.ui.MainActivity::class.java).apply {
+                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                }
+                                app.startActivity(back)
+                            }
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        return opened
     }
 
     private fun buildCapabilitiesJson(): JSONObject {
@@ -1326,6 +1423,7 @@ class DebugBridgeServer(
             put("cloudflare_tunnel", state.optJSONObject("cloudflare") ?: JSONObject())
             put("wireless_adb", state.optJSONObject("adb") ?: JSONObject())
             put("aicore", state.optJSONObject("aicore") ?: JSONObject())
+            put("auto_blocker", state.optJSONObject("auto_blocker") ?: JSONObject())
             put("linux_backend", JSONObject().apply {
                 put("backend", t.optString("backend", "termux"))
                 put("ready", t.optBoolean("linux_ready", false))
