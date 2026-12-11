@@ -541,6 +541,34 @@
     .md .svg-card svg { width: 100%; height: auto; display: block; }
     .md strong { font-weight: 700; color: #fff; }
     .md a { color: var(--cyan); text-decoration: none; }
+    .md .md-table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      margin: 8px 0;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(9, 12, 20, 0.72);
+    }
+    .md table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .md th, .md td {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    .md th {
+      background: rgba(30, 41, 59, 0.65);
+      color: var(--cyan);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .md tr:last-child td { border-bottom: none; }
+    .md tbody tr:nth-child(even) { background: rgba(148, 163, 184, 0.04); }
 
     /* Tool Call Pill */
     .tool-card {
@@ -2206,13 +2234,70 @@
       .replace(/\*([^*]+)\*/g, '<em>$1</em>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
 
-    for (const line of lines) {
+    const splitTableRow = (row) => {
+      let s = row.trim();
+      if (s.startsWith('|')) s = s.slice(1);
+      if (s.endsWith('|')) s = s.slice(0, -1);
+      const cells = [];
+      let cur = '';
+      let inCode = false;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === '\\' && s[i + 1] === '|') {
+          cur += '|';
+          i++;
+        } else if (ch === '`') {
+          inCode = !inCode;
+          cur += ch;
+        } else if (ch === '|' && !inCode) {
+          cells.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
+    const isTableSep = (row) => {
+      if (!row || !row.includes('|')) return false;
+      const cells = splitTableRow(row);
+      return cells.length >= 1 && cells.every((c) => /^:?-{1,}:?$/.test(c));
+    };
+    const cellAlign = (sep) => {
+      if (/^:.*:$/.test(sep)) return 'center';
+      if (/:$/.test(sep)) return 'right';
+      return 'left';
+    };
+
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
       if (/^\u0000CB\d+\u0000$/.test(line.trim())) {
         closeLists();
         html += line.trim();
+      } else if (line.includes('|') && li + 1 < lines.length && isTableSep(lines[li + 1])) {
+        closeLists();
+        const headers = splitTableRow(line);
+        const aligns = splitTableRow(lines[li + 1]).map(cellAlign);
+        li += 2;
+        const rows = [];
+        while (li < lines.length && lines[li].trim() !== '' && lines[li].includes('|')) {
+          rows.push(splitTableRow(lines[li]));
+          li++;
+        }
+        li--;
+        const thead = headers.map((h, ci) => `<th style="text-align:${aligns[ci] || 'left'}">${inline(h)}</th>`).join('');
+        const tbody = rows.map((r) => {
+          const cols = headers.map((_, ci) => `<td style="text-align:${aligns[ci] || 'left'}">${inline(r[ci] ?? '')}</td>`).join('');
+          return `<tr>${cols}</tr>`;
+        }).join('');
+        html += `<div class="md-table-wrap"><table><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table></div>`;
       } else if (/^---+$/.test(line.trim())) {
         closeLists();
         html += '<hr />';
+      } else if (/^####\s+(.+)/.test(line)) {
+        closeLists();
+        html += `<h3>${inline(line.replace(/^####\s+/, ''))}</h3>`;
       } else if (/^###\s+(.+)/.test(line)) {
         closeLists();
         html += `<h3>${inline(line.replace(/^###\s+/, ''))}</h3>`;
