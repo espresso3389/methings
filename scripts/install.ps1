@@ -56,8 +56,8 @@ try {
     if (-not $SkipMethingsInstall) {
         Write-Host "[2/7] Fetching latest me.things v2 APK..." -ForegroundColor Cyan
         $latest = Invoke-RestMethod -Uri "$UpdateUrl/latest.json"
-        $apkUrl = $latest.apk_url
-        if (-not $apkUrl) { throw "Failed to resolve apk_url from $UpdateUrl/latest.json" }
+        $apkUrl = if ($latest.apkUrl) { $latest.apkUrl } else { $latest.apk_url }
+        if (-not $apkUrl) { throw "Failed to resolve apkUrl from $UpdateUrl/latest.json" }
         if ($apkUrl.StartsWith("/")) { $apkUrl = "$UpdateUrl$apkUrl" }
         $apkFile = Join-Path $TmpDir "methings-v2.apk"
         Invoke-WebRequest -Uri $apkUrl -OutFile $apkFile -UseBasicParsing

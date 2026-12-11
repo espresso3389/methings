@@ -50,9 +50,9 @@ c_info "[1/7] Target device: $SERIAL"
 # 2. Download & install me.things v2 APK
 if [ "${SKIP_METHINGS_INSTALL:-0}" != "1" ]; then
   c_info "[2/7] Fetching latest me.things v2 APK..."
-  APK_URL=$(curl -fsSL "$UPDATE_URL/latest.json" | sed -n 's/.*"apk_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  APK_URL=$(curl -fsSL "$UPDATE_URL/latest.json" | sed -nE 's/.*"apk(_u|U)rl"[[:space:]]*:[[:space:]]*"([^"]*)".*/\2/p' | head -n 1)
   if [ -z "$APK_URL" ]; then
-    c_err "Failed to resolve apk_url from $UPDATE_URL/latest.json"
+    c_err "Failed to resolve apkUrl from $UPDATE_URL/latest.json"
     exit 1
   fi
   if [[ "$APK_URL" == /* ]]; then APK_URL="${UPDATE_URL}${APK_URL}"; fi

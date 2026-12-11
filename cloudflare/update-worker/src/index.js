@@ -233,6 +233,27 @@ function renderLandingHtml(manifest, origin) {
         <p class="hash">SHA-256: <code>${escapeHtml(manifest.sha256)}</code></p>
       </div>
       <div class="card">
+        <h3>PC (ADB) からワンコマンド自動インストール（おすすめ）</h3>
+        <p class="meta">Android の「開発者向けオプション」で <b>USB デバッグ</b>（またはワイヤレス デバッグ）を ON にして PC と接続し、以下を実行してください。</p>
+        <div class="cmd-label">Windows (PowerShell)</div>
+        <div class="cmd-row">
+          <pre class="notes cmd-code" id="cmdWin">irm https://raw.githubusercontent.com/espresso3389/methings/v2/scripts/install.ps1 | iex</pre>
+          <button class="copy-btn" type="button" onclick="copyCmd('cmdWin', this)">コピー</button>
+        </div>
+        <div class="cmd-label">macOS / Linux</div>
+        <div class="cmd-row">
+          <pre class="notes cmd-code" id="cmdUnix">curl -fsSL https://raw.githubusercontent.com/espresso3389/methings/v2/scripts/install.sh | bash</pre>
+          <button class="copy-btn" type="button" onclick="copyCmd('cmdUnix', this)">コピー</button>
+        </div>
+        <ol class="steps">
+          <li><code>methings.org</code> の最新 <b>me.things v2</b> APK と GitHub 公式 <b>Termux (arm64)</b> を自動ダウンロード＆インストールします。</li>
+          <li>制限付き設定・ユーザー補助・通知アクセス・カメラ／位置情報・バッテリー最適化除外・Phantom Process Killer 解除をすべて自動で設定します。</li>
+          <li>Termux の <code>allow-external-apps=true</code> を設定し、<code>me.things v2</code> を自動起動します。</li>
+          <li>初回導入後にアプリの設定画面で <b>Shizuku</b> を有効にすると、次回からは PC（ADB）不要で端末単体から 1 タップ自己更新＆自動再起動できます。</li>
+        </ol>
+        <p class="meta" style="margin-top:10px">※ APK のみ手動で入れる場合: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>
+      </div>
+      <div class="card">
         <h3>In-App Update URL</h3>
         <p class="meta">Set this URL in <b>Settings &rarr; Update Server URL</b> inside me.things v2:</p>
         <pre class="notes">${escapeHtml(origin)}</pre>
@@ -268,6 +289,11 @@ function renderLandingHtml(manifest, origin) {
     .steps { color: #c9d2df; font-size: 0.88rem; line-height: 1.6; padding-left: 20px; margin: 8px 0 0; }
     .steps li { margin-bottom: 6px; }
     code { background: #111318; padding: 2px 5px; border-radius: 4px; font-size: 0.84em; }
+    .cmd-label { font-size: 0.82rem; font-weight: 600; color: #9ec5ff; margin: 12px 0 4px; }
+    .cmd-row { display: flex; gap: 8px; align-items: stretch; }
+    .cmd-code { flex: 1; margin: 0; white-space: pre; overflow-x: auto; }
+    .copy-btn { background: #263959; color: #e8ecf1; border: 1px solid #3a527c; border-radius: 8px; padding: 0 12px; font-size: 0.8rem; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+    .copy-btn:hover { background: #334d78; }
   </style>
 </head>
 <body>
@@ -276,6 +302,17 @@ function renderLandingHtml(manifest, origin) {
     <p class="sub">Autonomous Android Agent + M5Stack USB-Serial / MicroPython</p>
     ${body}
   </div>
+  <script>
+    function copyCmd(id, btn) {
+      const el = document.getElementById(id);
+      if (!el || !navigator.clipboard) return;
+      navigator.clipboard.writeText(el.textContent.trim()).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = '✓ コピー済';
+        setTimeout(() => { btn.textContent = orig; }, 1500);
+      }).catch(() => {});
+    }
+  </script>
 </body>
 </html>`;
 }
