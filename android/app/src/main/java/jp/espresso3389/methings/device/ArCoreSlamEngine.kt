@@ -215,6 +215,8 @@ class ArCoreSlamEngine(
             if (resetMap) {
                 val cur = _liveState.value
                 slamEngine.reset(cur.yawDeg)
+                reanchorMapPose(0.0, 0.0, cur.yawDeg)
+                delay(90L)
             }
             return@withContext Result.success(getStateSnapshot())
         }
