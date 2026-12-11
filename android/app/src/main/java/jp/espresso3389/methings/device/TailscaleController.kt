@@ -61,19 +61,32 @@ class TailscaleController(
     fun onReport(json: JSONObject) {
         var urlToOpen: String? = null
         synchronized(lock) {
+            val isRefresh = json.optBoolean("is_refresh", false)
             if (json.has("installed")) installed = json.optBoolean("installed", installed)
             if (json.has("running")) running = json.optBoolean("running", running)
-            if (json.has("busy")) busy = json.optBoolean("busy", busy)
+            if (json.has("busy")) {
+                val nextBusy = json.optBoolean("busy", busy)
+                // Never let a passive refreshStatus() clobber an active login/install job!
+                if (!isRefresh || !busy || json.optString("backend_state") == "Running") {
+                    busy = nextBusy
+                }
+            }
             if (json.has("backend_state")) backendState = json.optString("backend_state", backendState)
             if (json.has("dns_name")) dnsName = json.optString("dns_name", dnsName)
             if (json.has("tailscale_ip")) tailscaleIp = json.optString("tailscale_ip", tailscaleIp)
             if (json.has("serve_url")) serveUrl = json.optString("serve_url", serveUrl)
-            if (json.has("status_text")) statusText = json.optString("status_text", statusText)
-            if (json.has("error")) errorText = json.optString("error", "")
+            if (json.has("status_text") && (!isRefresh || !busy)) {
+                statusText = json.optString("status_text", statusText)
+            }
+            if (json.has("error") && (!isRefresh || !busy)) {
+                errorText = json.optString("error", "")
+            }
             if (json.has("auth_url")) {
                 val u = json.optString("auth_url", "").trim()
-                authUrl = u
-                if (u.startsWith("https://") && u != lastOpenedAuthUrl) {
+                if (u.isNotBlank() || !isRefresh) {
+                    authUrl = u
+                }
+                if (u.startsWith("https://") && u != lastOpenedAuthUrl && !isRefresh) {
                     lastOpenedAuthUrl = u
                     urlToOpen = u
                 }
@@ -105,7 +118,13 @@ class TailscaleController(
               exit 0
             fi
             ST_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
+            STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState','Stopped'))")
             SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
+            if [ "${'$'}STATE" = "Running" ] && ! echo "${'$'}SV_JSON" | grep -q '33390'; then
+              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
+              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
+              SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
+            fi
             python3 - "${'$'}ST_JSON" "${'$'}SV_JSON" "${'$'}REPORT" <<'PY'
             import json, sys, urllib.request
             st = json.loads(sys.argv[1] or '{}')
@@ -124,6 +143,7 @@ class TailscaleController(
                 elif hostport.endswith(':80'):
                     serve_url = 'http://' + hostport[:-3] + '/'
             payload = {
+                'is_refresh': True,
                 'installed': True,
                 'running': True,
                 'busy': False,
@@ -257,7 +277,7 @@ class TailscaleController(
             UP_PID=${'$'}!
 
             SENT_URL=""
-            for i in $(seq 1 90); do
+            for i in $(seq 1 180); do
               ST_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
               STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState',''))")
               AURL=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('AuthURL',''))")
