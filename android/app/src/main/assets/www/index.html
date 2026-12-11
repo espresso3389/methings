@@ -1151,6 +1151,147 @@
       }
       .scroll-page { max-width: 780px; margin: 0 auto; width: 100%; }
     }
+
+    /* Unified Remote Access Subsections (LAN + Tailscale) */
+    .remote-sub {
+      padding: 10px 0 2px;
+    }
+    .remote-sub + .remote-sub {
+      margin-top: 10px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .remote-sub-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .remote-sub-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Guided Easy Setup Wizard Overlay */
+    .wizard-wrap {
+      position: fixed;
+      inset: 0;
+      z-index: 45;
+      background: rgba(6, 8, 14, 0.86);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+    }
+    .wizard-wrap.open { display: flex; }
+    .wizard-sheet {
+      width: 100%;
+      max-width: 520px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .wiz-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .wiz-steps {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .wiz-step {
+      padding: 6px 4px;
+      border-radius: 9px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      text-align: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+    .wiz-step.active {
+      border-color: var(--cyan);
+      color: var(--cyan);
+      background: rgba(34, 211, 238, 0.1);
+    }
+    .wiz-step.done {
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--green);
+      background: rgba(52, 211, 153, 0.1);
+    }
+    .wiz-check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .wiz-check-row.checked {
+      border-color: var(--cyan);
+      background: rgba(34, 211, 238, 0.08);
+    }
+    .wiz-check-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--cyan);
+      flex-shrink: 0;
+    }
+    .wiz-check-row img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+    .wiz-cli-card {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .wiz-cli-card.signed {
+      border-color: rgba(52, 211, 153, 0.45);
+      background: rgba(52, 211, 153, 0.07);
+    }
+    .wiz-term-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--ink-dim);
+      cursor: pointer;
+    }
+    .wiz-term-toggle input {
+      accent-color: var(--cyan);
+      width: 16px;
+      height: 16px;
+    }
   </style>
 </head>
 <body>
@@ -1311,6 +1452,11 @@
 <!-- Reusable Modal -->
 <div class="modal-wrap" id="modalWrap">
   <div class="modal" id="modalBox"></div>
+</div>
+
+<!-- Guided Easy Setup Wizard -->
+<div class="wizard-wrap" id="setupWizardWrap">
+  <div class="wizard-sheet" id="setupWizardBox"></div>
 </div>
 
 <!-- Image Lightbox -->
@@ -1598,9 +1744,37 @@
       lang_desc: 'Auto follows your browser/system locale (English or Japanese).',
       setup_needed: 'SETUP NEEDED',
       setup_gate_title: 'Agent Setup Required',
-      setup_gate_desc: 'No External CLI harness (Antigravity / Claude Code / Codex) is signed in yet. Open Settings to build Ubuntu and sign in to at least one agent.',
-      open_settings_btn: 'Open Settings →',
-      setup_required_ph: 'Complete agent setup in Settings first...',
+      setup_gate_desc: 'Run Easy Setup to pair Wireless ADB, grant permissions, install your chosen AI CLI, and sign in — all right here without a PC.',
+      easy_setup_btn: 'Easy Setup',
+      open_settings_btn: 'Manual Settings',
+      setup_required_ph: 'Complete Easy Setup first...',
+      remote_lan_sub: 'Local Wi-Fi (LAN)',
+      remote_ts_sub: 'Tailscale VPN (Anywhere)',
+      wiz_title: 'Easy Setup',
+      wiz_step_adb: '1. ADB',
+      wiz_step_select: '2. Select',
+      wiz_step_install: '3. Install',
+      wiz_step_signin: '4. Sign In',
+      wiz_adb_title: 'Connect Built-in Wireless ADB',
+      wiz_adb_desc: 'Pair once with Android Wireless Debugging so permissions, Termux, and CLI harnesses install automatically without a PC.',
+      wiz_adb_paired_desc: 'Wireless ADB is paired. Tap Connect to continue.',
+      wiz_select_title: 'Choose Environment & AI Harnesses',
+      wiz_env_label: 'Linux Environment',
+      wiz_cli_label: 'AI Harnesses (select at least one)',
+      wiz_cli_min_hint: 'Select at least one harness to install.',
+      wiz_start_install: 'Start Automatic Setup',
+      wiz_install_title: 'Installing & Configuring Permissions',
+      wiz_install_desc: 'Already-completed steps are automatically skipped. Keep me.things open while setup runs.',
+      wiz_show_term: 'Show installation progress terminal',
+      wiz_retry: 'Retry Setup',
+      wiz_back: 'Back',
+      wiz_avf_continue: 'Continue Installing Selected CLIs',
+      wiz_signin_title: 'Sign In to AI Harness',
+      wiz_signin_desc: 'Sign in to at least one harness to start using the agent. Additional harnesses are optional.',
+      wiz_finish_btn: 'Finish & Start Chatting',
+      wiz_need_one_signin: 'Sign in to at least 1 harness above to finish.',
+      wiz_installed_badge: 'Installed',
+      wiz_signed_badge: 'Signed in',
       aicore_sec: 'Android AICore (Gemini Nano)',
       aicore_title: 'On-Device Offline AI (MCP & Scripts)',
       aicore_avail_desc: 'Gemini Nano is ready on-device. External CLIs (via MCP) and run_script can call aicore_prompt for fast, free offline text & vision tasks.',
@@ -1861,9 +2035,37 @@
       lang_desc: '「自動」はブラウザ／端末の言語設定（日本語 / English）に合わせます。',
       setup_needed: '要セットアップ',
       setup_gate_title: 'エージェント未設定',
-      setup_gate_desc: 'まだ External CLI Harness（Antigravity / Claude Code / Codex）がサインインされていません。Settings で Ubuntu 構築とサインインを完了してからチャットを開始してください。',
-      open_settings_btn: 'Settings を開く →',
-      setup_required_ph: 'まず Settings でエージェントを設定してください...',
+      setup_gate_desc: '「簡単セットアップ」で Wireless ADB 接続・パーミッション付与・AI ハーネス導入・サインインまで PC なしで一括完了できます。',
+      easy_setup_btn: '簡単セットアップ',
+      open_settings_btn: '詳細設定を開く',
+      setup_required_ph: 'まず簡単セットアップを完了してください...',
+      remote_lan_sub: '同一 Wi-Fi（LAN）',
+      remote_ts_sub: 'Tailscale VPN（外出先からも接続）',
+      wiz_title: '簡単セットアップ',
+      wiz_step_adb: '1. ADB',
+      wiz_step_select: '2. 選択',
+      wiz_step_install: '3. 導入',
+      wiz_step_signin: '4. サインイン',
+      wiz_adb_title: '内蔵 Wireless ADB の接続',
+      wiz_adb_desc: 'Android のワイヤレスデバッグとペアリングすると、権限設定・環境構築・CLI 導入まで PC なしで自動化されます。',
+      wiz_adb_paired_desc: 'ペアリング済みです。「接続」を押して次へ進んでください。',
+      wiz_select_title: '実行環境とハーネスを選択',
+      wiz_env_label: 'Linux 実行環境',
+      wiz_cli_label: 'AI ハーネス（最低 1 つ選択）',
+      wiz_cli_min_hint: 'インストールするハーネスを最低 1 つ選択してください。',
+      wiz_start_install: '自動セットアップを開始',
+      wiz_install_title: '自動インストール & パーミッション設定',
+      wiz_install_desc: '既に完了している工程は自動で省略されます。完了までしばらくお待ちください。',
+      wiz_show_term: 'インストール進捗ターミナルを表示',
+      wiz_retry: '再試行',
+      wiz_back: '戻る',
+      wiz_avf_continue: '選択した CLI の導入を続行',
+      wiz_signin_title: 'ハーネスにサインイン',
+      wiz_signin_desc: '最低 1 つのハーネスにサインインすれば開始できます（他のハーネスはオプションです）。',
+      wiz_finish_btn: '完了してチャットを始める',
+      wiz_need_one_signin: '上のハーネスから最低 1 つサインインしてください。',
+      wiz_installed_badge: '導入済',
+      wiz_signed_badge: 'サインイン済',
       aicore_sec: 'Android AICore (Gemini Nano)',
       aicore_title: '端末内オフライン AI（MCP / スクリプト対応）',
       aicore_avail_desc: 'Gemini Nano が端末内で利用可能です。外部 CLI（MCP 経由）や run_script から aicore_prompt で高速・無料のオフラインテキスト／画像推論を呼べます。',
@@ -2861,9 +3063,13 @@
             <span class="pill warn" style="margin-bottom:4px">${esc(tr('setup_needed'))}</span>
             <h2>${esc(tr('setup_gate_title'))}</h2>
             <p>${esc(tr('setup_gate_desc'))}</p>
-            <button class="btn cyan" id="btnGoSetup" style="margin-top:6px">${esc(tr('open_settings_btn'))}</button>
+            <div class="btn-row" style="margin-top:8px;justify-content:center;width:100%;max-width:340px">
+              <button class="btn emerald grow" id="btnEasySetup">${esc(tr('easy_setup_btn'))}</button>
+              <button class="btn outline" id="btnGoSetup">${esc(tr('open_settings_btn'))}</button>
+            </div>
           </div>
         `;
+        if ($('btnEasySetup')) $('btnEasySetup').onclick = () => openSetupWizard();
         if ($('btnGoSetup')) $('btnGoSetup').onclick = () => switchTab('settings');
         return;
       }
@@ -3518,33 +3724,93 @@
       </div>
     `;
 
+    const tsPillClass = ts.online ? 'ok' : (ts.busy || ts.running ? 'info' : 'warn');
+    const tsPillText = ts.busy
+      ? tr('processing')
+      : ts.online
+      ? 'ONLINE'
+      : !ts.installed
+      ? tr('not_installed')
+      : ts.running
+      ? (ts.backend_state === 'NeedsLogin' ? tr('ts_wait_login') : ts.backend_state || tr('ts_starting'))
+      : tr('sz_stopped');
+
     const remoteCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">Remote Web UI (LAN / QR)</div>
+            <div class="section-label">Remote Web UI (LAN &amp; Tailscale)</div>
             <div class="card-title">${esc(tr('remote_title'))}</div>
           </div>
-          <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'LAN ON' : esc(tr('local_only'))}</span>
+          <span class="pill ${(r.enabled || ts.online) ? 'ok' : 'warn'}">${ts.online ? 'VPN ON' : (r.enabled ? 'LAN ON' : esc(tr('local_only')))}</span>
         </div>
-        ${r.enabled ? (r.lan_ip ? `
-          <div class="url-box" id="remoteUrlText">${esc(r.url)}</div>
-          <div class="btn-row">
-            <button class="btn cyan grow" id="btnCopyRemoteUrl">${esc(tr('copy_url'))}</button>
-            <button class="icon-btn" id="btnShowLanQr" title="${esc(tr('show_qr'))}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
-            </button>
-            <button class="icon-btn" id="btnRotateToken" title="${esc(tr('rotate_token_title'))}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            </button>
+
+        <div class="remote-sub">
+          <div class="remote-sub-head">
+            <span class="remote-sub-title">${esc(tr('remote_lan_sub'))}</span>
+            <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'ON' : 'OFF'}</span>
           </div>
-          <p class="muted">${esc(tr('remote_lan_desc'))}</p>
-        ` : `<p class="muted" style="color:var(--amber)">${esc(tr('remote_no_ip'))}</p>`) : `
-          <p class="muted">${esc(tr('remote_off_desc'))}</p>
-        `}
-        <button class="btn ${r.enabled ? 'outline' : 'emerald'} full" id="btnToggleRemote">
-          ${r.enabled ? esc(tr('remote_turn_off')) : esc(tr('remote_turn_on'))}
-        </button>
+          ${r.enabled ? (r.lan_ip ? `
+            <div class="url-box" id="remoteUrlText" style="margin-bottom:6px">${esc(r.url)}</div>
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyRemoteUrl">${esc(tr('copy_url'))}</button>
+              <button class="icon-btn" id="btnShowLanQr" title="${esc(tr('show_qr'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+              </button>
+              <button class="icon-btn" id="btnRotateToken" title="${esc(tr('rotate_token_title'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              </button>
+              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnToggleRemote">${esc(tr('stop'))}</button>
+            </div>
+          ` : `
+            <p class="muted" style="color:var(--amber);margin-bottom:6px">${esc(tr('remote_no_ip'))}</p>
+            <button class="btn outline full" style="padding:7px 10px;font-size:12px" id="btnToggleRemote">${esc(tr('remote_turn_off'))}</button>
+          `) : `
+            <div class="btn-row" style="align-items:center">
+              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('remote_off_desc'))}</span>
+              <button class="btn emerald" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnToggleRemote">${esc(tr('remote_turn_on'))}</button>
+            </div>
+          `}
+        </div>
+
+        <div class="remote-sub">
+          <div class="remote-sub-head">
+            <span class="remote-sub-title">${esc(tr('remote_ts_sub'))}</span>
+            <span class="pill ${tsPillClass}">${esc(tsPillText)}</span>
+          </div>
+          ${ts.error ? `<p class="muted" style="color:var(--red);margin-bottom:6px">${esc(ts.error)}</p>` : ''}
+          ${ts.busy ? `
+            <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(ts.status_text || tr('processing'))}</p>
+            ${ts.auth_url ? `<a class="btn cyan full" style="padding:7px 10px;font-size:12px" href="${esc(ts.auth_url)}" target="_blank">${esc(tr('ts_open_auth'))}</a>` : ''}
+          ` : ts.online ? `
+            <div class="url-box" style="margin-bottom:6px">${esc(ts.url)}</div>
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyTsUrl">${esc(tr('copy_url'))}</button>
+              <button class="icon-btn" id="btnShowTsQr" title="${esc(tr('show_qr'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+              </button>
+              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnTsStop">${esc(tr('stop'))}</button>
+              <button class="icon-btn amber" id="btnTsLogout" title="${esc(tr('ts_logout_title'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              </button>
+            </div>
+          ` : !ts.installed ? `
+            <div class="btn-row" style="align-items:center">
+              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('ts_not_inst_desc'))}</span>
+              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnTsInstall">${esc(tr('ts_install_btn'))}</button>
+            </div>
+          ` : !ts.running ? `
+            <div class="btn-row" style="align-items:center">
+              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('ts_stopped_desc'))}</span>
+              <button class="btn emerald" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnTsInstall">${esc(tr('ts_start_btn'))}</button>
+            </div>
+          ` : `
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnTsLogin">${esc(tr('ts_login_btn'))}</button>
+              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnTsStop">${esc(tr('stop'))}</button>
+            </div>
+          `}
+        </div>
       </div>
     `;
 
@@ -3602,59 +3868,6 @@
       </div>
     `;
 
-    const tsPillClass = ts.online ? 'ok' : (ts.busy || ts.running ? 'info' : 'warn');
-    const tsPillText = ts.busy
-      ? tr('processing')
-      : ts.online
-      ? 'ONLINE'
-      : !ts.installed
-      ? tr('not_installed')
-      : ts.running
-      ? (ts.backend_state === 'NeedsLogin' ? tr('ts_wait_login') : ts.backend_state || tr('ts_starting'))
-      : tr('sz_stopped');
-
-    const tailscaleCardHtml = `
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div class="section-label">${esc(tr('ts_sec'))}</div>
-            <div class="card-title">${esc(tr('ts_title'))}</div>
-          </div>
-          <span class="pill ${tsPillClass}">${esc(tsPillText)}</span>
-        </div>
-        ${ts.error ? `<p class="muted" style="color:var(--red)">${esc(ts.error)}</p>` : ''}
-        ${ts.busy ? `
-          <p class="muted" style="color:var(--cyan)">${esc(ts.status_text || tr('processing'))}</p>
-          ${ts.auth_url ? `<a class="btn cyan full" href="${esc(ts.auth_url)}" target="_blank">${esc(tr('ts_open_auth'))}</a>` : ''}
-        ` : ts.online ? `
-          <div class="url-box">${esc(ts.url)}</div>
-          <div class="btn-row">
-            <button class="btn cyan grow" id="btnCopyTsUrl">${esc(tr('copy_url'))}</button>
-            <button class="icon-btn" id="btnShowTsQr" title="${esc(tr('show_qr'))}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
-            </button>
-            <button class="btn outline" id="btnTsStop">${esc(tr('stop'))}</button>
-            <button class="icon-btn amber" id="btnTsLogout" title="${esc(tr('ts_logout_title'))}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-            </button>
-          </div>
-          <p class="muted">${esc(tr('ts_online_desc'))}</p>
-        ` : !ts.installed ? `
-          <p class="muted">${esc(tr('ts_not_inst_desc'))}</p>
-          <button class="btn cyan full" id="btnTsInstall">${esc(tr('ts_install_btn'))}</button>
-        ` : !ts.running ? `
-          <p class="muted">${esc(tr('ts_stopped_desc'))}</p>
-          <button class="btn emerald full" id="btnTsInstall">${esc(tr('ts_start_btn'))}</button>
-        ` : `
-          <p class="muted">${esc(tr('ts_daemon_desc'))}</p>
-          <div class="btn-row">
-            <button class="btn cyan grow" id="btnTsLogin">${esc(tr('ts_login_btn'))}</button>
-            <button class="btn outline" id="btnTsStop">${esc(tr('stop'))}</button>
-          </div>
-        `}
-      </div>
-    `;
-
     const acPillClass = ac.available ? 'ok' : (ac.downloadable || ac.downloading ? 'info' : 'warn');
     const acDlMb = ac.downloaded_bytes ? `${(ac.downloaded_bytes / 1048576).toFixed(1)} MB` : '';
     const acTotMb = ac.total_download_bytes ? ` / ${(ac.total_download_bytes / 1048576).toFixed(1)} MB` : '';
@@ -3692,15 +3905,11 @@
 
     const wrap = $('settingsContent');
     wrap.innerHTML = `
-      ${adbCardHtml}
-
       ${langCardHtml}
 
       ${remoteCardHtml}
 
-      ${tailscaleCardHtml}
-
-      ${aiCoreCardHtml}
+      ${adbCardHtml}
 
       <div class="card">
         <div class="card-header">
@@ -3710,6 +3919,8 @@
         ${backendSwitcherHtml}
         ${harnessHtml}
       </div>
+
+      ${aiCoreCardHtml}
 
       <div class="card">
         <div class="section-label">Android Permissions</div>
@@ -3909,12 +4120,7 @@
     };
 
     // Bind Built-in Wireless ADB actions
-    if ($('btnAdbAutoSetup')) $('btnAdbAutoSetup').onclick = async () => {
-      $('btnAdbAutoSetup').disabled = true;
-      await api('/ui/adb/auto_setup', { method: 'POST' });
-      lastSettingsSig = '';
-      pollOnce();
-    };
+    if ($('btnAdbAutoSetup')) $('btnAdbAutoSetup').onclick = () => openSetupWizard();
     if ($('btnAdbOpenDev')) $('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if ($('btnAdbShowPair')) $('btnAdbShowPair').onclick = async () => {
       adbShowPairForm = true;
@@ -4200,9 +4406,340 @@
       if (ent) renderChatEntries(ent.entries || []);
       if (activeTab === 'settings') renderSettings(st, false);
       if (activeTab === 'programs') loadPrograms(false);
+      if (wizOpen) renderSetupWizard(st, false);
     } catch (e) {
       // Loopback server warming up
     }
+  }
+
+  /* Guided Easy Setup Wizard (in-place from Chat & Settings Auto-Setup) */
+  let wizOpen = false;
+  let wizStep = 1; // 1: ADB, 2: Select env+CLIs, 3: Auto-install & perms, 4: Sign in
+  let wizSelectedClis = new Set(['agy']);
+  let wizShowTerm = false;
+  let wizStartedInstall = false;
+  let lastWizSig = '';
+
+  function openSetupWizard() {
+    wizOpen = true;
+    wizStartedInstall = false;
+    lastWizSig = '';
+    const st = uiState;
+    if (st) {
+      const t = st.termux || {};
+      const adb = st.adb || {};
+      const inst = t.installed_clis || [];
+      if (inst.length > 0) {
+        wizSelectedClis = new Set(inst);
+      } else {
+        wizSelectedClis = new Set(['agy']);
+      }
+      if (adb.auto_setup_running) {
+        wizStep = 3;
+        wizStartedInstall = true;
+      } else if (!adb.ready) {
+        wizStep = 1;
+      } else {
+        wizStep = 2;
+      }
+    } else {
+      wizStep = 1;
+    }
+    $('setupWizardWrap').classList.add('open');
+    if (uiState) renderSetupWizard(uiState, true);
+  }
+
+  function closeSetupWizard() {
+    wizOpen = false;
+    $('setupWizardWrap').classList.remove('open');
+    lastSettingsSig = '';
+    pollOnce();
+  }
+
+  function renderSetupWizard(st, force = false) {
+    if (!wizOpen || !st) return;
+    if (!force && document.activeElement && document.activeElement.id === 'wizAuthCodeInput') return;
+
+    const adb = st.adb || {};
+    const t = st.termux || {};
+    const inst = new Set(t.installed_clis || []);
+    const auth = new Set(t.authenticated_clis || []);
+    const isAvf = t.backend === 'linux_terminal';
+    const hasAvf = !!(t.linux_terminal_installed || isAvf);
+
+    // Auto-advance Step 1 -> Step 2 once Wireless ADB is connected
+    if (wizStep === 1 && adb.ready) {
+      wizStep = 2;
+      force = true;
+    }
+    // Auto-advance Step 3 -> Step 4 once auto-setup completes without error
+    if (wizStep === 3 && wizStartedInstall && !adb.auto_setup_running && adb.auto_setup_done && !adb.auto_setup_error) {
+      wizStep = 4;
+      wizStartedInstall = false;
+      force = true;
+    }
+
+    const sig = JSON.stringify([
+      wizStep,
+      Array.from(wizSelectedClis).sort(),
+      wizShowTerm,
+      adb.paired,
+      adb.ready,
+      adb.last_error,
+      adb.auto_setup_running,
+      adb.auto_setup_done,
+      adb.auto_setup_progress,
+      adb.auto_setup_label,
+      adb.auto_setup_error,
+      (adb.auto_setup_logs || []).length,
+      t.backend,
+      t.linux_terminal_installed,
+      t.linux_terminal_ready,
+      t.installed_clis,
+      t.authenticated_clis,
+      t.authenticating_cli,
+      t.pending_auth_url,
+      t.auth_code_submitted,
+      t.status_text,
+      currentLang(),
+    ]);
+    if (!force && sig === lastWizSig) return;
+    lastWizSig = sig;
+
+    const stepperHtml = `
+      <div class="wiz-steps">
+        <div class="wiz-step ${wizStep === 1 ? 'active' : (wizStep > 1 ? 'done' : '')}">${esc(tr('wiz_step_adb'))}</div>
+        <div class="wiz-step ${wizStep === 2 ? 'active' : (wizStep > 2 ? 'done' : '')}">${esc(tr('wiz_step_select'))}</div>
+        <div class="wiz-step ${wizStep === 3 ? 'active' : (wizStep > 3 ? 'done' : '')}">${esc(tr('wiz_step_install'))}</div>
+        <div class="wiz-step ${wizStep === 4 ? 'active' : ''}">${esc(tr('wiz_step_signin'))}</div>
+      </div>
+    `;
+
+    let bodyHtml = '';
+    if (wizStep === 1) {
+      bodyHtml = `
+        <div class="card-title" style="font-size:16px">${esc(tr('wiz_adb_title'))}</div>
+        ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
+        ${!adb.paired ? `
+          <p class="muted">${esc(tr('wiz_adb_desc'))}</p>
+          <p class="muted" style="font-size:12px">${esc(tr('adb_pair_desc'))}</p>
+          <button class="btn cyan full" id="wizBtnOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
+        ` : `
+          <p class="muted">${esc(tr('wiz_adb_paired_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn emerald grow" id="wizBtnConnect">${esc(tr('adb_connect_btn'))}</button>
+            <button class="btn outline" id="wizBtnOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
+          </div>
+        `}
+      `;
+    } else if (wizStep === 2) {
+      const selCount = wizSelectedClis.size;
+      bodyHtml = `
+        <div class="card-title" style="font-size:16px">${esc(tr('wiz_select_title'))}</div>
+        ${hasAvf ? `
+          <div>
+            <div class="section-label" style="margin-bottom:6px">${esc(tr('wiz_env_label'))}</div>
+            <div class="btn-row">
+              <button class="btn ${!isAvf ? 'cyan' : 'outline'} grow" style="padding:7px 8px;font-size:12px" data-wiz-backend="termux">${esc(tr('backend_termux'))}</button>
+              <button class="btn ${isAvf ? 'cyan' : 'outline'} grow" style="padding:7px 8px;font-size:12px" data-wiz-backend="linux_terminal">${esc(tr('backend_avf'))}</button>
+            </div>
+          </div>
+        ` : ''}
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="section-label">${esc(tr('wiz_cli_label'))}</div>
+          ${CLIS.map((c) => {
+            const checked = wizSelectedClis.has(c.id);
+            const isInst = inst.has(c.id);
+            const isAuth = auth.has(c.id);
+            return `
+              <label class="wiz-check-row ${checked ? 'checked' : ''}" data-wiz-cli="${c.id}">
+                <input type="checkbox" ${checked ? 'checked' : ''} data-wiz-cli-cb="${c.id}" />
+                <img src="${c.icon}" alt="" />
+                <span style="flex:1;font-size:14px;font-weight:600">${esc(c.name)}</span>
+                ${isAuth
+                  ? `<span class="pill ok">${esc(tr('wiz_signed_badge'))}</span>`
+                  : isInst
+                  ? `<span class="pill info">${esc(tr('wiz_installed_badge'))}</span>`
+                  : ''}
+              </label>
+            `;
+          }).join('')}
+        </div>
+        ${selCount === 0 ? `<p class="muted" style="color:var(--amber)">${esc(tr('wiz_cli_min_hint'))}</p>` : ''}
+        <button class="btn emerald full" id="wizBtnStartInstall" ${selCount === 0 ? 'disabled' : ''}>${esc(tr('wiz_start_install'))}</button>
+      `;
+    } else if (wizStep === 3) {
+      const prog = Math.max(adb.auto_setup_progress || 0, adb.auto_setup_running ? 6 : 0);
+      const logs = Array.isArray(adb.auto_setup_logs) ? adb.auto_setup_logs.slice() : [];
+      if (t.status_text && (!logs.length || !logs[logs.length - 1].includes(t.status_text))) {
+        logs.push(t.status_text);
+      }
+      const needAvfManual = isAvf && !t.linux_terminal_ready && !adb.auto_setup_running;
+      bodyHtml = `
+        <div class="card-title" style="font-size:16px">${esc(tr('wiz_install_title'))}</div>
+        <p class="muted">${esc(tr('wiz_install_desc'))}</p>
+        <div class="card-header" style="margin-bottom:-4px">
+          <span class="muted" style="color:var(--cyan)">${esc(adb.auto_setup_label || t.running_job_label || tr('processing'))}</span>
+          <strong style="color:var(--green)">${prog}%</strong>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${prog}%"></div></div>
+        ${adb.auto_setup_error ? `<p class="muted" style="color:var(--red)">${esc(adb.auto_setup_error)}</p>` : ''}
+        ${needAvfManual ? `
+          <p class="muted">${esc(tr('avf_setup_desc'))}</p>
+          <div class="terminal" style="user-select:all">${esc(t.avf_setup_cmd || '')}</div>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="wizBtnAvfOpen">${esc(tr('avf_copy_open'))}</button>
+            <button class="btn outline" id="wizBtnAvfProbe">${esc(tr('avf_check_conn'))}</button>
+          </div>
+        ` : ''}
+        <label class="wiz-term-toggle">
+          <span>${esc(tr('wiz_show_term'))}</span>
+          <input type="checkbox" id="wizToggleTerm" ${wizShowTerm ? 'checked' : ''} />
+        </label>
+        ${wizShowTerm ? `<div class="terminal" id="wizTermLog" style="max-height:190px;overflow-y:auto">${esc(logs.join('\n') || 'Starting...')}</div>` : ''}
+        ${(!adb.auto_setup_running && (adb.auto_setup_error || needAvfManual)) ? `
+          <div class="btn-row">
+            <button class="btn outline" id="wizBtnBack2">${esc(tr('wiz_back'))}</button>
+            <button class="btn emerald grow" id="wizBtnRetryInstall">${esc(needAvfManual ? tr('wiz_avf_continue') : tr('wiz_retry'))}</button>
+          </div>
+        ` : ''}
+      `;
+    } else if (wizStep === 4) {
+      const targetIds = Array.from(new Set([...Array.from(wizSelectedClis), ...Array.from(inst)]));
+      const targetClis = CLIS.filter((c) => targetIds.includes(c.id));
+      const canFinish = auth.size > 0;
+      bodyHtml = `
+        <div class="card-title" style="font-size:16px">${esc(tr('wiz_signin_title'))}</div>
+        <p class="muted">${esc(tr('wiz_signin_desc'))}</p>
+        ${targetClis.map((c) => {
+          const isAuth = auth.has(c.id);
+          const isAuthing = t.authenticating_cli === c.id;
+          const authSubmitted = isAuthing && !!t.auth_code_submitted;
+          const authHasUrl = isAuthing && !!t.pending_auth_url;
+          return `
+            <div class="wiz-cli-card ${isAuth ? 'signed' : ''}">
+              <div class="card-header" style="margin:0">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <img src="${c.icon}" alt="" style="width:24px;height:24px;border-radius:6px" />
+                  <strong style="font-size:14px">${esc(c.name)}</strong>
+                </div>
+                <span class="pill ${isAuth ? 'ok' : (isAuthing ? 'info' : 'warn')}">${esc(isAuth ? tr('wiz_signed_badge') : (isAuthing ? tr('signing_in') : tr('not_signed_in')))}</span>
+              </div>
+              ${isAuthing ? (authSubmitted ? `
+                <p class="muted" style="color:var(--green);margin:0">${esc(tr('auth_verifying_desc'))}</p>
+                <div class="progress-bar indeterminate"><div class="progress-fill"></div></div>
+              ` : !authHasUrl ? `
+                <p class="muted" style="color:var(--cyan);margin:0">${esc(tr('auth_preparing_desc'))}</p>
+                <div class="progress-bar indeterminate"><div class="progress-fill"></div></div>
+                <button class="btn outline full" style="padding:6px 10px;font-size:12px" id="wizBtnCancelAuth">${esc(tr('cancel'))}</button>
+              ` : `
+                <p class="muted" style="margin:0;font-size:12px">${esc(tr('auth_waiting_desc'))}</p>
+                <input type="text" id="wizAuthCodeInput" placeholder="${esc(tr('auth_code_ph'))}" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%;padding:9px 11px;border-radius:9px;background:#090a0f;border:1px solid var(--border-hi);color:var(--ink);font-family:var(--font-mono);font-size:13px" />
+                <div class="btn-row">
+                  <button class="btn emerald grow" id="wizBtnSubmitCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
+                  <button class="btn outline" id="wizBtnCancelAuth">${esc(tr('cancel'))}</button>
+                </div>
+                <a class="btn outline full" style="padding:7px 10px;font-size:12px;text-decoration:none" href="${esc(t.pending_auth_url)}" target="_blank">${esc(tr('auth_reopen_browser'))}</a>
+              `) : !isAuth ? `
+                <button class="btn cyan full" style="padding:8px 12px" data-wiz-signin="${c.id}">${esc(tr('sign_in'))}</button>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+        ${!canFinish ? `<p class="muted" style="color:var(--amber);font-size:12px">${esc(tr('wiz_need_one_signin'))}</p>` : ''}
+        <button class="btn emerald full" id="wizBtnFinish" ${canFinish ? '' : 'disabled'}>${esc(tr('wiz_finish_btn'))}</button>
+      `;
+    }
+
+    const box = $('setupWizardBox');
+    box.innerHTML = `
+      <div class="wiz-head">
+        <div class="card-title" style="font-size:17px">${esc(tr('wiz_title'))}</div>
+        <button class="icon-btn ghost" id="wizBtnClose" title="${esc(tr('close'))}">✕</button>
+      </div>
+      ${stepperHtml}
+      ${bodyHtml}
+    `;
+
+    if ($('wizTermLog')) $('wizTermLog').scrollTop = $('wizTermLog').scrollHeight;
+
+    $('wizBtnClose').onclick = closeSetupWizard;
+    if ($('wizBtnOpenDev')) $('wizBtnOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
+    if ($('wizBtnConnect')) $('wizBtnConnect').onclick = async () => {
+      $('wizBtnConnect').disabled = true;
+      $('wizBtnConnect').textContent = tr('running_dots');
+      await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+      lastWizSig = '';
+      pollOnce();
+    };
+    box.querySelectorAll('[data-wiz-backend]').forEach((b) => {
+      b.onclick = async () => {
+        await api('/ui/linux/backend', { method: 'POST', body: JSON.stringify({ backend: b.dataset.wizBackend }) });
+        lastWizSig = '';
+        pollOnce();
+      };
+    });
+    box.querySelectorAll('[data-wiz-cli-cb]').forEach((cb) => {
+      cb.onchange = () => {
+        const id = cb.dataset.wizCliCb;
+        if (cb.checked) wizSelectedClis.add(id);
+        else wizSelectedClis.delete(id);
+        renderSetupWizard(uiState, true);
+      };
+    });
+    const startWizInstall = async () => {
+      if (wizSelectedClis.size === 0) return;
+      wizStep = 3;
+      wizStartedInstall = true;
+      lastWizSig = '';
+      await api('/ui/adb/auto_setup', { method: 'POST', body: JSON.stringify({ clis: Array.from(wizSelectedClis) }) });
+      pollOnce();
+    };
+    if ($('wizBtnStartInstall')) $('wizBtnStartInstall').onclick = startWizInstall;
+    if ($('wizBtnRetryInstall')) $('wizBtnRetryInstall').onclick = startWizInstall;
+    if ($('wizBtnBack2')) $('wizBtnBack2').onclick = () => { wizStep = 2; wizStartedInstall = false; renderSetupWizard(uiState, true); };
+    if ($('wizToggleTerm')) $('wizToggleTerm').onchange = (ev) => { wizShowTerm = !!ev.target.checked; renderSetupWizard(uiState, true); };
+    if ($('wizBtnAvfOpen')) $('wizBtnAvfOpen').onclick = async () => {
+      navigator.clipboard?.writeText(t.avf_setup_cmd || '').catch(() => {});
+      await api('/ui/linux/avf_open_terminal', { method: 'POST' });
+    };
+    if ($('wizBtnAvfProbe')) $('wizBtnAvfProbe').onclick = async () => {
+      $('wizBtnAvfProbe').disabled = true;
+      await api('/ui/linux/avf_probe', { method: 'POST' });
+      lastWizSig = '';
+      pollOnce();
+    };
+    box.querySelectorAll('[data-wiz-signin]').forEach((btn) => {
+      btn.onclick = () => {
+        const cid = btn.dataset.wizSignin;
+        const c = CLIS.find((x) => x.id === cid);
+        if (c) openSignInModal(c, false);
+      };
+    });
+    if ($('wizBtnSubmitCode')) $('wizBtnSubmitCode').onclick = async () => {
+      const inp = $('wizAuthCodeInput');
+      const code = inp ? inp.value.trim() : '';
+      if (!code) return;
+      const cid = $('wizBtnSubmitCode').dataset.authCli;
+      if (inp) inp.blur();
+      $('wizBtnSubmitCode').disabled = true;
+      if (uiState && uiState.termux) {
+        uiState.termux.auth_code_submitted = true;
+        renderSetupWizard(uiState, true);
+      }
+      await api('/ui/cli/submit_code', { method: 'POST', body: JSON.stringify({ cli: cid, code }) });
+      lastWizSig = '';
+      pollOnce();
+    };
+    if ($('wizBtnCancelAuth')) $('wizBtnCancelAuth').onclick = async () => {
+      await api('/ui/cli/cancel_auth', { method: 'POST' });
+      lastWizSig = '';
+      pollOnce();
+    };
+    if ($('wizBtnFinish')) $('wizBtnFinish').onclick = () => {
+      closeSetupWizard();
+      switchTab('agent');
+    };
   }
 
   /* Draggable 2-Pane Split Resizer (PC / Tablet) */

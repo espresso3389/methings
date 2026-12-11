@@ -745,8 +745,17 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/ui/adb/auto_setup" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    val clis = mutableListOf<String>()
+                    val arr = req?.optJSONArray("clis")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val id = arr.optString(i, "").trim()
+                            if (id.isNotEmpty()) clis.add(id)
+                        }
+                    }
                     bgScope.launch {
-                        app.toolRegistry.localAdbController.runOneTapAutoSetup(app.termuxBootstrap)
+                        app.toolRegistry.localAdbController.runOneTapAutoSetup(app.termuxBootstrap, clis)
                     }
                     200 to JSONObject().put("ok", true).put("started", true).toString()
                 }

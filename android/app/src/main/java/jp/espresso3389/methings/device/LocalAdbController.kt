@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
+import jp.espresso3389.methings.service.CliHarness
 import jp.espresso3389.methings.service.LinuxBackend
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -78,9 +80,24 @@ class LocalAdbController(private val context: Context) {
     @Volatile private var discoveredPairingHost: String? = null
     private val discoveredPairingPort = AtomicInteger(0)
     @Volatile private var autoSetupRunning: Boolean = false
+    @Volatile private var autoSetupDone: Boolean = false
     @Volatile private var autoSetupProgress: Int = 0
     @Volatile private var autoSetupLabel: String? = null
     @Volatile private var autoSetupError: String? = null
+    private val setupLogLock = Any()
+    private val autoSetupLogs = ArrayDeque<String>()
+
+    private fun appendSetupLog(line: String) {
+        val clean = line.trim()
+        if (clean.isEmpty()) return
+        val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(Date())
+        synchronized(setupLogLock) {
+            val formatted = "[$ts] $clean"
+            if (autoSetupLogs.lastOrNull() == formatted) return
+            autoSetupLogs.addLast(formatted)
+            while (autoSetupLogs.size > 150) autoSetupLogs.removeFirst()
+        }
+    }
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -498,24 +515,33 @@ class LocalAdbController(private val context: Context) {
      * 3) Grants RUN_COMMAND, enables Termux allow-external-apps=true via run-as, and reloads Termux.
      * 4) Starts Ubuntu base environment bootstrap if not yet ready.
      */
-    suspend fun runOneTapAutoSetup(termuxBootstrap: TermuxBootstrapManager): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun runOneTapAutoSetup(
+        termuxBootstrap: TermuxBootstrapManager,
+        selectedCliIds: List<String> = emptyList(),
+    ): Result<String> = withContext(Dispatchers.IO) {
         if (autoSetupRunning) return@withContext Result.failure(IllegalStateException("Auto-setup already running"))
         if (!isEnabled()) return@withContext Result.failure(IllegalStateException("Built-in Wireless ADB is disabled"))
         autoSetupRunning = true
+        autoSetupDone = false
         autoSetupProgress = 5
         autoSetupError = null
         autoSetupLabel = "Connecting to Wireless ADB..."
+        synchronized(setupLogLock) { autoSetupLogs.clear() }
+        appendSetupLog("Auto-setup started (CLIs: ${if (selectedCliIds.isEmpty()) "none" else selectedCliIds.joinToString(",")})")
         try {
             val connected = synchronized(connLock) { ensureConnectedLocked() }
             if (!connected) {
                 val msg = "Wireless ADB not connected. Pair/Connect first."
                 autoSetupError = msg
+                appendSetupLog("ERROR: $msg")
                 return@withContext Result.failure(IllegalStateException(msg))
             }
+            appendSetupLog("Wireless ADB connected (UID 2000).")
 
             // 1) All Android permissions, AppOps, Accessibility, Notification Listener, Battery & Phantom Process Killer fix
-            autoSetupProgress = 18
-            autoSetupLabel = "[1/4] Granting Android permissions & services..."
+            autoSetupProgress = 12
+            autoSetupLabel = "Granting Android permissions & services..."
+            appendSetupLog("Granting Android permissions, AppOps, Accessibility, Notification Listener & battery whitelist...")
             val pkg = context.packageName
             val a11yComp = "$pkg/jp.espresso3389.methings.accessibility.AgentAccessibilityService"
             val notifComp = "$pkg/jp.espresso3389.methings.notification.AgentNotificationListener"
@@ -558,135 +584,242 @@ class LocalAdbController(private val context: Context) {
                 echo PERMS_OK
             """.trimIndent()
             execShell(permCmd, timeoutMs = 20_000L)
+            appendSetupLog("Android permissions & services configured.")
+
+            val selectedClis = selectedCliIds.mapNotNull { id ->
+                CliHarness.entries.firstOrNull { it.id == id }
+            }.distinct()
 
             // If user selected Android Linux Terminal (AVF), skip Termux install/bootstrap
             if (termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL) {
-                autoSetupProgress = 85
-                autoSetupLabel = "[2/2] Configuring Android Linux Terminal..."
+                autoSetupProgress = 35
+                autoSetupLabel = "Checking Android Linux Terminal..."
+                appendSetupLog("Backend = Linux Terminal (AVF). Whitelisting terminal app...")
                 execShell("dumpsys deviceidle whitelist +com.android.virtualization.terminal 2>/dev/null || true", timeoutMs = 8_000L)
+                val avfOk = termuxBootstrap.probeLinuxTerminal()
                 termuxBootstrap.refreshStatus()
-                autoSetupProgress = 100
-                autoSetupLabel = "Permissions granted! Use the Linux Terminal card below to connect."
-                appendAudit("AUTO_SETUP completed (linux_terminal)")
-                return@withContext Result.success("1-Tap Auto-Setup complete! All permissions granted for Linux Terminal.")
-            }
-
-            // 2) Install Termux silently if missing
-            autoSetupProgress = 38
-            autoSetupLabel = "[2/4] Checking Termux..."
-            val termuxCheck = execShell("pm list packages com.termux", timeoutMs = 8_000L)
-            if (!termuxCheck.stdout.contains("package:com.termux")) {
-                autoSetupLabel = "[2/4] Downloading official Termux arm64 APK..."
-                var apkUrl = "https://github.com/termux/termux-app/releases/download/v0.118.1/termux-app_v0.118.1+github-debug_arm64-v8a.apk"
-                runCatching {
-                    val relReq = Request.Builder()
-                        .url("https://api.github.com/repos/termux/termux-app/releases/latest")
-                        .header("User-Agent", "methings-auto-setup")
-                        .build()
-                    httpClient.newCall(relReq).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val j = JSONObject(resp.body?.string().orEmpty())
-                            val assets = j.optJSONArray("assets")
-                            if (assets != null) {
-                                for (i in 0 until assets.length()) {
-                                    val a = assets.optJSONObject(i) ?: continue
-                                    val name = a.optString("name", "")
-                                    if (name.contains("arm64-v8a") && name.endsWith(".apk")) {
-                                        val u = a.optString("browser_download_url", "")
-                                        if (u.startsWith("https://")) {
-                                            apkUrl = u
-                                            break
+                if (!avfOk) {
+                    autoSetupProgress = 50
+                    autoSetupLabel = "Waiting for Linux Terminal connection..."
+                    appendSetupLog("Linux Terminal runner not reachable yet. Complete one-time setup in Linux Terminal.")
+                    appendAudit("AUTO_SETUP perms ok, waiting linux_terminal")
+                    return@withContext Result.success("Permissions granted. Connect Linux Terminal to install CLIs.")
+                }
+                appendSetupLog("Linux Terminal connected!")
+            } else {
+                // 2) Install Termux silently if missing
+                autoSetupProgress = 22
+                autoSetupLabel = "Checking Termux..."
+                val termuxCheck = execShell("pm list packages com.termux", timeoutMs = 8_000L)
+                if (!termuxCheck.stdout.contains("package:com.termux")) {
+                    autoSetupLabel = "Downloading official Termux arm64 APK..."
+                    appendSetupLog("Termux not installed. Downloading official GitHub arm64 APK...")
+                    var apkUrl = "https://github.com/termux/termux-app/releases/download/v0.118.1/termux-app_v0.118.1+github-debug_arm64-v8a.apk"
+                    runCatching {
+                        val relReq = Request.Builder()
+                            .url("https://api.github.com/repos/termux/termux-app/releases/latest")
+                            .header("User-Agent", "methings-auto-setup")
+                            .build()
+                        httpClient.newCall(relReq).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                val j = JSONObject(resp.body?.string().orEmpty())
+                                val assets = j.optJSONArray("assets")
+                                if (assets != null) {
+                                    for (i in 0 until assets.length()) {
+                                        val a = assets.optJSONObject(i) ?: continue
+                                        val name = a.optString("name", "")
+                                        if (name.contains("arm64-v8a") && name.endsWith(".apk")) {
+                                            val u = a.optString("browser_download_url", "")
+                                            if (u.startsWith("https://")) {
+                                                apkUrl = u
+                                                break
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                val tmpApk = File(context.cacheDir, "termux_auto_setup.apk")
-                val dlReq = Request.Builder().url(apkUrl).header("User-Agent", "methings-auto-setup").build()
-                httpClient.newCall(dlReq).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("Termux download HTTP ${resp.code}")
-                    resp.body!!.byteStream().use { ins -> tmpApk.outputStream().use { out -> ins.copyTo(out) } }
-                }
-                val header = ByteArray(2)
-                val headerRead = tmpApk.inputStream().use { it.read(header) }
-                if (tmpApk.length() < 1_000_000L || headerRead < 2 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
-                    val sz = tmpApk.length()
+                    val tmpApk = File(context.cacheDir, "termux_auto_setup.apk")
+                    val dlReq = Request.Builder().url(apkUrl).header("User-Agent", "methings-auto-setup").build()
+                    httpClient.newCall(dlReq).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IllegalStateException("Termux download HTTP ${resp.code}")
+                        resp.body!!.byteStream().use { ins -> tmpApk.outputStream().use { out -> ins.copyTo(out) } }
+                    }
+                    val header = ByteArray(2)
+                    val headerRead = tmpApk.inputStream().use { it.read(header) }
+                    if (tmpApk.length() < 1_000_000L || headerRead < 2 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+                        val sz = tmpApk.length()
+                        runCatching { tmpApk.delete() }
+                        throw IllegalStateException("Downloaded Termux APK is invalid (size=$sz bytes, url=$apkUrl)")
+                    }
+                    appendSetupLog("Downloaded Termux APK (${tmpApk.length() / 1024 / 1024} MB). Installing silently...")
+                    autoSetupProgress = 32
+                    autoSetupLabel = "Installing Termux silently via ADB..."
+                    val remoteTermux = "/data/local/tmp/methings_termux_setup.apk"
+                    val stageRes = stageFileViaAdb(tmpApk, remoteTermux)
                     runCatching { tmpApk.delete() }
-                    throw IllegalStateException("Downloaded Termux APK is invalid (size=$sz bytes, url=$apkUrl)")
+                    if (stageRes.isFailure) {
+                        throw stageRes.exceptionOrNull() ?: IllegalStateException("Failed to stage Termux APK")
+                    }
+                    val instRes = execShell("pm install -r -g $remoteTermux; RC=\$?; rm -f $remoteTermux; exit \$RC", timeoutMs = 60_000L)
+                    if (!instRes.ok) {
+                        throw IllegalStateException("Termux pm install failed: ${instRes.stdout}")
+                    }
+                    appendSetupLog("Termux installed successfully.")
+                } else {
+                    appendSetupLog("Termux already installed (skipped).")
                 }
-                autoSetupProgress = 55
-                autoSetupLabel = "[2/4] Installing Termux silently via ADB..."
-                val remoteTermux = "/data/local/tmp/methings_termux_setup.apk"
-                val stageRes = stageFileViaAdb(tmpApk, remoteTermux)
-                runCatching { tmpApk.delete() }
-                if (stageRes.isFailure) {
-                    throw stageRes.exceptionOrNull() ?: IllegalStateException("Failed to stage Termux APK")
+
+                // 3) Configure Termux RUN_COMMAND + allow-external-apps=true via run-as, and initialize Termux bootstrap if freshly installed
+                autoSetupProgress = 38
+                autoSetupLabel = "Configuring Termux external-apps & permissions..."
+                val termuxCfgCmd = """
+                    pm grant $pkg com.termux.permission.RUN_COMMAND 2>/dev/null || true
+                    dumpsys deviceidle whitelist +com.termux 2>/dev/null || true
+                    run-as com.termux sh -c 'mkdir -p /data/data/com.termux/files/home/.termux; (grep -qxF "allow-external-apps=true" /data/data/com.termux/files/home/.termux/termux.properties 2>/dev/null || echo "allow-external-apps=true" >> /data/data/com.termux/files/home/.termux/termux.properties)' 2>/dev/null || true
+                    am force-stop com.termux 2>/dev/null || true
+                    echo TERMUX_CFG_OK
+                """.trimIndent()
+                execShell(termuxCfgCmd, timeoutMs = 15_000L)
+
+                val bashCheck = execShell("run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash && echo BASH_READY", timeoutMs = 8_000L)
+                if (!bashCheck.stdout.contains("BASH_READY")) {
+                    autoSetupProgress = 42
+                    autoSetupLabel = "Initializing Termux bootstrap (auto-returning)..."
+                    appendSetupLog("Launching Termux once to unpack usr/bin/bash bootstrap...")
+                    execShell("am start -n com.termux/.app.TermuxActivity", timeoutMs = 8_000L)
+                    var bashReady = false
+                    for (attempt in 1..30) {
+                        delay(1500L)
+                        val chk = execShell("run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash && echo BASH_READY", timeoutMs = 6_000L)
+                        if (chk.stdout.contains("BASH_READY")) {
+                            bashReady = true
+                            break
+                        }
+                    }
+                    if (!bashReady) {
+                        throw IllegalStateException("Termux bootstrap did not complete in time. Open Termux once and retry Auto-Setup.")
+                    }
+                    delay(1200L)
+                    execShell(
+                        "run-as com.termux sh -c 'mkdir -p /data/data/com.termux/files/home/.termux; (grep -qxF \"allow-external-apps=true\" /data/data/com.termux/files/home/.termux/termux.properties 2>/dev/null || echo \"allow-external-apps=true\" >> /data/data/com.termux/files/home/.termux/termux.properties)' 2>/dev/null || true; " +
+                            "am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
+                        timeoutMs = 10_000L,
+                    )
+                    delay(800L)
+                    appendSetupLog("Termux bootstrap unpacked & returned to me.things.")
+                } else {
+                    appendSetupLog("Termux bootstrap & external-apps ready (skipped).")
                 }
-                val instRes = execShell("pm install -r -g $remoteTermux; RC=\$?; rm -f $remoteTermux; exit \$RC", timeoutMs = 60_000L)
-                if (!instRes.ok) {
-                    throw IllegalStateException("Termux pm install failed: ${instRes.stdout}")
+                termuxBootstrap.markExternalAppsReadyManually()
+                termuxBootstrap.refreshStatus()
+
+                // 4) Install Ubuntu base environment and wait until ready
+                autoSetupProgress = 48
+                val tState = termuxBootstrap.status.value
+                if (!tState.baseUbuntuReady) {
+                    if (tState.runningJobLabel == null) {
+                        autoSetupLabel = "Installing Ubuntu base environment..."
+                        appendSetupLog("Starting Ubuntu base environment setup (proot-distro + Node.js)...")
+                        val r = termuxBootstrap.installBaseUbuntu()
+                        if (r.isFailure) {
+                            throw IllegalStateException("Ubuntu setup failed to start: ${r.exceptionOrNull()?.message}")
+                        }
+                    } else {
+                        appendSetupLog("Ubuntu setup already in progress; waiting...")
+                    }
+                    var lastSeenLog = ""
+                    val deadline = System.currentTimeMillis() + 12 * 60_000L
+                    while (System.currentTimeMillis() < deadline) {
+                        delay(1500L)
+                        val cur = termuxBootstrap.status.value
+                        val live = cur.runningJobLabel ?: cur.statusText
+                        if (live.isNotBlank() && live != lastSeenLog) {
+                            lastSeenLog = live
+                            autoSetupLabel = live
+                            appendSetupLog(live)
+                        }
+                        if (cur.jobProgress > 0) {
+                            autoSetupProgress = 48 + (cur.jobProgress * 22 / 100)
+                        }
+                        if (cur.baseUbuntuReady && cur.runningJobLabel == null) {
+                            appendSetupLog("Ubuntu base environment ready!")
+                            break
+                        }
+                        if (cur.runningJobLabel == null && !cur.baseUbuntuReady) {
+                            val err = cur.errorText ?: "Ubuntu base setup stopped unexpectedly."
+                            throw IllegalStateException(err)
+                        }
+                    }
+                    if (!termuxBootstrap.status.value.baseUbuntuReady) {
+                        throw IllegalStateException("Ubuntu base setup timed out.")
+                    }
+                } else {
+                    appendSetupLog("Ubuntu base environment already ready (skipped).")
                 }
             }
 
-            // 3) Configure Termux RUN_COMMAND + allow-external-apps=true via run-as, and initialize Termux bootstrap if freshly installed
+            // 5) Install selected CLI harnesses (skip already-installed ones)
             autoSetupProgress = 72
-            autoSetupLabel = "[3/4] Configuring Termux external-apps & permissions..."
-            val termuxCfgCmd = """
-                pm grant $pkg com.termux.permission.RUN_COMMAND 2>/dev/null || true
-                dumpsys deviceidle whitelist +com.termux 2>/dev/null || true
-                run-as com.termux sh -c 'mkdir -p /data/data/com.termux/files/home/.termux; (grep -qxF "allow-external-apps=true" /data/data/com.termux/files/home/.termux/termux.properties 2>/dev/null || echo "allow-external-apps=true" >> /data/data/com.termux/files/home/.termux/termux.properties)' 2>/dev/null || true
-                am force-stop com.termux 2>/dev/null || true
-                echo TERMUX_CFG_OK
-            """.trimIndent()
-            execShell(termuxCfgCmd, timeoutMs = 15_000L)
-
-            val bashCheck = execShell("run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash && echo BASH_READY", timeoutMs = 8_000L)
-            if (!bashCheck.stdout.contains("BASH_READY")) {
-                autoSetupProgress = 80
-                autoSetupLabel = "[3/4] Initializing Termux bootstrap (auto-returning)..."
-                execShell("am start -n com.termux/.app.TermuxActivity", timeoutMs = 8_000L)
-                var bashReady = false
-                for (attempt in 1..30) {
-                    delay(1500L)
-                    val chk = execShell("run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash && echo BASH_READY", timeoutMs = 6_000L)
-                    if (chk.stdout.contains("BASH_READY")) {
-                        bashReady = true
-                        break
+            termuxBootstrap.syncRealCliStates(force = true)
+            delay(800L)
+            if (selectedClis.isNotEmpty()) {
+                val perCliSpan = 26 / selectedClis.size.coerceAtLeast(1)
+                selectedClis.forEachIndexed { idx, cli ->
+                    val baseProg = 72 + idx * perCliSpan
+                    autoSetupProgress = baseProg
+                    val curInstalled = termuxBootstrap.status.value.installedClis
+                    if (cli in curInstalled) {
+                        appendSetupLog("${cli.displayName}: already installed (skipped).")
+                    } else {
+                        autoSetupLabel = "Installing ${cli.displayName}..."
+                        appendSetupLog("Installing ${cli.displayName}...")
+                        val ir = termuxBootstrap.installCli(cli)
+                        if (ir.isFailure) {
+                            throw IllegalStateException("${cli.displayName} install failed to start: ${ir.exceptionOrNull()?.message}")
+                        }
+                        var lastSeenLog = ""
+                        val deadline = System.currentTimeMillis() + 8 * 60_000L
+                        while (System.currentTimeMillis() < deadline) {
+                            delay(1500L)
+                            val cur = termuxBootstrap.status.value
+                            val live = cur.runningJobLabel ?: cur.statusText
+                            if (live.isNotBlank() && live != lastSeenLog) {
+                                lastSeenLog = live
+                                autoSetupLabel = live
+                                appendSetupLog(live)
+                            }
+                            if (cur.jobProgress > 0) {
+                                autoSetupProgress = baseProg + (cur.jobProgress * perCliSpan / 100)
+                            }
+                            if (cur.installingCli == null && cur.runningJobLabel == null) {
+                                if (cli in cur.installedClis) {
+                                    appendSetupLog("${cli.displayName} installed successfully!")
+                                } else {
+                                    val err = cur.errorText ?: "${cli.displayName} installation did not complete."
+                                    throw IllegalStateException(err)
+                                }
+                                break
+                            }
+                        }
                     }
                 }
-                if (!bashReady) {
-                    throw IllegalStateException("Termux bootstrap did not complete in time. Open Termux once and retry Auto-Setup.")
+                if (termuxBootstrap.status.value.authenticatedClis.isEmpty()) {
+                    termuxBootstrap.selectActiveCli(selectedClis.first())
                 }
-                // Wait briefly for Termux initial session setup, then return to me.things
-                delay(1200L)
-                execShell(
-                    "run-as com.termux sh -c 'mkdir -p /data/data/com.termux/files/home/.termux; (grep -qxF \"allow-external-apps=true\" /data/data/com.termux/files/home/.termux/termux.properties 2>/dev/null || echo \"allow-external-apps=true\" >> /data/data/com.termux/files/home/.termux/termux.properties)' 2>/dev/null || true; " +
-                        "am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
-                    timeoutMs = 10_000L,
-                )
-                delay(800L)
             }
-            termuxBootstrap.markExternalAppsReadyManually()
-            termuxBootstrap.refreshStatus()
 
-            // 4) Start Ubuntu base bootstrap if needed
-            autoSetupProgress = 90
-            val tState = termuxBootstrap.status.value
-            if (!tState.baseUbuntuReady && tState.runningJobLabel == null) {
-                autoSetupLabel = "[4/4] Starting Ubuntu base environment setup..."
-                termuxBootstrap.installBaseUbuntu()
-            } else {
-                autoSetupLabel = "[4/4] All permissions & Termux ready!"
-                termuxBootstrap.syncRealCliStates(force = true)
-            }
             autoSetupProgress = 100
-            appendAudit("AUTO_SETUP completed")
-            Result.success("1-Tap Auto-Setup complete! All permissions granted and Termux configured.")
+            autoSetupDone = true
+            autoSetupLabel = "Setup complete!"
+            appendSetupLog("All setup steps completed!")
+            appendAudit("AUTO_SETUP completed clis=${selectedClis.joinToString(",") { it.id }}")
+            Result.success("1-Tap Auto-Setup complete!")
         } catch (e: Exception) {
             val msg = e.message ?: e.javaClass.simpleName
             autoSetupError = msg
+            appendSetupLog("ERROR: $msg")
             appendAudit("AUTO_SETUP error: $msg")
             Result.failure(e)
         } finally {
@@ -705,9 +838,15 @@ class LocalAdbController(private val context: Context) {
         put("discovered_pairing_port", discoveredPairingPort.get())
         put("last_error", lastError ?: JSONObject.NULL)
         put("auto_setup_running", autoSetupRunning)
+        put("auto_setup_done", autoSetupDone)
         put("auto_setup_progress", autoSetupProgress)
         put("auto_setup_label", autoSetupLabel ?: JSONObject.NULL)
         put("auto_setup_error", autoSetupError ?: JSONObject.NULL)
+        val logsArr = JSONArray()
+        synchronized(setupLogLock) {
+            autoSetupLogs.forEach { logsArr.put(it) }
+        }
+        put("auto_setup_logs", logsArr)
     }
 
     private fun appendAudit(line: String) {
