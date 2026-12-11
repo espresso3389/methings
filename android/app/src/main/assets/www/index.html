@@ -1275,22 +1275,30 @@
       border-color: rgba(52, 211, 153, 0.45);
       background: rgba(52, 211, 153, 0.07);
     }
-    .wiz-term-toggle {
+    .wiz-term-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 8px 10px;
+      width: 100%;
+      padding: 8px 11px;
       border-radius: 10px;
       background: var(--surface-2);
       border: 1px solid var(--border);
       font-size: 12px;
+      font-weight: 500;
       color: var(--ink-dim);
       cursor: pointer;
     }
-    .wiz-term-toggle input {
-      accent-color: var(--cyan);
-      width: 16px;
-      height: 16px;
+    .wiz-term-head .wiz-chev {
+      width: 15px;
+      height: 15px;
+      color: var(--ink-muted);
+      transition: transform 150ms ease;
+      flex-shrink: 0;
+    }
+    .wiz-term-head.open .wiz-chev {
+      transform: rotate(90deg);
+      color: var(--cyan);
     }
   </style>
 </head>
@@ -1695,7 +1703,7 @@
       upd_already_latest: 'Already up to date.',
       upd_up_to_date_btn: 'Up to Date',
       backend_termux: 'Termux',
-      backend_avf: 'Linux Terminal (AVF · Experimental)',
+      backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'Android Linux Terminal is not enabled on this device. Enable "Linux development environment" in Developer Options.',
       avf_setup_desc: 'Experimental: Android Linux Terminal may suspend the VM in the background. Paste this 1-line command into Terminal to install the Debian runner (port 33395 + local MCP proxy).',
       avf_copy_open: 'Copy Command & Open Terminal',
@@ -1986,7 +1994,7 @@
       upd_already_latest: 'すでに最新版です。',
       upd_up_to_date_btn: '最新版です',
       backend_termux: 'Termux',
-      backend_avf: 'Linux Terminal (AVF・実験的)',
+      backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'この端末では Android 標準 Linux Terminal が有効になっていません。開発者オプションで「Linux 開発環境」を ON にしてください。',
       avf_setup_desc: '実験的機能：Android 標準 Linux Terminal はバックグラウンドで VM が一時停止することがあります。以下の 1 行を Terminal に貼り付けて実行すると、Debian ランナー（ポート 33395＋ローカル MCP プロキシ）を導入します。',
       avf_copy_open: 'コマンドをコピーして Terminal を開く',
@@ -4418,11 +4426,21 @@
   let wizSelectedClis = new Set(['agy']);
   let wizShowTerm = false;
   let wizStartedInstall = false;
+  let wizLastAvfProbeAt = 0;
+  let wizAutoResumedAvf = false;
   let lastWizSig = '';
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && wizOpen && wizStep === 3 && uiState && uiState.termux && uiState.termux.backend === 'linux_terminal' && !uiState.termux.linux_terminal_ready) {
+      wizLastAvfProbeAt = Date.now();
+      api('/ui/linux/avf_probe', { method: 'POST' }).then(() => pollOnce()).catch(() => {});
+    }
+  });
 
   function openSetupWizard() {
     wizOpen = true;
     wizStartedInstall = false;
+    wizAutoResumedAvf = false;
     lastWizSig = '';
     const st = uiState;
     if (st) {
@@ -4476,7 +4494,21 @@
     if (wizStep === 3 && wizStartedInstall && !adb.auto_setup_running && adb.auto_setup_done && !adb.auto_setup_error) {
       wizStep = 4;
       wizStartedInstall = false;
+      wizAutoResumedAvf = false;
       force = true;
+    }
+    // Step 3 Linux Terminal auto-probe & auto-resume once connected
+    if (wizStep === 3 && isAvf && !adb.auto_setup_running && !adb.auto_setup_done && !adb.auto_setup_error) {
+      if (!t.linux_terminal_ready) {
+        if (Date.now() - wizLastAvfProbeAt > 2500) {
+          wizLastAvfProbeAt = Date.now();
+          api('/ui/linux/avf_probe', { method: 'POST' }).catch(() => {});
+        }
+      } else if (!wizAutoResumedAvf && wizSelectedClis.size > 0) {
+        wizAutoResumedAvf = true;
+        wizStartedInstall = true;
+        api('/ui/adb/auto_setup', { method: 'POST', body: JSON.stringify({ clis: Array.from(wizSelectedClis) }) }).catch(() => {});
+      }
     }
 
     const sig = JSON.stringify([
@@ -4592,15 +4624,15 @@
             <button class="btn outline" id="wizBtnAvfProbe">${esc(tr('avf_check_conn'))}</button>
           </div>
         ` : ''}
-        <label class="wiz-term-toggle">
+        <button type="button" class="wiz-term-head ${wizShowTerm ? 'open' : ''}" id="wizToggleTerm">
           <span>${esc(tr('wiz_show_term'))}</span>
-          <input type="checkbox" id="wizToggleTerm" ${wizShowTerm ? 'checked' : ''} />
-        </label>
+          <svg class="wiz-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
         ${wizShowTerm ? `<div class="terminal" id="wizTermLog" style="max-height:190px;overflow-y:auto">${esc(logs.join('\n') || 'Starting...')}</div>` : ''}
-        ${(!adb.auto_setup_running && (adb.auto_setup_error || needAvfManual)) ? `
+        ${(!adb.auto_setup_running && !adb.auto_setup_done) ? `
           <div class="btn-row">
             <button class="btn outline" id="wizBtnBack2">${esc(tr('wiz_back'))}</button>
-            <button class="btn emerald grow" id="wizBtnRetryInstall">${esc(needAvfManual ? tr('wiz_avf_continue') : tr('wiz_retry'))}</button>
+            <button class="btn emerald grow" id="wizBtnRetryInstall">${esc(adb.auto_setup_error ? tr('wiz_retry') : tr('wiz_avf_continue'))}</button>
           </div>
         ` : ''}
       `;
@@ -4696,9 +4728,9 @@
       pollOnce();
     };
     if ($('wizBtnStartInstall')) $('wizBtnStartInstall').onclick = startWizInstall;
-    if ($('wizBtnRetryInstall')) $('wizBtnRetryInstall').onclick = startWizInstall;
-    if ($('wizBtnBack2')) $('wizBtnBack2').onclick = () => { wizStep = 2; wizStartedInstall = false; renderSetupWizard(uiState, true); };
-    if ($('wizToggleTerm')) $('wizToggleTerm').onchange = (ev) => { wizShowTerm = !!ev.target.checked; renderSetupWizard(uiState, true); };
+    if ($('wizBtnRetryInstall')) $('wizBtnRetryInstall').onclick = () => { wizAutoResumedAvf = false; startWizInstall(); };
+    if ($('wizBtnBack2')) $('wizBtnBack2').onclick = () => { wizStep = 2; wizStartedInstall = false; wizAutoResumedAvf = false; renderSetupWizard(uiState, true); };
+    if ($('wizToggleTerm')) $('wizToggleTerm').onclick = () => { wizShowTerm = !wizShowTerm; renderSetupWizard(uiState, true); };
     if ($('wizBtnAvfOpen')) $('wizBtnAvfOpen').onclick = async () => {
       navigator.clipboard?.writeText(t.avf_setup_cmd || '').catch(() => {});
       await api('/ui/linux/avf_open_terminal', { method: 'POST' });
