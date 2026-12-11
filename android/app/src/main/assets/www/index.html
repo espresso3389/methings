@@ -2997,13 +2997,13 @@
           <span class="pill info">v${esc(st.status.app_version || '2.0')}</span>
         </div>
         <div id="appUpdStatus" class="muted" style="font-size:12px;margin-bottom:8px">
-          ${sh.ready
+          ${sz.ready
             ? 'Shizuku ON: 1タップで無ダイアログ自己更新＆自動再起動できます。'
             : 'methings.org から最新版を確認・インストールできます。'}
         </div>
         <div class="btn-row" style="margin-bottom:8px">
           <button class="btn outline grow" id="btnAppUpdCheck">更新確認</button>
-          <button class="btn ${sh.ready ? 'cyan' : 'outline'} grow" id="btnAppUpdInstall">${sh.ready ? 'Shizuku 自動更新 &amp; 再起動' : '最新版をインストール'}</button>
+          <button class="btn ${sz.ready ? 'cyan' : 'outline'} grow" id="btnAppUpdInstall">${sz.ready ? 'Shizuku 自動更新 &amp; 再起動' : '最新版をインストール'}</button>
         </div>
         <div class="btn-row">
           <button class="btn outline grow" id="btnWebGuide">Web セットアップガイド</button>
@@ -3060,10 +3060,10 @@
         const res = await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
         if (!res.ok) {
           box.textContent = `更新失敗: ${res.error || 'unknown'}`;
-          btn.disabled = false; btn.textContent = sh.ready ? 'Shizuku 自動更新 & 再起動' : '最新版をインストール';
+          btn.disabled = false; btn.textContent = sz.ready ? 'Shizuku 自動更新 & 再起動' : '最新版をインストール';
         } else if (!res.installing) {
           box.textContent = res.message || 'すでに最新版です。';
-          btn.disabled = false; btn.textContent = sh.ready ? 'Shizuku 自動更新 & 再起動' : '最新版をインストール';
+          btn.disabled = false; btn.textContent = sz.ready ? 'Shizuku 自動更新 & 再起動' : '最新版をインストール';
         } else {
           box.innerHTML = `<strong style="color:var(--emerald)">v${esc(res.target_version || '')} へ自己更新中...</strong> 数秒後に自動再起動します。`;
         }
