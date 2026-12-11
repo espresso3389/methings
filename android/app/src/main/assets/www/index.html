@@ -1534,6 +1534,7 @@
       upd_dl_status: 'Fetching APK from methings.org & verifying SHA-256...',
       upd_fail: 'Update failed: {err}',
       upd_already_latest: 'Already up to date.',
+      upd_up_to_date_btn: 'Up to Date',
       upd_restarting: 'Self-updating to v{ver}... Restarting automatically in a few seconds.',
       upd_started: 'Update started / restarting ({err})',
       lan_qr_title: 'LAN Remote QR Code',
@@ -1776,6 +1777,7 @@
       upd_dl_status: 'methings.org から APK を取得・SHA-256 検証中...',
       upd_fail: '更新失敗: {err}',
       upd_already_latest: 'すでに最新版です。',
+      upd_up_to_date_btn: '最新版です',
       upd_restarting: 'v{ver} へ自己更新中... 数秒後に自動再起動します。',
       upd_started: '更新開始または再起動中 ({err})',
       lan_qr_title: 'LAN リモート接続 QR',
@@ -3252,12 +3254,14 @@
   /* Settings & Setup Tab */
   let shizukuTestOutput = '';
   let aiCoreTestOutput = '';
+  let appUpdateInfo = null;
+  let appUpdateAutoChecked = false;
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const sz = st.shizuku || { installed: false, binder_alive: false, permission_granted: false, enabled: false, ready: false, mode: 'unavailable' };
     const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, ac, acOut: aiCoreTestOutput, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     lastSettingsSig = sig;
 
@@ -3606,11 +3610,19 @@
           <span class="pill info">v${esc(st.status.app_version || '2.0')}</span>
         </div>
         <div id="appUpdStatus" class="muted" style="font-size:12px;margin-bottom:8px">
-          ${sz.ready ? esc(tr('app_ota_shizuku')) : esc(tr('app_ota_manual'))}
+          ${appUpdateInfo && appUpdateInfo.ok
+            ? (appUpdateInfo.has_update
+                ? `<strong style="color:var(--cyan)">${esc(tr('upd_new_ver', { ver: appUpdateInfo.latest_version }))}</strong>${appUpdateInfo.notes ? ` — ${esc(appUpdateInfo.notes)}` : ''}`
+                : esc(tr('upd_up_to_date', { cur: appUpdateInfo.current_version, lat: appUpdateInfo.latest_version })))
+            : (sz.ready ? esc(tr('app_ota_shizuku')) : esc(tr('app_ota_manual')))}
         </div>
         <div class="btn-row" style="margin-bottom:8px">
           <button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>
-          <button class="btn ${sz.ready ? 'cyan' : 'outline'} grow" id="btnAppUpdInstall">${sz.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn'))}</button>
+          <button class="btn ${appUpdateInfo?.has_update ? (sz.ready ? 'cyan' : 'emerald') : 'outline'} grow" id="btnAppUpdInstall" ${appUpdateInfo?.has_update ? '' : 'disabled'}>${
+            appUpdateInfo?.has_update
+              ? (sz.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn')))
+              : (appUpdateInfo?.ok ? esc(tr('upd_up_to_date_btn')) : (sz.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn'))))
+          }</button>
         </div>
         <div class="btn-row">
           <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
@@ -3643,25 +3655,33 @@
     };
 
     // Bind App OTA Update actions
-    if ($('btnAppUpdCheck')) $('btnAppUpdCheck').onclick = async () => {
+    const runAppUpdateCheck = async (showSpinner = true) => {
       const btn = $('btnAppUpdCheck');
       const box = $('appUpdStatus');
-      btn.disabled = true; btn.textContent = tr('checking');
+      if (showSpinner && btn) { btn.disabled = true; btn.textContent = tr('checking'); }
       try {
         const res = await api('/ui/app_update/check', { method: 'POST' });
+        appUpdateInfo = res;
         if (!res.ok) {
-          box.textContent = tr('upd_check_err', { err: res.error || 'unknown' });
-        } else if (res.has_update) {
-          box.innerHTML = `<strong style="color:var(--cyan)">${esc(tr('upd_new_ver', { ver: res.latest_version }))}</strong>${res.notes ? ` — ${esc(res.notes)}` : ''}`;
+          if (box) box.textContent = tr('upd_check_err', { err: res.error || 'unknown' });
         } else {
-          box.textContent = tr('upd_up_to_date', { cur: res.current_version, lat: res.latest_version });
+          lastSettingsSig = '';
+          if (uiState) renderSettings(uiState, true);
         }
       } catch (e) {
-        box.textContent = tr('upd_check_fail', { err: e.message });
+        if (box) box.textContent = tr('upd_check_fail', { err: e.message });
       } finally {
-        btn.disabled = false; btn.textContent = tr('check_updates');
+        if (showSpinner && $('btnAppUpdCheck')) {
+          $('btnAppUpdCheck').disabled = false;
+          $('btnAppUpdCheck').textContent = tr('check_updates');
+        }
       }
     };
+    if (!appUpdateAutoChecked) {
+      appUpdateAutoChecked = true;
+      runAppUpdateCheck(false);
+    }
+    if ($('btnAppUpdCheck')) $('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
     if ($('btnAppUpdInstall')) $('btnAppUpdInstall').onclick = async () => {
       const btn = $('btnAppUpdInstall');
       const box = $('appUpdStatus');
@@ -3917,8 +3937,11 @@
       $('statusLabel').textContent = running
         ? (st.status.status_text || tr('running_dots'))
         : (agentReady ? 'READY' : tr('setup_needed'));
-      const cliObj = CLIS.find((c) => c.id === st.termux.selected_cli) || CLIS[0];
+      const authedList = st.termux.authenticated_clis || [];
+      const effCliId = authedList.includes(st.termux.selected_cli) ? st.termux.selected_cli : (authedList[0] || st.termux.selected_cli);
+      const cliObj = CLIS.find((c) => c.id === effCliId) || CLIS[0];
       $('activeAgentIcon').src = cliObj.icon;
+      $('btnAgentPicker').style.display = agentReady ? '' : 'none';
 
       // Gate composer when no External CLI harness / built-in LLM is ready
       const ci = $('chatInput');
