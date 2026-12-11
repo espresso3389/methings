@@ -413,42 +413,9 @@ class LocalAdbController(private val context: Context) {
         val expectedBytes = apkFile.length()
         appendAudit("SELF_UPDATE start bytes=$expectedBytes file=${apkFile.name}")
 
-        synchronized(connLock) {
-            if (!ensureConnectedLocked()) {
-                return@withContext Result.failure(IllegalStateException("Wireless ADB not connected"))
-            }
-            try {
-                // 1) Stream APK into /data/local/tmp via base64-free binary cat over ADB shell stream
-                //    Note: Android `adbd` shell defaults to PTY unless raw, so use base64 to guarantee 100% binary safety!
-                val stream = manager.openStream("shell:base64 -d > $stagePath")
-                stream.openOutputStream().use { out ->
-                    val b64Out = android.util.Base64OutputStream(out, android.util.Base64.NO_CLOSE)
-                    apkFile.inputStream().use { ins ->
-                        val buf = ByteArray(32 * 1024)
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n <= 0) break
-                            b64Out.write(buf, 0, n)
-                        }
-                    }
-                    b64Out.flush()
-                    out.write('\n'.code)
-                    out.flush()
-                }
-                runCatching { stream.close() }
-                Thread.sleep(400L)
-            } catch (e: Exception) {
-                return@withContext Result.failure(IllegalStateException("Failed to stage APK via ADB: ${e.message}", e))
-            }
-        }
-
-        // 2) Verify staged APK size matches exactly
-        val verify = execShell("stat -c %s $stagePath 2>/dev/null || wc -c < $stagePath", timeoutMs = 8_000L)
-        val stagedBytes = verify.stdout.trim().toLongOrNull() ?: -1L
-        if (stagedBytes != expectedBytes) {
-            return@withContext Result.failure(
-                IllegalStateException("Staged APK size mismatch: expected=$expectedBytes got=$stagedBytes")
-            )
+        val stageRes = stageFileViaAdb(apkFile, stagePath)
+        val stagedBytes = stageRes.getOrElse {
+            return@withContext Result.failure(it)
         }
 
         // 3) Launch detached pm install + am start surviving process death
@@ -472,35 +439,54 @@ class LocalAdbController(private val context: Context) {
         Result.success("Detached self-update started ($stagedBytes bytes). App will restart automatically in ~5-15s.")
     }
 
-    private fun stageFileViaAdb(localFile: File, remotePath: String): Result<Long> {
+    /**
+     * Stages a local app file into `/data/local/tmp/...` reliably via `getExternalFilesDir(null)`,
+     * which `uid=2000 (shell)` can read directly (`ext_data_rw` / `sdcard_rw` group) with zero
+     * base64/PTY truncation risk and native filesystem speed.
+     */
+    private suspend fun stageFileViaAdb(localFile: File, remotePath: String): Result<Long> {
         val expectedBytes = localFile.length()
-        synchronized(connLock) {
-            if (!ensureConnectedLocked()) {
-                return Result.failure(IllegalStateException("Wireless ADB not connected"))
-            }
-            try {
-                val stream = manager.openStream("shell:base64 -d > $remotePath")
-                stream.openOutputStream().use { out ->
-                    val b64Out = android.util.Base64OutputStream(out, android.util.Base64.NO_CLOSE)
-                    localFile.inputStream().use { ins ->
-                        val buf = ByteArray(32 * 1024)
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n <= 0) break
-                            b64Out.write(buf, 0, n)
-                        }
-                    }
-                    b64Out.flush()
-                    out.write('\n'.code)
-                    out.flush()
-                }
-                runCatching { stream.close() }
-                Thread.sleep(350L)
-            } catch (e: Exception) {
-                return Result.failure(IllegalStateException("Failed to stage file via ADB: ${e.message}", e))
-            }
+        if (expectedBytes <= 0L) {
+            return Result.failure(IllegalStateException("Local file is empty: ${localFile.name}"))
         }
-        return Result.success(expectedBytes)
+        val extDir = context.getExternalFilesDir(null)
+            ?: return Result.failure(IllegalStateException("External files directory unavailable"))
+        extDir.mkdirs()
+        val extFile = File(extDir, "adb_stage_${System.currentTimeMillis()}.apk")
+        try {
+            localFile.inputStream().use { ins ->
+                extFile.outputStream().use { out ->
+                    ins.copyTo(out, bufferSize = 64 * 1024)
+                }
+            }
+            if (extFile.length() != expectedBytes) {
+                return Result.failure(
+                    IllegalStateException("Temp stage copy size mismatch: expected=$expectedBytes got=${extFile.length()}")
+                )
+            }
+            val cpRes = execShell(
+                "cp '${extFile.absolutePath}' '$remotePath' && chmod 644 '$remotePath'",
+                timeoutMs = 60_000L,
+            )
+            if (!cpRes.ok) {
+                return Result.failure(
+                    IllegalStateException("ADB cp failed: ${cpRes.error ?: cpRes.stdout}")
+                )
+            }
+            val verify = execShell("stat -c %s '$remotePath' 2>/dev/null || wc -c < '$remotePath'", timeoutMs = 8_000L)
+            val stagedBytes = verify.stdout.trim().toLongOrNull() ?: -1L
+            if (stagedBytes != expectedBytes) {
+                execShell("rm -f '$remotePath'", timeoutMs = 5_000L)
+                return Result.failure(
+                    IllegalStateException("Staged file size mismatch: expected=$expectedBytes got=$stagedBytes")
+                )
+            }
+            return Result.success(stagedBytes)
+        } catch (e: Exception) {
+            return Result.failure(IllegalStateException("Failed to stage file via ADB: ${e.message}", e))
+        } finally {
+            runCatching { extFile.delete() }
+        }
     }
 
     /**
@@ -608,6 +594,13 @@ class LocalAdbController(private val context: Context) {
                 httpClient.newCall(dlReq).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("Termux download HTTP ${resp.code}")
                     resp.body!!.byteStream().use { ins -> tmpApk.outputStream().use { out -> ins.copyTo(out) } }
+                }
+                val header = ByteArray(2)
+                val headerRead = tmpApk.inputStream().use { it.read(header) }
+                if (tmpApk.length() < 1_000_000L || headerRead < 2 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+                    val sz = tmpApk.length()
+                    runCatching { tmpApk.delete() }
+                    throw IllegalStateException("Downloaded Termux APK is invalid (size=$sz bytes, url=$apkUrl)")
                 }
                 autoSetupProgress = 55
                 autoSetupLabel = "[2/4] Installing Termux silently via ADB..."
