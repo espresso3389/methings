@@ -271,6 +271,24 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         false
     }
 
+    /**
+     * Returns true only when Android Linux Terminal (`com.android.virtualization.terminal`) is
+     * actually usable on this device: either its launcher activity is already enabled, or the
+     * device advertises non-protected AVF VM support (`ro.boot.hypervisor.vm.supported=1|true`).
+     * Excludes Qualcomm Gunyah protected-VM-only devices (e.g., Galaxy Z Fold8) where the stub
+     * package exists but Linux Terminal cannot be enabled.
+     */
+    private fun isLinuxTerminalAvailable(): Boolean {
+        if (!isPackageInstalled(LINUX_TERMINAL_PACKAGE)) return false
+        if (context.packageManager.getLaunchIntentForPackage(LINUX_TERMINAL_PACKAGE) != null) return true
+        val vmSupported = runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            val get = sp.getMethod("get", String::class.java, String::class.java)
+            (get.invoke(null, "ro.boot.hypervisor.vm.supported", "") as? String).orEmpty().trim()
+        }.getOrDefault("")
+        return vmSupported == "1" || vmSupported.equals("true", ignoreCase = true)
+    }
+
     fun setBackend(backend: LinuxBackend): TermuxStatus {
         prefs.edit().putString(KEY_LINUX_BACKEND, backend.id).apply()
         _status.value = _status.value.copy(
@@ -669,7 +687,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         }
         return TermuxStatus(
             backend = savedBackend,
-            linuxTerminalInstalled = isPackageInstalled(LINUX_TERMINAL_PACKAGE),
+            linuxTerminalInstalled = isLinuxTerminalAvailable(),
             externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
@@ -929,7 +947,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         val installed = pkgInfo != null
         val granted = ContextCompat.checkSelfPermission(context, PERM_RUN_COMMAND) ==
             PackageManager.PERMISSION_GRANTED
-        val avfInstalled = isPackageInstalled(LINUX_TERMINAL_PACKAGE)
+        val avfInstalled = isLinuxTerminalAvailable()
 
         val cur = _status.value
         val useTermuxPersisted = cur.backend == LinuxBackend.TERMUX
