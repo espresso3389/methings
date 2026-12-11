@@ -17,6 +17,7 @@ import ogpPng from "./assets/ogp.png";
 import iconAgy from "./assets/icons/agy.png";
 import iconClaude from "./assets/icons/claude.png";
 import iconCodex from "./assets/icons/codex.png";
+import iconApp from "./assets/icons/app-icon-192.png";
 import shotAgent from "./assets/screenshots/agent.jpg";
 import shotSettings from "./assets/screenshots/settings.jpg";
 
@@ -24,6 +25,7 @@ const ICONS = {
   "/icons/agy.png": iconAgy,
   "/icons/claude.png": iconClaude,
   "/icons/codex.png": iconCodex,
+  "/icons/app-icon-192.png": iconApp,
 };
 
 const SCREENSHOTS = {
@@ -353,7 +355,8 @@ function renderLandingHtml(manifest, origin) {
   <meta name="description" content="Turn an Android phone into the brain of an autonomous AI robot with zero PC required. Built-in Wireless ADB Easy Setup, ARCore 6-DoF SLAM, USB-Serial/MicroPython/ESP32 flashing, QuickJS + AICore, and unified LAN/Tailscale Remote Web UI." />
   <meta name="theme-color" content="#070a10" />
   <link rel="canonical" href="${escapeHtml(origin)}/" />
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/app-icon-192.png" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="me.things" />
   <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI robot brain" />
@@ -682,8 +685,8 @@ function renderLandingHtml(manifest, origin) {
   <div class="wrap">
     <nav class="nav">
       <a class="brand" href="/">
-        <span class="brand-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9.5" cy="10.5" r="1.2" fill="currentColor"/><circle cx="14.5" cy="10.5" r="1.2" fill="currentColor"/><path d="M9 15.5c1.5 1 4.5 1 6 0"/></svg>
+        <span class="brand-icon" style="overflow:hidden;padding:0;background:#0b0e14">
+          <img src="/icons/app-icon-192.png" alt="me.things" style="width:100%;height:100%;object-fit:cover;display:block" />
         </span>
         <span>me.things</span>
         <span class="ver-chip">${verText}</span>
