@@ -561,14 +561,18 @@ class ToolRegistry(
         ),
         tool(
             "slam_relocalize",
-            "Re-align ARCore-to-Map pose offset T_map_from_arcore after tip-over, pose jump, or moving the robot while stopped. Supports: (1) auto visual matching of the live camera against saved photo_keyframes, (2) snapping to a specific keyframe_id, or (3) explicit (x, y, yaw_deg).",
+            "Re-anchor ARCore-to-Map pose `(x, y, yaw_deg)` and clear `localization_lost` / `was_tipped`. Default mode is 2D Correlative Scan Matching (`mode='scan_match'`) matching live Depth/LiDAR beams against the existing 2D occupancy map around `lost_pose` (fast & accurate, prevents false lookalike-furniture warps). Also supports explicit `(x, y, yaw_deg)`, `keyframe_id`, or `mode='visual'`.",
             obj(
+                "mode" to prop("string", "Relocalization mode: 'scan_match' (default, 2D occupancy-grid scan matching) or 'visual' (photo keyframe matching)."),
+                "search_radius_m" to prop("number", "For scan_match: search radius around lost_pose/current pose in meters (default 0.65, max 2.5)."),
+                "hint_x" to prop("number", "Optional search center X in meters (defaults to lost_pose.x or current pose.x)."),
+                "hint_y" to prop("number", "Optional search center Y in meters (defaults to lost_pose.y or current pose.y)."),
                 "keyframe_id" to prop("string", "Optional keyframe ID to snap map pose to directly."),
                 "x" to prop("number", "Optional explicit map X in meters (use with y and yaw_deg)."),
                 "y" to prop("number", "Optional explicit map Y in meters."),
                 "yaw_deg" to prop("number", "Optional explicit map heading in degrees."),
                 "apply" to prop("boolean", "Whether to apply the re-aligned pose immediately (default true)."),
-                "min_score" to prop("number", "Minimum visual similarity score [0..1] for auto-relocalization (default 0.62)."),
+                "min_score" to prop("number", "Minimum match score [0.3..0.99] required to apply (default 0.60 for scan_match, 0.74 for visual)."),
             ),
         ),
         tool(
@@ -1384,6 +1388,69 @@ class ToolRegistry(
                                     .toString()
                             )
                         }
+                    } else if (!args.optString("mode", "scan_match").equals("visual", ignoreCase = true)) {
+                        // Default: 2D Correlative Scan Matching against existing occupancy map
+                        val beams = if (arCoreSlam.isRunning) arCoreSlam.getLatestDepthFan() else emptyList()
+                        val arPose = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose() else null
+                        val hintX = if (args.has("hint_x")) args.optDouble("hint_x") else (arPose?.lostX ?: arPose?.x)
+                        val hintY = if (args.has("hint_y")) args.optDouble("hint_y") else (arPose?.lostY ?: arPose?.y)
+                        val searchRadius = args.optDouble("search_radius_m", 0.65).coerceIn(0.20, 2.50)
+                        val minScore = args.optDouble("min_score", 0.60).coerceIn(0.30, 0.99)
+                        val sm = slamEngine.relocalizeByScanMatch(
+                            beams = beams,
+                            hintX = hintX,
+                            hintY = hintY,
+                            searchRadiusM = searchRadius,
+                            minScore = minScore,
+                        )
+                        val didApply = apply && sm.applied && sm.best != null
+                        if (didApply && sm.best != null) {
+                            arCoreSlam.reanchorMapPose(sm.best.x, sm.best.y, sm.best.yawDeg)
+                            if (arCoreSlam.isRunning) delay(90L)
+                        }
+                        val topArr = JSONArray()
+                        for (c in sm.topCandidates) {
+                            topArr.put(
+                                JSONObject()
+                                    .put("x", c.x)
+                                    .put("y", c.y)
+                                    .put("yaw_deg", c.yawDeg)
+                                    .put("score", c.score)
+                            )
+                        }
+                        ok(
+                            call,
+                            JSONObject().apply {
+                                put("ok", sm.ok)
+                                put("mode", "scan_match")
+                                put("applied", didApply)
+                                put("min_score", minScore)
+                                put("score", sm.best?.score ?: 0.0)
+                                put("margin", sm.margin)
+                                put("obstacle_rays", sm.obstacleRays)
+                                put("free_rays", sm.freeRays)
+                                if (sm.reason != null) put("reason", sm.reason)
+                                if (sm.best != null) {
+                                    put(
+                                        "pose",
+                                        JSONObject()
+                                            .put("x", sm.best.x)
+                                            .put("y", sm.best.y)
+                                            .put("yaw_deg", sm.best.yawDeg)
+                                    )
+                                }
+                                if (hintX != null && hintY != null) {
+                                    put(
+                                        "search_center",
+                                        JSONObject()
+                                            .put("x", kotlin.math.round(hintX * 100.0) / 100.0)
+                                            .put("y", kotlin.math.round(hintY * 100.0) / 100.0)
+                                            .put("radius_m", searchRadius)
+                                    )
+                                }
+                                put("candidates", topArr)
+                            }.toString()
+                        )
                     } else {
                         val kfs = slamEngine.getPhotoKeyframes().filter { File(it.path).exists() }
                         if (kfs.isEmpty()) {

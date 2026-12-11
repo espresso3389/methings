@@ -1432,6 +1432,216 @@ class MiniSlamEngine(
         }
     }
 
+    data class ScanMatchCandidate(
+        val x: Double,
+        val y: Double,
+        val yawDeg: Double,
+        val score: Double,
+    )
+
+    data class ScanMatchResult(
+        val ok: Boolean,
+        val applied: Boolean,
+        val best: ScanMatchCandidate?,
+        val secondDistinctScore: Double,
+        val margin: Double,
+        val obstacleRays: Int,
+        val freeRays: Int,
+        val reason: String? = null,
+        val topCandidates: List<ScanMatchCandidate> = emptyList(),
+    )
+
+    /**
+     * 2D Correlative Scan Matching (coarse-to-fine) against the existing occupancy grid.
+     *
+     * Matches live virtual-LiDAR beams `(relAngleDeg, distM)` against a smoothed obstacle likelihood field
+     * + free-space ray consistency + gentle spatial prior around `(hintX, hintY)` so tip-over / tracking-loss
+     * recovery locks onto the true `(x, y, yaw)` without warping to lookalike furniture across the room.
+     */
+    fun relocalizeByScanMatch(
+        beams: List<Pair<Double, Double>>,
+        hintX: Double? = null,
+        hintY: Double? = null,
+        searchRadiusM: Double = 0.65,
+        minScore: Double = 0.60,
+    ): ScanMatchResult = synchronized(lock) {
+        val obsCells = grid.entries.filter { it.value == CellState.OBSTACLE }.map { it.key }
+        if (obsCells.size < 4) {
+            return ScanMatchResult(
+                ok = false,
+                applied = false,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                obstacleRays = 0,
+                freeRays = 0,
+                reason = "insufficient_map_obstacles (${obsCells.size})",
+            )
+        }
+        val obsBeams = beams.filter { it.second in 0.24..1.85 }
+        val freeBeams = beams.filter { it.second > 1.85 }
+        if (obsBeams.size < 2 || (obsBeams.size + freeBeams.size) < 4) {
+            return ScanMatchResult(
+                ok = false,
+                applied = false,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                obstacleRays = obsBeams.size,
+                freeRays = freeBeams.size,
+                reason = "insufficient_scan_features (obs=${obsBeams.size}, free=${freeBeams.size})",
+            )
+        }
+
+        // 1. Build smoothed 2D obstacle likelihood field (0-cell=1.0, 1-cell=0.55, 2-cell=0.20)
+        val likelihood = HashMap<GridCell, Double>(obsCells.size * 12)
+        for (c in obsCells) {
+            for (dx in -2..2) {
+                for (dy in -2..2) {
+                    val d2 = dx * dx + dy * dy
+                    val w = when {
+                        d2 == 0 -> 1.0
+                        d2 <= 2 -> 0.55
+                        d2 <= 5 -> 0.20
+                        else -> 0.0
+                    }
+                    if (w > 0.0) {
+                        val nc = GridCell(c.gx + dx, c.gy + dy)
+                        val prev = likelihood[nc] ?: 0.0
+                        if (w > prev) likelihood[nc] = w
+                    }
+                }
+            }
+        }
+
+        val cx = hintX ?: robotX
+        val cy = hintY ?: robotY
+        val radM = searchRadiusM.coerceIn(0.20, 2.50)
+
+        // Precompute max possible raw score for [0..1] normalization
+        val maxRaw = obsBeams.size * 1.30 + freeBeams.size * 0.60
+
+        fun evalPose(px: Double, py: Double, yawDeg: Double): Double {
+            if (grid[toCell(px, py)] == CellState.OBSTACLE) return -1.0
+            var raw = 0.0
+            for ((relDeg, distM) in obsBeams) {
+                val aRad = Math.toRadians(yawDeg + relDeg)
+                val sx = sin(aRad)
+                val sy = cos(aRad)
+                val endCell = toCell(px + sx * distM, py + sy * distM)
+                raw += (likelihood[endCell] ?: 0.0)
+                // Free-space consistency along interior of ray
+                val midCell = toCell(px + sx * (distM * 0.55), py + sy * (distM * 0.55))
+                val midState = grid[midCell]
+                when (midState) {
+                    CellState.FREE, CellState.VISITED -> raw += 0.30
+                    CellState.OBSTACLE -> raw -= 0.70
+                    else -> {}
+                }
+            }
+            for ((relDeg, distM) in freeBeams) {
+                val aRad = Math.toRadians(yawDeg + relDeg)
+                val sx = sin(aRad)
+                val sy = cos(aRad)
+                for (sampleD in doubleArrayOf(0.65, min(1.35, distM - 0.3))) {
+                    val st = grid[toCell(px + sx * sampleD, py + sy * sampleD)]
+                    when (st) {
+                        CellState.FREE, CellState.VISITED -> raw += 0.30
+                        CellState.OBSTACLE -> raw -= 0.75
+                        else -> {}
+                    }
+                }
+            }
+            val norm = (raw / maxRaw).coerceIn(0.0, 1.0)
+            // Gentle Gaussian prior near hint pose (max +0.06 bonus) to break ties without blocking real shifts
+            val dHint = hypot(px - cx, py - cy)
+            val prior = 0.06 * kotlin.math.exp(-(dHint * dHint) / (2.0 * 0.55 * 0.55))
+            return (norm + prior).coerceAtMost(1.0)
+        }
+
+        // 2. Coarse search over (x, y, yaw)
+        val stepXY = cellSizeM.coerceAtLeast(0.10)
+        val steps = max(1, round(radM / stepXY).toInt())
+        val coarseTop = ArrayList<ScanMatchCandidate>(16)
+
+        for (ix in -steps..steps) {
+            val px = cx + ix * stepXY
+            for (iy in -steps..steps) {
+                val py = cy + iy * stepXY
+                if (hypot(px - cx, py - cy) > radM + 0.05) continue
+                if (grid[toCell(px, py)] == CellState.OBSTACLE) continue
+                var yaw = 0.0
+                while (yaw < 360.0) {
+                    val sc = evalPose(px, py, yaw)
+                    if (sc > 0.20) {
+                        if (coarseTop.size < 12 || sc > coarseTop.last().score) {
+                            coarseTop.add(ScanMatchCandidate(px, py, yaw, sc))
+                            coarseTop.sortByDescending { it.score }
+                            if (coarseTop.size > 12) coarseTop.removeAt(coarseTop.lastIndex)
+                        }
+                    }
+                    yaw += 10.0
+                }
+            }
+        }
+
+        if (coarseTop.isEmpty()) {
+            return ScanMatchResult(
+                ok = false,
+                applied = false,
+                best = null,
+                secondDistinctScore = 0.0,
+                margin = 0.0,
+                obstacleRays = obsBeams.size,
+                freeRays = freeBeams.size,
+                reason = "no_matching_pose_in_window",
+            )
+        }
+
+        // 3. Fine refinement around top 5 coarse candidates (4cm / 2 deg resolution)
+        val refined = ArrayList<ScanMatchCandidate>(64)
+        for (seed in coarseTop.take(5)) {
+            var bestLocal = seed
+            for (dx in -2..2) {
+                val px = seed.x + dx * 0.04
+                for (dy in -2..2) {
+                    val py = seed.y + dy * 0.04
+                    for (da in -4..4) {
+                        val yaw = normalizeYaw(seed.yawDeg + da * 2.0)
+                        val sc = evalPose(px, py, yaw)
+                        if (sc > bestLocal.score) {
+                            bestLocal = ScanMatchCandidate(px, py, yaw, sc)
+                        }
+                    }
+                }
+            }
+            refined.add(bestLocal)
+        }
+        refined.sortByDescending { it.score }
+
+        val best = refined.first()
+        val secondDistinct = refined.firstOrNull { cand ->
+            hypot(cand.x - best.x, cand.y - best.y) > 0.30 ||
+                abs(shortestAngleDelta(best.yawDeg, cand.yawDeg)) > 25.0
+        }?.score ?: 0.0
+        val margin = (best.score - secondDistinct).coerceAtLeast(0.0)
+        val okMatch = best.score >= minScore
+
+        ScanMatchResult(
+            ok = true,
+            applied = okMatch,
+            best = ScanMatchCandidate(round2(best.x), round2(best.y), round1(best.yawDeg), round3(best.score)),
+            secondDistinctScore = round3(secondDistinct),
+            margin = round3(margin),
+            obstacleRays = obsBeams.size,
+            freeRays = freeBeams.size,
+            reason = if (okMatch) null else "score_below_threshold (${round3(best.score)} < $minScore)",
+            topCandidates = refined.take(5).map {
+                ScanMatchCandidate(round2(it.x), round2(it.y), round1(it.yawDeg), round3(it.score))
+            },
+        )
+    }
+
     fun getStatus(): JSONObject = synchronized(lock) {
         statusJsonLocked().apply {
             put("sector_clearance", buildSectorClearanceLocked())

@@ -190,6 +190,8 @@ class ArCoreSlamEngine(
     private val lastQueriedPos = AtomicReference<Pair<Double, Double>?>(null)
     private val egoMask = EgoMaskTracker()
     private val lastFanBeams = DoubleArray(11) { Double.NaN }
+    @Volatile
+    private var publishedFanBeams: DoubleArray = DoubleArray(11) { Double.NaN }
     private val bumpLock = Any()
     private val bumpDetector = BumpDetector()
 
@@ -234,6 +236,23 @@ class ArCoreSlamEngine(
     }
 
     fun getCurrentPose(): ArSlamSnapshot = _liveState.value
+
+    /**
+     * Returns a thread-safe snapshot of the latest 11-beam horizontal virtual LiDAR fan
+     * as pairs of `(relativeAngleDeg, distanceM)` spanning `-27.5° .. +27.5°` in `5.5°` steps.
+     */
+    fun getLatestDepthFan(): List<Pair<Double, Double>> {
+        val copy = publishedFanBeams
+        val out = ArrayList<Pair<Double, Double>>(11)
+        for (i in 0 until 11) {
+            val d = copy[i]
+            if (!d.isNaN() && d in 0.20..4.5) {
+                val relDeg = -27.5 + i * 5.5
+                out.add(relDeg to d)
+            }
+        }
+        return out
+    }
 
     /**
      * Re-anchors the ARCore-to-Map rigid 2D transform `T_map_from_arcore` to `(x, y, yawDeg)`.
@@ -733,6 +752,7 @@ class ArCoreSlamEngine(
                     val (rawDepthSource, rawBands, ptCount) = readObstacleClearance(
                         frame, depthSupported, rawX, rawY, rawZ, rawYawDeg, shouldUpdateEgo
                     )
+                    publishedFanBeams = lastFanBeams.copyOf()
                     val filteredBands = Triple(
                         pushMedian5(leftDepthHist, rawBands.first),
                         pushMedian5(centerDepthHist, rawBands.second),
