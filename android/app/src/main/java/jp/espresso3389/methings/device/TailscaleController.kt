@@ -107,16 +107,17 @@ class TailscaleController(
     fun refreshStatus(): Result<Unit> {
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
+            TS_BIN="${'$'}PREFIX/bin/tailscale"
+            TSD_BIN="${'$'}PREFIX/bin/tailscaled"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
-            PIDF="${'$'}TS_DIR/tailscaled.pid"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
-            if [ ! -x "${'$'}TS_DIR/tailscale" ] || [ ! -x "${'$'}TS_DIR/tailscaled" ]; then
+            if [ ! -x "${'$'}TS_BIN" ] || [ ! -x "${'$'}TSD_BIN" ]; then
               curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"is_refresh":true,"installed":false,"running":false,"busy":false,"backend_state":"NotInstalled","serve_url":"","error":""}' >/dev/null 2>&1
               exit 0
             fi
             ALIVE=0
             if [ -S "${'$'}SOCK" ]; then
-              ST_PROBE=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
+              ST_PROBE=$("${'$'}TS_BIN" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
               if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
             fi
             if [ "${'$'}ALIVE" = "0" ]; then
@@ -126,11 +127,11 @@ class TailscaleController(
             fi
             ST_JSON="${'$'}ST_PROBE"
             STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState','Stopped'))")
-            SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
+            SV_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
             if [ "${'$'}STATE" = "Running" ] && ! echo "${'$'}SV_JSON" | grep -q '33390'; then
-              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
-              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
-              SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
+              "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
+              "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
+              SV_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
             fi
             python3 - "${'$'}ST_JSON" "${'$'}SV_JSON" "${'$'}REPORT" <<'PY'
             import json, sys, urllib.request
@@ -178,33 +179,34 @@ class TailscaleController(
         val script = """
             set -e
             TS_DIR="${'$'}HOME/.methings/tailscale"
+            TS_BIN="${'$'}PREFIX/bin/tailscale"
+            TSD_BIN="${'$'}PREFIX/bin/tailscaled"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
+            PIDF="${'$'}TS_DIR/tailscaled.pid"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             mkdir -p "${'$'}TS_DIR/state"
             post_status() { curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "${'$'}1" >/dev/null 2>&1 || true; }
             trap 'post_status "{\"busy\":false,\"error\":\"インストールに失敗しました。ログを確認してください。\"}"' ERR
 
-            if [ ! -x "${'$'}TS_DIR/tailscaled" ] || [ ! -x "${'$'}TS_DIR/tailscale" ]; then
-              post_status '{"busy":true,"status_text":"Tailscale 最新版を確認中...","error":""}'
-              TB=$(curl -fsSL "https://pkgs.tailscale.com/stable/?mode=json" | python3 -c "import sys,json; print(json.load(sys.stdin)['Tarballs']['arm64'])")
-              post_status '{"busy":true,"status_text":"Tailscale バイナリをダウンロード中...","error":""}'
-              curl -fsSL "https://pkgs.tailscale.com/stable/${'$'}TB" -o "${'$'}TS_DIR/ts.tgz"
-              tar -xzf "${'$'}TS_DIR/ts.tgz" -C "${'$'}TS_DIR" --strip-components=1
-              rm -f "${'$'}TS_DIR/ts.tgz"
-              chmod +x "${'$'}TS_DIR/tailscaled" "${'$'}TS_DIR/tailscale"
+            # Clean up any incompatible Linux binary left from earlier versions
+            rm -f "${'$'}TS_DIR/tailscale" "${'$'}TS_DIR/tailscaled"
+
+            if [ ! -x "${'$'}TSD_BIN" ] || [ ! -x "${'$'}TS_BIN" ]; then
+              post_status '{"busy":true,"status_text":"Termux Android版 Tailscale を導入中...","error":""}'
+              pkg update -y >/dev/null 2>&1 || true
+              pkg install -y tailscale >"${'$'}TS_DIR/install.log" 2>&1
             fi
 
             post_status '{"installed":true,"busy":true,"status_text":"tailscaled (userspace) を起動中...","error":""}'
-            PIDF="${'$'}TS_DIR/tailscaled.pid"
             ALIVE=0
             if [ -S "${'$'}SOCK" ]; then
-              ST_PROBE=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
+              ST_PROBE=$("${'$'}TS_BIN" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
               if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
             fi
             if [ "${'$'}ALIVE" = "0" ]; then
               [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
               rm -f "${'$'}SOCK" "${'$'}PIDF"
-              setsid "${'$'}TS_DIR/tailscaled" \
+              setsid "${'$'}TSD_BIN" \
                 --tun=userspace-networking \
                 --statedir="${'$'}TS_DIR/state" \
                 --socket="${'$'}SOCK" \
@@ -221,13 +223,13 @@ class TailscaleController(
               exit 1
             fi
 
-            ST_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
+            ST_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
             STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState','NeedsLogin'))")
             if [ "${'$'}STATE" = "Running" ]; then
-              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
-              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
+              "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
+              "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
             fi
-            SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
+            SV_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
             python3 - "${'$'}ST_JSON" "${'$'}SV_JSON" "${'$'}REPORT" <<'PY'
             import json, sys, urllib.request
             st = json.loads(sys.argv[1] or '{}')
@@ -272,6 +274,8 @@ class TailscaleController(
         }
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
+            TS_BIN="${'$'}PREFIX/bin/tailscale"
+            TSD_BIN="${'$'}PREFIX/bin/tailscaled"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
             PIDF="${'$'}TS_DIR/tailscaled.pid"
             LOGIN_PIDF="${'$'}TS_DIR/login.pid"
@@ -283,13 +287,13 @@ class TailscaleController(
 
             ALIVE=0
             if [ -S "${'$'}SOCK" ]; then
-              ST_PROBE=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
+              ST_PROBE=$("${'$'}TS_BIN" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
               if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
             fi
             if [ "${'$'}ALIVE" = "0" ]; then
               [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
               rm -f "${'$'}SOCK" "${'$'}PIDF"
-              setsid "${'$'}TS_DIR/tailscaled" \
+              setsid "${'$'}TSD_BIN" \
                 --tun=userspace-networking \
                 --statedir="${'$'}TS_DIR/state" \
                 --socket="${'$'}SOCK" \
@@ -300,12 +304,12 @@ class TailscaleController(
             fi
 
             rm -f "${'$'}TS_DIR/up.log"
-            "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" up --hostname=methings --reset >"${'$'}TS_DIR/up.log" 2>&1 &
+            "${'$'}TS_BIN" --socket="${'$'}SOCK" up --hostname=methings --reset >"${'$'}TS_DIR/up.log" 2>&1 &
             UP_PID=${'$'}!
 
             SENT_URL=""
             for i in $(seq 1 180); do
-              ST_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
+              ST_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
               STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState',''))")
               AURL=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('AuthURL',''))")
               if [ -z "${'$'}AURL" ] && [ -f "${'$'}TS_DIR/up.log" ]; then
@@ -317,9 +321,9 @@ class TailscaleController(
               fi
               if [ "${'$'}STATE" = "Running" ]; then
                 post_status '{"installed":true,"running":true,"busy":true,"backend_state":"Running","status_text":"me.things (33390) を公開設定中...","error":""}'
-                "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
-                "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
-                SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
+                "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
+                "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
+                SV_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
                 python3 - "${'$'}ST_JSON" "${'$'}SV_JSON" "${'$'}REPORT" <<'PY'
             import json, sys, urllib.request
             st = json.loads(sys.argv[1] or '{}')
@@ -368,13 +372,14 @@ class TailscaleController(
             statusText = if (logout) "ログアウト中..." else "停止中..."
             errorText = ""
         }
-        val logoutCmd = if (logout) "\"\$TS_DIR/tailscale\" --socket=\"\$SOCK\" logout >/dev/null 2>&1 || true" else ""
+        val logoutCmd = if (logout) "\"\$TS_BIN\" --socket=\"\$SOCK\" logout >/dev/null 2>&1 || true" else ""
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
+            TS_BIN="${'$'}PREFIX/bin/tailscale"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             if [ -S "${'$'}SOCK" ]; then
-              "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve reset >/dev/null 2>&1 || true
+              "${'$'}TS_BIN" --socket="${'$'}SOCK" serve reset >/dev/null 2>&1 || true
               $logoutCmd
             fi
             PIDF="${'$'}TS_DIR/tailscaled.pid"
