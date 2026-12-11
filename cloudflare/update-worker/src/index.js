@@ -250,87 +250,340 @@ function escapeHtml(str) {
 }
 
 function renderLandingHtml(manifest, origin) {
-  const body = manifest
+  const repoUrl = "https://github.com/espresso3389/methings";
+  const githubSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>`;
+  const dlSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+
+  const verText = manifest ? `v${escapeHtml(manifest.versionName)}` : "v2";
+  const sizeText = manifest ? `${(manifest.sizeBytes / 1024 / 1024).toFixed(2)} MB` : "";
+  const pubDate = manifest ? escapeHtml(String(manifest.publishedAt || "").replace("T", " ").replace(/\.\d+Z$/, " UTC")) : "";
+
+  const releaseSection = manifest
     ? `
-      <div class="card">
-        <div class="badge">v${escapeHtml(manifest.versionName)} (code ${manifest.versionCode})</div>
-        <p class="meta">Published: ${escapeHtml(manifest.publishedAt)} &middot; ${(manifest.sizeBytes / 1024 / 1024).toFixed(2)} MB</p>
-        ${manifest.notes ? `<pre class="notes">${escapeHtml(manifest.notes)}</pre>` : ""}
-        <a class="btn" href="${escapeHtml(manifest.apkUrl)}">Download APK</a>
-        <p class="hash">SHA-256: <code>${escapeHtml(manifest.sha256)}</code></p>
+      <div class="hero-actions">
+        <a class="btn primary" href="${escapeHtml(manifest.apkUrl)}">${dlSvg}<span>APK をダウンロード (${verText} · ${sizeText})</span></a>
+        <a class="btn ghost" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>GitHub</span></a>
       </div>
-      <div class="card">
-        <h3>PC (ADB) からワンコマンド自動インストール（おすすめ）</h3>
-        <p class="meta">Android の「開発者向けオプション」で <b>USB デバッグ</b>（またはワイヤレス デバッグ）を ON にして PC と接続し、以下を実行してください。</p>
-        <div class="cmd-label">Windows (PowerShell)</div>
-        <div class="cmd-row">
-          <pre class="notes cmd-code" id="cmdWin">irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
-          <button class="copy-btn" type="button" onclick="copyCmd('cmdWin', this)">コピー</button>
-        </div>
-        <div class="cmd-label">macOS / Linux</div>
-        <div class="cmd-row">
-          <pre class="notes cmd-code" id="cmdUnix">curl -fsSL ${escapeHtml(origin)}/install.sh | bash</pre>
-          <button class="copy-btn" type="button" onclick="copyCmd('cmdUnix', this)">コピー</button>
-        </div>
-        <ol class="steps">
-          <li><code>methings.org</code> の最新 <b>me.things v2</b> APK と GitHub 公式 <b>Termux (arm64)</b> を自動ダウンロード＆インストールします。</li>
-          <li>制限付き設定・ユーザー補助・通知アクセス・カメラ／位置情報・バッテリー最適化除外・Phantom Process Killer 解除をすべて自動で設定します。</li>
-          <li>Termux の <code>allow-external-apps=true</code> を設定し、<code>me.things v2</code> を自動起動します。</li>
-          <li>初回導入後にアプリの設定画面で <b>Shizuku</b> を有効にすると、次回からは PC（ADB）不要で端末単体から 1 タップ自己更新＆自動再起動できます。</li>
-        </ol>
-        <p class="meta" style="margin-top:10px">※ APK のみ手動で入れる場合: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>
+      <div class="release-strip">
+        <span class="pill-live"><span class="dot"></span>${verText} <span class="dim">(code ${manifest.versionCode})</span></span>
+        <span class="dim">Published ${pubDate}</span>
       </div>
-      <div class="card">
-        <h3>In-App Update URL</h3>
-        <p class="meta">Set this URL in <b>Settings &rarr; Update Server URL</b> inside me.things v2:</p>
-        <pre class="notes">${escapeHtml(origin)}</pre>
-      </div>
-      <div class="card">
-        <h3>「未確認のデベロッパー」や Play プロテクトで止められた場合</h3>
-        <ol class="steps">
-          <li>インストール警告が出たら <b>「詳細」</b>（または「詳細を表示」）をタップし、<b>「インストールする」</b> を選択してください。</li>
-          <li>Android のデベロッパー確認／高度な保護機能でブロックされる場合は、<b>Google Play ストア &rarr; 右上アイコン &rarr; Play プロテクト &rarr; 右上⚙</b> から保護設定を確認するか、PC から <code>adb install -r</code>（または <code>.\\scripts\\adb_setup.ps1</code>）でインストールしてください。</li>
-          <li>インストール後にユーザー補助・通知アクセスが「制限付き設定」でブロックされる場合は、<b>設定 &rarr; アプリ &rarr; me.things v2 &rarr; 制限付き設定を許可</b> を有効にしてください。</li>
-        </ol>
+      ${manifest.notes ? `<div class="release-note"><span class="note-tag">What's New</span><span>${escapeHtml(manifest.notes)}</span></div>` : ""}
+      <div class="hash-row">
+        <span class="dim">SHA-256</span>
+        <code id="apkSha">${escapeHtml(manifest.sha256)}</code>
+        <button class="mini-copy" type="button" onclick="copyText('apkSha', this)">コピー</button>
       </div>
     `
-    : `<div class="card"><p>No release has been published yet.</p></div>`;
+    : `
+      <div class="hero-actions">
+        <a class="btn ghost" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>GitHub で見る</span></a>
+      </div>
+      <p class="dim">No release has been published yet.</p>
+    `;
 
   return `<!doctype html>
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>me.things v2 Releases</title>
+  <title>me.things v2 — Autonomous Android AI Agent</title>
+  <meta name="description" content="Android端末単体で動く自律AIエージェント環境。ARCore SLAM・カメラ・USBシリアル・Tailscaleリモート・Shizuku自律OTA対応。" />
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #111318; color: #e8ecf1; margin: 0; padding: 24px; }
-    .wrap { max-width: 640px; margin: 0 auto; }
-    h1 { margin: 0 0 8px; font-size: 1.6rem; }
-    .sub { color: #9aa4b2; margin: 0 0 24px; }
-    .card { background: #1a1f29; border: 1px solid #2b3240; border-radius: 14px; padding: 20px; margin-bottom: 16px; }
-    .badge { display: inline-block; background: #263959; color: #9ec5ff; padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; }
-    .meta { color: #9aa4b2; font-size: 0.88rem; }
-    .notes { background: #111318; padding: 12px; border-radius: 8px; white-space: pre-wrap; font-size: 0.86rem; overflow-x: auto; }
-    .btn { display: inline-block; background: #4f8cff; color: #fff; text-decoration: none; font-weight: 600; padding: 12px 20px; border-radius: 10px; margin-top: 8px; }
-    .hash { color: #7e8896; font-size: 0.78rem; word-break: break-all; margin-top: 12px; }
-    .steps { color: #c9d2df; font-size: 0.88rem; line-height: 1.6; padding-left: 20px; margin: 8px 0 0; }
+    :root {
+      --bg: #070a10;
+      --surface: rgba(15, 21, 33, 0.78);
+      --surface-solid: #0f1521;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(34, 211, 238, 0.38);
+      --text: #eef2f8;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --cyan: #22d3ee;
+      --blue: #3b82f6;
+      --emerald: #34d399;
+      --amber: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+    body {
+      background-image:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(34, 211, 238, 0.16), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 90% 20%, rgba(59, 130, 246, 0.12), transparent 55%),
+        linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+      min-height: 100vh;
+    }
+    a { color: inherit; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 20px 20px 64px; }
+
+    /* Top Nav */
+    .nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 32px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 1.05rem; letter-spacing: -0.02em; }
+    .brand-icon {
+      width: 32px; height: 32px; border-radius: 9px;
+      background: linear-gradient(135deg, rgba(34,211,238,0.22), rgba(59,130,246,0.28));
+      border: 1px solid var(--border-hi);
+      display: grid; place-items: center; color: var(--cyan);
+      box-shadow: 0 0 20px rgba(34, 211, 238, 0.18);
+    }
+    .ver-chip { font-size: 0.72rem; font-family: var(--mono); color: var(--cyan); background: rgba(34,211,238,0.12); border: 1px solid rgba(34,211,238,0.28); padding: 2px 7px; border-radius: 999px; }
+    .nav-links { display: inline-flex; align-items: center; gap: 8px; }
+    .nav-link {
+      display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+      font-size: 0.84rem; font-weight: 600; color: #cbd5e1;
+      padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border);
+      background: rgba(15, 21, 33, 0.6); transition: border-color .15s, color .15s, background .15s;
+    }
+    .nav-link:hover { border-color: var(--border-hi); color: #fff; background: rgba(34,211,238,0.08); }
+
+    /* Hero */
+    .hero { text-align: center; padding: 12px 0 28px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 0.78rem; font-family: var(--mono); color: var(--cyan);
+      background: rgba(34, 211, 238, 0.08); border: 1px solid rgba(34, 211, 238, 0.24);
+      padding: 5px 12px; border-radius: 999px; margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 0 14px; font-size: clamp(2rem, 5.5vw, 3.1rem); line-height: 1.12; letter-spacing: -0.035em;
+      background: linear-gradient(135deg, #ffffff 10%, #a5f3fc 60%, #60a5fa 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .sub { max-width: 600px; margin: 0 auto 24px; color: var(--muted); font-size: 1rem; line-height: 1.65; }
+    .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 18px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      text-decoration: none; font-weight: 650; font-size: 0.92rem;
+      padding: 12px 20px; border-radius: 12px; transition: transform .12s, box-shadow .15s, border-color .15s;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary {
+      background: linear-gradient(135deg, #06b6d4, #2563eb); color: #fff;
+      box-shadow: 0 8px 28px rgba(6, 182, 212, 0.30), inset 0 1px 0 rgba(255,255,255,0.22);
+    }
+    .btn.primary:hover { box-shadow: 0 10px 34px rgba(34, 211, 238, 0.42), inset 0 1px 0 rgba(255,255,255,0.3); }
+    .btn.ghost { background: var(--surface); border: 1px solid var(--border); color: var(--text); backdrop-filter: blur(10px); }
+    .btn.ghost:hover { border-color: var(--border-hi); background: rgba(34, 211, 238, 0.08); }
+
+    .release-strip { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; font-size: 0.82rem; margin-bottom: 10px; }
+    .pill-live { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); color: #e2e8f0; background: rgba(52,211,153,0.10); border: 1px solid rgba(52,211,153,0.28); padding: 3px 10px; border-radius: 999px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+    .dim { color: var(--dim); }
+    .release-note {
+      max-width: 660px; margin: 10px auto 0; padding: 10px 14px; border-radius: 10px;
+      background: rgba(15, 21, 33, 0.75); border: 1px solid var(--border);
+      font-size: 0.85rem; color: #cbd5e1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+    }
+    .note-tag { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); background: rgba(34,211,238,0.12); padding: 2px 7px; border-radius: 6px; }
+    .hash-row {
+      margin: 10px auto 0; max-width: 660px; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+      font-size: 0.74rem; font-family: var(--mono); color: var(--dim);
+    }
+    .hash-row code { background: rgba(15,21,33,0.85); border: 1px solid var(--border); padding: 3px 8px; border-radius: 6px; color: #94a3b8; word-break: break-all; }
+    .mini-copy { background: transparent; color: var(--cyan); border: 1px solid rgba(34,211,238,0.3); border-radius: 6px; padding: 2px 8px; font-size: 0.72rem; cursor: pointer; }
+    .mini-copy:hover { background: rgba(34,211,238,0.12); }
+
+    /* Glass Cards */
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 22px; margin-bottom: 18px; backdrop-filter: blur(12px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+    }
+    .card-hi { border-color: var(--border-hi); box-shadow: 0 14px 40px rgba(6, 182, 212, 0.12); }
+    .sec-kicker { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 4px; }
+    .card h2, .card h3 { margin: 0 0 8px; font-size: 1.15rem; letter-spacing: -0.015em; }
+    .meta { color: var(--muted); font-size: 0.88rem; line-height: 1.6; margin: 0 0 14px; }
+
+    /* Terminal Tabs */
+    .term-shell { background: #05080f; border: 1px solid rgba(148,163,184,0.2); border-radius: 12px; overflow: hidden; margin-bottom: 14px; }
+    .term-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: rgba(30, 41, 59, 0.55); border-bottom: 1px solid var(--border); }
+    .term-dots { display: inline-flex; gap: 6px; }
+    .term-dots i { width: 10px; height: 10px; border-radius: 50%; display: block; background: #334155; }
+    .term-dots i:nth-child(1) { background: #ef4444; opacity: 0.75; }
+    .term-dots i:nth-child(2) { background: #f59e0b; opacity: 0.75; }
+    .term-dots i:nth-child(3) { background: #10b981; opacity: 0.75; }
+    .os-tabs { display: inline-flex; gap: 4px; background: rgba(7, 10, 16, 0.7); padding: 3px; border-radius: 8px; }
+    .os-tab {
+      background: transparent; border: none; color: var(--muted); font-size: 0.78rem; font-weight: 600;
+      padding: 5px 11px; border-radius: 6px; cursor: pointer; transition: all .15s;
+    }
+    .os-tab.active { background: rgba(34, 211, 238, 0.16); color: var(--cyan); }
+    .term-body { display: flex; align-items: center; gap: 10px; padding: 14px 14px; }
+    .term-prompt { color: var(--emerald); font-family: var(--mono); font-size: 0.9rem; user-select: none; }
+    .term-code { flex: 1; margin: 0; font-family: var(--mono); font-size: 0.88rem; color: #f8fafc; overflow-x: auto; white-space: pre; }
+    .copy-btn {
+      background: rgba(34, 211, 238, 0.14); color: var(--cyan); border: 1px solid rgba(34, 211, 238, 0.35);
+      border-radius: 8px; padding: 7px 14px; font-size: 0.8rem; font-weight: 650; cursor: pointer; flex-shrink: 0;
+    }
+    .copy-btn:hover { background: rgba(34, 211, 238, 0.24); }
+
+    .steps { color: #cbd5e1; font-size: 0.88rem; line-height: 1.65; padding-left: 20px; margin: 8px 0 0; }
     .steps li { margin-bottom: 6px; }
-    code { background: #111318; padding: 2px 5px; border-radius: 4px; font-size: 0.84em; }
-    .cmd-label { font-size: 0.82rem; font-weight: 600; color: #9ec5ff; margin: 12px 0 4px; }
-    .cmd-row { display: flex; gap: 8px; align-items: stretch; }
-    .cmd-code { flex: 1; margin: 0; white-space: pre; overflow-x: auto; }
-    .copy-btn { background: #263959; color: #e8ecf1; border: 1px solid #3a527c; border-radius: 8px; padding: 0 12px; font-size: 0.8rem; font-weight: 600; cursor: pointer; flex-shrink: 0; }
-    .copy-btn:hover { background: #334d78; }
+    code { font-family: var(--mono); background: rgba(7, 10, 16, 0.85); border: 1px solid rgba(148,163,184,0.14); padding: 2px 6px; border-radius: 5px; font-size: 0.83em; color: #a5f3fc; }
+
+    /* Features Grid */
+    .feat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .feat { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .feat-icon { font-size: 1.25rem; margin-bottom: 8px; display: inline-block; }
+    .feat h3 { margin: 0 0 6px; font-size: 0.96rem; color: #f1f5f9; }
+    .feat p { margin: 0; font-size: 0.83rem; color: var(--muted); line-height: 1.55; }
+
+    /* Two-column utility row */
+    .util-row { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    .url-bar { display: flex; align-items: center; gap: 8px; background: #05080f; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .url-bar code { flex: 1; border: none; background: transparent; padding: 0; font-size: 0.88rem; color: #e2e8f0; }
+
+    details.trouble { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px; }
+    details.trouble summary { cursor: pointer; font-weight: 650; font-size: 0.92rem; color: #e2e8f0; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+    details.trouble summary::-webkit-details-marker { display: none; }
+    details.trouble summary::after { content: "+"; font-family: var(--mono); color: var(--cyan); font-size: 1.1rem; }
+    details.trouble[open] summary::after { content: "−"; }
+    details.trouble[open] summary { margin-bottom: 10px; }
+
+    /* Footer */
+    .footer {
+      margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      font-size: 0.82rem; color: var(--dim);
+    }
+    .footer-links { display: inline-flex; gap: 16px; align-items: center; }
+    .footer a { text-decoration: none; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+    .footer a:hover { color: var(--cyan); }
+
+    @media (max-width: 640px) {
+      .feat-grid { grid-template-columns: 1fr; }
+      .term-body { flex-wrap: wrap; }
+      .copy-btn { width: 100%; }
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>me.things v2</h1>
-    <p class="sub">Autonomous Android Agent + M5Stack USB-Serial / MicroPython</p>
-    ${body}
+    <nav class="nav">
+      <a class="brand" href="/">
+        <span class="brand-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9.5" cy="10.5" r="1.2" fill="currentColor"/><circle cx="14.5" cy="10.5" r="1.2" fill="currentColor"/><path d="M9 15.5c1.5 1 4.5 1 6 0"/></svg>
+        </span>
+        <span>me.things</span>
+        <span class="ver-chip">${verText}</span>
+      </a>
+      <div class="nav-links">
+        <a class="nav-link" href="/latest.json">latest.json</a>
+        <a class="nav-link" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>GitHub</span></a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="eyebrow">Android 14+ · Self-Hosted Autonomous AI Agent</div>
+      <h1>スマホを、自律AIロボットの頭脳に。</h1>
+      <p class="sub">
+        ARCore 6-DoF SLAM・カメラ・USBシリアル（M5Stack / ESP32）・QuickJS 実行環境・LAN / Tailscale リモート UI を 1 つの Android アプリに統合。
+      </p>
+      ${releaseSection}
+    </header>
+
+    <section class="card card-hi">
+      <div class="sec-kicker">Quick Start · Recommended</div>
+      <h2>PC (ADB) からワンコマンド自動インストール</h2>
+      <p class="meta">Android の「開発者向けオプション」で <b>USB デバッグ</b>（またはワイヤレス デバッグ）を ON にして PC と接続し、以下を実行してください。</p>
+      <div class="term-shell">
+        <div class="term-bar">
+          <span class="term-dots"><i></i><i></i><i></i></span>
+          <div class="os-tabs" role="tablist">
+            <button class="os-tab active" type="button" data-os="win" onclick="switchOs('win')">Windows (PowerShell)</button>
+            <button class="os-tab" type="button" data-os="unix" onclick="switchOs('unix')">macOS / Linux</button>
+          </div>
+        </div>
+        <div class="term-body">
+          <span class="term-prompt" id="termPrompt">PS&gt;</span>
+          <pre class="term-code" id="installCmd">irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
+          <button class="copy-btn" type="button" onclick="copyText('installCmd', this)">コピー</button>
+        </div>
+      </div>
+      <ol class="steps">
+        <li><code>methings.org</code> の最新 <b>me.things v2</b> APK と GitHub 公式 <b>Termux (arm64)</b> を自動ダウンロード＆インストールします。</li>
+        <li>制限付き設定・ユーザー補助・通知アクセス・カメラ／位置情報・バッテリー最適化除外・Phantom Process Killer 解除を一括設定します。</li>
+        <li>Termux の <code>allow-external-apps=true</code> を有効化し、<code>me.things v2</code> を自動起動します。</li>
+        <li>初回導入後に設定画面で <b>Shizuku</b> を ON にすると、次回からは PC（ADB）不要で端末単体から 1 タップ自己更新＆自動再起動できます。</li>
+      </ol>
+      ${manifest ? `<p class="meta" style="margin:12px 0 0;font-size:0.8rem">※ APK のみ手動インストール: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
+    </section>
+
+    <section class="feat-grid">
+      <div class="feat">
+        <span class="feat-icon">🗺️</span>
+        <h3>ARCore 6-DoF SLAM &amp; Submap</h3>
+        <p>リアルタイム 2D 占有グリッド、写真キーフレームピン、2D 相関スキャンマッチ＆一時サブマップ SE(2) 自動接合。</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">🔌</span>
+        <h3>USB-Serial / MicroPython &amp; QuickJS</h3>
+        <p>M5Stack / ESP32 と直接通信し、20Hz PID 走行やセンサー制御をオンデバイス QuickJS スクリプトで高速実行。</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">🌐</span>
+        <h3>LAN / Tailscale リモート Web UI</h3>
+        <p>PC やタブレットから QR 接続で2ペイン操作。チャット・リアルタイム SLAM マップ・コードプレビューに対応。</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">⚡</span>
+        <h3>Shizuku 自律 OTA アップデート</h3>
+        <p>SHA-256 検証付きでアプリ自身を安全に自己更新＆自動再起動。Tailscale 経由で外出先からも更新可能。</p>
+      </div>
+    </section>
+
+    <section class="util-row">
+      <div class="card" style="margin-bottom:0">
+        <div class="sec-kicker">In-App OTA Endpoint</div>
+        <h3>アプリ内アップデート URL</h3>
+        <p class="meta" style="margin-bottom:10px">me.things v2 の <b>設定 &rarr; Update Server URL</b> に指定します（初期設定済み）。</p>
+        <div class="url-bar">
+          <code id="otaUrl">${escapeHtml(origin)}</code>
+          <button class="copy-btn" type="button" onclick="copyText('otaUrl', this)">コピー</button>
+        </div>
+      </div>
+
+      <details class="trouble">
+        <summary>「未確認のデベロッパー」や Play プロテクトで止められた場合</summary>
+        <ol class="steps">
+          <li>インストール警告が出たら <b>「詳細」</b>（または「詳細を表示」）をタップし、<b>「インストールする」</b> を選択してください。</li>
+          <li>Android の高度な保護機能でブロックされる場合は、<b>Google Play ストア &rarr; 右上アイコン &rarr; Play プロテクト &rarr; 右上⚙</b> を確認するか、上の <b>PC (ADB) 自動インストール</b> を使用してください。</li>
+          <li>インストール後にユーザー補助・通知アクセスが「制限付き設定」でブロックされる場合は、<b>設定 &rarr; アプリ &rarr; me.things v2 &rarr; 制限付き設定を許可</b> を有効にしてください。</li>
+        </ol>
+      </details>
+    </section>
+
+    <footer class="footer">
+      <span>me.things v2 &middot; Built for Autonomous Edge AI</span>
+      <div class="footer-links">
+        <a href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>espresso3389/methings</span></a>
+        <a href="/latest.json">latest.json</a>
+        <a href="/install.ps1">install.ps1</a>
+        <a href="/install.sh">install.sh</a>
+      </div>
+    </footer>
   </div>
+
   <script>
-    function copyCmd(id, btn) {
+    const CMDS = {
+      win: { prompt: 'PS>', cmd: 'irm ${escapeHtml(origin)}/install.ps1 | iex' },
+      unix: { prompt: '$', cmd: 'curl -fsSL ${escapeHtml(origin)}/install.sh | bash' }
+    };
+    function switchOs(os) {
+      const cfg = CMDS[os] || CMDS.win;
+      document.getElementById('termPrompt').textContent = cfg.prompt;
+      document.getElementById('installCmd').textContent = cfg.cmd;
+      document.querySelectorAll('.os-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.os === os);
+      });
+    }
+    if (/Mac|Linux/i.test(navigator.platform || navigator.userAgent) && !/Win/i.test(navigator.platform || '')) {
+      switchOs('unix');
+    }
+    function copyText(id, btn) {
       const el = document.getElementById(id);
       if (!el || !navigator.clipboard) return;
       navigator.clipboard.writeText(el.textContent.trim()).then(() => {
