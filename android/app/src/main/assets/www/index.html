@@ -1542,6 +1542,11 @@
       avf_copy_open: 'Copy Command & Open Terminal',
       avf_check_conn: 'Check Connection',
       avf_connected: 'Native Debian VM connected: {info}',
+      auth_waiting_title: 'Waiting for browser sign-in...',
+      auth_waiting_desc: 'If the browser displayed an authorization code, paste it below and tap Submit.',
+      auth_code_ph: 'Paste authorization code here...',
+      auth_submit_code: 'Submit Code',
+      auth_reopen_browser: 'Open Browser Again',
       upd_restarting: 'Self-updating to v{ver}... Restarting automatically in a few seconds.',
       upd_started: 'Update started / restarting ({err})',
       lan_qr_title: 'LAN Remote QR Code',
@@ -1792,6 +1797,11 @@
       avf_copy_open: 'コマンドをコピーして Terminal を開く',
       avf_check_conn: '接続を確認',
       avf_connected: 'ネイティブ Debian VM 接続中: {info}',
+      auth_waiting_title: 'ブラウザでのサインイン待ち...',
+      auth_waiting_desc: 'ブラウザに認証コードが表示された場合は、以下に貼り付けて送信してください。',
+      auth_code_ph: '認証コードを貼り付け...',
+      auth_submit_code: 'コードを送信',
+      auth_reopen_browser: 'ブラウザをもう一度開く',
       upd_restarting: 'v{ver} へ自己更新中... 数秒後に自動再起動します。',
       upd_started: '更新開始または再起動中 ({err})',
       lan_qr_title: 'LAN リモート接続 QR',
@@ -3277,6 +3287,7 @@
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
+    if (!force && document.activeElement && document.activeElement.id === 'authCodeInput') return;
     lastSettingsSig = sig;
 
     const t = st.termux;
@@ -3358,12 +3369,14 @@
           const isAuth = auth.has(c.id);
           const isInstNow = t.installing_cli === c.id;
           const isChkNow = t.checking_cli === c.id;
+          const isAuthNow = t.authenticating_cli === c.id;
           const ver = (t.cli_versions && t.cli_versions[c.id]) || (t.cli_updates?.[c.id]?.current) || '';
           const upd = t.cli_updates?.[c.id];
           const hlth = t.health_results?.[c.id];
           let sub = '';
           let subColor = 'var(--ink-secondary)';
           if (isInstNow) { sub = t.running_job_label || tr('processing'); subColor = 'var(--cyan)'; }
+          else if (isAuthNow) { sub = tr('auth_waiting_title'); subColor = 'var(--cyan)'; }
           else if (isChkNow) { sub = tr('checking_mcp'); subColor = 'var(--cyan)'; }
           else if (hlth) { sub = hlth.message; subColor = hlth.ok ? 'var(--green)' : 'var(--amber)'; }
           else if (upd?.has_update) { sub = tr('update_avail_sub', { cur: upd.current, lat: upd.latest }); subColor = 'var(--amber)'; }
@@ -3406,6 +3419,18 @@
                 </div>
               ` : ''}
               ${isInstNow ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>` : ''}
+              ${isAuthNow ? `
+                <div style="margin-top:8px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
+                  <div style="font-size:12.5px;color:var(--cyan);font-weight:700">${esc(tr('auth_waiting_title'))}</div>
+                  <div class="muted" style="font-size:12px">${esc(tr('auth_waiting_desc'))}</div>
+                  <input class="field" id="authCodeInput" placeholder="${esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                  <div class="btn-row">
+                    <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
+                    <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                  </div>
+                  ${t.pending_auth_url ? `<button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnReopenAuthUrl">${esc(tr('auth_reopen_browser'))}</button>` : ''}
+                </div>
+              ` : ''}
             </div>
           `;
         }).join('')}
@@ -3885,6 +3910,28 @@
       await api('/ui/linux/avf_probe', { method: 'POST' });
       lastSettingsSig = '';
       pollOnce();
+    };
+    if ($('btnSubmitAuthCode')) $('btnSubmitAuthCode').onclick = async () => {
+      const inp = $('authCodeInput');
+      const code = inp ? inp.value.trim() : '';
+      if (!code) return;
+      const cid = $('btnSubmitAuthCode').dataset.authCli;
+      $('btnSubmitAuthCode').disabled = true;
+      $('btnSubmitAuthCode').textContent = tr('processing');
+      await api('/ui/cli/auth_code', { method: 'POST', body: JSON.stringify({ cli: cid, code }) });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnCancelAuth')) $('btnCancelAuth').onclick = async () => {
+      await api('/ui/cli/cancel_auth', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnReopenAuthUrl')) $('btnReopenAuthUrl').onclick = () => {
+      if (t.pending_auth_url) {
+        if (bridge()?.openUrl) bridge().openUrl(t.pending_auth_url);
+        else window.open(t.pending_auth_url, '_blank');
+      }
     };
     if ($('tDlApk')) $('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
     if ($('tGrantRun')) $('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
