@@ -8,6 +8,14 @@ routes = [
   { pattern = "www.methings.org", custom_domain = true }
 ]
 
+[build]
+command = "node sync-scripts.mjs"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.ps1", "**/*.sh"]
+fallthrough = true
+
 [[kv_namespaces]]
 binding = "RELEASES_KV"
 id = "c3832ca988334e62a400f049abfa304d"

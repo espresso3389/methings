@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # me.things v2 — One-command full Android + Termux + Claude/Codex + MCP installer (Linux / macOS)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/espresso3389/methings/v2/scripts/install.sh | bash
+#   curl -fsSL https://methings.org/install.sh | bash
 # Optional env vars:
 #   ADB_SERIAL=<serial>   METHINGS_UPDATE_URL=<url>   SKIP_METHINGS_INSTALL=1   SKIP_CLI_BOOTSTRAP=1
 set -euo pipefail

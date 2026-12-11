@@ -3,7 +3,7 @@
     me.things v2 — One-command full Android + Termux + Claude/Codex + MCP installer (Windows PowerShell)
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/espresso3389/methings/v2/scripts/install.ps1 | iex
+    irm https://methings.org/install.ps1 | iex
     .\scripts\install.ps1 -Serial <device_serial>
 #>
 param(

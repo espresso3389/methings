@@ -3,11 +3,16 @@
  *
  * Routes:
  *   GET  /                       -> Mobile-friendly download & release notes page
+ *   GET  /install.ps1            -> Windows PowerShell ADB auto-installer
+ *   GET  /install.sh             -> macOS / Linux ADB auto-installer
  *   GET  /latest.json            -> Update manifest for the Android in-app updater
  *   GET  /releases/<filename>    -> Streams chunked APK from Workers KV
  *   PUT  /admin/publish-chunk    -> Uploads a single binary chunk (?filename=...&index=0)
  *   POST /admin/publish-commit   -> Finalizes release metadata & updates latest.json
  */
+
+import installPs1 from "./generated/install.ps1";
+import installSh from "./generated/install.sh";
 
 const LATEST_KEY = "latest.json";
 
@@ -22,6 +27,28 @@ export default {
 
     if (request.method === "GET" && path === "/") {
       return handleLandingPage(url, env);
+    }
+
+    if (request.method === "GET" && path === "/install.ps1") {
+      return new Response(installPs1, {
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache",
+          ...corsHeaders(),
+        },
+      });
+    }
+
+    if (request.method === "GET" && path === "/install.sh") {
+      return new Response(installSh.replace(/\r\n/g, "\n"), {
+        status: 200,
+        headers: {
+          "content-type": "text/x-shellscript; charset=utf-8",
+          "cache-control": "no-cache",
+          ...corsHeaders(),
+        },
+      });
     }
 
     if (request.method === "GET" && path === "/latest.json") {
@@ -237,12 +264,12 @@ function renderLandingHtml(manifest, origin) {
         <p class="meta">Android の「開発者向けオプション」で <b>USB デバッグ</b>（またはワイヤレス デバッグ）を ON にして PC と接続し、以下を実行してください。</p>
         <div class="cmd-label">Windows (PowerShell)</div>
         <div class="cmd-row">
-          <pre class="notes cmd-code" id="cmdWin">irm https://raw.githubusercontent.com/espresso3389/methings/v2/scripts/install.ps1 | iex</pre>
+          <pre class="notes cmd-code" id="cmdWin">irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
           <button class="copy-btn" type="button" onclick="copyCmd('cmdWin', this)">コピー</button>
         </div>
         <div class="cmd-label">macOS / Linux</div>
         <div class="cmd-row">
-          <pre class="notes cmd-code" id="cmdUnix">curl -fsSL https://raw.githubusercontent.com/espresso3389/methings/v2/scripts/install.sh | bash</pre>
+          <pre class="notes cmd-code" id="cmdUnix">curl -fsSL ${escapeHtml(origin)}/install.sh | bash</pre>
           <button class="copy-btn" type="button" onclick="copyCmd('cmdUnix', this)">コピー</button>
         </div>
         <ol class="steps">
