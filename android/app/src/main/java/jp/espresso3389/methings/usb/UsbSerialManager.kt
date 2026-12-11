@@ -89,6 +89,8 @@ class UsbSerialManager(private val context: Context) : SerialTransport {
 
     private var activePort: UsbSerialPort? = null
     private var ioManager: SerialInputOutputManager? = null
+    @Volatile
+    var rawReadListener: ((ByteArray) -> Unit)? = null
 
     private val _state = MutableStateFlow(SerialConnectionState())
     val state: StateFlow<SerialConnectionState> = _state.asStateFlow()
@@ -216,6 +218,7 @@ class UsbSerialManager(private val context: Context) : SerialTransport {
                     appendLogLocked(String(data, StandardCharsets.UTF_8))
                     lock.notifyAll()
                 }
+                rawReadListener?.invoke(data)
             }
 
             override fun onRunError(e: Exception) {
@@ -336,6 +339,20 @@ class UsbSerialManager(private val context: Context) : SerialTransport {
             ?: throw IllegalStateException("Serial port is not open")
         if (dtr != null) port.dtr = dtr
         if (rts != null) port.rts = rts
+    }
+
+    fun setParameters(
+        baudRate: Int,
+        dataBits: Int = 8,
+        stopBits: Int = UsbSerialPort.STOPBITS_1,
+        parity: Int = UsbSerialPort.PARITY_NONE,
+    ) {
+        val port = synchronized(lock) { activePort }
+            ?: throw IllegalStateException("Serial port is not open")
+        port.setParameters(baudRate, dataBits, stopBits, parity)
+        synchronized(lock) {
+            _state.value = _state.value.copy(baudRate = baudRate)
+        }
     }
 
     /**

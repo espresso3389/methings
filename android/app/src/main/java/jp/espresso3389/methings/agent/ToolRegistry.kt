@@ -26,6 +26,7 @@ import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
+import jp.espresso3389.methings.usb.UsbSerialRfc2217Bridge
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -58,6 +59,7 @@ class ToolRegistry(
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
     val shizukuController = ShizukuController(context)
+    val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
     val aiCoreController = AiCoreController()
     private val appUpdater = AppUpdater(context)
 
@@ -344,6 +346,19 @@ class ToolRegistry(
         tool(
             "serial_close",
             "Close the active USB-Serial connection.",
+            obj(),
+        ),
+        tool(
+            "usb_serial_bridge_start",
+            "Start a local loopback RFC2217 TCP-to-USB-Serial bridge (rfc2217://127.0.0.1:33396) with full DTR/RTS bootloader reset and dynamic baud rate control, so esptool.py, arduino-cli, and mpremote inside Termux Ubuntu can flash/access the attached M5Stack/ESP32 directly.",
+            obj(
+                "device_id" to prop("integer", "Optional USB deviceId from usb_list_devices (defaults to first serial device)."),
+                "baud_rate" to prop("integer", "Initial baud rate (default 115200)."),
+            ),
+        ),
+        tool(
+            "usb_serial_bridge_stop",
+            "Stop the local RFC2217 TCP-to-USB-Serial bridge.",
             obj(),
         ),
 
@@ -1056,8 +1071,42 @@ class ToolRegistry(
                 }
 
                 "serial_close" -> {
+                    usbSerialBridge.stop()
                     usbSerial.close()
                     ok(call, JSONObject().put("status", "closed").toString())
+                }
+
+                "usb_serial_bridge_start" -> {
+                    val baud = args.optInt("baud_rate", 115200)
+                    val devId = if (args.has("device_id")) args.optInt("device_id") else null
+                    if (!usbSerial.isOpen) {
+                        val openRes = usbSerial.open(deviceId = devId, baudRate = baud, dtr = false, rts = false)
+                        if (openRes.isFailure) {
+                            return err(call, "Failed to open USB serial: ${openRes.exceptionOrNull()?.message}")
+                        }
+                    }
+                    val startRes = usbSerialBridge.start()
+                    if (startRes.isFailure) {
+                        return err(call, "Failed to start RFC2217 bridge: ${startRes.exceptionOrNull()?.message}")
+                    }
+                    val st = usbSerial.state.value
+                    ok(
+                        call,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("url", usbSerialBridge.url)
+                            .put("port", usbSerialBridge.port)
+                            .put("device", st.deviceName ?: "")
+                            .put("driver", st.driverName ?: "")
+                            .put("baud_rate", st.baudRate)
+                            .put("hint", "Use --port rfc2217://127.0.0.1:${usbSerialBridge.port} with esptool.py / mpremote / pyserial.")
+                            .toString()
+                    )
+                }
+
+                "usb_serial_bridge_stop" -> {
+                    usbSerialBridge.stop()
+                    ok(call, JSONObject().put("ok", true).put("status", "stopped").toString())
                 }
 
                 "mpy_exec" -> {
