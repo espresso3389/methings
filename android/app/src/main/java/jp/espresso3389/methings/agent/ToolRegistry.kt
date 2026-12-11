@@ -1383,7 +1383,9 @@ class ToolRegistry(
                             if (liveBmp == null) {
                                 err(call, "Failed to capture live camera frame for relocalization")
                             } else {
-                                val minScore = args.optDouble("min_score", 0.74).coerceIn(0.3, 0.99)
+                                val requestedMinScore = args.optDouble("min_score", 0.74).coerceIn(0.3, 0.99)
+                                // Require stricter visual match when map has very few keyframes (< 4) to prevent false snaps
+                                val minScore = if (kfs.size < 4) maxOf(requestedMinScore, 0.84) else requestedMinScore
                                 val curYaw = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose().yawDeg else null
                                 val maxYawDiff = args.optDouble("max_yaw_diff_deg", 75.0).coerceIn(15.0, 180.0)
                                 val scored = try {

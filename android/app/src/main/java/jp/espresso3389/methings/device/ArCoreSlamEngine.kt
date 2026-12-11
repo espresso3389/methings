@@ -620,8 +620,8 @@ class ArCoreSlamEngine(
                     }
                     val yawDeg = ((rawYawDeg + yawOffsetDeg) % 360.0 + 360.0) % 360.0
 
-                    val mz = rawZ
                     val zDrift = if (baselineZInitialized) abs(rawZ - baselineZ) else 0.0
+                    val mz = if (baselineZInitialized) (rawZ - baselineZ) else 0.0
                     val zDriftExceeded = zDrift > 0.35
                     if (zDriftExceeded && !tipped) {
                         // Re-baseline Z cleanly after freezing this frame so Z-drift never permanently stalls mapping
@@ -912,9 +912,10 @@ class ArCoreSlamEngine(
         }
 
         // Portrait rear camera (90 deg CW):
-        //   sensor X (0..w) -> portrait Top..Bottom (0.30..0.56 catches chair legs & boxes while avoiding launch-pitch floor glare)
+        //   sensor X (0..w) -> portrait Top..Bottom (0.12..0.56 catches BOTH low head-height overhangs
+        //   up to ~20cm tall AND chair legs/boxes while avoiding bottom chassis wires & floor glare)
         //   sensor Y (0..h) -> portrait Right..Left (so small sy = RIGHT, large sy = LEFT)
-        val sxStart = (w * 0.30).toInt().coerceIn(0, w - 1)
+        val sxStart = (w * 0.12).toInt().coerceIn(0, w - 1)
         val sxEnd = (w * 0.56).toInt().coerceIn(sxStart + 1, w)
         val sy1 = (h * 0.12).toInt().coerceIn(0, h - 1)
         val sy2 = (h * 0.37).toInt().coerceIn(sy1 + 1, h)
@@ -942,7 +943,9 @@ class ArCoreSlamEngine(
                     if (offset + 1 < buf.limit()) {
                         val sample = buf.getShort(offset).toInt() and 0xFFFF
                         val mm = sample and 0x1FFF
-                        if (mm in 340..5000) {
+                        // Catch close overhangs (>= 24cm) in upper band and obstacles >= 32cm in mid band
+                        val minMm = if (sx < (w * 0.30).toInt()) 240 else 320
+                        if (mm in minMm..5000) {
                             val m = mm / 1000.0
                             fanBins[fanIdx].add(m)
                             when {

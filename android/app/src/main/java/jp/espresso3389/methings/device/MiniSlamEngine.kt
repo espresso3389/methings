@@ -483,6 +483,20 @@ class MiniSlamEngine(
                 )
                 if (lostMarkers.size > 30) lostMarkers.removeAt(0)
             }
+            if (reason == "tipped_over") {
+                // Mark ~18cm..30cm ahead of the tip-over spot as OBSTACLE so frontier & BFS navigation avoid it!
+                val rad = Math.toRadians(robotYawDeg)
+                val fx = sin(rad)
+                val fy = cos(rad)
+                val curCell = toCell(robotX, robotY)
+                for (d in doubleArrayOf(0.18, 0.30)) {
+                    val obsCell = toCell(robotX + fx * d, robotY + fy * d)
+                    if (obsCell != curCell) {
+                        grid[obsCell] = CellState.OBSTACLE
+                        obsVotes[obsCell] = 6
+                    }
+                }
+            }
             publishLiveLocked()
             saveToFileLocked()
             Triple(robotX, robotY, robotYawDeg)
