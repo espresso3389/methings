@@ -258,12 +258,18 @@
       padding: 10px 12px;
       font-family: var(--font-mono);
       font-size: 12px;
-      line-height: 1.5;
+      line-height: 1.55;
       color: #e2e8f0;
       white-space: pre;
       user-select: text;
       -webkit-user-select: text;
     }
+    .hl-com { color: #64748b; font-style: italic; }
+    .hl-str { color: #86efac; }
+    .hl-num { color: #fdba74; }
+    .hl-kw  { color: #c084fc; font-weight: 600; }
+    .hl-fn  { color: #60a5fa; }
+    .hl-bi  { color: #22d3ee; }
     .ws-file-item {
       display: flex;
       align-items: center;
@@ -1316,6 +1322,35 @@
     return res.json();
   }
 
+  /* Offline single-pass syntax highlighter (JS / TS / JSON / Python / Kotlin / Shell) */
+  function highlightCode(raw, lang = 'js') {
+    const src = String(raw || '');
+    const l = String(lang || '').toLowerCase();
+    const isPyOrSh = /^(py|python|sh|bash|zsh|yaml|yml|toml)$/.test(l);
+    const rx = isPyOrSh
+      ? /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b(?:def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|try|except|finally|with|async|await|yield|pass|break|continue|True|False|None|lambda|raise|local|export|then|fi|done|do|case|esac)\b|\b[A-Za-z_$][\w$]*(?=\s*\())/g
+      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b(?:const|let|var|function|async|await|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|class|extends|import|export|from|typeof|instanceof|in|of|true|false|null|undefined|this|val|fun|object|data|when|override|private|public|suspend)\b|\b(?:Math|JSON|Date|Object|Array|Promise|Map|Set|Number|String|Boolean|Error|RegExp|console|module|exports|require|tool|sleep|log|ask_ai)\b|\b[A-Za-z_$][\w$]*(?=\s*\())/g;
+
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = rx.exec(src)) !== null) {
+      if (m.index > last) out += esc(src.slice(last, m.index));
+      const tok = m[0];
+      let cls = '';
+      if (tok.startsWith('//') || tok.startsWith('/*') || (isPyOrSh && tok.startsWith('#'))) cls = 'hl-com';
+      else if (tok[0] === '"' || tok[0] === "'" || tok[0] === '`') cls = 'hl-str';
+      else if (/^\d/.test(tok)) cls = 'hl-num';
+      else if (/^(Math|JSON|Date|Object|Array|Promise|Map|Set|Number|String|Boolean|Error|RegExp|console|module|exports|require|tool|sleep|log|ask_ai)$/.test(tok)) cls = 'hl-bi';
+      else if (/^(const|let|var|function|async|await|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|class|extends|import|export|from|typeof|instanceof|in|of|true|false|null|undefined|this|val|fun|object|data|when|override|private|public|suspend|def|elif|not|and|or|is|as|except|with|yield|pass|True|False|None|lambda|raise|local|then|fi|done|esac)$/.test(tok)) cls = 'hl-kw';
+      else cls = 'hl-fn';
+      out += `<span class="${cls}">${esc(tok)}</span>`;
+      last = rx.lastIndex;
+    }
+    if (last < src.length) out += esc(src.slice(last));
+    return out;
+  }
+
   /* Simple, clean Markdown renderer */
   function renderMd(raw) {
     let text = String(raw || '');
@@ -1328,7 +1363,7 @@
           .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '');
         codeBlocks.push(`<div class="svg-card">${safeSvg}</div>`);
       } else {
-        codeBlocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+        codeBlocks.push(`<pre><code>${highlightCode(code.replace(/\n$/, ''), lang || 'js')}</code></pre>`);
       }
       return `\u0000CB${idx}\u0000`;
     });
@@ -2045,7 +2080,7 @@
           <span class="muted" style="font-family:var(--font-mono);font-size:12px">${esc(tab.subtitle || tab.title)}</span>
           <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">コピー</button>
         </div>
-        <div class="ws-code" id="wsCodeBox">${esc(tab.content || '')}</div>
+        <div class="ws-code" id="wsCodeBox">${highlightCode(tab.content || '', tab.lang || 'js')}</div>
       `;
       if ($('btnWsCopyCode')) $('btnWsCopyCode').onclick = () => {
         navigator.clipboard?.writeText(tab.content || '').catch(() => {});
