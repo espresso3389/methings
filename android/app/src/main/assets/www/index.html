@@ -172,6 +172,111 @@
       font-family: var(--font-mono);
       color: var(--cyan);
     }
+    .ws-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      min-width: 0;
+      flex: 1;
+      scrollbar-width: none;
+    }
+    .ws-tabs::-webkit-scrollbar { display: none; }
+    .ws-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .ws-tab.active {
+      border-color: rgba(34, 211, 238, 0.55);
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+    .ws-tab-x {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+    .ws-tab-x:hover { background: rgba(255,255,255,0.12); color: #fff; }
+    .ws-body {
+      display: none;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      gap: 8px;
+      overflow: hidden;
+    }
+    .ws-body.active { display: flex; }
+    .ws-scroll {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+    }
+    .ws-img-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #070a12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      padding: 8px;
+    }
+    .ws-img-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: 8px;
+    }
+    .ws-code {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      background: #070a12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      color: #e2e8f0;
+      white-space: pre;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .ws-file-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .ws-file-item:hover { border-color: var(--cyan); background: var(--surface); }
+
     .slam-canvas-wrap {
       display: flex;
       flex-direction: column;
@@ -279,13 +384,12 @@
       -webkit-user-select: text;
     }
     .bubble-ext {
-      max-width: 90%;
+      max-width: 92%;
       padding: 10px 13px;
       border-radius: 4px 16px 16px 16px;
       background: #122126;
       border: 1px solid rgba(34, 211, 238, 0.4);
       color: var(--ink);
-      white-space: pre-wrap;
       word-break: break-word;
       user-select: text;
       -webkit-user-select: text;
@@ -1051,22 +1155,39 @@
       <div class="pane-resizer" id="paneResizer" title="ドラッグでチャットとマップの幅を調整（ダブルクリックでリセット）"></div>
       <div class="slam-hud" id="slamHud">
         <div class="slam-hud-row">
-          <span id="slamHudText">🗺 ROOM MAP</span>
-          <button class="icon-btn ghost" style="width:28px;height:28px" id="btnSlamClose" title="マップを閉じる">✕</button>
+          <div class="ws-tabs" id="wsTabs"></div>
+          <button class="icon-btn ghost" style="width:28px;height:28px;flex-shrink:0" id="btnSlamClose" title="パネルを閉じる">✕</button>
         </div>
-        <div class="slam-canvas-wrap">
-          <div class="slam-canvas-bar">
-            <button class="slam-mini-btn" id="btnSlamZoomIn" title="拡大">＋</button>
-            <button class="slam-mini-btn" id="btnSlamZoomOut" title="縮小">－</button>
-            <button class="slam-mini-btn" id="btnSlamResetView" title="表示位置をリセット">⌖</button>
-            <button class="slam-mini-btn" id="btnSlamResetMap" title="マップを初期化">初期化</button>
-          </div>
-          <canvas class="slam-canvas" id="slamCanvas"></canvas>
-          <div class="slam-legend">
-            <span>ドラッグ移動・ピンチ/ホイール拡大・ピンで写真表示</span>
-            <span id="slamPhotoCount">0枚</span>
+
+        <!-- Tab: SLAM Map -->
+        <div class="ws-body active" id="wsBodyMap">
+          <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--cyan)" id="slamHudText">🗺 ROOM MAP</div>
+          <div class="slam-canvas-wrap">
+            <div class="slam-canvas-bar">
+              <button class="slam-mini-btn" id="btnSlamZoomIn" title="拡大">＋</button>
+              <button class="slam-mini-btn" id="btnSlamZoomOut" title="縮小">－</button>
+              <button class="slam-mini-btn" id="btnSlamResetView" title="表示位置をリセット">⌖</button>
+              <button class="slam-mini-btn" id="btnSlamResetMap" title="マップを初期化">初期化</button>
+            </div>
+            <canvas class="slam-canvas" id="slamCanvas"></canvas>
+            <div class="slam-legend">
+              <span>ドラッグ移動・ピンチ/ホイール拡大・ピンで写真表示</span>
+              <span id="slamPhotoCount">0枚</span>
+            </div>
           </div>
         </div>
+
+        <!-- Tab: Files / JS Libs -->
+        <div class="ws-body" id="wsBodyFiles">
+          <div class="card-header">
+            <span class="muted" style="font-size:12px">JS ライブラリ &amp; スクリプト</span>
+            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnRefreshWsFiles">更新</button>
+          </div>
+          <div class="ws-scroll" id="wsFilesList"></div>
+        </div>
+
+        <!-- Dynamic Preview Container (Image / Code / Text) -->
+        <div class="ws-body" id="wsBodyPreview"></div>
       </div>
 
       <div class="chat-list" id="chatList"></div>
@@ -1698,20 +1819,15 @@
     }
     if (bestPin) {
       const p = bestPin.photo;
-      const title = p.tag ? `📷 ${esc(p.tag)} (#${esc(p.id)})` : `📷 撮影ポイント #${esc(p.id)}`;
-      openModal(`
-        <h3>${title}</h3>
-        <div class="muted" style="font-family:var(--font-mono)">📍 (${p.x}m, ${p.y}m) · 向き ${p.yaw_deg}°</div>
-        ${p.url ? `<img src="${p.url}" style="width:100%;max-height:280px;object-fit:contain;border-radius:10px;background:#000" />` : '<p class="muted">画像ファイルなし</p>'}
-        <div class="btn-row">
-          <button class="btn outline grow" onclick="window._closeModal()">閉じる</button>
-          <button class="btn cyan grow" id="btnMapGoPin">🧭 ここへ行く</button>
-        </div>
-      `);
-      $('btnMapGoPin').onclick = () => {
-        closeModal();
-        sendPrompt(`SLAMマップ上の写真 #${p.id}（座標 x=${p.x}m, y=${p.y}m, yaw=${p.yaw_deg}°）の場所へ slam_navigate_to を使って移動し、同じ向きでカメラ確認してください。`, { interrupt: true });
-      };
+      const title = p.tag ? `📷 ${p.tag} (#${p.id})` : `📷 #${p.id}`;
+      openWorkspaceTab({
+        id: `pin_${p.id}`,
+        title,
+        kind: 'image',
+        url: p.url || '',
+        subtitle: `📍 (${p.x}m, ${p.y}m) · 向き ${p.yaw_deg}°`,
+        goPrompt: `SLAMマップ上の写真 #${p.id}（座標 x=${p.x}m, y=${p.y}m, yaw=${p.yaw_deg}°）の場所へ slam_navigate_to を使って移動し、同じ向きでカメラ確認してください。`,
+      });
       return;
     }
 
@@ -1866,13 +1982,162 @@
     return window.innerWidth >= 860;
   })();
 
+  /* General-Purpose Tabbed Workspace Pane (Map / Files / Image & Code Previews) */
+  const wsTabs = [
+    { id: 'map', title: '🗺 マップ', pinned: true },
+    { id: 'files', title: '📄 ファイル', pinned: true },
+  ];
+  let activeWsTab = 'map';
+
+  function renderWsTabs() {
+    const bar = $('wsTabs');
+    if (!bar) return;
+    bar.innerHTML = wsTabs.map((t) => `
+      <div class="ws-tab ${t.id === activeWsTab ? 'active' : ''}" data-wst="${esc(t.id)}">
+        <span>${esc(t.title)}</span>
+        ${t.pinned ? '' : `<span class="ws-tab-x" data-wsx="${esc(t.id)}">✕</span>`}
+      </div>
+    `).join('');
+    bar.querySelectorAll('[data-wst]').forEach((el) => {
+      el.onclick = (ev) => {
+        if (ev.target.dataset.wsx) {
+          ev.stopPropagation();
+          closeWorkspaceTab(ev.target.dataset.wsx);
+          return;
+        }
+        selectWorkspaceTab(el.dataset.wst);
+      };
+    });
+  }
+
+  function renderWsActiveBody() {
+    $('wsBodyMap').classList.toggle('active', activeWsTab === 'map');
+    $('wsBodyFiles').classList.toggle('active', activeWsTab === 'files');
+    const prev = $('wsBodyPreview');
+    const tab = wsTabs.find((t) => t.id === activeWsTab);
+    if (!tab || tab.pinned) {
+      prev.classList.remove('active');
+      if (activeWsTab === 'map') {
+        requestAnimationFrame(() => fetchAndDrawSlamMap());
+      } else if (activeWsTab === 'files') {
+        loadWsFiles();
+      }
+      return;
+    }
+    prev.classList.add('active');
+    if (tab.kind === 'image') {
+      prev.innerHTML = `
+        ${tab.subtitle ? `<div class="muted" style="font-family:var(--font-mono);font-size:11.5px">${esc(tab.subtitle)}</div>` : ''}
+        <div class="ws-img-stage">
+          ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : '<p class="muted">画像なし</p>'}
+        </div>
+        <div class="btn-row">
+          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">🧭 ここへ行く</button>` : ''}
+          ${tab.url ? `<a class="btn outline" href="${esc(tab.url)}" target="_blank">別タブで開く</a>` : ''}
+        </div>
+      `;
+      if ($('btnWsGoPin')) $('btnWsGoPin').onclick = () => {
+        sendPrompt(tab.goPrompt, { interrupt: true });
+      };
+    } else {
+      prev.innerHTML = `
+        <div class="card-header">
+          <span class="muted" style="font-family:var(--font-mono);font-size:12px">${esc(tab.subtitle || tab.title)}</span>
+          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">コピー</button>
+        </div>
+        <div class="ws-code" id="wsCodeBox">${esc(tab.content || '')}</div>
+      `;
+      if ($('btnWsCopyCode')) $('btnWsCopyCode').onclick = () => {
+        navigator.clipboard?.writeText(tab.content || '').catch(() => {});
+        $('btnWsCopyCode').textContent = '✓ コピー済';
+        setTimeout(() => { if ($('btnWsCopyCode')) $('btnWsCopyCode').textContent = 'コピー'; }, 1400);
+      };
+    }
+  }
+
+  function selectWorkspaceTab(id) {
+    activeWsTab = id;
+    renderWsTabs();
+    renderWsActiveBody();
+  }
+
+  function openWorkspaceTab(tabDef) {
+    const existing = wsTabs.find((t) => t.id === tabDef.id);
+    if (existing) {
+      Object.assign(existing, tabDef);
+    } else {
+      wsTabs.push(tabDef);
+      if (wsTabs.length > 8) {
+        const idx = wsTabs.findIndex((t) => !t.pinned);
+        if (idx >= 0) wsTabs.splice(idx, 1);
+      }
+    }
+    activeWsTab = tabDef.id;
+    if (!mapOpen) setMapOpen(true);
+    renderWsTabs();
+    renderWsActiveBody();
+  }
+
+  function closeWorkspaceTab(id) {
+    const idx = wsTabs.findIndex((t) => t.id === id);
+    if (idx < 0 || wsTabs[idx].pinned) return;
+    wsTabs.splice(idx, 1);
+    if (activeWsTab === id) {
+      activeWsTab = wsTabs[Math.max(0, idx - 1)]?.id || 'map';
+    }
+    renderWsTabs();
+    renderWsActiveBody();
+  }
+
+  async function loadWsFiles() {
+    const list = $('wsFilesList');
+    if (!list) return;
+    list.innerHTML = '<p class="muted">読み込み中...</p>';
+    try {
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
+      const parsed = JSON.parse(r.text || '{}');
+      const mods = parsed.modules || [];
+      if (!mods.length) {
+        list.innerHTML = '<p class="muted">JS モジュールはまだありません。</p>';
+        return;
+      }
+      list.innerHTML = mods.map((m) => `
+        <div class="ws-file-item" data-jsmod="${esc(m.name)}">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:13px;font-weight:600">📄 ${esc(m.name)}.js</div>
+            <div class="muted" style="font-size:11px">js_lib/${esc(m.name)}.js</div>
+          </div>
+          <span class="pill info">${Math.round((m.bytes || 0) / 102.4) / 10} KB</span>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-jsmod]').forEach((el) => {
+        el.onclick = async () => {
+          const name = el.dataset.jsmod;
+          const res = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
+          const d = JSON.parse(res.text || '{}');
+          openWorkspaceTab({
+            id: `file_${name}`,
+            title: `📄 ${name}.js`,
+            subtitle: `js_lib/${name}.js`,
+            kind: 'code',
+            content: d.code || res.text || '',
+          });
+        };
+      });
+    } catch (err) {
+      list.innerHTML = `<p class="muted" style="color:var(--red)">読み込みエラー: ${esc(err.message)}</p>`;
+    }
+  }
+  $('btnRefreshWsFiles').addEventListener('click', loadWsFiles);
+
   function setMapOpen(next) {
     mapOpen = !!next;
     $('page-agent').classList.toggle('map-open', mapOpen);
     $('btnOpenMapModal').classList.toggle('active', mapOpen);
     try { localStorage.setItem('methings_map_open', mapOpen ? '1' : '0'); } catch (_) {}
     if (mapOpen) {
-      fetchAndDrawSlamMap();
+      renderWsTabs();
+      renderWsActiveBody();
     }
   }
 
@@ -1999,7 +2264,7 @@
         const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
-          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${imgHtml}${e.text ? `<div class="bubble-ext">${esc(e.text)}</div>` : ''}</div>`;
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${imgHtml}${e.text ? `<div class="bubble-ext md">${renderMd(e.text)}</div>` : ''}</div>`;
         }
         return `<div class="msg-row user">${imgHtml}${e.text ? `<div class="bubble-user">${esc(e.text)}</div>` : ''}</div>`;
       }
@@ -2014,7 +2279,18 @@
     }).join('');
 
     list.querySelectorAll('[data-lb]').forEach((img) => {
-      img.onclick = () => showLightbox(img.dataset.lb);
+      img.onclick = () => {
+        const src = img.dataset.lb;
+        const m = src.match(/id=([^&]+)/);
+        const tagId = m ? m[1].slice(-4) : 'img';
+        openWorkspaceTab({
+          id: `img_${src}`,
+          title: `🖼 画像 #${tagId}`,
+          kind: 'image',
+          url: src,
+          subtitle: src,
+        });
+      };
     });
     list.querySelectorAll('[data-ret-x]').forEach((btn) => {
       btn.onclick = (ev) => {
