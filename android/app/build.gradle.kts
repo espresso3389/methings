@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 139
-        versionName = "2.0.0-alpha139"
+        versionCode = 140
+        versionName = "2.0.0-alpha140"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -80,7 +80,7 @@ dependencies {
 
     // Built-in standalone on-device Wireless ADB (ADB-TLS + SPAKE2 pairing, zero external apps)
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
-    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
 
     // Unit tests
     testImplementation("junit:junit:4.13.2")
