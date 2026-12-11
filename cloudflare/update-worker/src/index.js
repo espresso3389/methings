@@ -532,7 +532,7 @@ function renderLandingHtml(manifest, origin) {
 
     <section class="util-row">
       <details class="trouble">
-        <summary>Optional: One-Command PC ADB Auto-Installer (Windows / macOS / Linux)</summary>
+        <summary>Optional: One-Command Auto-Installer via ADB from a PC (Windows / macOS / Linux)</summary>
         <p class="meta" style="margin-top:4px">Prefer provisioning from a PC (or bypassing Play Protect browser sideload warnings)? Enable <b>USB Debugging</b> or <b>Wireless Debugging</b>, connect your phone, and run:</p>
         <div class="term-shell">
           <div class="term-bar">
@@ -561,7 +561,7 @@ function renderLandingHtml(manifest, origin) {
         <summary>Blocked by Play Protect or Restricted Settings?</summary>
         <ol class="steps">
           <li>If an install warning appears, tap <b>More details</b> &rarr; <b>Install anyway</b>.</li>
-          <li>If Android Advanced Protection / Play Protect blocks sideloading, check <b>Google Play Store &rarr; Profile &rarr; Play Protect &rarr; Settings</b>, or use the optional <b>PC ADB Auto-Installer</b> above.</li>
+          <li>If Android Advanced Protection / Play Protect blocks sideloading, check <b>Google Play Store &rarr; Profile &rarr; Play Protect &rarr; Settings</b>, or use the optional <b>One-Command Auto-Installer via ADB from a PC</b> above.</li>
           <li>If Accessibility or Notification access is greyed out after installing, pairing <b>Built-in Wireless ADB</b> in Easy Setup grants them automatically — or open <b>Android Settings &rarr; Apps &rarr; me.things v2 &rarr; &#8942; &rarr; Allow restricted settings</b>.</li>
         </ol>
       </details>

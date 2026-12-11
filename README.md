@@ -32,7 +32,7 @@ You no longer need a PC or Shizuku to set up **me.things v2**:
    - **Step 4 — Sign In**: Sign in to at least one harness (OAuth or API key) directly inside the wizard and start chatting.
 
 <details>
-<summary>Optional: One-Command PC ADB Auto-Installer (Windows / macOS / Linux)</summary>
+<summary>Optional: One-Command Auto-Installer via ADB from a PC (Windows / macOS / Linux)</summary>
 
 Prefer provisioning from a PC (or bypassing Play Protect browser sideload warnings)? Enable **USB Debugging** or **Wireless Debugging**, connect your phone, and run:
 
