@@ -8,7 +8,7 @@
 #>
 param(
     [string]$Serial = $env:ADB_SERIAL,
-    [string]$UpdateUrl = $(if ($env:METHINGS_UPDATE_URL) { $env:METHINGS_UPDATE_URL } else { "https://methings-v2-updates.clairchant.workers.dev" }),
+    [string]$UpdateUrl = $(if ($env:METHINGS_UPDATE_URL) { $env:METHINGS_UPDATE_URL } else { "https://methings.org" }),
     [switch]$SkipMethingsInstall,
     [switch]$SkipCliBootstrap
 )

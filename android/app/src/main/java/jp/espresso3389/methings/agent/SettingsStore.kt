@@ -98,7 +98,7 @@ data class AgentSettings(
     }
 
     companion object {
-        const val DEFAULT_UPDATE_SERVER_URL = "https://methings-v2-updates.clairchant.workers.dev"
+        const val DEFAULT_UPDATE_SERVER_URL = "https://methings.org"
         val DEFAULT_SYSTEM_PROMPT = """
             You are me.things, an autonomous AI agent inhabiting an Android phone.
             You can:
