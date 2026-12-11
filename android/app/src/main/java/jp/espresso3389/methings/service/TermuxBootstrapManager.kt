@@ -132,8 +132,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-13"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-13 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-14"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-14 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -144,6 +144,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - If you discover an Android-side bug or want SLAM/app code tuned by the PC developer agent, include `@dev` in your message so `@dev` is notified!
 
 ## Core Rules (Speed & Efficiency First!)
+- **Zero-Friction Permissions & Features**: Call `device_capabilities_status` to check all Android permissions (`camera`, `accessibility`, `notifications`, `location`, `battery`, `post_notifications`, `overlay`, `install_packages`) and Settings features (`remote_lan`, `tailscale`, `cloudflare_tunnel`, `wireless_adb`, `aicore`). If any required permission or feature is OFF, **call `request_user_action(target, reason)`** instead of telling the user to open Settings manually — it displays an inline 1-tap button directly in the chat!
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
 - **NEVER call `read_file` on images already returned by MCP tools!** Tools like `camera_capture`, `camera_stitch`, `robot_drive_leg`, `slam_map`, and `attachment_get` ALREADY deliver the JPEG image directly inside the MCP response. Calling `read_file` on `saved_path` wastes 20–45 seconds per turn!
 - **Skip intermediate `update_steps` calls** during active robot search/driving — keep driving continuously and report once finished.

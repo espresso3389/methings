@@ -1328,6 +1328,45 @@
       transform: rotate(90deg);
       color: var(--cyan);
     }
+
+    /* Inline Zero-Friction Action Badge in Chat */
+    .action-badge-card {
+      margin: 6px 0;
+      padding: 11px 13px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(14, 30, 44, 0.9));
+      border: 1px solid rgba(34, 211, 238, 0.38);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+    }
+    .action-badge-card.done {
+      border-color: rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.08);
+    }
+    .action-badge-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .action-badge-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .action-badge-reason {
+      font-size: 12px;
+      color: var(--ink-dim);
+      line-height: 1.45;
+    }
+    /* Hide bottom navigation while mobile soft keyboard is open so composer sits flush above keyboard */
+    body.kb-open .bottom-nav { display: none !important; }
+    body.kb-open .composer-wrap { padding-bottom: 6px; }
   </style>
 </head>
 <body>
@@ -1790,6 +1829,11 @@
       cf_desc: 'Instant temporary HTTPS URL via cloudflared — no login or VPN app needed on the client.',
       cf_start_btn: 'Start Quick Tunnel',
       cf_qr_title: 'Cloudflare Tunnel QR Code',
+      act_enabled: 'Enabled',
+      act_off: 'OFF',
+      act_enable_now: 'Enable Now',
+      act_open_perm: 'Grant / Open Setting',
+      act_need_app_bridge: 'Open on Android app to grant this system permission.',
       wiz_title: 'Easy Setup',
       wiz_step_adb: '1. ADB',
       wiz_step_select: '2. Select',
@@ -2085,6 +2129,11 @@
       cf_desc: 'ログイン不要で一時 HTTPS URL を即発行。クライアント側の VPN アプリも不要です。',
       cf_start_btn: 'Quick Tunnel を開始',
       cf_qr_title: 'Cloudflare Tunnel 接続 QR',
+      act_enabled: '有効',
+      act_off: 'OFF',
+      act_enable_now: '今すぐ ON にする',
+      act_open_perm: '許可 / 設定画面を開く',
+      act_need_app_bridge: 'システム権限の付与は Android アプリ画面からタップしてください。',
       wiz_title: '簡単セットアップ',
       wiz_step_adb: '1. ADB',
       wiz_step_select: '2. 選択',
@@ -3146,11 +3195,71 @@
     return hasCli || !!st.has_builtin_llm;
   }
 
+  function parseActionBadge(e) {
+    if (!e || e.role !== 'TOOL' || !e.text) return null;
+    if (!e.text.includes('"action_badge"')) return null;
+    try {
+      const j = JSON.parse(e.text);
+      if (j && j.action_badge && j.target) return j;
+    } catch (_) {}
+    return null;
+  }
+
+  function getActionBadgeMeta(target, st) {
+    const p = st?.permissions || {};
+    const r = st?.remote || {};
+    const ts = st?.tailscale || {};
+    const cf = st?.cloudflare || {};
+    const adb = st?.adb || {};
+    const ac = st?.aicore || {};
+    switch (target) {
+      case 'accessibility':
+        return { icon: '👆', label: tr('perm_a11y'), enabled: !!p.accessibility, btn: tr('act_open_perm'), bridgeFn: 'openAccessibilitySettings' };
+      case 'notifications':
+        return { icon: '🔔', label: tr('perm_notif'), enabled: !!p.notifications, btn: tr('act_open_perm'), bridgeFn: 'openNotificationListenerSettings' };
+      case 'camera':
+        return { icon: '📷', label: tr('perm_camera'), enabled: !!p.camera, btn: tr('act_open_perm'), bridgeFn: 'requestCameraPermission' };
+      case 'location':
+        return { icon: '📍', label: tr('perm_loc'), enabled: !!p.location, btn: tr('act_open_perm'), bridgeFn: 'requestLocationPermission' };
+      case 'battery':
+        return { icon: '🔋', label: tr('perm_battery'), enabled: !!p.battery, btn: tr('act_open_perm'), bridgeFn: 'requestIgnoreBatteryOptimizations' };
+      case 'post_notifications':
+        return { icon: '💬', label: tr('perm_post_notif'), enabled: !!p.post_notifications, btn: tr('act_open_perm'), bridgeFn: 'requestPostNotificationsPermission' };
+      case 'overlay':
+        return { icon: '🪟', label: tr('perm_overlay'), enabled: !!p.overlay, btn: tr('act_open_perm'), bridgeFn: 'openOverlaySettings' };
+      case 'install_packages':
+        return { icon: '📦', label: 'Install Unknown Apps', enabled: false, btn: tr('act_open_perm'), bridgeFn: 'openInstallPermissionSettings' };
+      case 'remote_lan':
+        return { icon: '🌐', label: tr('remote_lan_sub'), enabled: !!r.enabled, btn: tr('remote_turn_on'), url: r.enabled ? r.url : '' };
+      case 'tailscale':
+        return { icon: '🔒', label: tr('remote_ts_sub'), enabled: !!ts.online, busy: !!ts.busy, btn: !ts.installed ? tr('ts_install_btn') : (!ts.running ? tr('ts_start_btn') : tr('ts_login_btn')), url: ts.online ? ts.url : '' };
+      case 'cloudflare_tunnel':
+        return { icon: '☁️', label: tr('remote_cf_sub'), enabled: !!cf.online, busy: !!cf.busy, btn: tr('cf_start_btn'), url: cf.online ? cf.url : '' };
+      case 'wireless_adb':
+        return { icon: '⚡', label: tr('adb_title'), enabled: !!adb.ready, btn: adb.paired ? tr('adb_connect_btn') : tr('adb_open_dev_btn') };
+      case 'aicore':
+        return { icon: '✨', label: tr('aicore_title'), enabled: !!ac.available, busy: !!ac.downloading, btn: tr('aicore_dl_btn') };
+      case 'easy_setup':
+        return { icon: '🚀', label: tr('easy_setup_btn'), enabled: isAgentReady(st), btn: tr('easy_setup_btn') };
+      default:
+        return { icon: '⚙️', label: target, enabled: false, btn: tr('act_enable_now') };
+    }
+  }
+
   /* Chat rendering */
   function renderChatEntries(entries) {
     const sid = uiState?.status?.active_session_id || '';
     const ready = isAgentReady(uiState);
-    const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
+    const hasActionBadges = entries.some((e) => !!parseActionBadge(e));
+    const capSig = hasActionBadges && uiState ? JSON.stringify([
+      uiState.permissions,
+      uiState.remote?.enabled, uiState.remote?.url,
+      uiState.tailscale?.online, uiState.tailscale?.busy, uiState.tailscale?.running, uiState.tailscale?.url,
+      uiState.cloudflare?.online, uiState.cloudflare?.busy, uiState.cloudflare?.url,
+      uiState.adb?.ready, uiState.adb?.paired,
+      uiState.aicore?.available, uiState.aicore?.downloading,
+    ]) : '';
+    const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
     if (sig === lastEntriesSig) return;
     lastEntriesSig = sig;
 
@@ -3192,9 +3301,10 @@
     }
 
     // Group consecutive non-image TOOL entries into one clean collapsible group
+    // (keep interactive action badges standalone so they are immediately clickable!)
     const blocks = [];
     for (const e of entries) {
-      if (e.role === 'TOOL' && !e.has_image) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
           last.items.push(e);
@@ -3220,7 +3330,33 @@
       `;
     };
 
+    const renderActionBadge = (e, act) => {
+      const m = getActionBadgeMeta(act.target, uiState);
+      const pillClass = m.enabled ? 'ok' : (m.busy ? 'info' : 'warn');
+      const pillText = m.enabled ? `✓ ${tr('act_enabled')}` : (m.busy ? tr('processing') : tr('act_off'));
+      return `
+        <div class="action-badge-card ${m.enabled ? 'done' : ''}">
+          <div class="action-badge-top">
+            <span class="action-badge-title"><span>${m.icon}</span><span>${esc(m.label)}</span></span>
+            <span class="pill ${pillClass}">${esc(pillText)}</span>
+          </div>
+          ${act.reason ? `<div class="action-badge-reason">${esc(act.reason)}</div>` : ''}
+          ${m.enabled ? (m.url ? `
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" data-act-copy="${esc(m.url)}">${esc(tr('copy_url'))}</button>
+            </div>
+          ` : '') : m.busy ? `
+            <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+          ` : `
+            <button class="btn cyan full" style="padding:8px 12px;font-size:12.5px" data-act-target="${esc(act.target)}">${esc(m.btn)}</button>
+          `}
+        </div>
+      `;
+    };
+
     const renderSingleTool = (e) => {
+      const act = parseActionBadge(e);
+      if (act) return renderActionBadge(e, act);
       const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
       return `
         <div class="tool-card">
@@ -3297,6 +3433,51 @@
         const kfLabel = kf ? ` (#${kf})` : '';
         const yawLabel = yaw ? `, yaw=${yaw}°` : '';
         sendPrompt(tr('return_photo_prompt', { kf: kfLabel, x, y, yaw: yawLabel }), { interrupt: true });
+      };
+    });
+    list.querySelectorAll('[data-act-copy]').forEach((btn) => {
+      btn.onclick = () => {
+        const u = btn.dataset.actCopy;
+        if (u) {
+          navigator.clipboard?.writeText(u).catch(() => {});
+          btn.textContent = tr('copied_url');
+          setTimeout(() => { btn.textContent = tr('copy_url'); }, 1500);
+        }
+      };
+    });
+    list.querySelectorAll('[data-act-target]').forEach((btn) => {
+      btn.onclick = async () => {
+        const target = btn.dataset.actTarget;
+        const m = getActionBadgeMeta(target, uiState);
+        if (m.bridgeFn) {
+          const b = bridge();
+          if (b && typeof b[m.bridgeFn] === 'function') {
+            b[m.bridgeFn]();
+          } else {
+            alert(tr('act_need_app_bridge'));
+          }
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = tr('running_dots');
+        if (target === 'remote_lan') {
+          await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: true }) });
+        } else if (target === 'tailscale') {
+          const ts = uiState?.tailscale || {};
+          if (!ts.installed || !ts.running) await api('/ui/tailscale/install', { method: 'POST' });
+          else await api('/ui/tailscale/login', { method: 'POST' });
+        } else if (target === 'cloudflare_tunnel') {
+          await api('/ui/cloudflare/start', { method: 'POST' });
+        } else if (target === 'wireless_adb') {
+          if (uiState?.adb?.paired) await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+          else await api('/ui/adb/open_settings', { method: 'POST' });
+        } else if (target === 'aicore') {
+          await api('/ui/aicore/download', { method: 'POST' });
+        } else if (target === 'easy_setup') {
+          openSetupWizard();
+        }
+        lastEntriesSig = null;
+        pollOnce();
       };
     });
     if (nearBottom) {
@@ -4986,6 +5167,32 @@
       slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamViewState);
     }
   });
+
+  /* Auto-hide bottom nav when Android soft keyboard is open */
+  (() => {
+    let baseH = window.innerHeight;
+    let lastOrient = window.innerWidth > window.innerHeight;
+    const syncKb = () => {
+      const orient = window.innerWidth > window.innerHeight;
+      const curH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (orient !== lastOrient || curH > baseH) {
+        lastOrient = orient;
+        baseH = curH;
+      }
+      const isKb = (baseH - curH) > 120;
+      document.body.classList.toggle('kb-open', isKb);
+      if (isKb) {
+        const list = $('chatList');
+        if (list && (list.scrollHeight - list.scrollTop - list.clientHeight) < 260) {
+          list.scrollTop = list.scrollHeight;
+        }
+      }
+    };
+    window.addEventListener('resize', syncKb);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', syncKb);
+    document.addEventListener('focusin', () => setTimeout(syncKb, 120));
+    document.addEventListener('focusout', () => setTimeout(syncKb, 120));
+  })();
 
   applyStaticI18n();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});

@@ -61,6 +61,7 @@ class ToolRegistry(
     val localAdbController = LocalAdbController(context)
     val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
     val aiCoreController = AiCoreController()
+    @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
     private val appUpdater = AppUpdater(context)
 
     init {
@@ -281,6 +282,26 @@ class ToolRegistry(
             obj(
                 "download" to prop("boolean", "If true and status is DOWNLOADABLE, start downloading the on-device Gemini Nano model (default false)."),
             ),
+        ),
+        tool(
+            "device_capabilities_status",
+            "Inspect the current ON/OFF status of all Android permissions (accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages) and me.things Settings features (remote_lan, tailscale, cloudflare_tunnel, wireless_adb, aicore, linux_backend).",
+            obj(),
+        ),
+        tool(
+            "request_user_action",
+            "Show a zero-friction inline 1-tap action badge directly in the chat asking the user to enable a permission or Settings feature without navigating to Settings. Use this whenever a required permission or feature is OFF.",
+            obj(
+                "target" to prop(
+                    "string",
+                    "Target capability key: accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages, remote_lan, tailscale, cloudflare_tunnel, wireless_adb, aicore, or easy_setup.",
+                ),
+                "reason" to prop(
+                    "string",
+                    "Short user-friendly explanation of why this permission or feature is needed.",
+                ),
+            ),
+            listOf("target"),
         ),
         tool(
             "aicore_prompt",
@@ -1003,6 +1024,56 @@ class ToolRegistry(
                     val maxTok = if (args.has("max_output_tokens")) args.optInt("max_output_tokens") else null
                     val res = aiCoreController.generate(prompt, imagePath, temp, maxTok)
                     ok(call, res.toString())
+                }
+
+                "device_capabilities_status" -> {
+                    val cap = capabilitiesProvider?.invoke() ?: JSONObject().put("error", "capabilities provider unavailable")
+                    ok(call, cap.toString())
+                }
+
+                "request_user_action" -> {
+                    val validTargets = setOf(
+                        "accessibility", "notifications", "camera", "location",
+                        "battery", "post_notifications", "overlay", "install_packages",
+                        "remote_lan", "tailscale", "cloudflare_tunnel",
+                        "wireless_adb", "aicore", "easy_setup",
+                    )
+                    val target = args.optString("target", "").trim().lowercase()
+                    if (target !in validTargets) {
+                        return ToolResult(
+                            call.id, call.name,
+                            JSONObject().put("ok", false).put("error", "Unknown target '$target'. Valid: ${validTargets.joinToString(",")}").toString(),
+                            isError = true,
+                        )
+                    }
+                    val reason = args.optString("reason", "").trim()
+                    val cap = capabilitiesProvider?.invoke()
+                    val perms = cap?.optJSONObject("permissions")
+                    val feats = cap?.optJSONObject("features")
+                    val alreadyEnabled = when (target) {
+                        "accessibility", "notifications", "camera", "location",
+                        "battery", "post_notifications", "overlay", "install_packages" ->
+                            perms?.optBoolean(target, false) == true
+                        "remote_lan" -> feats?.optJSONObject("remote_lan")?.optBoolean("enabled", false) == true
+                        "tailscale" -> feats?.optJSONObject("tailscale")?.optBoolean("online", false) == true
+                        "cloudflare_tunnel" -> feats?.optJSONObject("cloudflare_tunnel")?.optBoolean("online", false) == true
+                        "wireless_adb" -> feats?.optJSONObject("wireless_adb")?.optBoolean("ready", false) == true
+                        "aicore" -> feats?.optJSONObject("aicore")?.optBoolean("available", false) == true
+                        else -> false
+                    }
+                    val payload = JSONObject().apply {
+                        put("ok", true)
+                        put("action_badge", true)
+                        put("target", target)
+                        put("reason", reason)
+                        put("already_enabled", alreadyEnabled)
+                        put(
+                            "note",
+                            if (alreadyEnabled) "Already enabled."
+                            else "Inline 1-tap action badge displayed to the user in chat. Wait for the user to tap it or confirm."
+                        )
+                    }
+                    ok(call, payload.toString())
                 }
 
                 "serial_list" -> {

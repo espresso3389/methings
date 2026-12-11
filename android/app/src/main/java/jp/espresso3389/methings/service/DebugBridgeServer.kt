@@ -75,6 +75,10 @@ class DebugBridgeServer(
     @Volatile private var accessToken: String = prefs.getString("access_token", null)?.takeIf { it.length >= 6 }
         ?: generateToken().also { prefs.edit().putString("access_token", it).apply() }
 
+    init {
+        app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
+    }
+
     private fun generateToken(): String {
         val chars = "abcdefghjkmnpqrstuvwxyz23456789"
         val rnd = SecureRandom()
@@ -1308,6 +1312,29 @@ class DebugBridgeServer(
             put("cloudflare", app.cloudflareTunnelController.getStatusJson(accessToken))
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
+        }
+    }
+
+    private fun buildCapabilitiesJson(): JSONObject {
+        val state = buildUiStateJson()
+        val perms = state.optJSONObject("permissions") ?: JSONObject()
+        perms.put("install_packages", app.appUpdater.canInstallPackages())
+        val t = state.optJSONObject("termux") ?: JSONObject()
+        val features = JSONObject().apply {
+            put("remote_lan", state.optJSONObject("remote") ?: JSONObject())
+            put("tailscale", state.optJSONObject("tailscale") ?: JSONObject())
+            put("cloudflare_tunnel", state.optJSONObject("cloudflare") ?: JSONObject())
+            put("wireless_adb", state.optJSONObject("adb") ?: JSONObject())
+            put("aicore", state.optJSONObject("aicore") ?: JSONObject())
+            put("linux_backend", JSONObject().apply {
+                put("backend", t.optString("backend", "termux"))
+                put("ready", t.optBoolean("linux_ready", false))
+                put("linux_terminal_installed", t.optBoolean("linux_terminal_installed", false))
+            })
+        }
+        return JSONObject().apply {
+            put("permissions", perms)
+            put("features", features)
         }
     }
 
