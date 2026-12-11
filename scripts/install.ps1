@@ -11,6 +11,8 @@ param(
     [string]$UpdateUrl = $(if ($env:METHINGS_UPDATE_URL) { $env:METHINGS_UPDATE_URL } else { "https://methings.org" }),
     [switch]$SkipMethingsInstall,
     [switch]$SkipShizuku,
+    [switch]$SkipUbuntu,
+    [switch]$SkipTailscale,
     [switch]$SkipCliBootstrap
 )
 
@@ -220,8 +222,47 @@ grep '^allow-external-apps *= *true' "`$f"
         Start-Sleep -Seconds 2
     }
 
-    # 7. Notify me.things & run post-install verification
-    Write-Host "[7/7] Verifying installation..." -ForegroundColor Cyan
+    # 6b. Pre-install official Tailscale arm64 binaries into Termux (installed only, NOT started)
+    $tailscalePreinstalled = $false
+    if (-not $SkipTailscale -and -not $SkipCliBootstrap) {
+        Write-Host "[6b/7] Pre-installing Tailscale (arm64) binaries (stopped by default)..." -ForegroundColor Cyan
+        $tsCheck = (Invoke-Adb @("shell", "run-as", $TermuxPkg, "sh", "-c", "test -x /data/data/com.termux/files/home/.methings/tailscale/tailscaled && echo YES") 2>$null | Out-String)
+        if ($tsCheck -match "YES") {
+            $tailscalePreinstalled = $true
+            Write-Host "      [OK] Tailscale binaries already installed." -ForegroundColor Green
+        } else {
+            try {
+                $tsMeta = Invoke-RestMethod -Uri "https://pkgs.tailscale.com/stable/?mode=json" -TimeoutSec 15
+                $tbName = $tsMeta.Tarballs.arm64
+                if (-not $tbName) { throw "arm64 tarball not found in pkgs.tailscale.com" }
+                $tsLocal = Join-Path $TmpDir "tailscale-arm64.tgz"
+                Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/$tbName" -OutFile $tsLocal -UseBasicParsing
+                $tsRemote = "/data/local/tmp/methings_ts_install.tgz"
+                Invoke-Adb @("push", $tsLocal, $tsRemote) 2>$null | Out-Null
+                $tsExtract = @"
+set -e
+TS_DIR=/data/data/com.termux/files/home/.methings/tailscale
+mkdir -p "`$TS_DIR/state"
+tar -xzf $tsRemote -C "`$TS_DIR" --strip-components=1
+chmod +x "`$TS_DIR/tailscale" "`$TS_DIR/tailscaled"
+test -x "`$TS_DIR/tailscaled" && echo TS_READY
+"@ -replace "`r`n", "`n"
+                $tsOut = $tsExtract | & $AdbBin -s $Serial shell "run-as $TermuxPkg sh" 2>&1 | Out-String
+                Invoke-Adb @("shell", "rm", "-f", $tsRemote) 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0 -and $tsOut -match "TS_READY") {
+                    $tailscalePreinstalled = $true
+                    Write-Host "      [OK] Tailscale binaries pre-installed (start & sign in from Settings anytime)." -ForegroundColor Green
+                } else {
+                    Write-Host "      [WARN] Could not pre-install Tailscale ($($tsOut.Trim())); you can install it from Settings." -ForegroundColor Yellow
+                }
+            } catch {
+                Write-Host "      [WARN] Tailscale pre-install skipped ($($_.Exception.Message)); you can install it from Settings." -ForegroundColor Yellow
+            }
+        }
+    }
+
+    # 7. Notify me.things, bootstrap Ubuntu base env, & run post-install verification
+    Write-Host "[7/7] Bootstrapping Ubuntu & verifying installation..." -ForegroundColor Cyan
     $warnings = @()
     if (-not $SkipCliBootstrap -and -not $termuxExtOk) {
         $warnings += "Termux allow-external-apps=true could not be verified. Open Settings in me.things to finish that step."
@@ -236,26 +277,62 @@ grep '^allow-external-apps *= *true' "`$f"
         if ($termuxExtOk) {
             try { Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/termux/mark_external_apps" -Method Post -TimeoutSec 5 | Out-Null } catch {}
         }
+        if ($tailscalePreinstalled) {
+            try { Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/tailscale/refresh" -Method Post -TimeoutSec 5 | Out-Null } catch {}
+        }
+        $st = $null
         for ($try = 1; $try -le 4; $try++) {
             try {
                 $st = Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/state" -TimeoutSec 4
                 $stateOk = $true
-                $installedVer = $st.status.app_version
-                $termuxStage = $st.termux.stage
-                $perms = $st.permissions
-                $missingPerms = @()
-                foreach ($pk in @("accessibility","notifications","camera","location","battery","post_notifications","overlay")) {
-                    if (-not $perms.$pk) { $missingPerms += $pk }
-                }
-                if ($missingPerms.Count -gt 0) {
-                    $warnings += "Missing Android permissions: $($missingPerms -join ', ') (grant them in Settings)."
-                }
-                if (-not $SkipShizuku -and $st.shizuku -and (-not $st.shizuku.binder_alive)) {
-                    $warnings += "Shizuku daemon is not active yet. Open Shizuku app and start via Wireless Debugging."
-                }
                 break
             } catch {
                 Start-Sleep -Seconds 2
+            }
+        }
+        if ($stateOk -and $st) {
+            if (-not $SkipUbuntu -and -not $SkipCliBootstrap -and $termuxExtOk -and ($st.termux.stage -eq "NEED_BASE_UBUNTU")) {
+                Write-Host "      Starting Ubuntu base environment setup in Termux (~1-2 min)..." -ForegroundColor Cyan
+                try {
+                    Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/termux/install_base" -Method Post -TimeoutSec 10 | Out-Null
+                    $lastLabel = ""
+                    $deadline = (Get-Date).AddMinutes(6)
+                    while ((Get-Date) -lt $deadline) {
+                        Start-Sleep -Seconds 3
+                        $st = Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/state" -TimeoutSec 5
+                        $pct = $st.termux.job_progress
+                        $lbl = "$($st.termux.stage) ${pct}% $($st.termux.running_job_label)"
+                        if ($lbl -ne $lastLabel) {
+                            Write-Host "      [Ubuntu] $lbl" -ForegroundColor DarkCyan
+                            $lastLabel = $lbl
+                        }
+                        if ($st.termux.base_ubuntu_ready -or $st.termux.stage -eq "READY") {
+                            Write-Host "      [OK] Ubuntu base environment ready!" -ForegroundColor Green
+                            break
+                        }
+                        if ($st.termux.stage -ne "BOOTSTRAPPING" -and $st.termux.stage -ne "NEED_BASE_UBUNTU") {
+                            break
+                        }
+                    }
+                    if (-not $st.termux.base_ubuntu_ready) {
+                        $warnings += "Ubuntu base setup did not finish within timeout (current stage: $($st.termux.stage)). You can continue in me.things Settings."
+                    }
+                } catch {
+                    $warnings += "Could not auto-start Ubuntu base setup ($($_.Exception.Message)). Tap 'Build Base Environment' in Settings."
+                }
+            }
+            $installedVer = $st.status.app_version
+            $termuxStage = $st.termux.stage
+            $perms = $st.permissions
+            $missingPerms = @()
+            foreach ($pk in @("accessibility","notifications","camera","location","battery","post_notifications","overlay")) {
+                if (-not $perms.$pk) { $missingPerms += $pk }
+            }
+            if ($missingPerms.Count -gt 0) {
+                $warnings += "Missing Android permissions: $($missingPerms -join ', ') (grant them in Settings)."
+            }
+            if (-not $SkipShizuku -and $st.shizuku -and (-not $st.shizuku.binder_alive)) {
+                $warnings += "Shizuku daemon is not active yet. Open Shizuku app and start via Wireless Debugging."
             }
         }
     } finally {

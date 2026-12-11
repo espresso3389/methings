@@ -506,7 +506,7 @@ function renderLandingHtml(manifest, origin) {
       <ol class="steps">
         <li>Downloads, verifies (SHA-256), and installs the latest <b>me.things v2</b> APK from <code>methings.org</code> along with official GitHub <b>Termux (arm64)</b> and <b>Shizuku</b> (auto-started via ADB).</li>
         <li>Automatically grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery whitelist, and disables Android's Phantom Process Killer.</li>
-        <li>Configures <code>allow-external-apps=true</code> in Termux via <code>run-as</code> and verifies the live <code>me.things v2</code> service.</li>
+        <li>Configures <code>allow-external-apps=true</code> in Termux, builds the <b>Ubuntu arm64</b> base environment, and pre-installs <b>Tailscale</b> binaries (kept stopped until you choose to start/sign in).</li>
         <li>Grant <b>Shizuku</b> permission once in Settings to unlock 1-tap, ADB-free self-updates and automatic restarts directly on-device.</li>
       </ol>
       <p class="meta" style="margin:12px 0 0;font-size:0.8rem">Multiple devices connected? The installer prompts you to pick one interactively, or pass a device ID via <code>$env:ADB_SERIAL="&lt;id&gt;"</code> (PowerShell) / <code>bash -s -- &lt;id&gt;</code> (macOS/Linux).</p>

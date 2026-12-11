@@ -243,28 +243,93 @@ EOF
   adb_cmd shell am start -n "${PKG}/jp.espresso3389.methings.ui.MainActivity" >/dev/null 2>&1 || true
   sleep 2
 
-  # 7. Notify me.things & run post-install verification
-  c_info "[7/7] Verifying installation..."
+  # 6b. Pre-install official Tailscale arm64 binaries into Termux (installed only, NOT started)
+  TS_PREINSTALLED=0
+  if [ "${SKIP_TAILSCALE:-0}" != "1" ]; then
+    c_info "[6b/7] Pre-installing Tailscale (arm64) binaries (stopped by default)..."
+    if adb_cmd shell "run-as ${TERMUX_PKG} sh -c 'test -x /data/data/com.termux/files/home/.methings/tailscale/tailscaled'" >/dev/null 2>&1; then
+      TS_PREINSTALLED=1
+      c_ok "      [OK] Tailscale binaries already installed."
+    else
+      TB_NAME=$(curl -fsSL "https://pkgs.tailscale.com/stable/?mode=json" | sed -nE 's/.*"arm64"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n 1 || true)
+      if [ -n "$TB_NAME" ]; then
+        curl -fL --progress-bar "https://pkgs.tailscale.com/stable/${TB_NAME}" -o "$TMP_DIR/ts-arm64.tgz" || true
+        if [ -s "$TMP_DIR/ts-arm64.tgz" ]; then
+          TS_REMOTE="/data/local/tmp/methings_ts_install.tgz"
+          adb_cmd push "$TMP_DIR/ts-arm64.tgz" "$TS_REMOTE" >/dev/null 2>&1 || true
+          if adb_cmd shell "run-as ${TERMUX_PKG} sh" <<EOF >/dev/null 2>&1
+set -e
+TS_DIR=/data/data/com.termux/files/home/.methings/tailscale
+mkdir -p "\$TS_DIR/state"
+tar -xzf "${TS_REMOTE}" -C "\$TS_DIR" --strip-components=1
+chmod +x "\$TS_DIR/tailscale" "\$TS_DIR/tailscaled"
+test -x "\$TS_DIR/tailscaled"
+EOF
+          then
+            TS_PREINSTALLED=1
+            c_ok "      [OK] Tailscale binaries pre-installed (start & sign in from Settings anytime)."
+          else
+            c_warn "      [WARN] Could not pre-install Tailscale; you can install it from Settings."
+          fi
+          adb_cmd shell rm -f "$TS_REMOTE" >/dev/null 2>&1 || true
+        fi
+      else
+        c_warn "      [WARN] Could not fetch Tailscale release metadata; skipping."
+      fi
+    fi
+  fi
+
+  # 7. Notify me.things, bootstrap Ubuntu base env, & run post-install verification
+  c_info "[7/7] Bootstrapping Ubuntu & verifying installation..."
   FWD_PORT=33399
   STATE_OK=0
+  UBUNTU_OK=0
   adb_cmd forward "tcp:${FWD_PORT}" tcp:33390 >/dev/null 2>&1 || true
   if [ "$TERMUX_EXT_OK" = "1" ]; then
     curl -fsS -m 5 -X POST "http://127.0.0.1:${FWD_PORT}/ui/termux/mark_external_apps" >/dev/null 2>&1 || true
   fi
+  if [ "$TS_PREINSTALLED" = "1" ]; then
+    curl -fsS -m 5 -X POST "http://127.0.0.1:${FWD_PORT}/ui/tailscale/refresh" >/dev/null 2>&1 || true
+  fi
+  STATE_JSON=""
   for _ in 1 2 3 4; do
-    if curl -fsS -m 4 "http://127.0.0.1:${FWD_PORT}/ui/state" >/dev/null 2>&1; then
+    if STATE_JSON=$(curl -fsS -m 4 "http://127.0.0.1:${FWD_PORT}/ui/state" 2>/dev/null); then
       STATE_OK=1
       break
     fi
     sleep 2
   done
+
+  if [ "$STATE_OK" = "1" ] && [ "${SKIP_UBUNTU:-0}" != "1" ] && [ "$TERMUX_EXT_OK" = "1" ]; then
+    if printf '%s' "$STATE_JSON" | grep -q '"stage":"NEED_BASE_UBUNTU"'; then
+      c_info "      Starting Ubuntu base environment setup in Termux (~1-2 min)..."
+      curl -fsS -m 10 -X POST "http://127.0.0.1:${FWD_PORT}/ui/termux/install_base" >/dev/null 2>&1 || true
+      LAST_PCT=""
+      for _ in $(seq 1 120); do
+        sleep 3
+        STATE_JSON=$(curl -fsS -m 5 "http://127.0.0.1:${FWD_PORT}/ui/state" 2>/dev/null || true)
+        PCT=$(printf '%s' "$STATE_JSON" | sed -nE 's/.*"job_progress":([0-9]+).*/\1/p' | head -n 1)
+        if [ -n "$PCT" ] && [ "$PCT" != "$LAST_PCT" ]; then
+          printf '      [Ubuntu] %s%%\n' "$PCT"
+          LAST_PCT="$PCT"
+        fi
+        if printf '%s' "$STATE_JSON" | grep -q '"base_ubuntu_ready":true'; then
+          UBUNTU_OK=1
+          c_ok "      [OK] Ubuntu base environment ready!"
+          break
+        fi
+      done
+    elif printf '%s' "$STATE_JSON" | grep -q '"base_ubuntu_ready":true'; then
+      UBUNTU_OK=1
+    fi
+  fi
   adb_cmd forward --remove "tcp:${FWD_PORT}" >/dev/null 2>&1 || true
 
   echo ""
   if [ "$TERMUX_EXT_OK" = "1" ] && [ "$STATE_OK" = "1" ]; then
     c_ok "=============================================================="
-    c_ok " Setup complete! Open Settings in me.things to build Ubuntu"
-    c_ok " and sign in to Antigravity / Claude Code / Codex."
+    c_ok " Setup complete! Open Settings in me.things to sign in to"
+    c_ok " Antigravity / Claude Code / Codex (and optionally start Tailscale)."
     c_ok " Local MCP endpoint: ${MCP_URL}"
     c_ok "=============================================================="
   else
