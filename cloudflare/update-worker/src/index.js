@@ -557,16 +557,6 @@ function renderLandingHtml(manifest, origin) {
         ${manifest ? `<p class="meta" style="margin:6px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
       </details>
 
-      <div class="card" style="margin-bottom:0">
-        <div class="sec-kicker">In-App OTA Endpoint</div>
-        <h3>Update Server URL</h3>
-        <p class="meta" style="margin-bottom:10px">Configured under <b>Settings &rarr; App OTA Update &amp; Guide</b> inside me.things v2 (pre-configured by default).</p>
-        <div class="url-bar">
-          <code id="otaUrl">${escapeHtml(origin)}</code>
-          <button class="copy-btn" type="button" onclick="copyText('otaUrl', this)">Copy</button>
-        </div>
-      </div>
-
       <details class="trouble">
         <summary>Blocked by Play Protect or Restricted Settings?</summary>
         <ol class="steps">
