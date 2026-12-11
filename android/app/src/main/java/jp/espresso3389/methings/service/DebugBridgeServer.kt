@@ -156,6 +156,7 @@ class DebugBridgeServer(
             var contentLength = 0
             var cookieHeader = ""
             var authHeader = ""
+            var proxiedRemote = false
             for (line in lines.drop(1)) {
                 val idx = line.indexOf(':')
                 if (idx > 0) {
@@ -165,6 +166,7 @@ class DebugBridgeServer(
                         "content-length" -> contentLength = v.toIntOrNull() ?: 0
                         "cookie" -> cookieHeader = v
                         "authorization" -> authHeader = v
+                        "x-forwarded-for", "tailscale-user-login" -> proxiedRemote = true
                     }
                 }
             }
@@ -180,7 +182,7 @@ class DebugBridgeServer(
                 String(buf, 0, read, StandardCharsets.UTF_8)
             } else ""
 
-            val isLocal = sock.inetAddress?.isLoopbackAddress == true
+            val isLocal = (sock.inetAddress?.isLoopbackAddress == true) && !proxiedRemote
             val tok = accessToken
             val qTok = query["token"]
             val cookieTok = cookieHeader.split(';').map { it.trim() }
@@ -250,7 +252,13 @@ class DebugBridgeServer(
                 }
 
                 method == "GET" && path == "/ui/remote_qr.svg" -> {
-                    val targetUrl = getRemoteUrl() ?: "http://127.0.0.1:$port/"
+                    val targetUrl = if (query["target"] == "tailscale") {
+                        app.tailscaleController.getServeUrlWithToken(accessToken)
+                            ?: getRemoteUrl()
+                            ?: "http://127.0.0.1:$port/"
+                    } else {
+                        getRemoteUrl() ?: "http://127.0.0.1:$port/"
+                    }
                     val svg = renderQrSvg(targetUrl)
                     HttpResp(200, "image/svg+xml; charset=utf-8", svg.toByteArray(StandardCharsets.UTF_8))
                 }
@@ -655,6 +663,37 @@ class DebugBridgeServer(
                     200 to res.toString()
                 }
 
+                method == "POST" && path == "/ui/tailscale/report" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    app.tailscaleController.onReport(req)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/tailscale/refresh" -> {
+                    app.tailscaleController.refreshStatus()
+                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/tailscale/install" -> {
+                    app.tailscaleController.installAndStart()
+                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/tailscale/login" -> {
+                    app.tailscaleController.login()
+                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/tailscale/stop" -> {
+                    app.tailscaleController.stop(logout = false)
+                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/tailscale/logout" -> {
+                    app.tailscaleController.stop(logout = true)
+                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
+                }
+
                 method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
 
                 method == "POST" && path == "/ui/cli/select" -> {
@@ -1023,6 +1062,7 @@ class DebugBridgeServer(
             put("slam", ar.toJson())
             put("remote", buildRemoteJson())
             put("shizuku", app.toolRegistry.shizukuController.getStatusJson())
+            put("tailscale", app.tailscaleController.getStatusJson(accessToken))
         }
     }
 

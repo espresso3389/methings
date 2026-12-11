@@ -1271,13 +1271,8 @@
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {
-      window.addEventListener('resize', () => {
-    if (slamMapData && ($('slamHud').classList.contains('visible') || window.innerWidth >= 860)) {
-      slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamZoom);
-    }
-  });
-
-  api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
+      api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
+      api('/ui/tailscale/refresh', { method: 'POST' }).catch(() => {});
       if (uiState) renderSettings(uiState, true);
     }
   }
@@ -2226,7 +2221,8 @@
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const sz = st.shizuku || { installed: false, binder_alive: false, permission_granted: false, enabled: false, ready: false, mode: 'unavailable' };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, v: st.status.app_version });
+    const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, v: st.status.app_version });
     if (!force && sig === lastSettingsSig) return;
     lastSettingsSig = sig;
 
@@ -2426,9 +2422,62 @@
       </div>
     `;
 
+    const tsPillClass = ts.online ? 'ok' : (ts.busy || ts.running ? 'info' : 'warn');
+    const tsPillText = ts.busy
+      ? '処理中...'
+      : ts.online
+      ? 'ONLINE'
+      : !ts.installed
+      ? '未導入'
+      : ts.running
+      ? (ts.backend_state === 'NeedsLogin' ? 'サインイン待ち' : ts.backend_state || '起動中')
+      : '停止中';
+
+    const tailscaleCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">Tailscale (me.things 専用トンネル)</div>
+            <div class="card-title">外出先から安全にアクセス (VPN不要)</div>
+          </div>
+          <span class="pill ${tsPillClass}">${esc(tsPillText)}</span>
+        </div>
+        ${ts.error ? `<p class="muted" style="color:var(--red)">${esc(ts.error)}</p>` : ''}
+        ${ts.busy ? `
+          <p class="muted" style="color:var(--cyan)">${esc(ts.status_text || '処理中...')}</p>
+          ${ts.auth_url ? `<a class="btn cyan full" href="${esc(ts.auth_url)}" target="_blank">ブラウザでサインインを開く</a>` : ''}
+        ` : ts.online ? `
+          <div class="qr-box">
+            <img class="qr-img" src="/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}" alt="Tailscale QR" />
+            <div class="url-box">${esc(ts.url)}</div>
+            <div class="btn-row" style="width:100%">
+              <button class="btn cyan grow" id="btnCopyTsUrl">URLをコピー</button>
+              <button class="btn outline" id="btnTsStop">停止</button>
+              <button class="btn outline" id="btnTsLogout" title="Tailscale ログアウト">ログアウト</button>
+            </div>
+          </div>
+          <p class="muted">他のアプリに VPN を通さず、me.things (33390) だけをあなたの Tailnet へ公開しています（トークン認証併用）。</p>
+        ` : !ts.installed ? `
+          <p class="muted">Termux 内に userspace モードの Tailscale を導入し、Android の VPN スロットを使わずに me.things だけを外出先から開けるようにします。</p>
+          <button class="btn cyan full" id="btnTsInstall">Tailscale を導入・起動</button>
+        ` : !ts.running ? `
+          <p class="muted">Tailscale は導入済みです（現在停止中）。起動して me.things を Tailnet へ公開できます。</p>
+          <button class="btn emerald full" id="btnTsInstall">Tailscale を起動</button>
+        ` : `
+          <p class="muted">Tailscale デーモン稼働中。Tailscale アカウントでサインインすると、自動的に me.things 専用 URL と QR コードが発行されます。</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnTsLogin">Tailscale にサインイン</button>
+            <button class="btn outline" id="btnTsStop">停止</button>
+          </div>
+        `}
+      </div>
+    `;
+
     const wrap = $('settingsContent');
     wrap.innerHTML = `
       ${remoteCardHtml}
+
+      ${tailscaleCardHtml}
 
       ${shizukuCardHtml}
 
@@ -2497,6 +2546,50 @@
         const btn = $('btnCopyRemoteUrl');
         btn.textContent = '✓ コピーしました';
         setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = 'URLをコピー'; }, 1500);
+      }
+    };
+
+    // Bind Tailscale actions
+    if ($('btnTsInstall')) $('btnTsInstall').onclick = async () => {
+      $('btnTsInstall').disabled = true;
+      await api('/ui/tailscale/install', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnTsLogin')) $('btnTsLogin').onclick = async () => {
+      $('btnTsLogin').disabled = true;
+      await api('/ui/tailscale/login', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnTsStop')) $('btnTsStop').onclick = async () => {
+      $('btnTsStop').disabled = true;
+      await api('/ui/tailscale/stop', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnTsLogout')) $('btnTsLogout').onclick = () => {
+      openModal(`
+        <h3>Tailscale からログアウト</h3>
+        <p class="muted">Tailscale のセッションを解除して停止します。よろしいですか？</p>
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+          <button class="btn amber grow" id="cfTsOut">ログアウト</button>
+        </div>
+      `);
+      $('cfTsOut').onclick = async () => {
+        closeModal();
+        await api('/ui/tailscale/logout', { method: 'POST' });
+        lastSettingsSig = '';
+        pollOnce();
+      };
+    };
+    if ($('btnCopyTsUrl')) $('btnCopyTsUrl').onclick = () => {
+      if (ts.url) {
+        navigator.clipboard?.writeText(ts.url).catch(() => {});
+        const btn = $('btnCopyTsUrl');
+        btn.textContent = '✓ コピーしました';
+        setTimeout(() => { if ($('btnCopyTsUrl')) $('btnCopyTsUrl').textContent = 'URLをコピー'; }, 1500);
       }
     };
 

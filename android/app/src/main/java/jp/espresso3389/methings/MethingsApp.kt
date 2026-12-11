@@ -9,6 +9,7 @@ import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.SensorController
+import jp.espresso3389.methings.device.TailscaleController
 import jp.espresso3389.methings.program.ProgramEngine
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.update.AppUpdater
@@ -43,6 +44,8 @@ class MethingsApp : Application() {
         private set
     lateinit var termuxBootstrap: TermuxBootstrapManager
         private set
+    lateinit var tailscaleController: TailscaleController
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -65,6 +68,7 @@ class MethingsApp : Application() {
             llmClient,
         )
         termuxBootstrap = TermuxBootstrapManager(this)
+        tailscaleController = TailscaleController(this, termuxBootstrap)
         toolRegistry.fastVisionFallback = { prompt, imgB64 ->
             termuxBootstrap.runFastVisionCheck(prompt, imgB64) ?: ""
         }
