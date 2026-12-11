@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -203,6 +204,12 @@ class LocalAdbController(private val context: Context) {
         return try {
             val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val key = "toggle_adb_wireless"
+                putExtra(":settings:fragment_args_key", key)
+                putExtra(
+                    ":settings:show_fragment_args",
+                    Bundle().apply { putString(":settings:fragment_args_key", key) }
+                )
             }
             context.startActivity(intent)
             Result.success(Unit)
