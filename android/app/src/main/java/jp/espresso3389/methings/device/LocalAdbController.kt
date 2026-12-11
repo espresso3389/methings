@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
+import jp.espresso3389.methings.service.LinuxBackend
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -557,6 +558,18 @@ class LocalAdbController(private val context: Context) {
                 echo PERMS_OK
             """.trimIndent()
             execShell(permCmd, timeoutMs = 20_000L)
+
+            // If user selected Android Linux Terminal (AVF), skip Termux install/bootstrap
+            if (termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL) {
+                autoSetupProgress = 85
+                autoSetupLabel = "[2/2] Configuring Android Linux Terminal..."
+                execShell("dumpsys deviceidle whitelist +com.android.virtualization.terminal 2>/dev/null || true", timeoutMs = 8_000L)
+                termuxBootstrap.refreshStatus()
+                autoSetupProgress = 100
+                autoSetupLabel = "Permissions granted! Use the Linux Terminal card below to connect."
+                appendAudit("AUTO_SETUP completed (linux_terminal)")
+                return@withContext Result.success("1-Tap Auto-Setup complete! All permissions granted for Linux Terminal.")
+            }
 
             // 2) Install Termux silently if missing
             autoSetupProgress = 38

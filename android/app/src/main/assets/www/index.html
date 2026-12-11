@@ -3324,12 +3324,13 @@
     const updates = Object.entries(t.cli_updates || {}).filter(([, u]) => u.has_update);
 
     const isAvf = t.backend === 'linux_terminal';
-    const backendSwitcherHtml = `
+    const hasAvf = !!(t.linux_terminal_installed || isAvf);
+    const backendSwitcherHtml = hasAvf ? `
       <div class="btn-row" style="margin-bottom:8px">
         <button class="btn ${!isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="termux">${esc(tr('backend_termux'))}</button>
         <button class="btn ${isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="linux_terminal">${esc(tr('backend_avf'))}</button>
       </div>
-    `;
+    ` : '';
 
     let harnessHtml = '';
     if (isAvf && !t.linux_terminal_installed) {
@@ -3558,7 +3559,7 @@
     const showPair = !adb.paired || adbShowPairForm;
 
     const allPermsOk = !!(p.accessibility && p.notifications && p.camera && p.location && p.battery && p.post_notifications && p.overlay);
-    const needsAutoSetup = !allPermsOk || !t.termux_installed || !t.external_apps_ready || !t.base_ubuntu_ready;
+    const needsAutoSetup = !allPermsOk || (isAvf ? false : (!t.termux_installed || !t.external_apps_ready || !t.base_ubuntu_ready));
     const adbCardHtml = `
       <div class="card">
         <div class="card-header">
@@ -3578,6 +3579,7 @@
           <button class="btn emerald full" id="btnAdbToggle">${esc(tr('adb_turn_on'))}</button>
         ` : adb.ready ? `
           <p class="muted">${esc(tr('adb_ready_desc'))}</p>
+          ${hasAvf ? backendSwitcherHtml : ''}
           ${needsAutoSetup
             ? `<button class="btn emerald full" id="btnAdbAutoSetup">${esc(tr('adb_auto_setup_btn'))}</button>`
             : `<button class="btn outline full" style="font-size:12px" id="btnAdbAutoSetup">${esc(tr('adb_auto_setup_rerun'))}</button>`}
