@@ -1157,16 +1157,16 @@
       <span class="status-label" id="statusLabel">READY</span>
     </div>
     <div class="topbar-actions" id="chatTopActions">
-      <button class="icon-btn" id="btnOpenMapModal" title="部屋マップ（SLAM & 写真ピン）">
+      <button class="icon-btn" id="btnOpenMapModal" data-i18n-title="map_btn_title" title="Room Map (SLAM &amp; Photo Pins)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
       </button>
-      <button class="icon-btn agent-btn" id="btnAgentPicker" title="エージェント / モデル切替">
+      <button class="icon-btn agent-btn" id="btnAgentPicker" data-i18n-title="agent_picker_title" title="Switch Agent / Model">
         <img id="activeAgentIcon" src="/icons/agy.png" alt="agent" />
       </button>
-      <button class="icon-btn" id="btnNewChat" title="新規チャット">
+      <button class="icon-btn" id="btnNewChat" data-i18n-title="new_chat_title" title="New Chat">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
-      <button class="icon-btn" id="btnClearChat" title="チャット履歴をクリア">
+      <button class="icon-btn" id="btnClearChat" data-i18n-title="clear_chat_title" title="Clear Chat History">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
       </button>
     </div>
@@ -1175,11 +1175,11 @@
   <main class="pages">
     <!-- TAB 0: AGENT CHAT -->
     <section class="page active" id="page-agent">
-      <div class="pane-resizer" id="paneResizer" title="ドラッグでチャットとマップの幅を調整（ダブルクリックでリセット）"></div>
+      <div class="pane-resizer" id="paneResizer" data-i18n-title="resizer_title" title="Drag to resize chat &amp; panel (double-click to reset)"></div>
       <div class="slam-hud" id="slamHud">
         <div class="slam-hud-row">
           <div class="ws-tabs" id="wsTabs"></div>
-          <button class="icon-btn ghost" style="width:28px;height:28px;flex-shrink:0" id="btnSlamClose" title="パネルを閉じる">✕</button>
+          <button class="icon-btn ghost" style="width:28px;height:28px;flex-shrink:0" id="btnSlamClose" data-i18n-title="close_panel_title" title="Close panel">✕</button>
         </div>
 
         <!-- Tab: SLAM Map -->
@@ -1187,15 +1187,15 @@
           <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--cyan)" id="slamHudText">🗺 ROOM MAP</div>
           <div class="slam-canvas-wrap">
             <div class="slam-canvas-bar">
-              <button class="slam-mini-btn" id="btnSlamZoomIn" title="拡大">＋</button>
-              <button class="slam-mini-btn" id="btnSlamZoomOut" title="縮小">－</button>
-              <button class="slam-mini-btn" id="btnSlamResetView" title="表示位置をリセット">⌖</button>
-              <button class="slam-mini-btn" id="btnSlamResetMap" title="マップを初期化">初期化</button>
+              <button class="slam-mini-btn" id="btnSlamZoomIn" data-i18n-title="zoom_in" title="Zoom in">＋</button>
+              <button class="slam-mini-btn" id="btnSlamZoomOut" data-i18n-title="zoom_out" title="Zoom out">－</button>
+              <button class="slam-mini-btn" id="btnSlamResetView" data-i18n-title="reset_view" title="Reset view">⌖</button>
+              <button class="slam-mini-btn" id="btnSlamResetMap" data-i18n="reset_map_btn" data-i18n-title="reset_map_title" title="Reset map">Reset</button>
             </div>
             <canvas class="slam-canvas" id="slamCanvas"></canvas>
             <div class="slam-legend">
-              <span>ドラッグ移動・ピンチ/ホイール拡大・ピンで写真表示</span>
-              <span id="slamPhotoCount">0枚</span>
+              <span data-i18n="map_legend">Drag to pan · Pinch/wheel to zoom · Tap pin for photo</span>
+              <span id="slamPhotoCount">0</span>
             </div>
           </div>
         </div>
@@ -1203,8 +1203,8 @@
         <!-- Tab: Files / JS Libs -->
         <div class="ws-body" id="wsBodyFiles">
           <div class="card-header">
-            <span class="muted" style="font-size:12px">JS ライブラリ &amp; スクリプト</span>
-            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnRefreshWsFiles">更新</button>
+            <span class="muted" style="font-size:12px" data-i18n="js_libs_label">JS Libraries &amp; Scripts</span>
+            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnRefreshWsFiles" data-i18n="refresh">Refresh</button>
           </div>
           <div class="ws-scroll" id="wsFilesList"></div>
         </div>
@@ -1217,7 +1217,7 @@
 
       <div class="thinking-bar" id="thinkingBar">
         <img id="thinkingIcon" src="/icons/agy.png" alt="agent" />
-        <span class="thinking-text" id="thinkingText">思考中...</span>
+        <span class="thinking-text" id="thinkingText" data-i18n="thinking">Thinking...</span>
         <span class="thinking-dots"><span></span><span></span><span></span></span>
         <span class="thinking-elapsed" id="thinkingElapsed">0s</span>
       </div>
@@ -1229,21 +1229,21 @@
           <button class="icon-btn ghost" style="width:26px;height:26px" id="btnClearAttach">✕</button>
         </div>
         <div class="composer-box">
-          <button class="icon-btn ghost" style="width:34px;height:34px" id="btnAttach" title="画像・ファイルを添付">
+          <button class="icon-btn ghost" style="width:34px;height:34px" id="btnAttach" data-i18n-title="attach_title" title="Attach image or file">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
-          <button class="icon-btn ghost" style="width:34px;height:34px" id="btnMentionAt" title="メンション (@)">
+          <button class="icon-btn ghost" style="width:34px;height:34px" id="btnMentionAt" data-i18n-title="mention_title" title="Mention (@)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
           </button>
-          <button class="icon-btn ghost" style="width:34px;height:34px;color:var(--cyan);display:none" id="btnSnapNow" title="今見ている映像を即座に撮影して送信（SLAM実行中のみ表示）">
+          <button class="icon-btn ghost" style="width:34px;height:34px;color:var(--cyan);display:none" id="btnSnapNow" data-i18n-title="snap_now_title" title="Capture live camera view and send (visible while SLAM is running)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
           <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
-          <textarea class="composer-input" id="chatInput" rows="1" placeholder="メッセージを入力..."></textarea>
-          <button class="stop-btn" id="btnStop" title="緊急停止（AI・SLAM・モーター全停止）">
+          <textarea class="composer-input" id="chatInput" rows="1" data-i18n-placeholder="chat_placeholder" placeholder="Type a message..."></textarea>
+          <button class="stop-btn" id="btnStop" data-i18n-title="stop_title" title="Emergency Stop (AI, SLAM &amp; Motors)">
             <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
           </button>
-          <button class="send-btn" id="btnSend" title="送信（実行中は割り込み送信）">
+          <button class="send-btn" id="btnSend" data-i18n-title="send_title" title="Send (interrupts while running)">
             <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
           </button>
         </div>
@@ -1292,8 +1292,8 @@
 <div class="overlay" id="drawerOverlay">
   <div class="drawer" id="drawerPanel">
     <div class="card-header">
-      <span class="card-title">チャット履歴</span>
-      <button class="btn primary" style="padding:6px 10px;font-size:12px" id="btnDrawerNew">＋ 新規</button>
+      <span class="card-title" data-i18n="sessions_title">Chat History</span>
+      <button class="btn primary" style="padding:6px 10px;font-size:12px" id="btnDrawerNew" data-i18n="new_btn">＋ New</button>
     </div>
     <div class="drawer-list" id="sessionsList"></div>
   </div>
@@ -1330,6 +1330,507 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const bridge = () => window.MethingsBridge || null;
+
+  /* i18n (English / Japanese with Auto locale detection) */
+  let langPref = (() => { try { return localStorage.getItem('methings_lang') || 'auto'; } catch { return 'auto'; } })();
+  function currentLang() {
+    if (langPref === 'en' || langPref === 'ja') return langPref;
+    const nav = (navigator.language || '').toLowerCase();
+    return nav.startsWith('ja') ? 'ja' : 'en';
+  }
+  const I18N = {
+    en: {
+      map_btn_title: 'Room Map (SLAM & Photo Pins)',
+      agent_picker_title: 'Switch Agent / Model',
+      new_chat_title: 'New Chat',
+      clear_chat_title: 'Clear Chat History',
+      resizer_title: 'Drag to resize chat & panel (double-click to reset)',
+      close_panel_title: 'Close panel',
+      zoom_in: 'Zoom in',
+      zoom_out: 'Zoom out',
+      reset_view: 'Reset view',
+      reset_map_btn: 'Reset',
+      reset_map_title: 'Reset SLAM map',
+      map_legend: 'Drag to pan · Pinch/wheel to zoom · Tap pin for photo',
+      js_libs_label: 'JS Libraries & Scripts',
+      refresh: 'Refresh',
+      thinking: 'Thinking...',
+      attach_title: 'Attach image or file',
+      mention_title: 'Mention (@)',
+      snap_now_title: 'Capture live camera view & send (while SLAM is running)',
+      chat_placeholder: 'Type a message...',
+      stop_title: 'Emergency Stop (AI, SLAM & Motors)',
+      send_title: 'Send',
+      send_interrupt_title: 'Interrupt & send (stops current run & attaches live view)',
+      sessions_title: 'Chat History',
+      new_btn: '+ New',
+      no_history: 'No chat history yet',
+      clear_chat_h3: 'Clear Chat History',
+      clear_chat_desc: 'Clear the current chat messages and conversation context?',
+      cancel: 'Cancel',
+      clear: 'Clear',
+      close: 'Close',
+      save: 'Save',
+      delete: 'Delete',
+      copy: 'Copy',
+      copied: '✓ Copied',
+      copy_url: 'Copy URL',
+      copied_url: '✓ Copied',
+      default_cli_model: 'Default (CLI setting)',
+      default_model: 'Default model',
+      claude_opus: 'Claude Opus (Latest)',
+      claude_sonnet: 'Claude Sonnet (Latest)',
+      claude_haiku: 'Claude Haiku (Fast)',
+      gpt5_mini: 'GPT-5 Mini (Fast)',
+      agent_model_h3: 'Agent / Model',
+      agent_label: 'Agent',
+      model_label: 'Model ({cli})',
+      not_signed_in_settings: 'Not signed in (configure in Settings)',
+      custom_model_ph: 'Custom model name (leave blank for default)',
+      map_tip: '⚠TIP',
+      map_lost: '⚠LOST',
+      submap_badge: 'SUBMAP ({id}) · Main Frozen',
+      pin_sub: '📍 ({x}m, {y}m) · Heading {yaw}°',
+      pin_go_prompt: 'Navigate to photo #{id} on the SLAM map (x={x}m, y={y}m, yaw={yaw}°) using slam_navigate_to and inspect with the camera in the same direction.',
+      go_here: '🧭 Go here',
+      go_lm_prompt: 'Navigate to landmark "{label}" (x={x}m, y={y}m) using slam_navigate_to.',
+      map_point_h3: '📍 Map Point',
+      coords_label: 'Coords: ({x}m, {y}m)',
+      move_here: '🧭 Navigate here',
+      move_pt_prompt: 'Navigate to SLAM coordinates (x={x}m, y={y}m) using slam_navigate_to and capture a photo to inspect.',
+      photo_count: '{n} photos',
+      tab_map: '🗺 Map',
+      tab_files: '📄 Files',
+      no_image: 'No image',
+      open_new_tab: 'Open in tab',
+      loading: 'Loading...',
+      no_js_files: 'No JS modules yet.',
+      load_error: 'Load error: {msg}',
+      reset_map_h3: 'Reset SLAM Map',
+      reset_map_desc: 'Delete the saved room map, photo pins, and landmarks?',
+      reset_map_confirm: 'Reset Map',
+      welcome_desc: 'Control Android camera, sensors, ARCore SLAM, and M5Stack directly from Antigravity / Claude Code / Codex.',
+      qp_look_label: '📷 Inspect Surroundings',
+      qp_look_prompt: 'Take a photo with the back camera and describe what you see.',
+      qp_usb_label: '🔌 Check USB & Sensors',
+      qp_usb_prompt: 'Check connected USB devices and current sensor readings.',
+      qp_explore_label: '🤖 Explore & Map Room',
+      qp_explore_prompt: 'Explore the room and build a 2D SLAM map with labeled photo pins.',
+      return_there: '🧭 Return there',
+      details: 'Details ▾',
+      tool_exec_group: '⚡ Tool calls ({n}) · {title}',
+      expand: 'Expand ▾',
+      image_tab_title: '🖼 Image #{id}',
+      return_photo_prompt: 'Return to the SLAM pose where photo {kf} was taken (x={x}m, y={y}m{yaw}) and capture a photo facing the same direction.',
+      mention_dev: 'PC Dev Agent',
+      mention_all: 'Send to everyone',
+      snap_default_prompt: 'Look at what is in front of the camera right now and tell me what you see!',
+      prog_title: 'Scheduled & One-Shot Tasks',
+      add_btn: '+ Add',
+      prog_periodic: 'Periodic (every {sec}s)',
+      prog_manual: 'Manual (one-shot)',
+      prog_last: ' · Last: {at}',
+      running: 'Running',
+      idle: 'Idle',
+      stop: 'Stop',
+      run_now: 'Run Now',
+      auto_off: 'Pause Auto',
+      auto_on: 'Enable Auto',
+      prog_create_h3: 'Create Program',
+      prog_name_ph: 'Name (e.g. Room Patrol Scan)',
+      prog_prompt_ph: 'Instruction prompt to execute',
+      prog_opt_manual: 'Manual (one-shot)',
+      prog_opt_periodic: 'Periodic loop',
+      sec_ph: 'sec',
+      usb_init_out: 'Scan to detect connected USB devices.',
+      usb_title: 'Hardware Connection',
+      detected_n: 'Found: {n}',
+      scan: 'Scan',
+      disconnect: 'Disconnect',
+      connect_115200: 'Connect 115200bps',
+      run_mpy: 'Run MicroPython',
+      termux_need_apk: 'First, install Termux (GitHub arm64) as the runtime foundation for CLI agents.',
+      termux_dl_apk: 'Download & Install Termux',
+      termux_need_perm: 'Grant permission for me.things to run commands in Termux.',
+      termux_grant_perm: 'Grant Termux Permission',
+      termux_ext_desc: 'One-time setup: paste and run this command in Termux (returns automatically when done).',
+      termux_copy_open: 'Copy Command & Open Termux',
+      termux_already_set: 'Already configured → Continue',
+      termux_base_desc: 'Install minimal Ubuntu arm64 base environment (~1-2 min).',
+      termux_install_base: 'Build Base Environment (Ubuntu)',
+      processing: 'Processing...',
+      cli_updates_avail: 'CLI Updates Available ({n})',
+      update_all: 'Update All',
+      update_btn: 'Update',
+      checking_mcp: 'Checking MCP & LLM connectivity...',
+      update_avail_sub: 'Update available: v{cur} → v{lat}',
+      mcp_ok: 'MCP Connected',
+      signin_required: 'Sign-in required',
+      not_installed: 'Not installed',
+      install_btn: 'Install',
+      ready_pill: 'Ready',
+      not_signed_in_pill: 'Not signed in',
+      sign_in: 'Sign In',
+      checking: 'Checking...',
+      test_conn: 'Test Connection',
+      re_signin_title: 'Re-sign in',
+      update_title: 'Update',
+      sign_out_title: 'Sign Out',
+      perm_a11y: 'Accessibility (Screen Control)',
+      perm_notif: 'Notification Access',
+      perm_camera: 'Camera (Camera2 / SLAM)',
+      perm_loc: 'Location (GPS)',
+      perm_battery: 'Ignore Battery Optimizations',
+      perm_post_notif: 'Post Notifications (Foreground Service)',
+      perm_overlay: 'Display Over Other Apps',
+      grant: 'Grant',
+      remote_title: 'Control from PC / Tablet Browser',
+      local_only: 'Local Only',
+      show_qr: 'Show QR Code',
+      rotate_token_title: 'Rotate access token',
+      remote_lan_desc: 'Access chat and the 2-pane room map from any browser on the same Wi-Fi.',
+      remote_no_ip: 'Wi-Fi IP unavailable. Connect to Wi-Fi and check again.',
+      remote_off_desc: 'Listens on localhost (127.0.0.1) only by default. Enable to access over Wi-Fi.',
+      remote_turn_off: 'Turn OFF LAN Remote Access',
+      remote_turn_on: 'Turn ON LAN Remote Access',
+      sz_stopped: 'Stopped',
+      sz_ungranted: 'Not granted',
+      sz_title: 'Standalone On-Device ADB Shell',
+      sz_not_inst_desc: 'Install Shizuku to run ADB-shell commands (UI input, settings, logs, self-OTA) directly on-device without a PC.',
+      downloading: 'Downloading...',
+      sz_dl_btn: 'Download & Install Shizuku',
+      sz_stopped_desc: 'Open Shizuku and start the service via Wireless Debugging (required after device reboot).',
+      sz_open_btn: 'Open Shizuku',
+      sz_perm_desc: 'Shizuku is running. Grant me.things permission to execute Shizuku commands.',
+      sz_grant_btn: 'Grant Shizuku Permission',
+      sz_ready_desc: 'Shizuku ({mode}, uid={uid}) is ready. All executed commands are audit-logged.',
+      sz_turn_off: 'Turn OFF Shizuku',
+      sz_turn_on: 'Turn ON Shizuku',
+      ts_sec: 'Tailscale (App-Scoped Tunnel)',
+      ts_title: 'Secure Remote Access Anywhere (No VPN)',
+      ts_wait_login: 'Needs Login',
+      ts_starting: 'Starting',
+      ts_open_auth: 'Open Sign-In in Browser',
+      ts_logout_title: 'Log out of Tailscale',
+      ts_online_desc: 'Exposes only me.things (33390) to your Tailnet with token auth, without using Android\'s VPN slot.',
+      ts_not_inst_desc: 'Installs userspace Tailscale inside Termux to access me.things from anywhere without an Android VPN.',
+      ts_install_btn: 'Install & Start Tailscale',
+      ts_stopped_desc: 'Tailscale is installed (currently stopped). Start it to publish me.things to your Tailnet.',
+      ts_start_btn: 'Start Tailscale',
+      ts_daemon_desc: 'Tailscale daemon is running. Sign in to generate your private me.things HTTPS URL & QR code.',
+      ts_login_btn: 'Sign In to Tailscale',
+      check_updates: 'Check Updates',
+      app_ota_shizuku: 'Shizuku ON: 1-tap silent self-update & automatic relaunch.',
+      app_ota_manual: 'Check and install the latest release from methings.org.',
+      app_ota_shizuku_btn: 'Shizuku Auto-Update & Restart',
+      app_ota_install_btn: 'Install Latest APK',
+      web_guide_btn: 'Web Setup Guide',
+      unknown_apps_btn: 'Install Permission',
+      upd_check_err: 'Check error: {err}',
+      upd_new_ver: 'New version v{ver} available',
+      upd_up_to_date: 'Up to date (v{cur} / server: v{lat})',
+      upd_check_fail: 'Check failed: {err}',
+      upd_dl_btn: 'Downloading & Updating...',
+      upd_dl_status: 'Fetching APK from methings.org & verifying SHA-256...',
+      upd_fail: 'Update failed: {err}',
+      upd_already_latest: 'Already up to date.',
+      upd_restarting: 'Self-updating to v{ver}... Restarting automatically in a few seconds.',
+      upd_started: 'Update started / restarting ({err})',
+      lan_qr_title: 'LAN Remote QR Code',
+      ts_qr_title: 'Tailscale Remote QR Code',
+      rot_tok_h3: 'Rotate Access Token',
+      rot_tok_desc: 'Generate a new token and QR code. Currently connected remote browsers will need to reconnect.',
+      rot_tok_btn: 'Rotate',
+      ts_logout_h3: 'Log Out of Tailscale',
+      ts_logout_desc: 'Disconnect this Tailscale session and stop the tunnel?',
+      logout: 'Log Out',
+      cli_upd_h3: 'Update {name}',
+      cli_upd_desc: '{ver}Check for updates and install if a newer version is available?',
+      cli_cur_ver: 'Currently v{ver}. ',
+      cli_signout_h3: 'Sign Out of {name}',
+      cli_signout_desc: 'Remove saved credentials for this CLI?',
+      sign_out: 'Sign Out',
+      cli_signin_h3: 'Sign In to {name}',
+      cli_resignin_h3: 'Re-sign In to {name}',
+      cli_resignin_desc: 'Already signed in. Signing in again will overwrite existing credentials.',
+      cli_signin_desc: 'Choose a sign-in method.',
+      oauth_btn: 'Sign In with Browser (OAuth)',
+      apikey_btn: 'Sign In with API Key',
+      apikey_ph: 'Enter API key...',
+      apikey_save: 'Save & Sign In',
+      running_dots: 'Running...',
+      cli_thinking: '{cli} Thinking...',
+      slam_lost_tag: ' ⚠LOST(Relocalize)',
+      slam_idle_hud: '🗺 ROOM MAP (SLAM Idle)',
+      lang_section: 'Language',
+      lang_title: 'Display Language',
+      lang_auto: 'Auto',
+      lang_desc: 'Auto follows your browser/system locale (English or Japanese).',
+    },
+    ja: {
+      map_btn_title: '部屋マップ（SLAM & 写真ピン）',
+      agent_picker_title: 'エージェント / モデル切替',
+      new_chat_title: '新規チャット',
+      clear_chat_title: 'チャット履歴をクリア',
+      resizer_title: 'ドラッグでチャットとマップの幅を調整（ダブルクリックでリセット）',
+      close_panel_title: 'パネルを閉じる',
+      zoom_in: '拡大',
+      zoom_out: '縮小',
+      reset_view: '表示位置をリセット',
+      reset_map_btn: '初期化',
+      reset_map_title: 'マップを初期化',
+      map_legend: 'ドラッグ移動・ピンチ/ホイール拡大・ピンで写真表示',
+      js_libs_label: 'JS ライブラリ & スクリプト',
+      refresh: '更新',
+      thinking: '思考中...',
+      attach_title: '画像・ファイルを添付',
+      mention_title: 'メンション (@)',
+      snap_now_title: '今見ている映像を即座に撮影して送信（SLAM実行中のみ表示）',
+      chat_placeholder: 'メッセージを入力...',
+      stop_title: '緊急停止（AI・SLAM・モーター全停止）',
+      send_title: '送信',
+      send_interrupt_title: '割り込み送信（即座に停止＆今の映像を添えて送信）',
+      sessions_title: 'チャット履歴',
+      new_btn: '＋ 新規',
+      no_history: '履歴はありません',
+      clear_chat_h3: 'チャット履歴をクリア',
+      clear_chat_desc: '現在のチャット履歴と会話コンテキストを消去しますか？',
+      cancel: 'キャンセル',
+      clear: 'クリア',
+      close: '閉じる',
+      save: '保存',
+      delete: '削除',
+      copy: 'コピー',
+      copied: '✓ コピー済',
+      copy_url: 'URLをコピー',
+      copied_url: '✓ コピーしました',
+      default_cli_model: 'デフォルト (CLI設定)',
+      default_model: 'デフォルトモデル',
+      claude_opus: 'Claude Opus (最新)',
+      claude_sonnet: 'Claude Sonnet (最新)',
+      claude_haiku: 'Claude Haiku (高速)',
+      gpt5_mini: 'GPT-5 Mini (高速)',
+      agent_model_h3: 'エージェント / モデル選択',
+      agent_label: 'エージェント',
+      model_label: 'モデル ({cli})',
+      not_signed_in_settings: '未サインイン (Settingsで設定)',
+      custom_model_ph: 'カスタムモデル名（空欄でデフォルト）',
+      map_tip: '⚠転倒',
+      map_lost: '⚠ロスト',
+      submap_badge: 'SUBMAP ({id}) · メイン凍結中',
+      pin_sub: '📍 ({x}m, {y}m) · 向き {yaw}°',
+      pin_go_prompt: 'SLAMマップ上の写真 #{id}（座標 x={x}m, y={y}m, yaw={yaw}°）の場所へ slam_navigate_to を使って移動し、同じ向きでカメラ確認してください。',
+      go_here: '🧭 ここへ行く',
+      go_lm_prompt: 'ランドマーク「{label}」（x={x}m, y={y}m）へ slam_navigate_to を使って移動してください。',
+      map_point_h3: '📍 マップ上の地点',
+      coords_label: '座標: ({x}m, {y}m)',
+      move_here: '🧭 ここへ移動',
+      move_pt_prompt: 'SLAM座標 (x={x}m, y={y}m) へ slam_navigate_to を使って移動し、周囲を撮影して確認してください。',
+      photo_count: '{n}枚',
+      tab_map: '🗺 マップ',
+      tab_files: '📄 ファイル',
+      no_image: '画像なし',
+      open_new_tab: '別タブで開く',
+      loading: '読み込み中...',
+      no_js_files: 'JS モジュールはまだありません。',
+      load_error: '読み込みエラー: {msg}',
+      reset_map_h3: 'SLAM マップを初期化',
+      reset_map_desc: '保存されている部屋マップ・写真ピン・ランドマークをすべて消去しますか？',
+      reset_map_confirm: '初期化する',
+      welcome_desc: 'Antigravity / Claude Code / Codex から Android のカメラ・センサー・SLAM・M5Stack を直接操れます。',
+      qp_look_label: '📷 周囲を確認',
+      qp_look_prompt: '背面カメラで今の周囲を撮って状況を教えて',
+      qp_usb_label: '🔌 USB・センサー確認',
+      qp_usb_prompt: '接続されているUSBデバイスとセンサー値を確認して',
+      qp_explore_label: '🤖 部屋を探索マッピング',
+      qp_explore_prompt: '部屋の中を探索して2D SLAMマップとラベル付き写真ピンを作成してください。',
+      return_there: '🧭 そこに戻る',
+      details: '詳細 ▾',
+      tool_exec_group: '⚡ ツール実行 ({n}件) ・ {title}',
+      expand: '展開 ▾',
+      image_tab_title: '🖼 画像 #{id}',
+      return_photo_prompt: 'この写真{kf}を撮影したSLAM座標 (x={x}m, y={y}m{yaw}) に戻って、同じ向きでカメラ撮影して確認してください。',
+      mention_dev: 'PC 開発エージェント',
+      mention_all: '全員へ送信',
+      snap_default_prompt: '今カメラに映っているこれだよ！確認してください。',
+      prog_title: '定期・ワンショット実行',
+      add_btn: '＋ 追加',
+      prog_periodic: '定期 ({sec}秒ごと)',
+      prog_manual: '手動 (1回実行)',
+      prog_last: ' ・最終: {at}',
+      running: '実行中',
+      idle: '待機',
+      stop: '停止',
+      run_now: '今すぐ実行',
+      auto_off: '自動停止',
+      auto_on: '自動ON',
+      prog_create_h3: 'プログラムを作成',
+      prog_name_ph: '名前（例: 部屋の見守りスキャン）',
+      prog_prompt_ph: '実行する指示プロンプト',
+      prog_opt_manual: '手動 (1回実行)',
+      prog_opt_periodic: '定期ループ',
+      sec_ph: '秒',
+      usb_init_out: 'USB デバイスを確認してください。',
+      usb_title: 'ハードウェア接続',
+      detected_n: '検出: {n}',
+      scan: 'スキャン',
+      disconnect: '切断',
+      connect_115200: '115200bps 接続',
+      run_mpy: 'MicroPython 実行',
+      termux_need_apk: 'まず CLI 実行の土台となる Termux (GitHub arm64版) を導入します。',
+      termux_dl_apk: 'Termux をダウンロードして導入',
+      termux_need_perm: 'me.things から Termux を自動実行するための権限を許可してください。',
+      termux_grant_perm: 'Termux 実行権限を許可',
+      termux_ext_desc: '初回のみ、Termux に以下のコマンドを貼り付けて実行してください（完了すると自動で戻ります）。',
+      termux_copy_open: 'コマンドをコピーして Termux を開く',
+      termux_already_set: 'すでに設定済み → 次へ進む',
+      termux_base_desc: '最小限のベース環境（Ubuntu arm64）を構築します（約1〜2分）。',
+      termux_install_base: 'ベース環境 (Ubuntu) を構築する',
+      processing: '処理中...',
+      cli_updates_avail: 'CLI アップデートあり ({n}件)',
+      update_all: 'すべて更新',
+      update_btn: '更新',
+      checking_mcp: 'MCP & LLM 疎通確認中...',
+      update_avail_sub: '更新あり: v{cur} → v{lat}',
+      mcp_ok: 'MCP接続OK',
+      signin_required: 'サインインが必要です',
+      not_installed: '未導入',
+      install_btn: '導入',
+      ready_pill: '準備完了',
+      not_signed_in_pill: '未サインイン',
+      sign_in: 'サインイン',
+      checking: '確認中...',
+      test_conn: '疎通確認',
+      re_signin_title: '再サインイン',
+      update_title: 'アップデート',
+      sign_out_title: 'サインアウト',
+      perm_a11y: 'ユーザー補助 (画面操作)',
+      perm_notif: '通知アクセス',
+      perm_camera: 'カメラ権限 (Camera2 / SLAM)',
+      perm_loc: '位置情報権限 (GPS)',
+      perm_battery: 'バッテリー最適化の除外',
+      perm_post_notif: '通知権限 (常駐サービス)',
+      perm_overlay: '他のアプリの上に重ねて表示',
+      grant: '許可',
+      remote_title: 'PC・スマホからリモート操作',
+      local_only: 'ローカルのみ',
+      show_qr: 'QR コードを表示',
+      rotate_token_title: 'アクセストークンを再発行',
+      remote_lan_desc: '同じ Wi-Fi 上の PC やスマホからチャットと 2ペイン部屋マップを操作できます。',
+      remote_no_ip: 'Wi-Fi IP が取得できません。Wi-Fi に接続した状態で再度ご確認ください。',
+      remote_off_desc: '通常は端末内 (127.0.0.1) のみ待受します。ON にすると同一 Wi-Fi からブラウザで操作できます。',
+      remote_turn_off: 'LAN リモートアクセスを OFF にする',
+      remote_turn_on: 'LAN リモートアクセスを ON にする',
+      sz_stopped: '停止中',
+      sz_ungranted: '未許可',
+      sz_title: 'Android 単体での ADB shell 実行',
+      sz_not_inst_desc: 'Shizuku を導入すると、PC なしで Android 単体から adb shell 相当（画面操作・設定変更・ログ取得・自己OTA等）を実行できます。',
+      downloading: 'ダウンロード中...',
+      sz_dl_btn: 'Shizuku をダウンロードして導入',
+      sz_stopped_desc: 'Shizuku アプリを開き「ワイヤレスデバッグ」からサービスを開始してください（端末再起動のたびに必要です）。',
+      sz_open_btn: 'Shizuku を開く',
+      sz_perm_desc: 'Shizuku サービスが稼働中です。me.things に Shizuku 実行権限を許可してください。',
+      sz_grant_btn: 'Shizuku 権限を許可',
+      sz_ready_desc: 'Shizuku ({mode}, uid={uid}) が利用可能です。すべての実行コマンドは監査ログに記録されます。',
+      sz_turn_off: 'Shizuku 実行を OFF',
+      sz_turn_on: 'Shizuku 実行を ON',
+      ts_sec: 'Tailscale (me.things 専用トンネル)',
+      ts_title: '外出先から安全にアクセス (VPN不要)',
+      ts_wait_login: 'サインイン待ち',
+      ts_starting: '起動中',
+      ts_open_auth: 'ブラウザでサインインを開く',
+      ts_logout_title: 'Tailscale ログアウト',
+      ts_online_desc: '他のアプリに VPN を通さず、me.things (33390) だけをあなたの Tailnet へ公開しています（トークン認証併用）。',
+      ts_not_inst_desc: 'Termux 内に userspace モードの Tailscale を導入し、Android の VPN スロットを使わずに me.things だけを外出先から開けるようにします。',
+      ts_install_btn: 'Tailscale を導入・起動',
+      ts_stopped_desc: 'Tailscale は導入済みです（現在停止中）。起動して me.things を Tailnet へ公開できます。',
+      ts_start_btn: 'Tailscale を起動',
+      ts_daemon_desc: 'Tailscale デーモン稼働中。Tailscale アカウントでサインインすると、自動的に me.things 専用 URL と QR コードが発行されます。',
+      ts_login_btn: 'Tailscale にサインイン',
+      check_updates: '更新確認',
+      app_ota_shizuku: 'Shizuku ON: 1タップで無ダイアログ自己更新＆自動再起動できます。',
+      app_ota_manual: 'methings.org から最新版を確認・インストールできます。',
+      app_ota_shizuku_btn: 'Shizuku 自動更新 & 再起動',
+      app_ota_install_btn: '最新版をインストール',
+      web_guide_btn: 'Web セットアップガイド',
+      unknown_apps_btn: '不明なアプリ許可',
+      upd_check_err: '確認エラー: {err}',
+      upd_new_ver: '新バージョン v{ver} あり',
+      upd_up_to_date: '最新版です (v{cur} / サーバー: v{lat})',
+      upd_check_fail: '確認失敗: {err}',
+      upd_dl_btn: 'ダウンロード＆更新中...',
+      upd_dl_status: 'methings.org から APK を取得・SHA-256 検証中...',
+      upd_fail: '更新失敗: {err}',
+      upd_already_latest: 'すでに最新版です。',
+      upd_restarting: 'v{ver} へ自己更新中... 数秒後に自動再起動します。',
+      upd_started: '更新開始または再起動中 ({err})',
+      lan_qr_title: 'LAN リモート接続 QR',
+      ts_qr_title: 'Tailscale リモート接続 QR',
+      rot_tok_h3: 'アクセストークンを再発行',
+      rot_tok_desc: '新しいトークンと QR コードを発行します。現在リモート接続中のブラウザは再認証が必要になります。',
+      rot_tok_btn: '再発行',
+      ts_logout_h3: 'Tailscale からログアウト',
+      ts_logout_desc: 'Tailscale のセッションを解除して停止します。よろしいですか？',
+      logout: 'ログアウト',
+      cli_upd_h3: '{name} をアップデート',
+      cli_upd_desc: '{ver}最新版を確認し、更新がある場合のみアップデートします。実行しますか？',
+      cli_cur_ver: '現在 v{ver} です。',
+      cli_signout_h3: '{name} からサインアウト',
+      cli_signout_desc: '保存されているサインイン情報を削除します。よろしいですか？',
+      sign_out: 'サインアウト',
+      cli_signin_h3: '{name} にサインイン',
+      cli_resignin_h3: '{name} に再サインイン',
+      cli_resignin_desc: '現在サインイン済みです。再サインインすると認証情報が上書きされます。',
+      cli_signin_desc: 'サインイン方法を選んでください。',
+      oauth_btn: 'ブラウザでサインイン (OAuth)',
+      apikey_btn: 'APIキーでサインイン',
+      apikey_ph: 'APIキーを入力...',
+      apikey_save: '保存してサインイン',
+      running_dots: '実行中...',
+      cli_thinking: '{cli} 思考中...',
+      slam_lost_tag: ' ⚠LOST(要再定位)',
+      slam_idle_hud: '🗺 ROOM MAP (SLAM 待機中)',
+      lang_section: '言語 / Language',
+      lang_title: '表示言語',
+      lang_auto: '自動',
+      lang_desc: '「自動」はブラウザ／端末の言語設定（日本語 / English）に合わせます。',
+    },
+  };
+  function tr(key, vars) {
+    const lang = currentLang();
+    let s = (I18N[lang] && I18N[lang][key] !== undefined) ? I18N[lang][key] : (I18N.en[key] ?? key);
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) s = s.replaceAll('{' + k + '}', String(v ?? ''));
+    }
+    return s;
+  }
+  function applyStaticI18n() {
+    document.documentElement.lang = currentLang();
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = tr(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = tr(el.dataset.i18nTitle); });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = tr(el.dataset.i18nPlaceholder); });
+  }
+  function setLangPref(mode) {
+    langPref = mode;
+    try { localStorage.setItem('methings_lang', mode); } catch {}
+    applyStaticI18n();
+    if (typeof wsTabs !== 'undefined') {
+      const mTab = wsTabs.find((x) => x.id === 'map');
+      const fTab = wsTabs.find((x) => x.id === 'files');
+      if (mTab) mTab.title = tr('tab_map');
+      if (fTab) fTab.title = tr('tab_files');
+      if (typeof renderWsTabs === 'function') renderWsTabs();
+    }
+    lastEntriesSig = null;
+    lastSettingsSig = '';
+    lastProgramsSig = '';
+    if (uiState) {
+      if (activeTab === 'settings') renderSettings(uiState, true);
+      if (activeTab === 'programs') loadPrograms(true);
+      if (activeTab === 'usb') renderUsb();
+      pollOnce();
+    }
+  }
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
@@ -1499,7 +2000,7 @@
         <span class="sess-title">${esc(s.title || 'New Chat')}</span>
         <button class="icon-btn ghost" style="width:28px;height:28px" data-del="${esc(s.id)}">✕</button>
       </div>
-    `).join('') || '<p class="muted">履歴はありません</p>';
+    `).join('') || `<p class="muted">${esc(tr('no_history'))}</p>`;
     list.querySelectorAll('.sess-item').forEach((el) => {
       el.addEventListener('click', async (e) => {
         if (e.target.dataset.del) {
@@ -1536,11 +2037,11 @@
   });
   $('btnClearChat').addEventListener('click', () => {
     openModal(`
-      <h3>チャット履歴をクリア</h3>
-      <p class="muted">現在のチャット履歴と会話コンテキストを消去しますか？</p>
+      <h3>${esc(tr('clear_chat_h3'))}</h3>
+      <p class="muted">${esc(tr('clear_chat_desc'))}</p>
       <div class="btn-row">
-        <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-        <button class="btn amber grow" id="confirmClearBtn">クリア</button>
+        <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+        <button class="btn amber grow" id="confirmClearBtn">${esc(tr('clear'))}</button>
       </div>
     `);
     $('confirmClearBtn').onclick = async () => {
@@ -1561,7 +2062,7 @@
     const renderPicker = () => {
       const curModel = (t.selected_models && t.selected_models[selCli]) || '';
       const models = selCli === 'agy'
-        ? [{ id: '', label: 'デフォルト (CLI設定)' }, ...((t.available_agy_models && t.available_agy_models.length) ? t.available_agy_models : [
+        ? [{ id: '', label: tr('default_cli_model') }, ...((t.available_agy_models && t.available_agy_models.length) ? t.available_agy_models : [
             { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
             { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
             { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
@@ -1570,38 +2071,39 @@
           ])]
         : selCli === 'claude'
         ? [
-            { id: '', label: 'デフォルト (CLI設定)' },
-            { id: 'opus', label: 'Claude Opus (最新)' },
-            { id: 'sonnet', label: 'Claude Sonnet (最新)' },
-            { id: 'haiku', label: 'Claude Haiku (高速)' },
+            { id: '', label: tr('default_cli_model') },
+            { id: 'opus', label: tr('claude_opus') },
+            { id: 'sonnet', label: tr('claude_sonnet') },
+            { id: 'haiku', label: tr('claude_haiku') },
           ]
         : [
-            { id: '', label: 'デフォルト (CLI設定)' },
+            { id: '', label: tr('default_cli_model') },
             { id: 'gpt-5.4', label: 'GPT-5.4' },
             { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
             { id: 'gpt-5.2-codex', label: 'GPT-5.2 Codex' },
-            { id: 'gpt-5-mini', label: 'GPT-5 Mini (高速)' },
+            { id: 'gpt-5-mini', label: tr('gpt5_mini') },
             { id: 'o3', label: 'o3' },
           ];
 
+      const cliLabel = CLIS.find(x => x.id === selCli)?.name || selCli;
       openModal(`
-        <h3>エージェント / モデル選択</h3>
-        <div class="section-label">エージェント</div>
+        <h3>${esc(tr('agent_model_h3'))}</h3>
+        <div class="section-label">${esc(tr('agent_label'))}</div>
         ${CLIS.map((c) => {
           const ok = authed.has(c.id);
-          const m = (t.selected_models && t.selected_models[c.id]) || 'デフォルトモデル';
+          const m = (t.selected_models && t.selected_models[c.id]) || tr('default_model');
           return `
             <div class="picker-item ${selCli === c.id ? 'selected' : ''} ${ok ? '' : 'disabled'}" data-pick-cli="${c.id}">
               <img class="cli-icon" style="width:24px;height:24px" src="${c.icon}" />
               <div class="cli-info">
                 <div class="cli-name">${c.name}</div>
-                <div class="cli-sub">${ok ? esc(m) : '未サインイン (Settingsで設定)'}</div>
+                <div class="cli-sub">${ok ? esc(m) : esc(tr('not_signed_in_settings'))}</div>
               </div>
               ${selCli === c.id ? '<span style="color:var(--cyan)">✓</span>' : ''}
             </div>
           `;
         }).join('')}
-        <div class="section-label" style="margin-top:4px">モデル (${CLIS.find(x => x.id === selCli)?.name || selCli})</div>
+        <div class="section-label" style="margin-top:4px">${esc(tr('model_label', { cli: cliLabel }))}</div>
         ${models.map((m) => `
           <div class="picker-item ${curModel === m.id ? 'selected' : ''}" data-pick-model="${esc(m.id)}">
             <div class="cli-info">
@@ -1611,9 +2113,9 @@
             ${curModel === m.id ? '<span style="color:var(--cyan)">✓</span>' : ''}
           </div>
         `).join('')}
-        <input class="field" id="customModelInput" value="${esc(curModel)}" placeholder="カスタムモデル名（空欄でデフォルト）" />
+        <input class="field" id="customModelInput" value="${esc(curModel)}" placeholder="${esc(tr('custom_model_ph'))}" />
         <div class="btn-row">
-          <button class="btn primary full" id="btnClosePicker">閉じる</button>
+          <button class="btn primary full" id="btnClosePicker">${esc(tr('close'))}</button>
         </div>
       `);
 
@@ -1830,7 +2332,7 @@
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.2; ctx.stroke();
-      const lbl = m.reason === 'tipped_over' ? '⚠転倒' : '⚠ロスト';
+      const lbl = m.reason === 'tipped_over' ? tr('map_tip') : tr('map_lost');
       ctx.font = 'bold 10px sans-serif';
       const tw = ctx.measureText(lbl).width;
       ctx.fillStyle = 'rgba(120, 53, 15, 0.92)';
@@ -1875,7 +2377,7 @@
     ctx.fillText('N ↑', 10, 15);
 
     if (submapActive) {
-      const badge = `SUBMAP (${submapId}) · メイン凍結中`;
+      const badge = tr('submap_badge', { id: submapId });
       ctx.font = 'bold 11px monospace';
       const tw = ctx.measureText(badge).width;
       const bw = tw + 16, bh = 22, bx = Math.max(46, cssW - bw - 10), by = 8;
@@ -1912,8 +2414,8 @@
         title,
         kind: 'image',
         url: p.url || '',
-        subtitle: `📍 (${p.x}m, ${p.y}m) · 向き ${p.yaw_deg}°`,
-        goPrompt: `SLAMマップ上の写真 #${p.id}（座標 x=${p.x}m, y=${p.y}m, yaw=${p.yaw_deg}°）の場所へ slam_navigate_to を使って移動し、同じ向きでカメラ確認してください。`,
+        subtitle: tr('pin_sub', { x: p.x, y: p.y, yaw: p.yaw_deg }),
+        goPrompt: tr('pin_go_prompt', { id: p.id, x: p.x, y: p.y, yaw: p.yaw_deg }),
       });
       return;
     }
@@ -1926,13 +2428,13 @@
           <h3>🟢 ${esc(lm.label)}</h3>
           <div class="muted" style="font-family:var(--font-mono)">📍 (${lm.x}m, ${lm.y}m) · ${lm.yaw_deg}°</div>
           <div class="btn-row">
-            <button class="btn outline grow" onclick="window._closeModal()">閉じる</button>
-            <button class="btn cyan grow" id="btnMapGoLm">🧭 ここへ行く</button>
+            <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('close'))}</button>
+            <button class="btn cyan grow" id="btnMapGoLm">${esc(tr('go_here'))}</button>
           </div>
         `);
         $('btnMapGoLm').onclick = () => {
           closeModal();
-          sendPrompt(`ランドマーク「${lm.label}」（x=${lm.x}m, y=${lm.y}m）へ slam_navigate_to を使って移動してください。`, { interrupt: true });
+          sendPrompt(tr('go_lm_prompt', { label: lm.label, x: lm.x, y: lm.y }), { interrupt: true });
         };
         return;
       }
@@ -1942,16 +2444,16 @@
     const [wx, wy] = view.fromPx(x, y);
     const rx = wx.toFixed(2), ry = wy.toFixed(2);
     openModal(`
-      <h3>📍 マップ上の地点</h3>
-      <div class="muted" style="font-family:var(--font-mono)">座標: (${rx}m, ${ry}m)</div>
+      <h3>${esc(tr('map_point_h3'))}</h3>
+      <div class="muted" style="font-family:var(--font-mono)">${esc(tr('coords_label', { x: rx, y: ry }))}</div>
       <div class="btn-row">
-        <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-        <button class="btn cyan grow" id="btnMapGoPt">🧭 ここへ移動</button>
+        <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+        <button class="btn cyan grow" id="btnMapGoPt">${esc(tr('move_here'))}</button>
       </div>
     `);
     $('btnMapGoPt').onclick = () => {
       closeModal();
-      sendPrompt(`SLAM座標 (x=${rx}m, y=${ry}m) へ slam_navigate_to を使って移動し、周囲を撮影して確認してください。`, { interrupt: true });
+      sendPrompt(tr('move_pt_prompt', { x: rx, y: ry }), { interrupt: true });
     };
   }
 
@@ -2055,7 +2557,7 @@
     try {
       const data = await api('/ui/slam_map.json');
       slamMapData = data;
-      $('slamPhotoCount').textContent = `${(data.photos || []).length}枚`;
+      $('slamPhotoCount').textContent = tr('photo_count', { n: (data.photos || []).length });
       slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), data, slamViewState);
     } catch (_) {}
   }
@@ -2071,8 +2573,8 @@
 
   /* General-Purpose Tabbed Workspace Pane (Map / Files / Image & Code Previews) */
   const wsTabs = [
-    { id: 'map', title: '🗺 マップ', pinned: true },
-    { id: 'files', title: '📄 ファイル', pinned: true },
+    { id: 'map', title: tr('tab_map'), pinned: true },
+    { id: 'files', title: tr('tab_files'), pinned: true },
   ];
   let activeWsTab = 'map';
 
@@ -2116,11 +2618,11 @@
       prev.innerHTML = `
         ${tab.subtitle ? `<div class="muted" style="font-family:var(--font-mono);font-size:11.5px">${esc(tab.subtitle)}</div>` : ''}
         <div class="ws-img-stage">
-          ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : '<p class="muted">画像なし</p>'}
+          ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
         </div>
         <div class="btn-row">
-          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">🧭 ここへ行く</button>` : ''}
-          ${tab.url ? `<a class="btn outline" href="${esc(tab.url)}" target="_blank">別タブで開く</a>` : ''}
+          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>` : ''}
+          ${tab.url ? `<a class="btn outline" href="${esc(tab.url)}" target="_blank">${esc(tr('open_new_tab'))}</a>` : ''}
         </div>
       `;
       if ($('btnWsGoPin')) $('btnWsGoPin').onclick = () => {
@@ -2130,14 +2632,14 @@
       prev.innerHTML = `
         <div class="card-header">
           <span class="muted" style="font-family:var(--font-mono);font-size:12px">${esc(tab.subtitle || tab.title)}</span>
-          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">コピー</button>
+          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">${esc(tr('copy'))}</button>
         </div>
         <div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', tab.lang || 'js')}</div>
       `;
       if ($('btnWsCopyCode')) $('btnWsCopyCode').onclick = () => {
         navigator.clipboard?.writeText(tab.content || '').catch(() => {});
-        $('btnWsCopyCode').textContent = '✓ コピー済';
-        setTimeout(() => { if ($('btnWsCopyCode')) $('btnWsCopyCode').textContent = 'コピー'; }, 1400);
+        $('btnWsCopyCode').textContent = tr('copied');
+        setTimeout(() => { if ($('btnWsCopyCode')) $('btnWsCopyCode').textContent = tr('copy'); }, 1400);
       };
     }
   }
@@ -2179,13 +2681,13 @@
   async function loadWsFiles() {
     const list = $('wsFilesList');
     if (!list) return;
-    list.innerHTML = '<p class="muted">読み込み中...</p>';
+    list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
       const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
       const parsed = JSON.parse(r.text || '{}');
       const mods = parsed.modules || [];
       if (!mods.length) {
-        list.innerHTML = '<p class="muted">JS モジュールはまだありません。</p>';
+        list.innerHTML = `<p class="muted">${esc(tr('no_js_files'))}</p>`;
         return;
       }
       list.innerHTML = mods.map((m) => `
@@ -2212,7 +2714,7 @@
         };
       });
     } catch (err) {
-      list.innerHTML = `<p class="muted" style="color:var(--red)">読み込みエラー: ${esc(err.message)}</p>`;
+      list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(tr('load_error', { msg: err.message }))}</p>`;
     }
   }
   $('btnRefreshWsFiles').addEventListener('click', loadWsFiles);
@@ -2239,11 +2741,11 @@
   $('btnSlamResetMap').addEventListener('click', (e) => {
     e.stopPropagation();
     openModal(`
-      <h3>SLAM マップを初期化</h3>
-      <p class="muted">保存されている部屋マップ・写真ピン・ランドマークをすべて消去しますか？</p>
+      <h3>${esc(tr('reset_map_h3'))}</h3>
+      <p class="muted">${esc(tr('reset_map_desc'))}</p>
       <div class="btn-row">
-        <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-        <button class="btn amber grow" id="cfResetMap">初期化する</button>
+        <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+        <button class="btn amber grow" id="cfResetMap">${esc(tr('reset_map_confirm'))}</button>
       </div>
     `);
     $('cfResetMap').onclick = async () => {
@@ -2269,11 +2771,11 @@
       list.innerHTML = `
         <div class="empty-hero">
           <h2>me.things</h2>
-          <p>Antigravity / Claude Code / Codex から Android のカメラ・センサー・SLAM・M5Stack を直接操れます。</p>
+          <p>${esc(tr('welcome_desc'))}</p>
           <div class="quick-chips">
-            <button class="chip" data-qp="背面カメラで今の周囲を撮って状況を教えて">📷 周囲を確認</button>
-            <button class="chip" data-qp="接続されているUSBデバイスとセンサー値を確認して">🔌 USB・センサー確認</button>
-            <button class="chip" data-qp="部屋の中を広域にマッピングしながら、ミッキーマウスのぬいぐるみを探してください。">🤖 ミッキー探索</button>
+            <button class="chip" data-qp="${esc(tr('qp_look_prompt'))}">${esc(tr('qp_look_label'))}</button>
+            <button class="chip" data-qp="${esc(tr('qp_usb_prompt'))}">${esc(tr('qp_usb_label'))}</button>
+            <button class="chip" data-qp="${esc(tr('qp_explore_prompt'))}">${esc(tr('qp_explore_label'))}</button>
           </div>
         </div>
       `;
@@ -2307,7 +2809,7 @@
       return `
         <div class="photo-slam-bar">
           <span>📍 (${x}m, ${y}m) · ${yaw}${kf}</span>
-          <button class="photo-return-btn" data-ret-x="${x}" data-ret-y="${y}" data-ret-yaw="${typeof e.slam_yaw === 'number' ? e.slam_yaw.toFixed(1) : ''}" data-ret-kf="${esc(e.slam_keyframe_id || '')}">🧭 そこに戻る</button>
+          <button class="photo-return-btn" data-ret-x="${x}" data-ret-y="${y}" data-ret-yaw="${typeof e.slam_yaw === 'number' ? e.slam_yaw.toFixed(1) : ''}" data-ret-kf="${esc(e.slam_keyframe_id || '')}">${esc(tr('return_there'))}</button>
         </div>
       `;
     };
@@ -2320,7 +2822,7 @@
             <div class="tool-head-left">
               <span class="tool-name">${esc(e.title || 'Tool')}</span>
             </div>
-            <span style="font-size:11px;color:var(--ink-muted)">詳細 ▾</span>
+            <span style="font-size:11px;color:var(--ink-muted)">${esc(tr('details'))}</span>
           </div>
           <div class="tool-body">${esc(e.text || '')}</div>
           ${imgHtml}
@@ -2336,9 +2838,9 @@
           <div class="tool-group">
             <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
               <div class="tool-head-left">
-                <span class="tool-name">⚡ ツール実行 (${b.items.length}件) ・ ${esc(latestTitle)}</span>
+                <span class="tool-name">${esc(tr('tool_exec_group', { n: b.items.length, title: latestTitle }))}</span>
               </div>
-              <span style="font-size:11px;color:var(--ink-muted)">展開 ▾</span>
+              <span style="font-size:11px;color:var(--ink-muted)">${esc(tr('expand'))}</span>
             </div>
             <div class="tool-group-body">
               ${b.items.map(renderSingleTool).join('')}
@@ -2372,7 +2874,7 @@
         const tagId = m ? m[1].slice(-4) : 'img';
         openWorkspaceTab({
           id: `img_${src}`,
-          title: `🖼 画像 #${tagId}`,
+          title: tr('image_tab_title', { id: tagId }),
           kind: 'image',
           url: src,
           subtitle: src,
@@ -2386,9 +2888,9 @@
         const y = btn.dataset.retY;
         const yaw = btn.dataset.retYaw;
         const kf = btn.dataset.retKf;
-        const kfLabel = kf ? `（keyframe #${kf}）` : '';
+        const kfLabel = kf ? ` (#${kf})` : '';
         const yawLabel = yaw ? `, yaw=${yaw}°` : '';
-        sendPrompt(`この写真${kfLabel}を撮影したSLAM座標 (x=${x}m, y=${y}m${yawLabel}) に戻って、同じ向きでカメラ撮影して確認してください。`, { interrupt: true });
+        sendPrompt(tr('return_photo_prompt', { kf: kfLabel, x, y, yaw: yawLabel }), { interrupt: true });
       };
     });
     if (nearBottom) {
@@ -2398,11 +2900,11 @@
 
   /* Composer, @Mention Popup & Attachments */
   const MENTIONS = [
-    { handle: '@dev', desc: 'PC 開発エージェント', icon: null },
+    { handle: '@dev', desc: tr('mention_dev'), icon: null },
     { handle: '@agy', desc: 'Antigravity CLI', icon: '/icons/agy.png' },
     { handle: '@claude', desc: 'Claude Code', icon: '/icons/claude.png' },
     { handle: '@codex', desc: 'OpenAI Codex', icon: '/icons/codex.png' },
-    { handle: '@all', desc: '全員へ送信', icon: null },
+    { handle: '@all', desc: tr('mention_all'), icon: null },
   ];
   const chatInput = $('chatInput');
   const mentionPopup = $('mentionPopup');
@@ -2567,7 +3069,7 @@
   });
   $('btnSnapNow').addEventListener('click', () => {
     const typed = chatInput.value.trim();
-    sendPrompt(typed || '今カメラに映っているこれだよ！確認してください。', { interrupt: true, captureNow: true });
+    sendPrompt(typed || tr('snap_default_prompt'), { interrupt: true, captureNow: true });
     chatInput.value = '';
     chatInput.style.height = 'auto';
   });
@@ -2585,27 +3087,27 @@
       <div class="card-header">
         <div>
           <div class="section-label">Autonomous Programs</div>
-          <div class="card-title">定期・ワンショット実行</div>
+          <div class="card-title">${esc(tr('prog_title'))}</div>
         </div>
-        <button class="btn primary" style="padding:7px 12px;font-size:12px" id="btnAddProg">＋ 追加</button>
+        <button class="btn primary" style="padding:7px 12px;font-size:12px" id="btnAddProg">${esc(tr('add_btn'))}</button>
       </div>
       ${progs.map((p) => `
         <div class="card">
           <div class="card-header">
             <div>
               <div class="card-title">${esc(p.name)}</div>
-              <div class="muted">${p.trigger === 'periodic' ? `定期 (${p.interval_sec}秒ごと)` : '手動 (1回実行)'}${p.last_run_at ? ` ・最終: ${esc(p.last_run_at)}` : ''}</div>
+              <div class="muted">${p.trigger === 'periodic' ? esc(tr('prog_periodic', { sec: p.interval_sec })) : esc(tr('prog_manual'))}${p.last_run_at ? esc(tr('prog_last', { at: p.last_run_at })) : ''}</div>
             </div>
-            <span class="pill ${p.is_running ? 'info' : (p.enabled ? 'ok' : 'warn')}">${p.is_running ? '実行中' : (p.trigger === 'periodic' ? (p.enabled ? 'ON' : 'OFF') : '待機')}</span>
+            <span class="pill ${p.is_running ? 'info' : (p.enabled ? 'ok' : 'warn')}">${p.is_running ? esc(tr('running')) : (p.trigger === 'periodic' ? (p.enabled ? 'ON' : 'OFF') : esc(tr('idle')))}</span>
           </div>
           <div class="muted">${esc(p.prompt)}</div>
           ${p.last_output ? `<div class="terminal">${esc(p.last_output)}</div>` : ''}
           <div class="btn-row">
             ${p.is_running
-              ? `<button class="btn amber grow" data-pstop="${esc(p.id)}">停止</button>`
-              : `<button class="btn emerald grow" data-prun="${esc(p.id)}">今すぐ実行</button>`}
-            ${p.trigger === 'periodic' ? `<button class="btn outline" data-ptog="${esc(p.id)}" data-pen="${!p.enabled}">${p.enabled ? '自動停止' : '自動ON'}</button>` : ''}
-            <button class="icon-btn" data-pdel="${esc(p.id)}" title="削除">✕</button>
+              ? `<button class="btn amber grow" data-pstop="${esc(p.id)}">${esc(tr('stop'))}</button>`
+              : `<button class="btn emerald grow" data-prun="${esc(p.id)}">${esc(tr('run_now'))}</button>`}
+            ${p.trigger === 'periodic' ? `<button class="btn outline" data-ptog="${esc(p.id)}" data-pen="${!p.enabled}">${p.enabled ? esc(tr('auto_off')) : esc(tr('auto_on'))}</button>` : ''}
+            <button class="icon-btn" data-pdel="${esc(p.id)}" title="${esc(tr('delete'))}">✕</button>
           </div>
         </div>
       `).join('')}
@@ -2613,19 +3115,19 @@
 
     $('btnAddProg').onclick = () => {
       openModal(`
-        <h3>プログラムを作成</h3>
-        <input class="field" id="npName" placeholder="名前（例: 部屋の見守りスキャン）" />
-        <textarea class="field" id="npPrompt" rows="4" placeholder="実行する指示プロンプト"></textarea>
+        <h3>${esc(tr('prog_create_h3'))}</h3>
+        <input class="field" id="npName" placeholder="${esc(tr('prog_name_ph'))}" />
+        <textarea class="field" id="npPrompt" rows="4" placeholder="${esc(tr('prog_prompt_ph'))}"></textarea>
         <div class="btn-row">
           <select class="field" id="npTrig">
-            <option value="manual">手動 (1回実行)</option>
-            <option value="periodic">定期ループ</option>
+            <option value="manual">${esc(tr('prog_opt_manual'))}</option>
+            <option value="periodic">${esc(tr('prog_opt_periodic'))}</option>
           </select>
-          <input class="field" id="npInt" type="number" value="60" style="width:100px" placeholder="秒" />
+          <input class="field" id="npInt" type="number" value="60" style="width:100px" placeholder="${esc(tr('sec_ph'))}" />
         </div>
         <div class="btn-row">
-          <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-          <button class="btn primary grow" id="npSave">保存</button>
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn primary grow" id="npSave">${esc(tr('save'))}</button>
         </div>
       `);
       $('npSave').onclick = async () => {
@@ -2653,7 +3155,7 @@
   }
 
   /* USB / M5 Tab */
-  let usbOutput = 'USB デバイスを確認してください。';
+  let usbOutput = tr('usb_init_out');
   async function renderUsb() {
     const wrap = $('usbContent');
     const isOpen = !!uiState?.status?.usb_open;
@@ -2663,19 +3165,19 @@
         <div class="card-header">
           <div>
             <div class="section-label">USB Serial / M5Stack</div>
-            <div class="card-title">ハードウェア接続</div>
+            <div class="card-title">${esc(tr('usb_title'))}</div>
           </div>
-          <span class="pill ${isOpen ? 'ok' : 'warn'}">${isOpen ? 'OPEN' : `検出: ${count}`}</span>
+          <span class="pill ${isOpen ? 'ok' : 'warn'}">${isOpen ? 'OPEN' : esc(tr('detected_n', { n: count }))}</span>
         </div>
         <div class="btn-row">
-          <button class="btn outline grow" id="uScan">スキャン</button>
-          <button class="btn ${isOpen ? 'amber' : 'emerald'} grow" id="uToggle">${isOpen ? '切断' : '115200bps 接続'}</button>
+          <button class="btn outline grow" id="uScan">${esc(tr('scan'))}</button>
+          <button class="btn ${isOpen ? 'amber' : 'emerald'} grow" id="uToggle">${isOpen ? esc(tr('disconnect')) : esc(tr('connect_115200'))}</button>
         </div>
       </div>
       <div class="card">
         <div class="section-label">MicroPython REPL</div>
         <textarea class="field" id="mpyCode" rows="3" style="font-family:var(--font-mono);font-size:12.5px">import sys; print(sys.implementation)</textarea>
-        <button class="btn cyan full" id="uRunMpy">MicroPython 実行</button>
+        <button class="btn cyan full" id="uRunMpy">${esc(tr('run_mpy'))}</button>
         <div class="terminal" id="usbTerm">${esc(usbOutput)}</div>
       </div>
     `;
@@ -2705,7 +3207,7 @@
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const sz = st.shizuku || { installed: false, binder_alive: false, permission_granted: false, enabled: false, ready: false, mode: 'unavailable' };
     const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, v: st.status.app_version });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     lastSettingsSig = sig;
 
@@ -2719,44 +3221,44 @@
     let harnessHtml = '';
     if (t.stage === 'NEED_TERMUX') {
       harnessHtml = `
-        <p class="muted">まず CLI 実行の土台となる Termux (GitHub arm64版) を導入します。</p>
+        <p class="muted">${esc(tr('termux_need_apk'))}</p>
         ${t.download_progress != null ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.download_progress}%"></div></div>` : ''}
-        <button class="btn cyan full" id="tDlApk">Termux をダウンロードして導入</button>
+        <button class="btn cyan full" id="tDlApk">${esc(tr('termux_dl_apk'))}</button>
       `;
     } else if (t.stage === 'NEED_RUN_COMMAND_PERMISSION') {
       harnessHtml = `
-        <p class="muted">me.things から Termux を自動実行するための権限を許可してください。</p>
-        <button class="btn cyan full" id="tGrantRun">Termux 実行権限を許可</button>
+        <p class="muted">${esc(tr('termux_need_perm'))}</p>
+        <button class="btn cyan full" id="tGrantRun">${esc(tr('termux_grant_perm'))}</button>
       `;
     } else if (t.stage === 'NEED_EXTERNAL_APPS') {
       harnessHtml = `
-        <p class="muted">初回のみ、Termux に以下のコマンドを貼り付けて実行してください（完了すると自動で戻ります）。</p>
+        <p class="muted">${esc(tr('termux_ext_desc'))}</p>
         <div class="terminal">${esc(t.enable_cmd)}</div>
-        <button class="btn cyan full" id="tCopyOpen">コマンドをコピーして Termux を開く</button>
-        <button class="btn outline full" id="tMarkExt">すでに設定済み → 次へ進む</button>
+        <button class="btn cyan full" id="tCopyOpen">${esc(tr('termux_copy_open'))}</button>
+        <button class="btn outline full" id="tMarkExt">${esc(tr('termux_already_set'))}</button>
       `;
     } else if (t.stage === 'NEED_BASE_UBUNTU') {
       harnessHtml = `
-        <p class="muted">最小限のベース環境（Ubuntu arm64）を構築します（約1〜2分）。</p>
-        <button class="btn emerald full" id="tInstallBase">ベース環境 (Ubuntu) を構築する</button>
+        <p class="muted">${esc(tr('termux_base_desc'))}</p>
+        <button class="btn emerald full" id="tInstallBase">${esc(tr('termux_install_base'))}</button>
       `;
     } else if (t.stage === 'BOOTSTRAPPING') {
       harnessHtml = `
-        <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(t.running_job_label || '処理中...')}</span><strong style="color:var(--green)">${t.job_progress}%</strong></div>
+        <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(t.running_job_label || tr('processing'))}</span><strong style="color:var(--green)">${t.job_progress}%</strong></div>
         <div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>
-        <button class="btn outline full" id="tCancelJob">キャンセル</button>
+        <button class="btn outline full" id="tCancelJob">${esc(tr('cancel'))}</button>
       `;
     } else {
       const updateBanner = updates.length ? `
         <div class="cli-item" style="border-color:rgba(245,158,11,0.5);background:var(--amber-soft)">
           <div class="card-header">
-            <strong style="color:var(--amber);font-size:13px">CLI アップデートあり (${updates.length}件)</strong>
-            <button class="btn amber" style="padding:5px 10px;font-size:12px" id="tUpdAll" ${anyBusy ? 'disabled' : ''}>すべて更新</button>
+            <strong style="color:var(--amber);font-size:13px">${esc(tr('cli_updates_avail', { n: updates.length }))}</strong>
+            <button class="btn amber" style="padding:5px 10px;font-size:12px" id="tUpdAll" ${anyBusy ? 'disabled' : ''}>${esc(tr('update_all'))}</button>
           </div>
           ${updates.map(([id, u]) => `
             <div class="card-header">
               <span style="font-size:12.5px">${CLIS.find(c => c.id === id)?.name || id} (v${esc(u.current)} → v${esc(u.latest)})</span>
-              <button class="btn outline" style="padding:4px 9px;font-size:11.5px;border-color:var(--amber);color:var(--amber)" data-upd="${id}" ${anyBusy ? 'disabled' : ''}>更新</button>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px;border-color:var(--amber);color:var(--amber)" data-upd="${id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('update_btn'))}</button>
             </div>
           `).join('')}
         </div>
@@ -2774,13 +3276,13 @@
           const hlth = t.health_results?.[c.id];
           let sub = '';
           let subColor = 'var(--ink-secondary)';
-          if (isInstNow) { sub = t.running_job_label || '処理中...'; subColor = 'var(--cyan)'; }
-          else if (isChkNow) { sub = 'MCP & LLM 疎通確認中...'; subColor = 'var(--cyan)'; }
+          if (isInstNow) { sub = t.running_job_label || tr('processing'); subColor = 'var(--cyan)'; }
+          else if (isChkNow) { sub = tr('checking_mcp'); subColor = 'var(--cyan)'; }
           else if (hlth) { sub = hlth.message; subColor = hlth.ok ? 'var(--green)' : 'var(--amber)'; }
-          else if (upd?.has_update) { sub = `更新あり: v${upd.current} → v${upd.latest}`; subColor = 'var(--amber)'; }
-          else if (isAuth) { sub = 'MCP接続OK'; subColor = 'var(--green)'; }
-          else if (isInst) { sub = 'サインインが必要です'; subColor = 'var(--amber)'; }
-          else { sub = '未導入'; }
+          else if (upd?.has_update) { sub = tr('update_avail_sub', { cur: upd.current, lat: upd.latest }); subColor = 'var(--amber)'; }
+          else if (isAuth) { sub = tr('mcp_ok'); subColor = 'var(--green)'; }
+          else if (isInst) { sub = tr('signin_required'); subColor = 'var(--amber)'; }
+          else { sub = tr('not_installed'); }
 
           return `
             <div class="cli-item ${isAuth ? 'ready' : ''}">
@@ -2796,22 +3298,22 @@
                 ${isInstNow
                   ? `<strong style="color:var(--green);font-size:13px">${t.job_progress}%</strong>`
                   : !isInst
-                  ? `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-inst="${c.id}" ${anyBusy ? 'disabled' : ''}>導入</button>`
-                  : `<span class="pill ${isAuth ? 'ok' : 'warn'}">${isAuth ? '準備完了' : '未サインイン'}</span>`}
+                  ? `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-inst="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('install_btn'))}</button>`
+                  : `<span class="pill ${isAuth ? 'ok' : 'warn'}">${isAuth ? esc(tr('ready_pill')) : esc(tr('not_signed_in_pill'))}</span>`}
               </div>
               ${isInst && !isInstNow ? `
                 <div class="btn-row">
                   ${!isAuth
-                    ? `<button class="btn cyan grow" data-signin="${c.id}" ${anyBusy ? 'disabled' : ''}>サインイン</button>`
-                    : `<button class="btn emerald grow" data-health="${c.id}" ${anyBusy ? 'disabled' : ''}>${isChkNow ? '確認中...' : '疎通確認'}</button>
-                       <button class="icon-btn" data-signin="${c.id}" title="再サインイン" ${anyBusy ? 'disabled' : ''}>
+                    ? `<button class="btn cyan grow" data-signin="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('sign_in'))}</button>`
+                    : `<button class="btn emerald grow" data-health="${c.id}" ${anyBusy ? 'disabled' : ''}>${isChkNow ? esc(tr('checking')) : esc(tr('test_conn'))}</button>
+                       <button class="icon-btn" data-signin="${c.id}" title="${esc(tr('re_signin_title'))}" ${anyBusy ? 'disabled' : ''}>
                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
                        </button>`}
-                  <button class="icon-btn ${upd?.has_update ? 'amber' : ''}" data-upd-ask="${c.id}" title="アップデート" ${anyBusy ? 'disabled' : ''}>
+                  <button class="icon-btn ${upd?.has_update ? 'amber' : ''}" data-upd-ask="${c.id}" title="${esc(tr('update_title'))}" ${anyBusy ? 'disabled' : ''}>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                   </button>
                   ${isAuth ? `
-                    <button class="icon-btn amber" data-signout="${c.id}" title="サインアウト" ${anyBusy ? 'disabled' : ''}>
+                    <button class="icon-btn amber" data-signout="${c.id}" title="${esc(tr('sign_out_title'))}" ${anyBusy ? 'disabled' : ''}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                     </button>` : ''}
                 </div>
@@ -2824,52 +3326,70 @@
     }
 
     const permItems = [
-      { key: 'accessibility', label: 'ユーザー補助 (画面操作)', ok: p.accessibility, fn: 'openAccessibilitySettings' },
-      { key: 'notifications', label: '通知アクセス', ok: p.notifications, fn: 'openNotificationListenerSettings' },
-      { key: 'camera', label: 'カメラ権限 (Camera2 / SLAM)', ok: p.camera, fn: 'requestCameraPermission' },
-      { key: 'location', label: '位置情報権限 (GPS)', ok: p.location, fn: 'requestLocationPermission' },
-      { key: 'battery', label: 'バッテリー最適化の除外', ok: p.battery, fn: 'requestIgnoreBatteryOptimizations' },
-      { key: 'post_notifications', label: '通知権限 (常駐サービス)', ok: p.post_notifications, fn: 'requestPostNotificationsPermission' },
-      { key: 'overlay', label: '他のアプリの上に重ねて表示', ok: p.overlay, fn: 'openOverlaySettings' },
+      { key: 'accessibility', label: tr('perm_a11y'), ok: p.accessibility, fn: 'openAccessibilitySettings' },
+      { key: 'notifications', label: tr('perm_notif'), ok: p.notifications, fn: 'openNotificationListenerSettings' },
+      { key: 'camera', label: tr('perm_camera'), ok: p.camera, fn: 'requestCameraPermission' },
+      { key: 'location', label: tr('perm_loc'), ok: p.location, fn: 'requestLocationPermission' },
+      { key: 'battery', label: tr('perm_battery'), ok: p.battery, fn: 'requestIgnoreBatteryOptimizations' },
+      { key: 'post_notifications', label: tr('perm_post_notif'), ok: p.post_notifications, fn: 'requestPostNotificationsPermission' },
+      { key: 'overlay', label: tr('perm_overlay'), ok: p.overlay, fn: 'openOverlaySettings' },
     ];
+
+    const langCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">${esc(tr('lang_section'))}</div>
+            <div class="card-title">${esc(tr('lang_title'))}</div>
+          </div>
+          <span class="pill info">${currentLang().toUpperCase()}</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn ${langPref === 'auto' ? 'cyan' : 'outline'} grow" data-set-lang="auto">${esc(tr('lang_auto'))}</button>
+          <button class="btn ${langPref === 'en' ? 'cyan' : 'outline'} grow" data-set-lang="en">English</button>
+          <button class="btn ${langPref === 'ja' ? 'cyan' : 'outline'} grow" data-set-lang="ja">日本語</button>
+        </div>
+        <p class="muted">${esc(tr('lang_desc'))}</p>
+      </div>
+    `;
 
     const remoteCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
             <div class="section-label">Remote Web UI (LAN / QR)</div>
-            <div class="card-title">PC・スマホからリモート操作</div>
+            <div class="card-title">${esc(tr('remote_title'))}</div>
           </div>
-          <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'LAN ON' : 'ローカルのみ'}</span>
+          <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'LAN ON' : esc(tr('local_only'))}</span>
         </div>
         ${r.enabled ? (r.lan_ip ? `
           <div class="url-box" id="remoteUrlText">${esc(r.url)}</div>
           <div class="btn-row">
-            <button class="btn cyan grow" id="btnCopyRemoteUrl">URLをコピー</button>
-            <button class="icon-btn" id="btnShowLanQr" title="QR コードを表示">
+            <button class="btn cyan grow" id="btnCopyRemoteUrl">${esc(tr('copy_url'))}</button>
+            <button class="icon-btn" id="btnShowLanQr" title="${esc(tr('show_qr'))}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
             </button>
-            <button class="icon-btn" id="btnRotateToken" title="アクセストークンを再発行">
+            <button class="icon-btn" id="btnRotateToken" title="${esc(tr('rotate_token_title'))}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             </button>
           </div>
-          <p class="muted">同じ Wi-Fi 上の PC やスマホからチャットと 2ペイン部屋マップを操作できます。</p>
-        ` : `<p class="muted" style="color:var(--amber)">Wi-Fi IP が取得できません。Wi-Fi に接続した状態で再度ご確認ください。</p>`) : `
-          <p class="muted">通常は端末内 (127.0.0.1) のみ待受します。ON にすると同一 Wi-Fi からブラウザで操作できます。</p>
+          <p class="muted">${esc(tr('remote_lan_desc'))}</p>
+        ` : `<p class="muted" style="color:var(--amber)">${esc(tr('remote_no_ip'))}</p>`) : `
+          <p class="muted">${esc(tr('remote_off_desc'))}</p>
         `}
         <button class="btn ${r.enabled ? 'outline' : 'emerald'} full" id="btnToggleRemote">
-          ${r.enabled ? 'LAN リモートアクセスを OFF にする' : 'LAN リモートアクセスを ON にする'}
+          ${r.enabled ? esc(tr('remote_turn_off')) : esc(tr('remote_turn_on'))}
         </button>
       </div>
     `;
 
     const szPillClass = sz.ready ? 'ok' : (sz.binder_alive ? 'info' : 'warn');
     const szPillText = !sz.installed
-      ? '未インストール'
+      ? tr('not_installed')
       : !sz.binder_alive
-      ? '停止中'
+      ? tr('sz_stopped')
       : !sz.permission_granted
-      ? '未許可'
+      ? tr('sz_ungranted')
       : sz.enabled
       ? `ON (${sz.mode === 'root' ? 'root' : 'ADB shell'})`
       : 'OFF';
@@ -2879,28 +3399,28 @@
         <div class="card-header">
           <div>
             <div class="section-label">Shizuku (Standalone ADB)</div>
-            <div class="card-title">Android 単体での ADB shell 実行</div>
+            <div class="card-title">${esc(tr('sz_title'))}</div>
           </div>
           <span class="pill ${szPillClass}">${esc(szPillText)}</span>
         </div>
         ${!sz.installed ? `
-          <p class="muted">Shizuku を導入すると、PC なしで Android 単体から adb shell 相当（画面操作・設定変更・ログ取得等）を実行できます。</p>
+          <p class="muted">${esc(tr('sz_not_inst_desc'))}</p>
           ${sz.download_progress != null ? `
-            <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(sz.download_status || 'ダウンロード中...')}</span><strong style="color:var(--green)">${sz.download_progress}%</strong></div>
+            <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(sz.download_status || tr('downloading'))}</span><strong style="color:var(--green)">${sz.download_progress}%</strong></div>
             <div class="progress-bar"><div class="progress-fill" style="width:${sz.download_progress}%"></div></div>
           ` : (sz.download_status ? `<p class="muted" style="color:var(--cyan)">${esc(sz.download_status)}</p>` : '')}
-          <button class="btn cyan full" id="btnSzDlApk" ${sz.download_progress != null ? 'disabled' : ''}>Shizuku をダウンロードして導入</button>
+          <button class="btn cyan full" id="btnSzDlApk" ${sz.download_progress != null ? 'disabled' : ''}>${esc(tr('sz_dl_btn'))}</button>
         ` : !sz.binder_alive ? `
-          <p class="muted">Shizuku アプリを開き「ワイヤレスデバッグ」からサービスを開始してください（端末再起動のたびに必要です）。</p>
-          <button class="btn cyan full" id="btnSzOpen">Shizuku を開く</button>
+          <p class="muted">${esc(tr('sz_stopped_desc'))}</p>
+          <button class="btn cyan full" id="btnSzOpen">${esc(tr('sz_open_btn'))}</button>
         ` : !sz.permission_granted ? `
-          <p class="muted">Shizuku サービスが稼働中です。me.things に Shizuku 実行権限を許可してください。</p>
-          <button class="btn emerald full" id="btnSzGrant">Shizuku 権限を許可</button>
+          <p class="muted">${esc(tr('sz_perm_desc'))}</p>
+          <button class="btn emerald full" id="btnSzGrant">${esc(tr('sz_grant_btn'))}</button>
         ` : `
-          <p class="muted">Shizuku (${esc(sz.mode)}, uid=${esc(sz.uid)}) が利用可能です。すべての実行コマンドは監査ログに記録されます。</p>
+          <p class="muted">${esc(tr('sz_ready_desc', { mode: sz.mode, uid: sz.uid }))}</p>
           <div class="btn-row">
-            <button class="btn ${sz.enabled ? 'outline' : 'emerald'} grow" id="btnSzToggle">${sz.enabled ? 'Shizuku 実行を OFF' : 'Shizuku 実行を ON'}</button>
-            ${sz.enabled ? `<button class="btn cyan" id="btnSzTest">疎通確認</button>` : ''}
+            <button class="btn ${sz.enabled ? 'outline' : 'emerald'} grow" id="btnSzToggle">${sz.enabled ? esc(tr('sz_turn_off')) : esc(tr('sz_turn_on'))}</button>
+            ${sz.enabled ? `<button class="btn cyan" id="btnSzTest">${esc(tr('test_conn'))}</button>` : ''}
           </div>
           ${shizukuTestOutput ? `<div class="terminal" id="szTestTerm">${esc(shizukuTestOutput)}</div>` : ''}
         `}
@@ -2909,52 +3429,52 @@
 
     const tsPillClass = ts.online ? 'ok' : (ts.busy || ts.running ? 'info' : 'warn');
     const tsPillText = ts.busy
-      ? '処理中...'
+      ? tr('processing')
       : ts.online
       ? 'ONLINE'
       : !ts.installed
-      ? '未導入'
+      ? tr('not_installed')
       : ts.running
-      ? (ts.backend_state === 'NeedsLogin' ? 'サインイン待ち' : ts.backend_state || '起動中')
-      : '停止中';
+      ? (ts.backend_state === 'NeedsLogin' ? tr('ts_wait_login') : ts.backend_state || tr('ts_starting'))
+      : tr('sz_stopped');
 
     const tailscaleCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">Tailscale (me.things 専用トンネル)</div>
-            <div class="card-title">外出先から安全にアクセス (VPN不要)</div>
+            <div class="section-label">${esc(tr('ts_sec'))}</div>
+            <div class="card-title">${esc(tr('ts_title'))}</div>
           </div>
           <span class="pill ${tsPillClass}">${esc(tsPillText)}</span>
         </div>
         ${ts.error ? `<p class="muted" style="color:var(--red)">${esc(ts.error)}</p>` : ''}
         ${ts.busy ? `
-          <p class="muted" style="color:var(--cyan)">${esc(ts.status_text || '処理中...')}</p>
-          ${ts.auth_url ? `<a class="btn cyan full" href="${esc(ts.auth_url)}" target="_blank">ブラウザでサインインを開く</a>` : ''}
+          <p class="muted" style="color:var(--cyan)">${esc(ts.status_text || tr('processing'))}</p>
+          ${ts.auth_url ? `<a class="btn cyan full" href="${esc(ts.auth_url)}" target="_blank">${esc(tr('ts_open_auth'))}</a>` : ''}
         ` : ts.online ? `
           <div class="url-box">${esc(ts.url)}</div>
           <div class="btn-row">
-            <button class="btn cyan grow" id="btnCopyTsUrl">URLをコピー</button>
-            <button class="icon-btn" id="btnShowTsQr" title="QR コードを表示">
+            <button class="btn cyan grow" id="btnCopyTsUrl">${esc(tr('copy_url'))}</button>
+            <button class="icon-btn" id="btnShowTsQr" title="${esc(tr('show_qr'))}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
             </button>
-            <button class="btn outline" id="btnTsStop">停止</button>
-            <button class="icon-btn amber" id="btnTsLogout" title="Tailscale ログアウト">
+            <button class="btn outline" id="btnTsStop">${esc(tr('stop'))}</button>
+            <button class="icon-btn amber" id="btnTsLogout" title="${esc(tr('ts_logout_title'))}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
             </button>
           </div>
-          <p class="muted">他のアプリに VPN を通さず、me.things (33390) だけをあなたの Tailnet へ公開しています（トークン認証併用）。</p>
+          <p class="muted">${esc(tr('ts_online_desc'))}</p>
         ` : !ts.installed ? `
-          <p class="muted">Termux 内に userspace モードの Tailscale を導入し、Android の VPN スロットを使わずに me.things だけを外出先から開けるようにします。</p>
-          <button class="btn cyan full" id="btnTsInstall">Tailscale を導入・起動</button>
+          <p class="muted">${esc(tr('ts_not_inst_desc'))}</p>
+          <button class="btn cyan full" id="btnTsInstall">${esc(tr('ts_install_btn'))}</button>
         ` : !ts.running ? `
-          <p class="muted">Tailscale は導入済みです（現在停止中）。起動して me.things を Tailnet へ公開できます。</p>
-          <button class="btn emerald full" id="btnTsInstall">Tailscale を起動</button>
+          <p class="muted">${esc(tr('ts_stopped_desc'))}</p>
+          <button class="btn emerald full" id="btnTsInstall">${esc(tr('ts_start_btn'))}</button>
         ` : `
-          <p class="muted">Tailscale デーモン稼働中。Tailscale アカウントでサインインすると、自動的に me.things 専用 URL と QR コードが発行されます。</p>
+          <p class="muted">${esc(tr('ts_daemon_desc'))}</p>
           <div class="btn-row">
-            <button class="btn cyan grow" id="btnTsLogin">Tailscale にサインイン</button>
-            <button class="btn outline" id="btnTsStop">停止</button>
+            <button class="btn cyan grow" id="btnTsLogin">${esc(tr('ts_login_btn'))}</button>
+            <button class="btn outline" id="btnTsStop">${esc(tr('stop'))}</button>
           </div>
         `}
       </div>
@@ -2962,6 +3482,8 @@
 
     const wrap = $('settingsContent');
     wrap.innerHTML = `
+      ${langCardHtml}
+
       ${remoteCardHtml}
 
       ${tailscaleCardHtml}
@@ -2971,7 +3493,7 @@
       <div class="card">
         <div class="card-header">
           <div class="section-label">External CLI Harness</div>
-          ${t.stage === 'READY' ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="tCheckUpd" ${anyBusy || t.checking_updates ? 'disabled' : ''}>${t.checking_updates ? '確認中...' : '更新確認'}</button>` : ''}
+          ${t.stage === 'READY' ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="tCheckUpd" ${anyBusy || t.checking_updates ? 'disabled' : ''}>${t.checking_updates ? esc(tr('checking')) : esc(tr('check_updates'))}</button>` : ''}
         </div>
         ${harnessHtml}
       </div>
@@ -2980,10 +3502,10 @@
         <div class="section-label">Android Permissions</div>
         ${permItems.map((it) => `
           <div class="perm-row ${it.ok ? 'ok' : ''}">
-            <span style="font-size:13px">${it.label}</span>
+            <span style="font-size:13px">${esc(it.label)}</span>
             ${it.ok
               ? '<span class="pill ok">OK</span>'
-              : `<button class="btn outline" style="padding:5px 10px;font-size:12px" data-bridge="${it.fn}">許可</button>`}
+              : `<button class="btn outline" style="padding:5px 10px;font-size:12px" data-bridge="${it.fn}">${esc(tr('grant'))}</button>`}
           </div>
         `).join('')}
       </div>
@@ -2997,20 +3519,22 @@
           <span class="pill info">v${esc(st.status.app_version || '2.0')}</span>
         </div>
         <div id="appUpdStatus" class="muted" style="font-size:12px;margin-bottom:8px">
-          ${sz.ready
-            ? 'Shizuku ON: 1タップで無ダイアログ自己更新＆自動再起動できます。'
-            : 'methings.org から最新版を確認・インストールできます。'}
+          ${sz.ready ? esc(tr('app_ota_shizuku')) : esc(tr('app_ota_manual'))}
         </div>
         <div class="btn-row" style="margin-bottom:8px">
-          <button class="btn outline grow" id="btnAppUpdCheck">更新確認</button>
-          <button class="btn ${sz.ready ? 'cyan' : 'outline'} grow" id="btnAppUpdInstall">${sz.ready ? 'Shizuku 自動更新 &amp; 再起動' : '最新版をインストール'}</button>
+          <button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>
+          <button class="btn ${sz.ready ? 'cyan' : 'outline'} grow" id="btnAppUpdInstall">${sz.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn'))}</button>
         </div>
         <div class="btn-row">
-          <button class="btn outline grow" id="btnWebGuide">Web セットアップガイド</button>
-          <button class="btn outline" data-bridge="openInstallPermission">不明なアプリ許可</button>
+          <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
+          <button class="btn outline" data-bridge="openInstallPermission">${esc(tr('unknown_apps_btn'))}</button>
         </div>
       </div>
     `;
+
+    wrap.querySelectorAll('[data-set-lang]').forEach((b) => {
+      b.onclick = () => setLangPref(b.dataset.setLang);
+    });
 
     const showQrModal = (title, url, qrSrc) => {
       openModal(`
@@ -3020,14 +3544,14 @@
           <div class="url-box">${esc(url)}</div>
         </div>
         <div class="btn-row">
-          <button class="btn cyan grow" id="btnModalCopyUrl">URLをコピー</button>
-          <button class="btn outline" onclick="window._closeModal()">閉じる</button>
+          <button class="btn cyan grow" id="btnModalCopyUrl">${esc(tr('copy_url'))}</button>
+          <button class="btn outline" onclick="window._closeModal()">${esc(tr('close'))}</button>
         </div>
       `);
       $('btnModalCopyUrl').onclick = () => {
         navigator.clipboard?.writeText(url).catch(() => {});
-        $('btnModalCopyUrl').textContent = '✓ コピーしました';
-        setTimeout(() => { if ($('btnModalCopyUrl')) $('btnModalCopyUrl').textContent = 'URLをコピー'; }, 1500);
+        $('btnModalCopyUrl').textContent = tr('copied_url');
+        setTimeout(() => { if ($('btnModalCopyUrl')) $('btnModalCopyUrl').textContent = tr('copy_url'); }, 1500);
       };
     };
 
@@ -3035,49 +3559,50 @@
     if ($('btnAppUpdCheck')) $('btnAppUpdCheck').onclick = async () => {
       const btn = $('btnAppUpdCheck');
       const box = $('appUpdStatus');
-      btn.disabled = true; btn.textContent = '確認中...';
+      btn.disabled = true; btn.textContent = tr('checking');
       try {
         const res = await api('/ui/app_update/check', { method: 'POST' });
         if (!res.ok) {
-          box.textContent = `確認エラー: ${res.error || 'unknown'}`;
+          box.textContent = tr('upd_check_err', { err: res.error || 'unknown' });
         } else if (res.has_update) {
-          box.innerHTML = `<strong style="color:var(--cyan)">新バージョン v${esc(res.latest_version)} あり</strong>${res.notes ? ` — ${esc(res.notes)}` : ''}`;
+          box.innerHTML = `<strong style="color:var(--cyan)">${esc(tr('upd_new_ver', { ver: res.latest_version }))}</strong>${res.notes ? ` — ${esc(res.notes)}` : ''}`;
         } else {
-          box.textContent = `最新版です (v${res.current_version} / サーバー: v${res.latest_version})`;
+          box.textContent = tr('upd_up_to_date', { cur: res.current_version, lat: res.latest_version });
         }
       } catch (e) {
-        box.textContent = `確認失敗: ${e.message}`;
+        box.textContent = tr('upd_check_fail', { err: e.message });
       } finally {
-        btn.disabled = false; btn.textContent = '更新確認';
+        btn.disabled = false; btn.textContent = tr('check_updates');
       }
     };
     if ($('btnAppUpdInstall')) $('btnAppUpdInstall').onclick = async () => {
       const btn = $('btnAppUpdInstall');
       const box = $('appUpdStatus');
-      btn.disabled = true; btn.textContent = 'ダウンロード＆更新中...';
-      box.textContent = 'methings.org から APK を取得・SHA-256 検証中...';
+      const idleLabel = sz.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn');
+      btn.disabled = true; btn.textContent = tr('upd_dl_btn');
+      box.textContent = tr('upd_dl_status');
       try {
         const res = await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
         if (!res.ok) {
-          box.textContent = `更新失敗: ${res.error || 'unknown'}`;
-          btn.disabled = false; btn.textContent = sz.ready ? 'Shizuku 自動更新 & 再起動' : '最新版をインストール';
+          box.textContent = tr('upd_fail', { err: res.error || 'unknown' });
+          btn.disabled = false; btn.textContent = idleLabel;
         } else if (!res.installing) {
-          box.textContent = res.message || 'すでに最新版です。';
-          btn.disabled = false; btn.textContent = sz.ready ? 'Shizuku 自動更新 & 再起動' : '最新版をインストール';
+          box.textContent = res.message || tr('upd_already_latest');
+          btn.disabled = false; btn.textContent = idleLabel;
         } else {
-          box.innerHTML = `<strong style="color:var(--emerald)">v${esc(res.target_version || '')} へ自己更新中...</strong> 数秒後に自動再起動します。`;
+          box.innerHTML = `<strong style="color:var(--emerald)">${esc(tr('upd_restarting', { ver: res.target_version || '' }))}</strong>`;
         }
       } catch (e) {
-        box.textContent = `更新開始または再起動中 (${e.message})`;
+        box.textContent = tr('upd_started', { err: e.message });
       }
     };
 
     // Bind Remote Access actions
     if ($('btnShowLanQr')) $('btnShowLanQr').onclick = () => {
-      showQrModal('LAN リモート接続 QR', r.url, `/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}`);
+      showQrModal(tr('lan_qr_title'), r.url, `/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}`);
     };
     if ($('btnShowTsQr')) $('btnShowTsQr').onclick = () => {
-      showQrModal('Tailscale リモート接続 QR', ts.url, `/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}`);
+      showQrModal(tr('ts_qr_title'), ts.url, `/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}`);
     };
     if ($('btnToggleRemote')) $('btnToggleRemote').onclick = async () => {
       $('btnToggleRemote').disabled = true;
@@ -3087,11 +3612,11 @@
     };
     if ($('btnRotateToken')) $('btnRotateToken').onclick = () => {
       openModal(`
-        <h3>アクセストークンを再発行</h3>
-        <p class="muted">新しいトークンと QR コードを発行します。現在リモート接続中のブラウザは再認証が必要になります。</p>
+        <h3>${esc(tr('rot_tok_h3'))}</h3>
+        <p class="muted">${esc(tr('rot_tok_desc'))}</p>
         <div class="btn-row">
-          <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-          <button class="btn amber grow" id="cfRotTok">再発行</button>
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn amber grow" id="cfRotTok">${esc(tr('rot_tok_btn'))}</button>
         </div>
       `);
       $('cfRotTok').onclick = async () => {
@@ -3105,8 +3630,8 @@
       if (r.url) {
         navigator.clipboard?.writeText(r.url).catch(() => {});
         const btn = $('btnCopyRemoteUrl');
-        btn.textContent = '✓ コピーしました';
-        setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = 'URLをコピー'; }, 1500);
+        btn.textContent = tr('copied_url');
+        setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
 
@@ -3131,11 +3656,11 @@
     };
     if ($('btnTsLogout')) $('btnTsLogout').onclick = () => {
       openModal(`
-        <h3>Tailscale からログアウト</h3>
-        <p class="muted">Tailscale のセッションを解除して停止します。よろしいですか？</p>
+        <h3>${esc(tr('ts_logout_h3'))}</h3>
+        <p class="muted">${esc(tr('ts_logout_desc'))}</p>
         <div class="btn-row">
-          <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-          <button class="btn amber grow" id="cfTsOut">ログアウト</button>
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn amber grow" id="cfTsOut">${esc(tr('logout'))}</button>
         </div>
       `);
       $('cfTsOut').onclick = async () => {
@@ -3149,8 +3674,8 @@
       if (ts.url) {
         navigator.clipboard?.writeText(ts.url).catch(() => {});
         const btn = $('btnCopyTsUrl');
-        btn.textContent = '✓ コピーしました';
-        setTimeout(() => { if ($('btnCopyTsUrl')) $('btnCopyTsUrl').textContent = 'URLをコピー'; }, 1500);
+        btn.textContent = tr('copied_url');
+        setTimeout(() => { if ($('btnCopyTsUrl')) $('btnCopyTsUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
 
@@ -3173,7 +3698,7 @@
     };
     if ($('btnSzTest')) $('btnSzTest').onclick = async () => {
       $('btnSzTest').disabled = true;
-      $('btnSzTest').textContent = '実行中...';
+      $('btnSzTest').textContent = tr('running_dots');
       const r = await api('/ui/shizuku/test', { method: 'POST' });
       shizukuTestOutput = r.ok ? (r.stdout || 'OK').trim() : (`ERROR: ${r.error || r.stderr || JSON.stringify(r)}`);
       lastSettingsSig = '';
@@ -3192,7 +3717,7 @@
     if ($('tCancelJob')) $('tCancelJob').onclick = () => api('/ui/cli/cancel_job', { method: 'POST' });
     if ($('tCheckUpd')) $('tCheckUpd').onclick = () => api('/ui/cli/check_updates', { method: 'POST' });
     if ($('tUpdAll')) $('tUpdAll').onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) });
-    if ($('btnWebGuide')) $('btnWebGuide').onclick = () => bridge()?.openUrl('https://github.com/espresso3389/methings/tree/v2');
+    if ($('btnWebGuide')) $('btnWebGuide').onclick = () => bridge()?.openUrl('https://methings.org/');
 
     wrap.querySelectorAll('[data-bridge]').forEach((b) => {
       b.onclick = () => bridge()?.[b.dataset.bridge]?.();
@@ -3212,11 +3737,11 @@
         const cname = CLIS.find(x => x.id === cid)?.name || cid;
         const ver = t.cli_versions?.[cid];
         openModal(`
-          <h3>${cname} をアップデート</h3>
-          <p class="muted">${ver ? `現在 v${esc(ver)} です。` : ''}最新版を確認し、更新がある場合のみアップデートします。実行しますか？</p>
+          <h3>${esc(tr('cli_upd_h3', { name: cname }))}</h3>
+          <p class="muted">${esc(tr('cli_upd_desc', { ver: ver ? tr('cli_cur_ver', { ver }) : '' }))}</p>
           <div class="btn-row">
-            <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-            <button class="btn cyan grow" id="cfUpd">アップデート</button>
+            <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+            <button class="btn cyan grow" id="cfUpd">${esc(tr('update_btn'))}</button>
           </div>
         `);
         $('cfUpd').onclick = () => { closeModal(); api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ cli: cid }) }); };
@@ -3227,11 +3752,11 @@
         const cid = b.dataset.signout;
         const cname = CLIS.find(x => x.id === cid)?.name || cid;
         openModal(`
-          <h3>${cname} からサインアウト</h3>
-          <p class="muted">保存されているサインイン情報を削除します。よろしいですか？</p>
+          <h3>${esc(tr('cli_signout_h3', { name: cname }))}</h3>
+          <p class="muted">${esc(tr('cli_signout_desc'))}</p>
           <div class="btn-row">
-            <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
-            <button class="btn amber grow" id="cfOut">サインアウト</button>
+            <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+            <button class="btn amber grow" id="cfOut">${esc(tr('sign_out'))}</button>
           </div>
         `);
         $('cfOut').onclick = () => { closeModal(); api('/ui/cli/signout', { method: 'POST', body: JSON.stringify({ cli: cid }) }); };
@@ -3243,15 +3768,15 @@
         const cname = CLIS.find(x => x.id === cid)?.name || cid;
         const isRe = auth.has(cid);
         openModal(`
-          <h3>${cname} に${isRe ? '再' : ''}サインイン</h3>
-          <p class="muted">${isRe ? '現在サインイン済みです。再サインインすると認証情報が上書きされます。' : 'サインイン方法を選んでください。'}</p>
-          <button class="btn cyan full" id="siOauth">ブラウザでサインイン (OAuth)</button>
-          <button class="btn outline full" id="siKeyMode">APIキーでサインイン</button>
+          <h3>${esc(tr(isRe ? 'cli_resignin_h3' : 'cli_signin_h3', { name: cname }))}</h3>
+          <p class="muted">${esc(tr(isRe ? 'cli_resignin_desc' : 'cli_signin_desc'))}</p>
+          <button class="btn cyan full" id="siOauth">${esc(tr('oauth_btn'))}</button>
+          <button class="btn outline full" id="siKeyMode">${esc(tr('apikey_btn'))}</button>
           <div id="siKeyWrap" style="display:none;flex-direction:column;gap:8px">
-            <input class="field" id="siKeyVal" placeholder="APIキーを入力..." />
-            <button class="btn emerald full" id="siKeySave">保存してサインイン</button>
+            <input class="field" id="siKeyVal" placeholder="${esc(tr('apikey_ph'))}" />
+            <button class="btn emerald full" id="siKeySave">${esc(tr('apikey_save'))}</button>
           </div>
-          <button class="btn outline full" onclick="window._closeModal()">キャンセル</button>
+          <button class="btn outline full" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
         `);
         $('siOauth').onclick = () => { closeModal(); api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'oauth' }) }); };
         $('siKeyMode').onclick = () => { $('siKeyWrap').style.display = 'flex'; };
@@ -3277,7 +3802,7 @@
       // TopBar status + active agent icon + prominent Thinking bar
       const running = !!st.status.running;
       $('statusDot').classList.toggle('busy', running);
-      $('statusLabel').textContent = running ? (st.status.status_text || '実行中...') : 'READY';
+      $('statusLabel').textContent = running ? (st.status.status_text || tr('running_dots')) : 'READY';
       const cliObj = CLIS.find((c) => c.id === st.termux.selected_cli) || CLIS[0];
       $('activeAgentIcon').src = cliObj.icon;
 
@@ -3286,7 +3811,7 @@
         const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
         $('thinkingBar').classList.add('visible');
         $('thinkingIcon').src = cliObj.icon;
-        $('thinkingText').textContent = st.status.status_text || `${cliObj.short} 思考中...`;
+        $('thinkingText').textContent = st.status.status_text || tr('cli_thinking', { cli: cliObj.short });
         $('thinkingElapsed').textContent = `${elapsed}s`;
       } else {
         runStartedAt = 0;
@@ -3297,7 +3822,7 @@
       $('btnStop').classList.toggle('visible', running);
       const sendBtn = $('btnSend');
       sendBtn.classList.remove('stop');
-      sendBtn.title = running ? '割り込み送信（即座に停止＆今の映像を添えて送信）' : '送信';
+      sendBtn.title = running ? tr('send_interrupt_title') : tr('send_title');
 
       // Settings badge
       const p = st.permissions;
@@ -3312,13 +3837,13 @@
       if (slam.running) {
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
-        $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}${slam.localization_lost ? ' ⚠LOST(要再定位)' : ''}`;
+        $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}${slam.localization_lost ? tr('slam_lost_tag') : ''}`;
         if (mapOpen && Date.now() - lastSlamMapFetch > 1000) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
         }
       } else {
-        $('slamHudText').textContent = '🗺 ROOM MAP (SLAM 待機中)';
+        $('slamHudText').textContent = tr('slam_idle_hud');
         if (mapOpen && Date.now() - lastSlamMapFetch > 2500) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
@@ -3384,6 +3909,7 @@
     }
   });
 
+  applyStaticI18n();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   pollOnce();
   setInterval(pollOnce, 750);
