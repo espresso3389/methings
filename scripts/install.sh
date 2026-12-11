@@ -118,13 +118,28 @@ c_info "[1/7] Target device: $SERIAL"
 # 2. Download & install me.things v2 APK
 if [ "${SKIP_METHINGS_INSTALL:-0}" != "1" ]; then
   c_info "[2/7] Fetching latest me.things v2 APK..."
-  APK_URL=$(curl -fsSL "$UPDATE_URL/latest.json" | sed -nE 's/.*"apk(_u|U)rl"[[:space:]]*:[[:space:]]*"([^"]*)".*/\2/p' | head -n 1)
+  LATEST_JSON=$(curl -fsSL "$UPDATE_URL/latest.json")
+  APK_URL=$(printf '%s\n' "$LATEST_JSON" | sed -nE 's/.*"apk(_u|U)rl"[[:space:]]*:[[:space:]]*"([^"]*)".*/\2/p' | head -n 1)
+  EXPECTED_SHA=$(printf '%s\n' "$LATEST_JSON" | sed -nE 's/.*"sha256"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' | head -n 1 | tr '[:upper:]' '[:lower:]')
   if [ -z "$APK_URL" ]; then
     c_err "Failed to resolve apkUrl from $UPDATE_URL/latest.json"
     exit 1
   fi
   if [[ "$APK_URL" == /* ]]; then APK_URL="${UPDATE_URL}${APK_URL}"; fi
   curl -fL --progress-bar "$APK_URL" -o "$TMP_DIR/methings-v2.apk"
+  if [ -n "$EXPECTED_SHA" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL_SHA=$(sha256sum "$TMP_DIR/methings-v2.apk" | awk '{print tolower($1)}')
+    elif command -v shasum >/dev/null 2>&1; then
+      ACTUAL_SHA=$(shasum -a 256 "$TMP_DIR/methings-v2.apk" | awk '{print tolower($1)}')
+    else
+      ACTUAL_SHA=""
+    fi
+    if [ -n "$ACTUAL_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+      c_err "Downloaded APK SHA-256 mismatch! Expected $EXPECTED_SHA, got $ACTUAL_SHA"
+      exit 1
+    fi
+  fi
   adb_cmd install -r -g "$TMP_DIR/methings-v2.apk"
 else
   c_warn "[2/7] Skipping me.things APK install (SKIP_METHINGS_INSTALL=1)"
@@ -178,25 +193,64 @@ c_info "[5/7] Starting me.things v2..."
 adb_cmd shell am start -n "${PKG}/jp.espresso3389.methings.ui.MainActivity" >/dev/null 2>&1 || true
 sleep 2
 
-# 6. Enable allow-external-apps=true inside Termux (requires unlocked screen)
+# 6. Enable allow-external-apps=true inside Termux (verified via run-as, works even with screen locked)
+TERMUX_EXT_OK=0
 if [ "${SKIP_CLI_BOOTSTRAP:-0}" != "1" ]; then
   c_info "[6/7] Configuring Termux external-apps permission..."
-  adb_cmd shell am start -n "${TERMUX_PKG}/.HomeActivity" >/dev/null 2>&1 || true
-  sleep 4
-  adb_cmd shell input text "mkdir%s-p%s~/.termux%s%26%26%secho%sallow-external-apps=true%s%3E%3E%s~/.termux/termux.properties%s%26%26%stermux-reload-settings" >/dev/null 2>&1 || true
-  adb_cmd shell input keyevent 66 >/dev/null 2>&1 || true
-  sleep 2
-  adb_cmd shell input text "curl%s-sS%s-X%sPOST%s${PROGRESS_URL}%s-H%sContent-Type:application/json%s-d%s%27%7B%22event%22:%22external_apps_ready%22%7D%27" >/dev/null 2>&1 || true
-  adb_cmd shell input keyevent 66 >/dev/null 2>&1 || true
-  sleep 1
-
-  # 7. Trigger automated Ubuntu + Node 22 + Claude Code + Codex + MCP bootstrap via RUN_COMMAND
-  c_info "[7/7] Starting automated Ubuntu + Claude Code / Codex + MCP bootstrap in Termux..."
+  if adb_cmd shell "run-as ${TERMUX_PKG} sh" <<'EOF' 2>/dev/null | grep -Eq '^allow-external-apps *= *true'; then
+mkdir -p /data/data/com.termux/files/home/.termux
+f=/data/data/com.termux/files/home/.termux/termux.properties
+if ! grep -q '^allow-external-apps *= *true' "$f" 2>/dev/null; then
+  printf '\nallow-external-apps=true\n' >> "$f"
+fi
+grep '^allow-external-apps *= *true' "$f"
+EOF
+    adb_cmd shell am force-stop "$TERMUX_PKG" >/dev/null 2>&1 || true
+    TERMUX_EXT_OK=1
+    c_ok "      [OK] allow-external-apps=true verified via run-as."
+  else
+    c_warn "      [WARN] run-as com.termux failed; falling back to Termux UI input..."
+    adb_cmd shell am start -n "${TERMUX_PKG}/.HomeActivity" >/dev/null 2>&1 || true
+    sleep 5
+    adb_cmd shell input text "mkdir%s-p%s~/.termux%s%26%26%secho%sallow-external-apps=true%s%3E%3E%s~/.termux/termux.properties%s%26%26%stermux-reload-settings" >/dev/null 2>&1 || true
+    adb_cmd shell input keyevent 66 >/dev/null 2>&1 || true
+    sleep 2
+    if adb_cmd shell "run-as ${TERMUX_PKG} grep -E '^allow-external-apps *= *true' /data/data/com.termux/files/home/.termux/termux.properties" >/dev/null 2>&1; then
+      TERMUX_EXT_OK=1
+    fi
+  fi
   adb_cmd shell am start -n "${PKG}/jp.espresso3389.methings.ui.MainActivity" >/dev/null 2>&1 || true
-  c_ok ""
-  c_ok "=============================================================="
-  c_ok " Setup complete! Open the Setup tab in me.things to monitor"
-  c_ok " or tap 'Ubuntu + Claude / Codex + MCP を自動構築'."
-  c_ok " Local MCP endpoint: ${MCP_URL}"
-  c_ok "=============================================================="
+  sleep 2
+
+  # 7. Notify me.things & run post-install verification
+  c_info "[7/7] Verifying installation..."
+  FWD_PORT=33399
+  STATE_OK=0
+  adb_cmd forward "tcp:${FWD_PORT}" tcp:33390 >/dev/null 2>&1 || true
+  if [ "$TERMUX_EXT_OK" = "1" ]; then
+    curl -fsS -m 5 -X POST "http://127.0.0.1:${FWD_PORT}/ui/termux/mark_external_apps" >/dev/null 2>&1 || true
+  fi
+  for _ in 1 2 3 4; do
+    if curl -fsS -m 4 "http://127.0.0.1:${FWD_PORT}/ui/state" >/dev/null 2>&1; then
+      STATE_OK=1
+      break
+    fi
+    sleep 2
+  done
+  adb_cmd forward --remove "tcp:${FWD_PORT}" >/dev/null 2>&1 || true
+
+  echo ""
+  if [ "$TERMUX_EXT_OK" = "1" ] && [ "$STATE_OK" = "1" ]; then
+    c_ok "=============================================================="
+    c_ok " Setup complete! Open Settings in me.things to build Ubuntu"
+    c_ok " and sign in to Antigravity / Claude Code / Codex."
+    c_ok " Local MCP endpoint: ${MCP_URL}"
+    c_ok "=============================================================="
+  else
+    c_warn "=============================================================="
+    c_warn " Setup finished with warnings:"
+    [ "$TERMUX_EXT_OK" != "1" ] && c_warn "  [WARN] Termux allow-external-apps=true could not be verified."
+    [ "$STATE_OK" != "1" ] && c_warn "  [WARN] me.things local server (33390) did not respond yet."
+    c_warn "=============================================================="
+  fi
 fi

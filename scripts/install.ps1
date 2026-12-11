@@ -87,8 +87,15 @@ try {
         if ($apkUrl.StartsWith("/")) { $apkUrl = "$UpdateUrl$apkUrl" }
         $apkFile = Join-Path $TmpDir "methings-v2.apk"
         Invoke-WebRequest -Uri $apkUrl -OutFile $apkFile -UseBasicParsing
+        if ($latest.sha256) {
+            $actualSha = (Get-FileHash -Path $apkFile -Algorithm SHA256).Hash.ToLower()
+            if ($actualSha -ne $latest.sha256.ToLower()) {
+                throw "Downloaded APK SHA-256 mismatch! Expected $($latest.sha256), got $actualSha"
+            }
+            Write-Host "      SHA-256 verified ($($latest.versionName))." -ForegroundColor DarkGray
+        }
         Invoke-Adb @("install", "-r", "-g", $apkFile)
-        if ($LASTEXITCODE -ne 0) { throw "adb install me.things failed" }
+        if ($LASTEXITCODE -ne 0) { throw "adb install me.things failed (exit $LASTEXITCODE)" }
     } else {
         Write-Host "[2/7] Skipping me.things APK install" -ForegroundColor Yellow
     }
@@ -146,25 +153,97 @@ try {
     # 5. Launch me.things v2
     Write-Host "[5/7] Starting me.things v2..." -ForegroundColor Cyan
     Invoke-Adb @("shell", "am", "start", "-n", "$Pkg/jp.espresso3389.methings.ui.MainActivity") 2>$null | Out-Null
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 3
 
-    # 6. Configure allow-external-apps=true in Termux
+    # 6. Configure allow-external-apps=true in Termux (verified via run-as, no fragile keystroke injection)
+    $termuxExtOk = $false
     if (-not $SkipCliBootstrap) {
         Write-Host "[6/7] Configuring Termux external-apps permission..." -ForegroundColor Cyan
-        Invoke-Adb @("shell", "am", "start", "-n", "$TermuxPkg/.HomeActivity") 2>$null | Out-Null
-        Start-Sleep -Seconds 4
-        Invoke-Adb @("shell", "input", "text", "mkdir%s-p%s~/.termux%s%26%26%secho%sallow-external-apps=true%s%3E%3E%s~/.termux/termux.properties%s%26%26%stermux-reload-settings") 2>$null | Out-Null
-        Invoke-Adb @("shell", "input", "keyevent", "66") 2>$null | Out-Null
-        Start-Sleep -Seconds 2
+        $shScript = @"
+mkdir -p /data/data/com.termux/files/home/.termux
+f=/data/data/com.termux/files/home/.termux/termux.properties
+if ! grep -q '^allow-external-apps *= *true' "`$f" 2>/dev/null; then
+  printf '\nallow-external-apps=true\n' >> "`$f"
+fi
+grep '^allow-external-apps *= *true' "`$f"
+"@ -replace "`r`n", "`n"
+        $out = $shScript | & $AdbBin -s $Serial shell "run-as $TermuxPkg sh" 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0 -and $out -match 'allow-external-apps\s*=\s*true') {
+            Invoke-Adb @("shell", "am", "force-stop", $TermuxPkg) 2>$null | Out-Null
+            $termuxExtOk = $true
+            Write-Host "      [OK] allow-external-apps=true verified via run-as." -ForegroundColor Green
+        } else {
+            Write-Host "      [WARN] run-as com.termux failed; falling back to Termux UI input..." -ForegroundColor Yellow
+            Invoke-Adb @("shell", "am", "start", "-n", "$TermuxPkg/.HomeActivity") 2>$null | Out-Null
+            Start-Sleep -Seconds 5
+            Invoke-Adb @("shell", "input", "text", "mkdir%s-p%s~/.termux%s%26%26%secho%sallow-external-apps=true%s%3E%3E%s~/.termux/termux.properties%s%26%26%stermux-reload-settings") 2>$null | Out-Null
+            Invoke-Adb @("shell", "input", "keyevent", "66") 2>$null | Out-Null
+            Start-Sleep -Seconds 2
+            $verify = (Invoke-Adb @("shell", "run-as", $TermuxPkg, "grep", "-E", "^allow-external-apps *= *true", "/data/data/com.termux/files/home/.termux/termux.properties") 2>$null | Out-String)
+            if ($verify -match 'allow-external-apps\s*=\s*true') { $termuxExtOk = $true }
+        }
         Invoke-Adb @("shell", "am", "start", "-n", "$Pkg/jp.espresso3389.methings.ui.MainActivity") 2>$null | Out-Null
+        Start-Sleep -Seconds 2
     }
 
-    Write-Host "[7/7] Done!" -ForegroundColor Green
-    Write-Host "==============================================================" -ForegroundColor Green
-    Write-Host " Setup complete! Open the Setup tab in me.things to finish" -ForegroundColor Green
-    Write-Host " the Ubuntu + Claude / Codex + MCP bootstrap." -ForegroundColor Green
-    Write-Host " Local MCP endpoint: $McpUrl" -ForegroundColor Green
-    Write-Host "==============================================================" -ForegroundColor Green
+    # 7. Notify me.things & run post-install verification
+    Write-Host "[7/7] Verifying installation..." -ForegroundColor Cyan
+    $warnings = @()
+    if (-not $SkipCliBootstrap -and -not $termuxExtOk) {
+        $warnings += "Termux allow-external-apps=true could not be verified. Open Settings in me.things to finish that step."
+    }
+
+    $fwdPort = 33399
+    $stateOk = $false
+    $installedVer = ""
+    $termuxStage = ""
+    & $AdbBin -s $Serial forward "tcp:$fwdPort" "tcp:33390" 2>$null | Out-Null
+    try {
+        if ($termuxExtOk) {
+            try { Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/termux/mark_external_apps" -Method Post -TimeoutSec 5 | Out-Null } catch {}
+        }
+        for ($try = 1; $try -le 4; $try++) {
+            try {
+                $st = Invoke-RestMethod -Uri "http://127.0.0.1:$fwdPort/ui/state" -TimeoutSec 4
+                $stateOk = $true
+                $installedVer = $st.status.app_version
+                $termuxStage = $st.termux.stage
+                $perms = $st.permissions
+                $missingPerms = @()
+                foreach ($pk in @("accessibility","notifications","camera","location","battery","post_notifications","overlay")) {
+                    if (-not $perms.$pk) { $missingPerms += $pk }
+                }
+                if ($missingPerms.Count -gt 0) {
+                    $warnings += "Missing Android permissions: $($missingPerms -join ', ') (grant them in Settings)."
+                }
+                break
+            } catch {
+                Start-Sleep -Seconds 2
+            }
+        }
+    } finally {
+        & $AdbBin -s $Serial forward --remove "tcp:$fwdPort" 2>$null | Out-Null
+    }
+
+    if (-not $stateOk) {
+        $warnings += "me.things local service (127.0.0.1:33390) did not respond yet. Open the me.things app on the phone."
+    }
+
+    Write-Host ""
+    if ($warnings.Count -eq 0) {
+        Write-Host "==============================================================" -ForegroundColor Green
+        Write-Host " Setup complete! (me.things v$installedVer · stage: $termuxStage)" -ForegroundColor Green
+        Write-Host " Open Settings in me.things to build Ubuntu & sign in to CLIs." -ForegroundColor Green
+        Write-Host " Local MCP endpoint: $McpUrl" -ForegroundColor Green
+        Write-Host "==============================================================" -ForegroundColor Green
+    } else {
+        Write-Host "==============================================================" -ForegroundColor Yellow
+        Write-Host " Setup finished with warnings (me.things v$installedVer · stage: $termuxStage)" -ForegroundColor Yellow
+        foreach ($w in $warnings) {
+            Write-Host "  [WARN] $w" -ForegroundColor Yellow
+        }
+        Write-Host "==============================================================" -ForegroundColor Yellow
+    }
 } finally {
     Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
 }
