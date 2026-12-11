@@ -255,15 +255,32 @@
       background: #070a12;
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 8px 0;
       font-family: var(--font-mono);
       font-size: 12px;
       line-height: 1.55;
       color: #e2e8f0;
-      white-space: pre;
       user-select: text;
       -webkit-user-select: text;
     }
+    .ws-code-line {
+      display: flex;
+      padding: 0 12px 0 0;
+      min-width: max-content;
+    }
+    .ws-code-line:hover { background: rgba(148, 163, 184, 0.06); }
+    .ws-ln {
+      width: 44px;
+      padding-right: 10px;
+      margin-right: 12px;
+      text-align: right;
+      color: #475569;
+      border-right: 1px solid rgba(148, 163, 184, 0.14);
+      user-select: none;
+      -webkit-user-select: none;
+      flex-shrink: 0;
+    }
+    .ws-lc { flex: 1; white-space: pre; }
     .hl-com { color: #64748b; font-style: italic; }
     .hl-str { color: #86efac; }
     .hl-num { color: #fdba74; }
@@ -1351,6 +1368,24 @@
     return out;
   }
 
+  function highlightCodeWithLines(raw, lang = 'js') {
+    const html = highlightCode(raw, lang);
+    const lines = html.split('\n');
+    let openTag = '';
+    return lines.map((line, i) => {
+      let cur = openTag + line;
+      const opens = cur.match(/<span class="[^"]+">/g) || [];
+      const closes = cur.match(/<\/span>/g) || [];
+      if (opens.length > closes.length) {
+        openTag = opens[opens.length - 1];
+        cur += '</span>';
+      } else {
+        openTag = '';
+      }
+      return `<div class="ws-code-line"><span class="ws-ln">${i + 1}</span><span class="ws-lc">${cur || ' '}</span></div>`;
+    }).join('');
+  }
+
   /* Simple, clean Markdown renderer */
   function renderMd(raw) {
     let text = String(raw || '');
@@ -2080,7 +2115,7 @@
           <span class="muted" style="font-family:var(--font-mono);font-size:12px">${esc(tab.subtitle || tab.title)}</span>
           <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">コピー</button>
         </div>
-        <div class="ws-code" id="wsCodeBox">${highlightCode(tab.content || '', tab.lang || 'js')}</div>
+        <div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', tab.lang || 'js')}</div>
       `;
       if ($('btnWsCopyCode')) $('btnWsCopyCode').onclick = () => {
         navigator.clipboard?.writeText(tab.content || '').catch(() => {});
