@@ -108,17 +108,23 @@ class TailscaleController(
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
+            PIDF="${'$'}TS_DIR/tailscaled.pid"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             if [ ! -x "${'$'}TS_DIR/tailscale" ] || [ ! -x "${'$'}TS_DIR/tailscaled" ]; then
-              curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"installed":false,"running":false,"busy":false,"backend_state":"NotInstalled","serve_url":"","error":""}' >/dev/null 2>&1
+              curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"is_refresh":true,"installed":false,"running":false,"busy":false,"backend_state":"NotInstalled","serve_url":"","error":""}' >/dev/null 2>&1
               exit 0
             fi
-            if [ ! -S "${'$'}SOCK" ] || ! pgrep -x tailscaled >/dev/null 2>&1; then
-              LOG_TAIL=$(tail -n 4 "${'$'}TS_DIR/tailscaled.log" 2>/dev/null | tr '\n' ' ' | sed 's/"/\\"/g' | cut -c1-240 || true)
+            ALIVE=0
+            if [ -S "${'$'}SOCK" ]; then
+              ST_PROBE=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
+              if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
+            fi
+            if [ "${'$'}ALIVE" = "0" ]; then
+              LOG_TAIL=$(tail -n 3 "${'$'}TS_DIR/tailscaled.log" 2>/dev/null | tr '\n' ' ' | sed 's/"/\\"/g' | cut -c1-220 || true)
               curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "{\"is_refresh\":true,\"installed\":true,\"running\":false,\"busy\":false,\"backend_state\":\"Stopped\",\"serve_url\":\"\",\"error\":\"${'$'}LOG_TAIL\"}" >/dev/null 2>&1
               exit 0
             fi
-            ST_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
+            ST_JSON="${'$'}ST_PROBE"
             STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState','Stopped'))")
             SV_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
             if [ "${'$'}STATE" = "Running" ] && ! echo "${'$'}SV_JSON" | grep -q '33390'; then
@@ -189,14 +195,22 @@ class TailscaleController(
             fi
 
             post_status '{"installed":true,"busy":true,"status_text":"tailscaled (userspace) を起動中...","error":""}'
-            if ! pgrep -x tailscaled >/dev/null 2>&1; then
-              rm -f "${'$'}SOCK"
+            PIDF="${'$'}TS_DIR/tailscaled.pid"
+            ALIVE=0
+            if [ -S "${'$'}SOCK" ]; then
+              ST_PROBE=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
+              if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
+            fi
+            if [ "${'$'}ALIVE" = "0" ]; then
+              [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
+              rm -f "${'$'}SOCK" "${'$'}PIDF"
               setsid "${'$'}TS_DIR/tailscaled" \
                 --tun=userspace-networking \
                 --statedir="${'$'}TS_DIR/state" \
                 --socket="${'$'}SOCK" \
                 --no-logs-no-support \
                 >"${'$'}TS_DIR/tailscaled.log" 2>&1 </dev/null &
+              echo ${'$'}! > "${'$'}PIDF"
             fi
             for i in $(seq 1 25); do
               [ -S "${'$'}SOCK" ] && break
@@ -259,18 +273,30 @@ class TailscaleController(
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
+            PIDF="${'$'}TS_DIR/tailscaled.pid"
+            LOGIN_PIDF="${'$'}TS_DIR/login.pid"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             post_status() { curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "${'$'}1" >/dev/null 2>&1 || true; }
 
-            if ! pgrep -x tailscaled >/dev/null 2>&1; then
-              rm -f "${'$'}SOCK"
+            [ -f "${'$'}LOGIN_PIDF" ] && kill "$(cat "${'$'}LOGIN_PIDF")" 2>/dev/null || true
+            echo ${'$'}${'$'} > "${'$'}LOGIN_PIDF"
+
+            ALIVE=0
+            if [ -S "${'$'}SOCK" ]; then
+              ST_PROBE=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || true)
+              if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
+            fi
+            if [ "${'$'}ALIVE" = "0" ]; then
+              [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
+              rm -f "${'$'}SOCK" "${'$'}PIDF"
               setsid "${'$'}TS_DIR/tailscaled" \
                 --tun=userspace-networking \
                 --statedir="${'$'}TS_DIR/state" \
                 --socket="${'$'}SOCK" \
                 --no-logs-no-support \
                 >"${'$'}TS_DIR/tailscaled.log" 2>&1 </dev/null &
-              for i in $(seq 1 20); do [ -S "${'$'}SOCK" ] && break; sleep 0.3; done
+              echo ${'$'}! > "${'$'}PIDF"
+              for i in $(seq 1 25); do [ -S "${'$'}SOCK" ] && break; sleep 0.3; done
             fi
 
             rm -f "${'$'}TS_DIR/up.log"
@@ -351,8 +377,11 @@ class TailscaleController(
               "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve reset >/dev/null 2>&1 || true
               $logoutCmd
             fi
-            pkill -x tailscaled >/dev/null 2>&1 || true
-            rm -f "${'$'}SOCK"
+            PIDF="${'$'}TS_DIR/tailscaled.pid"
+            LOGIN_PIDF="${'$'}TS_DIR/login.pid"
+            [ -f "${'$'}LOGIN_PIDF" ] && kill "$(cat "${'$'}LOGIN_PIDF")" 2>/dev/null || true
+            [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
+            rm -f "${'$'}SOCK" "${'$'}PIDF" "${'$'}LOGIN_PIDF"
             curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"installed":true,"running":false,"busy":false,"backend_state":"Stopped","serve_url":"","auth_url":"","status_text":"停止中","error":""}' >/dev/null 2>&1 || true
         """.trimIndent()
         return termux.runTermuxBash(script, "tailscale_stop", background = true)
