@@ -133,6 +133,7 @@
       display: block;
     }
     .icon-btn.amber { border-color: rgba(245, 158, 11, 0.45); color: var(--amber); }
+    .icon-btn.active { border-color: rgba(34, 211, 238, 0.55); background: var(--cyan-soft); color: var(--cyan); }
     .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
     .icon-btn svg { width: 18px; height: 18px; }
 
@@ -150,44 +151,46 @@
       -webkit-overflow-scrolling: touch;
     }
 
-    /* Live SLAM HUD Strip */
+    /* Unified SLAM Map Panel (Overlay on Mobile, Docked Right Pane on Desktop) */
     .slam-hud {
-      flex-shrink: 0;
-      margin: 8px 12px 0;
-      padding: 8px 10px;
-      border-radius: 11px;
-      background: #121722;
-      border: 1px solid rgba(34, 211, 238, 0.35);
       display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      padding: 12px;
+      background: #0d121d;
       flex-direction: column;
       gap: 8px;
     }
-    .slam-hud.visible { display: flex; }
+    #page-agent.map-open .slam-hud { display: flex; }
     .slam-hud-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      font-size: 11.5px;
+      font-size: 12px;
       font-family: var(--font-mono);
       color: var(--cyan);
-      cursor: pointer;
     }
     .slam-canvas-wrap {
-      display: none;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
       position: relative;
       border-radius: 10px;
       overflow: hidden;
       background: #090d16;
-      border: 1px solid rgba(34, 211, 238, 0.22);
+      border: 1px solid rgba(34, 211, 238, 0.25);
     }
-    .slam-hud.expanded .slam-canvas-wrap { display: block; }
     .slam-canvas {
       width: 100%;
-      height: 220px;
+      flex: 1;
+      min-height: 220px;
+      height: 100%;
       display: block;
       touch-action: none;
-      cursor: pointer;
+      cursor: grab;
     }
     .slam-canvas-bar {
       position: absolute;
@@ -965,18 +968,18 @@
       -webkit-user-select: all;
     }
 
-    /* PC / Tablet 2-Pane Responsive Dashboard */
+    /* PC / Tablet 2-Pane Responsive Dashboard (Docked Map when .map-open) */
     .pane-resizer { display: none; }
     @media (min-width: 860px) {
-      #page-agent.active {
+      #page-agent.active.map-open {
         display: grid;
         grid-template-columns: minmax(320px, 1fr) 6px minmax(260px, var(--map-pane-w, 44%));
         grid-template-rows: 1fr auto auto;
       }
-      #page-agent .chat-list { grid-column: 1; grid-row: 1; }
-      #page-agent .thinking-bar { grid-column: 1; grid-row: 2; }
-      #page-agent .composer-wrap { grid-column: 1; grid-row: 3; }
-      #page-agent .pane-resizer {
+      #page-agent.map-open .chat-list { grid-column: 1; grid-row: 1; }
+      #page-agent.map-open .thinking-bar { grid-column: 1; grid-row: 2; }
+      #page-agent.map-open .composer-wrap { grid-column: 1; grid-row: 3; }
+      #page-agent.map-open .pane-resizer {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -987,43 +990,29 @@
         touch-action: none;
         transition: background 120ms ease;
       }
-      #page-agent .pane-resizer::after {
+      #page-agent.map-open .pane-resizer::after {
         content: '';
         width: 2px;
         height: 36px;
         border-radius: 2px;
         background: rgba(148, 163, 184, 0.45);
       }
-      #page-agent .pane-resizer:hover,
-      #page-agent .pane-resizer.dragging {
+      #page-agent.map-open .pane-resizer:hover,
+      #page-agent.map-open .pane-resizer.dragging {
         background: var(--cyan);
       }
-      #page-agent .pane-resizer:hover::after,
-      #page-agent .pane-resizer.dragging::after {
+      #page-agent.map-open .pane-resizer:hover::after,
+      #page-agent.map-open .pane-resizer.dragging::after {
         background: #090d16;
       }
-      #page-agent #slamHud {
-        display: flex !important;
+      #page-agent.map-open #slamHud {
+        position: static;
+        inset: auto;
+        z-index: auto;
         grid-column: 3;
         grid-row: 1 / 4;
-        margin: 0;
-        border-radius: 0;
-        border: none;
-        padding: 12px;
         height: 100%;
       }
-      #page-agent #slamHud .slam-canvas-wrap {
-        display: flex !important;
-        flex-direction: column;
-        flex: 1;
-        min-height: 0;
-      }
-      #page-agent #slamHud .slam-canvas {
-        flex: 1;
-        height: 100%;
-        min-height: 280px;
-      }
-      #page-agent #slamHudChevron { display: none; }
       .scroll-page { max-width: 780px; margin: 0 auto; width: 100%; }
     }
   </style>
@@ -1061,20 +1050,20 @@
     <section class="page active" id="page-agent">
       <div class="pane-resizer" id="paneResizer" title="ドラッグでチャットとマップの幅を調整（ダブルクリックでリセット）"></div>
       <div class="slam-hud" id="slamHud">
-        <div class="slam-hud-row" id="slamHudToggle">
-          <span id="slamHudText">SLAM ACTIVE</span>
-          <span id="slamHudChevron">▴ MAP</span>
+        <div class="slam-hud-row">
+          <span id="slamHudText">🗺 ROOM MAP</span>
+          <button class="icon-btn ghost" style="width:28px;height:28px" id="btnSlamClose" title="マップを閉じる">✕</button>
         </div>
         <div class="slam-canvas-wrap">
           <div class="slam-canvas-bar">
             <button class="slam-mini-btn" id="btnSlamZoomIn" title="拡大">＋</button>
             <button class="slam-mini-btn" id="btnSlamZoomOut" title="縮小">－</button>
             <button class="slam-mini-btn" id="btnSlamResetView" title="表示位置をリセット">⌖</button>
-            <button class="slam-mini-btn" id="btnSlamFull" title="全画面で開く">⛶ 拡大</button>
+            <button class="slam-mini-btn" id="btnSlamResetMap" title="マップを初期化">初期化</button>
           </div>
           <canvas class="slam-canvas" id="slamCanvas"></canvas>
           <div class="slam-legend">
-            <span>🟦床 🟥壁 📷写真ピン(タップで表示) 🟢目印</span>
+            <span>ドラッグ移動・ピンチ/ホイール拡大・ピンで写真表示</span>
             <span id="slamPhotoCount">0枚</span>
           </div>
         </div>
@@ -1868,54 +1857,51 @@
     } catch (_) {}
   }
 
-  async function openFullScreenMapModal() {
-    try { slamMapData = await api('/ui/slam_map.json'); } catch (_) {}
-    openModal(`
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3>🗺 部屋マップ (${(slamMapData?.photos || []).length}枚の写真ピン)</h3>
-        <button class="icon-btn ghost" style="width:30px;height:30px" onclick="window._closeModal()">✕</button>
-      </div>
-      <div class="muted" style="font-size:11.5px">ドラッグで移動・ピンチ/ホイールで拡大縮小。ピンをタップで写真表示、床タップで移動。</div>
-      <canvas id="fullSlamCanvas" style="width:100%;height:360px;border-radius:10px;background:#090d16;border:1px solid rgba(34,211,238,0.25);display:block;touch-action:none;cursor:grab"></canvas>
-      <div class="btn-row">
-        <button class="btn outline" id="fmZOut">－</button>
-        <button class="btn outline" id="fmZIn">＋</button>
-        <button class="btn outline" id="fmCenter" title="表示を中央に戻す">⌖</button>
-        <button class="btn outline grow" id="fmReset">初期化</button>
-        <button class="btn primary grow" onclick="window._closeModal()">閉じる</button>
-      </div>
-    `);
-    const fState = { zoom: 1.0, panX: 0, panY: 0 };
-    const fCanvas = $('fullSlamCanvas');
-    let fView = renderInteractiveSlamCanvas(fCanvas, slamMapData, fState);
-    const redrawFull = () => { fView = renderInteractiveSlamCanvas(fCanvas, slamMapData, fState); };
-    attachSlamGestures(fCanvas, fState, redrawFull, (ev) => handleSlamCanvasTap(fCanvas, fView, ev));
-    $('fmZIn').onclick = () => { fState.zoom = Math.min(6.0, fState.zoom * 1.3); redrawFull(); };
-    $('fmZOut').onclick = () => { fState.zoom = Math.max(0.4, fState.zoom / 1.3); redrawFull(); };
-    $('fmCenter').onclick = () => { fState.zoom = 1.0; fState.panX = 0; fState.panY = 0; redrawFull(); };
-    $('fmReset').onclick = async () => {
-      await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'slam_reset', arguments: {} }) });
-      slamMapData = await api('/ui/slam_map.json');
-      fState.zoom = 1.0; fState.panX = 0; fState.panY = 0;
-      redrawFull();
-      slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamViewState);
-    };
+  let mapOpen = (() => {
+    try {
+      const saved = localStorage.getItem('methings_map_open');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch (_) {}
+    return window.innerWidth >= 860;
+  })();
+
+  function setMapOpen(next) {
+    mapOpen = !!next;
+    $('page-agent').classList.toggle('map-open', mapOpen);
+    $('btnOpenMapModal').classList.toggle('active', mapOpen);
+    try { localStorage.setItem('methings_map_open', mapOpen ? '1' : '0'); } catch (_) {}
+    if (mapOpen) {
+      fetchAndDrawSlamMap();
+    }
   }
 
-  /* Live SLAM HUD toggle & interactive buttons */
-  $('slamHudToggle').addEventListener('click', () => {
-    slamExpanded = !slamExpanded;
-    $('slamHud').classList.toggle('expanded', slamExpanded);
-    $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
-    if (slamExpanded) fetchAndDrawSlamMap();
-  });
+  /* Unified SLAM Map controls (Overlay on Mobile, Docked Pane on Desktop) */
   const redrawMainSlam = () => { slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamViewState); };
   attachSlamGestures($('slamCanvas'), slamViewState, redrawMainSlam, (ev) => handleSlamCanvasTap($('slamCanvas'), slamMapView, ev));
+  $('btnOpenMapModal').addEventListener('click', () => setMapOpen(!mapOpen));
+  $('btnSlamClose').addEventListener('click', () => setMapOpen(false));
   $('btnSlamZoomIn').addEventListener('click', (e) => { e.stopPropagation(); slamViewState.zoom = Math.min(6.0, slamViewState.zoom * 1.3); redrawMainSlam(); });
   $('btnSlamZoomOut').addEventListener('click', (e) => { e.stopPropagation(); slamViewState.zoom = Math.max(0.4, slamViewState.zoom / 1.3); redrawMainSlam(); });
   $('btnSlamResetView').addEventListener('click', (e) => { e.stopPropagation(); slamViewState.zoom = 1.0; slamViewState.panX = 0; slamViewState.panY = 0; redrawMainSlam(); });
-  $('btnSlamFull').addEventListener('click', (e) => { e.stopPropagation(); openFullScreenMapModal(); });
-  $('btnOpenMapModal').addEventListener('click', openFullScreenMapModal);
+  $('btnSlamResetMap').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openModal(`
+      <h3>SLAM マップを初期化</h3>
+      <p class="muted">保存されている部屋マップ・写真ピン・ランドマークをすべて消去しますか？</p>
+      <div class="btn-row">
+        <button class="btn outline grow" onclick="window._closeModal()">キャンセル</button>
+        <button class="btn amber grow" id="cfResetMap">初期化する</button>
+      </div>
+    `);
+    $('cfResetMap').onclick = async () => {
+      closeModal();
+      await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'slam_reset', arguments: {} }) });
+      slamViewState.zoom = 1.0; slamViewState.panX = 0; slamViewState.panY = 0;
+      fetchAndDrawSlamMap();
+    };
+  });
+  setMapOpen(mapOpen);
 
   /* Chat rendering */
   function renderChatEntries(entries) {
@@ -2908,32 +2894,23 @@
       badge.textContent = String(missing);
       badge.classList.toggle('visible', missing > 0);
 
-      // Live SLAM HUD (expanded by default when SLAM is running, always visible on wide PC/Tablet!)
+      // Unified SLAM Map status & live refresh (only fetches when map panel is open!)
       const slam = st.slam || {};
-      const isWide = window.innerWidth >= 860;
       $('btnSnapNow').style.display = slam.running ? 'inline-flex' : 'none';
-      const hud = $('slamHud');
       if (slam.running) {
-        hud.classList.add('visible');
-        hud.classList.toggle('expanded', slamExpanded || isWide);
-        $('slamHudChevron').textContent = slamExpanded ? '▴ MAP' : '▾ MAP';
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
         $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}${slam.localization_lost ? ' ⚠LOST(要再定位)' : ''}`;
-        if ((slamExpanded || isWide) && Date.now() - lastSlamMapFetch > 1000) {
-          lastSlamMapFetch = Date.now();
-          fetchAndDrawSlamMap();
-        }
-      } else if (isWide) {
-        hud.classList.add('visible');
-        hud.classList.add('expanded');
-        $('slamHudText').textContent = '🗺 ROOM MAP (SLAM 待機中)';
-        if (Date.now() - lastSlamMapFetch > 2500) {
+        if (mapOpen && Date.now() - lastSlamMapFetch > 1000) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
         }
       } else {
-        hud.classList.remove('visible');
+        $('slamHudText').textContent = '🗺 ROOM MAP (SLAM 待機中)';
+        if (mapOpen && Date.now() - lastSlamMapFetch > 2500) {
+          lastSlamMapFetch = Date.now();
+          fetchAndDrawSlamMap();
+        }
       }
 
       if (ent) renderChatEntries(ent.entries || []);
@@ -2990,7 +2967,7 @@
   })();
 
   window.addEventListener('resize', () => {
-    if (slamMapData && ($('slamHud').classList.contains('visible') || window.innerWidth >= 860)) {
+    if (slamMapData && mapOpen) {
       slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamViewState);
     }
   });
