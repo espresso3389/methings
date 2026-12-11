@@ -186,15 +186,18 @@ class TailscaleController(
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             mkdir -p "${'$'}TS_DIR/state"
             post_status() { curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "${'$'}1" >/dev/null 2>&1 || true; }
-            trap 'post_status "{\"busy\":false,\"error\":\"インストールに失敗しました。ログを確認してください。\"}"' ERR
+            trap 'ERR_TAIL=$(tail -n 3 "${'$'}TS_DIR/install.log" 2>/dev/null | tr "\n" " " | sed "s/\"/\\\\\"/g" | cut -c1-200 || true); post_status "{\"busy\":false,\"error\":\"導入失敗: ${'$'}ERR_TAIL\"}"' ERR
 
             # Clean up any incompatible Linux binary left from earlier versions
             rm -f "${'$'}TS_DIR/tailscale" "${'$'}TS_DIR/tailscaled"
 
             if [ ! -x "${'$'}TSD_BIN" ] || [ ! -x "${'$'}TS_BIN" ]; then
-              post_status '{"busy":true,"status_text":"Termux Android版 Tailscale を導入中...","error":""}'
-              pkg update -y >/dev/null 2>&1 || true
-              pkg install -y tailscale >"${'$'}TS_DIR/install.log" 2>&1
+              post_status '{"busy":true,"status_text":"Termux Android版 Tailscale を導入中 (root-repo)...","error":""}'
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -y >"${'$'}TS_DIR/install.log" 2>&1 || true
+              apt-get install -y -o Dpkg::Options::="--force-confold" root-repo >>"${'$'}TS_DIR/install.log" 2>&1
+              apt-get update -y >>"${'$'}TS_DIR/install.log" 2>&1
+              apt-get install -y -o Dpkg::Options::="--force-confold" tailscale >>"${'$'}TS_DIR/install.log" 2>&1
             fi
 
             post_status '{"installed":true,"busy":true,"status_text":"tailscaled (userspace) を起動中...","error":""}'
