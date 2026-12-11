@@ -80,6 +80,7 @@ dependencies {
 
     // Built-in standalone on-device Wireless ADB (ADB-TLS + SPAKE2 pairing, zero external apps)
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 
     // Unit tests
     testImplementation("junit:junit:4.13.2")
