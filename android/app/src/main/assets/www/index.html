@@ -966,23 +966,49 @@
     }
 
     /* PC / Tablet 2-Pane Responsive Dashboard */
+    .pane-resizer { display: none; }
     @media (min-width: 860px) {
       #page-agent.active {
         display: grid;
-        grid-template-columns: minmax(380px, 1fr) minmax(360px, 44%);
+        grid-template-columns: minmax(320px, 1fr) 6px minmax(260px, var(--map-pane-w, 44%));
         grid-template-rows: 1fr auto auto;
       }
       #page-agent .chat-list { grid-column: 1; grid-row: 1; }
       #page-agent .thinking-bar { grid-column: 1; grid-row: 2; }
       #page-agent .composer-wrap { grid-column: 1; grid-row: 3; }
+      #page-agent .pane-resizer {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        grid-column: 2;
+        grid-row: 1 / 4;
+        cursor: col-resize;
+        background: var(--border);
+        touch-action: none;
+        transition: background 120ms ease;
+      }
+      #page-agent .pane-resizer::after {
+        content: '';
+        width: 2px;
+        height: 36px;
+        border-radius: 2px;
+        background: rgba(148, 163, 184, 0.45);
+      }
+      #page-agent .pane-resizer:hover,
+      #page-agent .pane-resizer.dragging {
+        background: var(--cyan);
+      }
+      #page-agent .pane-resizer:hover::after,
+      #page-agent .pane-resizer.dragging::after {
+        background: #090d16;
+      }
       #page-agent #slamHud {
         display: flex !important;
-        grid-column: 2;
+        grid-column: 3;
         grid-row: 1 / 4;
         margin: 0;
         border-radius: 0;
         border: none;
-        border-left: 1px solid var(--border);
         padding: 12px;
         height: 100%;
       }
@@ -1033,6 +1059,7 @@
   <main class="pages">
     <!-- TAB 0: AGENT CHAT -->
     <section class="page active" id="page-agent">
+      <div class="pane-resizer" id="paneResizer" title="ドラッグでチャットとマップの幅を調整（ダブルクリックでリセット）"></div>
       <div class="slam-hud" id="slamHud">
         <div class="slam-hud-row" id="slamHudToggle">
           <span id="slamHudText">SLAM ACTIVE</span>
@@ -2916,6 +2943,51 @@
       // Loopback server warming up
     }
   }
+
+  /* Draggable 2-Pane Split Resizer (PC / Tablet) */
+  (() => {
+    const resizer = $('paneResizer');
+    if (!resizer) return;
+    try {
+      const saved = localStorage.getItem('methings_map_pane_w');
+      if (saved) document.documentElement.style.setProperty('--map-pane-w', saved);
+    } catch (_) {}
+
+    let resizing = false;
+    resizer.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      resizing = true;
+      resizer.setPointerCapture?.(e.pointerId);
+      resizer.classList.add('dragging');
+      document.body.style.userSelect = 'none';
+    });
+    resizer.addEventListener('pointermove', (e) => {
+      if (!resizing) return;
+      const minMap = 260;
+      const maxMap = Math.max(minMap, window.innerWidth - 320);
+      const mapW = Math.round(Math.max(minMap, Math.min(maxMap, window.innerWidth - e.clientX)));
+      document.documentElement.style.setProperty('--map-pane-w', `${mapW}px`);
+      redrawMainSlam();
+    });
+    const endResize = () => {
+      if (!resizing) return;
+      resizing = false;
+      resizer.classList.remove('dragging');
+      document.body.style.userSelect = '';
+      try {
+        const cur = getComputedStyle(document.documentElement).getPropertyValue('--map-pane-w').trim();
+        if (cur) localStorage.setItem('methings_map_pane_w', cur);
+      } catch (_) {}
+      redrawMainSlam();
+    };
+    resizer.addEventListener('pointerup', endResize);
+    resizer.addEventListener('pointercancel', endResize);
+    resizer.addEventListener('dblclick', () => {
+      document.documentElement.style.setProperty('--map-pane-w', '44%');
+      try { localStorage.removeItem('methings_map_pane_w'); } catch (_) {}
+      redrawMainSlam();
+    });
+  })();
 
   window.addEventListener('resize', () => {
     if (slamMapData && ($('slamHud').classList.contains('visible') || window.innerWidth >= 860)) {
