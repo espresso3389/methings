@@ -17,11 +17,18 @@ import ogpPng from "./assets/ogp.png";
 import iconAgy from "./assets/icons/agy.png";
 import iconClaude from "./assets/icons/claude.png";
 import iconCodex from "./assets/icons/codex.png";
+import shotAgent from "./assets/screenshots/agent.jpg";
+import shotSettings from "./assets/screenshots/settings.jpg";
 
 const ICONS = {
   "/icons/agy.png": iconAgy,
   "/icons/claude.png": iconClaude,
   "/icons/codex.png": iconCodex,
+};
+
+const SCREENSHOTS = {
+  "/screenshots/agent.jpg": shotAgent,
+  "/screenshots/settings.jpg": shotSettings,
 };
 
 const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#070a10"/><rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="url(#g)" fill-opacity="0.22" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.5"/><rect x="7" y="7" width="18" height="18" rx="4.5" fill="none" stroke="#22d3ee" stroke-width="2"/><circle cx="13" cy="14" r="1.5" fill="#22d3ee"/><circle cx="19" cy="14" r="1.5" fill="#22d3ee"/><path d="M12.5 19.5c1.8 1.2 5.2 1.2 7 0" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/></svg>`;
@@ -57,6 +64,17 @@ export default {
         status: 200,
         headers: {
           "content-type": "image/png",
+          "cache-control": "public, max-age=604800",
+          ...corsHeaders(),
+        },
+      });
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && SCREENSHOTS[path]) {
+      return new Response(request.method === "HEAD" ? null : SCREENSHOTS[path], {
+        status: 200,
+        headers: {
+          "content-type": "image/jpeg",
           "cache-control": "public, max-age=604800",
           ...corsHeaders(),
         },
@@ -458,6 +476,132 @@ function renderLandingHtml(manifest, origin) {
     .mini-copy { background: transparent; color: var(--cyan); border: 1px solid rgba(34,211,238,0.3); border-radius: 6px; padding: 2px 8px; font-size: 0.72rem; cursor: pointer; }
     .mini-copy:hover { background: rgba(34,211,238,0.12); }
 
+    /* Interactive Phone Showcase */
+    .showcase {
+      position: relative;
+      margin: 6px 0 28px;
+      padding: 28px 20px 26px;
+      border-radius: 22px;
+      background:
+        radial-gradient(ellipse 60% 55% at 28% 50%, rgba(34, 211, 238, 0.13), transparent 70%),
+        radial-gradient(ellipse 60% 55% at 72% 50%, rgba(59, 130, 246, 0.14), transparent 70%),
+        rgba(11, 16, 26, 0.72);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      overflow: hidden;
+    }
+    .showcase-head { text-align: center; margin-bottom: 22px; }
+    .showcase-head h2 { margin: 2px 0 6px; font-size: 1.25rem; letter-spacing: -0.02em; }
+    .showcase-head p { margin: 0; color: var(--muted); font-size: 0.88rem; }
+    .phones {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+      align-items: start;
+      justify-items: center;
+    }
+    .phone-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      max-width: 292px;
+    }
+    .phone-frame {
+      position: relative;
+      width: 100%;
+      padding: 10px;
+      border-radius: 34px;
+      background: linear-gradient(155deg, #273244 0%, #0d121d 48%, #1e293b 100%);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      box-shadow:
+        0 24px 60px rgba(0, 0, 0, 0.62),
+        0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+    }
+    .phone-punch {
+      position: absolute;
+      top: 17px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #020408;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      z-index: 3;
+      pointer-events: none;
+    }
+    .phone-screen {
+      position: relative;
+      width: 100%;
+      height: 550px;
+      border-radius: 25px;
+      overflow: hidden;
+      background: #0b0e14;
+      cursor: zoom-in;
+    }
+    .phone-screen.scrollable {
+      overflow-y: auto;
+      cursor: ns-resize;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(34, 211, 238, 0.45) transparent;
+    }
+    .phone-screen.scrollable::-webkit-scrollbar { width: 5px; }
+    .phone-screen.scrollable::-webkit-scrollbar-thumb { background: rgba(34, 211, 238, 0.42); border-radius: 99px; }
+    .phone-screen img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .scroll-hint {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 4;
+      pointer-events: none;
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: #e0f2fe;
+      background: rgba(7, 10, 16, 0.84);
+      border: 1px solid rgba(34, 211, 238, 0.42);
+      padding: 4px 11px;
+      border-radius: 999px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+      transition: opacity .25s ease;
+    }
+    .phone-cap {
+      margin-top: 14px;
+      text-align: center;
+    }
+    .phone-cap strong { display: block; font-size: 0.94rem; color: #f8fafc; margin-bottom: 3px; }
+    .phone-cap span { font-size: 0.8rem; color: var(--muted); line-height: 1.45; display: block; }
+
+    /* Lightbox */
+    .lb {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(4, 6, 11, 0.9);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      cursor: zoom-out;
+    }
+    .lb.open { display: flex; }
+    .lb-inner {
+      max-height: 92vh;
+      max-width: 92vw;
+      overflow-y: auto;
+      border-radius: 16px;
+      border: 1px solid var(--border-hi);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7);
+    }
+    .lb-inner img { display: block; max-width: 440px; width: 100%; height: auto; }
+
     /* Glass Cards */
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
@@ -526,6 +670,8 @@ function renderLandingHtml(manifest, origin) {
     .footer a:hover { color: var(--cyan); }
 
     @media (max-width: 640px) {
+      .phones { grid-template-columns: 1fr; }
+      .phone-screen { height: 520px; }
       .feat-grid { grid-template-columns: 1fr; }
       .term-body { flex-wrap: wrap; }
       .copy-btn { width: 100%; }
@@ -565,6 +711,41 @@ function renderLandingHtml(manifest, origin) {
       </div>
       ${releaseSection}
     </header>
+
+    <section class="showcase" aria-label="On-device Screenshots">
+      <div class="showcase-head">
+        <div class="sec-kicker">Running Live on Pixel 9a</div>
+        <h2>See me.things v2 in Action</h2>
+        <p>Real unedited screenshots — real-time hardware &amp; sensor inspection on the left, full Zero-PC Control Center on the right (scroll inside!).</p>
+      </div>
+      <div class="phones">
+        <div class="phone-col">
+          <div class="phone-frame">
+            <div class="phone-punch"></div>
+            <div class="phone-screen" onclick="openLb('/screenshots/agent.jpg')" title="Click to enlarge">
+              <img src="/screenshots/agent.jpg" alt="me.things v2 Agent Chat inspecting USB hardware and Android sensors" loading="lazy" />
+            </div>
+          </div>
+          <div class="phone-cap">
+            <strong>Live AI Agent Chat</strong>
+            <span>Antigravity inspecting USB-C ESP32 hardware &amp; live sensors via local MCP with Markdown tables.</span>
+          </div>
+        </div>
+        <div class="phone-col">
+          <div class="phone-frame">
+            <div class="phone-punch"></div>
+            <div class="phone-screen scrollable" id="settingsPhone" onscroll="hideScrollHint()" title="Scroll inside to explore all settings">
+              <img src="/screenshots/settings.jpg" alt="me.things v2 Settings: Remote Web UI, Built-in Wireless ADB, Linux Terminal AVF, Harnesses, Permissions, OTA" loading="lazy" />
+              <div class="scroll-hint" id="scrollHint">Scroll inside ↕</div>
+            </div>
+          </div>
+          <div class="phone-cap">
+            <strong>Zero-PC Control Center</strong>
+            <span>LAN &amp; Tailscale, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section class="card card-hi">
       <div class="sec-kicker">Quick Start · Zero-PC Recommended</div>
@@ -659,7 +840,22 @@ function renderLandingHtml(manifest, origin) {
     </footer>
   </div>
 
+  <div class="lb" id="lb" onclick="closeLb()">
+    <div class="lb-inner"><img id="lbImg" alt="Screenshot preview" /></div>
+  </div>
+
   <script>
+    function openLb(src) {
+      document.getElementById('lbImg').src = src;
+      document.getElementById('lb').classList.add('open');
+    }
+    function closeLb() {
+      document.getElementById('lb').classList.remove('open');
+    }
+    function hideScrollHint() {
+      const h = document.getElementById('scrollHint');
+      if (h) h.style.opacity = '0';
+    }
     const CMDS = {
       win: { prompt: 'PS>', cmd: 'irm ${escapeHtml(origin)}/install.ps1 | iex' },
       unix: { prompt: '$', cmd: 'curl -fsSL ${escapeHtml(origin)}/install.sh | bash' }
