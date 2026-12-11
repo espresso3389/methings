@@ -663,6 +663,64 @@ class DebugBridgeServer(
                     200 to res.toString()
                 }
 
+                method == "POST" && path == "/ui/app_update/check" -> {
+                    val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
+                    val res = runBlocking { app.appUpdater.checkForUpdate(baseUrl) }
+                    res.fold(
+                        onSuccess = { r ->
+                            200 to JSONObject()
+                                .put("ok", true)
+                                .put("has_update", r.hasUpdate)
+                                .put("current_version", r.currentVersionName)
+                                .put("current_version_code", r.currentVersionCode)
+                                .put("latest_version", r.manifest.versionName)
+                                .put("latest_version_code", r.manifest.versionCode)
+                                .put("notes", r.manifest.notes)
+                                .put("published_at", r.manifest.publishedAt)
+                                .put("shizuku_ready", app.toolRegistry.shizukuController.isReady())
+                                .toString()
+                        },
+                        onFailure = { ex ->
+                            200 to JSONObject().put("ok", false).put("error", ex.message ?: "Update check failed").toString()
+                        }
+                    )
+                }
+
+                method == "POST" && path == "/ui/app_update/install" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val force = req.optBoolean("force", false)
+                    val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
+                    val out = runBlocking {
+                        val check = app.appUpdater.checkForUpdate(baseUrl).getOrElse { ex ->
+                            return@runBlocking JSONObject().put("ok", false).put("error", "確認失敗: ${ex.message}")
+                        }
+                        if (!check.hasUpdate && !force) {
+                            return@runBlocking JSONObject()
+                                .put("ok", true)
+                                .put("installing", false)
+                                .put("has_update", false)
+                                .put("message", "すでに最新版 (v${check.currentVersionName}) です。")
+                        }
+                        val apkFile = app.appUpdater.downloadApk(check.manifest) {}.getOrElse { ex ->
+                            return@runBlocking JSONObject().put("ok", false).put("error", "ダウンロード/検証失敗: ${ex.message}")
+                        }
+                        if (app.toolRegistry.shizukuController.isReady()) {
+                            app.toolRegistry.shizukuController.selfInstallApkAndRelaunch(apkFile, check.manifest.versionName)
+                        } else if (app.appUpdater.canInstallPackages()) {
+                            app.startActivity(app.appUpdater.createInstallIntent(apkFile))
+                            JSONObject()
+                                .put("ok", true)
+                                .put("installing", true)
+                                .put("method", "android_installer_ui")
+                                .put("target_version", check.manifest.versionName)
+                                .put("message", "インストーラを開きました (v${check.manifest.versionName})")
+                        } else {
+                            JSONObject().put("ok", false).put("error", "Shizuku が OFF かつ「不明なアプリのインストール」が未許可です。")
+                        }
+                    }
+                    200 to out.toString()
+                }
+
                 method == "POST" && path == "/ui/tailscale/report" -> {
                     val req = if (body.isBlank()) JSONObject() else JSONObject(body)
                     app.tailscaleController.onReport(req)

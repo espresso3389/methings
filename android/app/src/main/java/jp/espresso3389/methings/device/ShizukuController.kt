@@ -335,6 +335,94 @@ class ShizukuController(private val context: Context) {
         res
     }
 
+    fun isReady(): Boolean = isInstalled() && isBinderAliveNow() && isPermissionGranted() && enabled
+
+    /**
+     * Stages a verified APK into /data/local/tmp via Shizuku (uid=2000) and launches a detached
+     * background shell that runs `pm install -r -d` followed by `am start` so me.things cleanly
+     * self-updates and automatically relaunches even though PackageManager kills this process mid-install.
+     */
+    suspend fun selfInstallApkAndRelaunch(
+        apkFile: File,
+        targetVersion: String,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        if (!apkFile.exists() || apkFile.length() < 100_000L) {
+            return@withContext JSONObject().put("ok", false).put("error", "Invalid APK file: ${apkFile.absolutePath}")
+        }
+        if (!isReady()) {
+            return@withContext JSONObject().put("ok", false).put("error", "Shizuku is not ready/enabled")
+        }
+
+        val t0 = System.currentTimeMillis()
+        val stagedPath = "/data/local/tmp/methings_self_update.apk"
+        val logPath = "/data/local/tmp/methings_self_update.log"
+        val expectedBytes = apkFile.length()
+
+        val result = runCatching {
+            val binder = Shizuku.getBinder() ?: throw IllegalStateException("Shizuku binder is null")
+            val svc = IShizukuService.Stub.asInterface(binder) ?: throw IllegalStateException("IShizukuService unavailable")
+
+            // 1. Stream APK bytes directly into /data/local/tmp via Shizuku stdin (avoids /sdcard permission issues)
+            val stageProc = svc.newProcess(arrayOf("sh", "-c", "cat > $stagedPath"), null, null)
+                ?: throw IllegalStateException("Failed to start Shizuku staging process")
+            val stageErr = ByteArrayOutputStream()
+            val tStageErr = Thread {
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseInputStream(stageProc.errorStream).use { copyCapped(it, stageErr, 4096) }
+                }
+            }.apply { start() }
+            ParcelFileDescriptor.AutoCloseOutputStream(stageProc.outputStream).use { out ->
+                apkFile.inputStream().use { inp -> inp.copyTo(out, 65_536) }
+            }
+            val stageExit = stageProc.waitFor()
+            tStageErr.join(1_500L)
+            runCatching { stageProc.destroy() }
+            if (stageExit != 0) {
+                throw IllegalStateException("Failed to stage APK (exit=$stageExit): ${stageErr.toString("UTF-8").trim()}")
+            }
+
+            // 2. Verify staged file size matches downloaded APK
+            val sizeCheck = exec("wc -c < $stagedPath", 10)
+            val stagedBytes = sizeCheck.optString("stdout", "").trim().toLongOrNull() ?: -1L
+            if (stagedBytes != expectedBytes) {
+                throw IllegalStateException("Staged APK size mismatch: expected=$expectedBytes, got=$stagedBytes")
+            }
+
+            // 3. Fire detached background install + guaranteed relaunch (uses `;` so app always relaunches)
+            val pkg = context.packageName
+            val launcherActivity = "$pkg/jp.espresso3389.methings.ui.MainActivity"
+            val innerScript =
+                "sleep 1.2; " +
+                    "echo \"[self_update] installing $targetVersion\" > $logPath; " +
+                    "pm install -r -d $stagedPath >> $logPath 2>&1; " +
+                    "rm -f $stagedPath; " +
+                    "sleep 0.5; " +
+                    "am start -n $launcherActivity >> $logPath 2>&1"
+            val detachedCmd = "nohup sh -c '$innerScript' </dev/null >>$logPath 2>&1 &"
+            val launchRes = exec(detachedCmd, 10)
+            if (!launchRes.optBoolean("ok", false)) {
+                throw IllegalStateException("Failed to launch detached installer: ${launchRes.optString("stderr", launchRes.optString("error"))}")
+            }
+
+            JSONObject()
+                .put("ok", true)
+                .put("installing", true)
+                .put("method", "shizuku_self_update")
+                .put("target_version", targetVersion)
+                .put("apk_bytes", expectedBytes)
+                .put("log_path", logPath)
+                .put("message", "Self-update to $targetVersion started via Shizuku. App will restart automatically in a few seconds.")
+        }.getOrElse { ex ->
+            JSONObject()
+                .put("ok", false)
+                .put("error", ex.message ?: ex.javaClass.simpleName)
+        }
+
+        val durMs = System.currentTimeMillis() - t0
+        appendAudit("self_update($targetVersion)", result.optBoolean("ok", false), if (result.optBoolean("ok")) 0 else -1, durMs)
+        result
+    }
+
     private fun copyCapped(input: InputStream, out: ByteArrayOutputStream, maxBytes: Int) {
         val chunk = ByteArray(4096)
         var total = 0

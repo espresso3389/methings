@@ -22,6 +22,7 @@ import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.device.ShizukuController
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.script.ScriptEngine
+import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
 import kotlinx.coroutines.async
@@ -56,6 +57,7 @@ class ToolRegistry(
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
     val shizukuController = ShizukuController(context)
+    private val appUpdater = AppUpdater(context)
 
     init {
         seedDefaultJsLibs()
@@ -260,6 +262,14 @@ class ToolRegistry(
                 "timeout_sec" to prop("integer", "Timeout in seconds (default 15, max 60)."),
             ),
             required = listOf("command"),
+        ),
+        tool(
+            "app_self_update",
+            "Check https://methings.org/ (configured update_server_url) for a new me.things APK and optionally download, verify SHA-256, and self-install + auto-relaunch via Shizuku (detached pm install -r -d ; am start) at your own safe idle timing without interrupting ongoing tasks. Set check_only=true to only check version info.",
+            obj(
+                "check_only" to prop("boolean", "If true, only check latest.json without downloading or installing (default false)."),
+                "force" to prop("boolean", "If true, download and reinstall even if versionCode is not newer (default false)."),
+            ),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
@@ -843,6 +853,57 @@ class ToolRegistry(
                         ok(call, res.toString())
                     } else {
                         ok(call, res.toString())
+                    }
+                }
+
+                "app_self_update" -> {
+                    val checkOnly = args.optBoolean("check_only", false)
+                    val force = args.optBoolean("force", false)
+                    val baseUrl = settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
+                    val checkRes = appUpdater.checkForUpdate(baseUrl).getOrElse { ex ->
+                        return err(call, "Update check failed: ${ex.message}")
+                    }
+                    val shizukuReady = shizukuController.isReady()
+                    if (checkOnly || (!checkRes.hasUpdate && !force)) {
+                        ok(
+                            call,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("installing", false)
+                                .put("has_update", checkRes.hasUpdate)
+                                .put("current_version", checkRes.currentVersionName)
+                                .put("current_version_code", checkRes.currentVersionCode)
+                                .put("latest_version", checkRes.manifest.versionName)
+                                .put("latest_version_code", checkRes.manifest.versionCode)
+                                .put("notes", checkRes.manifest.notes)
+                                .put("shizuku_ready", shizukuReady)
+                                .toString()
+                        )
+                    } else {
+                        val apkFile = appUpdater.downloadApk(checkRes.manifest) {}.getOrElse { ex ->
+                            return err(call, "APK download/verify failed: ${ex.message}")
+                        }
+                        if (shizukuReady) {
+                            val installRes = shizukuController.selfInstallApkAndRelaunch(apkFile, checkRes.manifest.versionName)
+                            installRes
+                                .put("current_version", checkRes.currentVersionName)
+                                .put("latest_version", checkRes.manifest.versionName)
+                            ok(call, installRes.toString())
+                        } else if (appUpdater.canInstallPackages()) {
+                            context.startActivity(appUpdater.createInstallIntent(apkFile))
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("installing", true)
+                                    .put("method", "android_installer_ui")
+                                    .put("target_version", checkRes.manifest.versionName)
+                                    .put("message", "Opened Android package installer UI (Shizuku not enabled).")
+                                    .toString()
+                            )
+                        } else {
+                            err(call, "Neither Shizuku nor Android unknown-app install permission is enabled.")
+                        }
                     }
                 }
 
