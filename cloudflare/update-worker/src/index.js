@@ -288,7 +288,7 @@ function renderLandingHtml(manifest, origin) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Turn an Android phone into the brain of an autonomous AI robot. ARCore 6-DoF SLAM, camera, USB-Serial/MicroPython, QuickJS, LAN/Tailscale Remote UI, and Shizuku self-OTA." />
+  <meta name="description" content="Turn an Android phone into the brain of an autonomous AI robot with zero PC required. Built-in Wireless ADB Easy Setup, ARCore 6-DoF SLAM, USB-Serial/MicroPython/ESP32 flashing, QuickJS + AICore, and unified LAN/Tailscale Remote Web UI." />
   <style>
     :root {
       --bg: #070a10;
@@ -477,43 +477,32 @@ function renderLandingHtml(manifest, origin) {
     </nav>
 
     <header class="hero">
-      <div class="eyebrow">Android 14+ · Self-Hosted Autonomous AI Agent</div>
+      <div class="eyebrow">Android 14+ · 16KB Aligned · Zero-PC Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI robot brain.</h1>
       <p class="sub">
-        ARCore 6-DoF SLAM, camera &amp; depth sensing, USB-Serial (M5Stack / ESP32), on-device QuickJS runtime, and LAN / Tailscale Remote Web UI — unified in a single Android app.
+        Built-in Wireless ADB Easy Setup, ARCore 6-DoF SLAM, USB-Serial &amp; on-device ESP32/M5Stack flashing, QuickJS + Android AICore, and unified LAN / Tailscale Remote Web UI — all in one Android app.
       </p>
       ${releaseSection}
     </header>
 
     <section class="card card-hi">
-      <div class="sec-kicker">Quick Start · Recommended</div>
-      <h2>One-Command ADB Auto-Install</h2>
-      <p class="meta">Enable <b>USB Debugging</b> (or Wireless Debugging) in Android Developer Options, connect your phone to your PC, and run:</p>
-      <div class="term-shell">
-        <div class="term-bar">
-          <span class="term-dots"><i></i><i></i><i></i></span>
-          <div class="os-tabs" role="tablist">
-            <button class="os-tab active" type="button" data-os="win" onclick="switchOs('win')">Windows (PowerShell)</button>
-            <button class="os-tab" type="button" data-os="unix" onclick="switchOs('unix')">macOS / Linux</button>
-          </div>
-        </div>
-        <div class="term-body">
-          <span class="term-prompt" id="termPrompt">PS&gt;</span>
-          <pre class="term-code" id="installCmd">irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
-          <button class="copy-btn" type="button" onclick="copyText('installCmd', this)">Copy</button>
-        </div>
-      </div>
+      <div class="sec-kicker">Quick Start · Zero-PC Recommended</div>
+      <h2>4-Step In-App Easy Setup (No PC or Shizuku Needed)</h2>
+      <p class="meta">Download and install the APK directly on your Android 14+ phone, open <b>me.things v2</b>, and tap <b>Easy Setup</b> on the Agent screen:</p>
       <ol class="steps">
-        <li>Downloads, verifies (SHA-256), and installs the latest <b>me.things v2</b> APK from <code>methings.org</code> along with official GitHub <b>Termux (arm64)</b> and <b>Shizuku</b> (auto-started via ADB).</li>
-        <li>Automatically grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery whitelist, and disables Android's Phantom Process Killer.</li>
-        <li>Configures <code>allow-external-apps=true</code> in Termux, builds the <b>Ubuntu arm64</b> base environment, and pre-installs <b>Tailscale</b> binaries (kept stopped until you choose to start/sign in).</li>
-        <li>Grant <b>Shizuku</b> permission once in Settings to unlock 1-tap, ADB-free self-updates and automatic restarts directly on-device.</li>
+        <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone SPAKE2 + TLS 1.3 — no PC, no Shizuku).</li>
+        <li><b>Environment &amp; AI Harnesses:</b> Pick <b>Termux (Ubuntu)</b> or <b>Android Linux Terminal (AVF)</b> (shown automatically on AVF-capable devices) and select one or more harnesses (<b>Antigravity CLI</b>, <b>Claude Code</b>, <b>OpenAI Codex</b>).</li>
+        <li><b>Auto-Install &amp; Permissions:</b> Automatically grants all Android permissions, Accessibility, Notification access, battery whitelist, Phantom Process Killer fix, installs Termux + Ubuntu (or connects Linux Terminal), and installs your selected CLIs.</li>
+        <li><b>Sign In &amp; Go:</b> Sign in to at least one AI harness right inside the wizard and start controlling your phone or robot immediately.</li>
       </ol>
-      <p class="meta" style="margin:12px 0 0;font-size:0.8rem">Multiple devices connected? The installer prompts you to pick one interactively, or pass a device ID via <code>$env:ADB_SERIAL="&lt;id&gt;"</code> (PowerShell) / <code>bash -s -- &lt;id&gt;</code> (macOS/Linux).</p>
-      ${manifest ? `<p class="meta" style="margin:6px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
     </section>
 
     <section class="feat-grid">
+      <div class="feat">
+        <span class="feat-icon">⚡</span>
+        <h3>Built-in Wireless ADB &amp; Self-OTA</h3>
+        <p>Standalone on-device <code>uid=2000</code> Wireless ADB (no Shizuku) powers 1-tap Zero-PC setup and SHA-256 verified silent self-updates with automatic app relaunch.</p>
+      </div>
       <div class="feat">
         <span class="feat-icon">🗺️</span>
         <h3>ARCore 6-DoF SLAM &amp; Submaps</h3>
@@ -521,26 +510,57 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">🔌</span>
-        <h3>USB-Serial / MicroPython &amp; QuickJS</h3>
-        <p>Talk directly to M5Stack / ESP32 boards with 20Hz PID driving, real-time sensor triggers, and on-device QuickJS scripts.</p>
+        <h3>USB-Serial, MicroPython &amp; ESP32 Flashing</h3>
+        <p>Direct M5Stack / ESP32 serial, 20Hz PID driving, MicroPython REPL, plus a loopback RFC2217 bridge to compile &amp; flash Arduino C++ firmware right from the phone.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🌐</span>
-        <h3>LAN &amp; Tailscale Remote Web UI</h3>
-        <p>Two-pane desktop dashboard with QR pairing — chat, live SLAM map, file browser, and syntax-highlighted code preview.</p>
+        <h3>Unified LAN &amp; Tailscale Remote UI</h3>
+        <p>Two-pane EN/JA dashboard with QR pairing, live interactive SLAM map, file browser, code viewer, and userspace Tailscale HTTPS (no VPN slot consumed).</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">⚡</span>
-        <h3>Shizuku Autonomous OTA</h3>
-        <p>SHA-256 verified self-updates with automatic app relaunch — trigger updates locally or remotely over Tailscale with zero PC ADB.</p>
+        <span class="feat-icon">🐧</span>
+        <h3>Termux (Ubuntu) &amp; Linux Terminal (AVF)</h3>
+        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Termux Ubuntu or Android Linux Terminal, wired automatically to the phone's local MCP server.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">🧠</span>
+        <h3>QuickJS Runtime &amp; Android AICore</h3>
+        <p>On-device ES2023+ autonomous scripts with native Bitmap CV, parallel vision callbacks, and optional offline Gemini Nano inference via Android AICore.</p>
       </div>
     </section>
 
     <section class="util-row">
+      <details class="trouble">
+        <summary>Optional: One-Command PC ADB Auto-Installer (Windows / macOS / Linux)</summary>
+        <p class="meta" style="margin-top:4px">Prefer provisioning from a PC (or bypassing Play Protect browser sideload warnings)? Enable <b>USB Debugging</b> or <b>Wireless Debugging</b>, connect your phone, and run:</p>
+        <div class="term-shell">
+          <div class="term-bar">
+            <span class="term-dots"><i></i><i></i><i></i></span>
+            <div class="os-tabs" role="tablist">
+              <button class="os-tab active" type="button" data-os="win" onclick="switchOs('win')">Windows (PowerShell)</button>
+              <button class="os-tab" type="button" data-os="unix" onclick="switchOs('unix')">macOS / Linux</button>
+            </div>
+          </div>
+          <div class="term-body">
+            <span class="term-prompt" id="termPrompt">PS&gt;</span>
+            <pre class="term-code" id="installCmd">irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
+            <button class="copy-btn" type="button" onclick="copyText('installCmd', this)">Copy</button>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Downloads, verifies (SHA-256), and installs the latest <b>me.things v2</b> APK and official GitHub <b>Termux (arm64)</b> (no Shizuku needed).</li>
+          <li>Grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery whitelist, and disables Android's Phantom Process Killer.</li>
+          <li>Configures <code>allow-external-apps=true</code> in Termux, builds <b>Ubuntu arm64</b>, and pre-installs <b>Tailscale</b> binaries.</li>
+        </ol>
+        <p class="meta" style="margin:10px 0 0;font-size:0.8rem">Multiple devices? Pick one interactively or pass <code>$env:ADB_SERIAL="&lt;id&gt;"</code> (PowerShell) / <code>bash -s -- &lt;id&gt;</code> (macOS/Linux).</p>
+        ${manifest ? `<p class="meta" style="margin:6px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
+      </details>
+
       <div class="card" style="margin-bottom:0">
         <div class="sec-kicker">In-App OTA Endpoint</div>
         <h3>Update Server URL</h3>
-        <p class="meta" style="margin-bottom:10px">Configured under <b>Settings &rarr; Update Server URL</b> inside me.things v2 (pre-configured by default).</p>
+        <p class="meta" style="margin-bottom:10px">Configured under <b>Settings &rarr; App OTA Update &amp; Guide</b> inside me.things v2 (pre-configured by default).</p>
         <div class="url-bar">
           <code id="otaUrl">${escapeHtml(origin)}</code>
           <button class="copy-btn" type="button" onclick="copyText('otaUrl', this)">Copy</button>
@@ -551,8 +571,8 @@ function renderLandingHtml(manifest, origin) {
         <summary>Blocked by Play Protect or Restricted Settings?</summary>
         <ol class="steps">
           <li>If an install warning appears, tap <b>More details</b> &rarr; <b>Install anyway</b>.</li>
-          <li>If Android Advanced Protection / Play Protect blocks sideloading, check <b>Google Play Store &rarr; Profile &rarr; Play Protect &rarr; Settings</b>, or use the <b>One-Command ADB Auto-Install</b> above.</li>
-          <li>If Accessibility or Notification access is greyed out after installing, open <b>Android Settings &rarr; Apps &rarr; me.things v2 &rarr; &#8942; &rarr; Allow restricted settings</b>.</li>
+          <li>If Android Advanced Protection / Play Protect blocks sideloading, check <b>Google Play Store &rarr; Profile &rarr; Play Protect &rarr; Settings</b>, or use the optional <b>PC ADB Auto-Installer</b> above.</li>
+          <li>If Accessibility or Notification access is greyed out after installing, pairing <b>Built-in Wireless ADB</b> in Easy Setup grants them automatically — or open <b>Android Settings &rarr; Apps &rarr; me.things v2 &rarr; &#8942; &rarr; Allow restricted settings</b>.</li>
         </ol>
       </details>
     </section>
