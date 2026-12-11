@@ -1464,6 +1464,7 @@ class MiniSlamEngine(
         hintY: Double? = null,
         searchRadiusM: Double = 0.65,
         minScore: Double = 0.60,
+        minMargin: Double = 0.03,
     ): ScanMatchResult = synchronized(lock) {
         val obsCells = grid.entries.filter { it.value == CellState.OBSTACLE }.map { it.key }
         if (obsCells.size < 4) {
@@ -1480,7 +1481,8 @@ class MiniSlamEngine(
         }
         val obsBeams = beams.filter { it.second in 0.24..1.85 }
         val freeBeams = beams.filter { it.second > 1.85 }
-        if (obsBeams.size < 2 || (obsBeams.size + freeBeams.size) < 4) {
+        val totalBeams = obsBeams.size + freeBeams.size
+        if (obsBeams.size < 2 || totalBeams < 4) {
             return ScanMatchResult(
                 ok = false,
                 applied = false,
@@ -1493,22 +1495,21 @@ class MiniSlamEngine(
             )
         }
 
-        // 1. Build smoothed 2D obstacle likelihood field (0-cell=1.0, 1-cell=0.55, 2-cell=0.20)
-        val likelihood = HashMap<GridCell, Double>(obsCells.size * 12)
+        // 1. Precompute nearest obstacle cell within +/-2 cells so evalPose can compute
+        //    exact continuous Euclidean Gaussian distance (eliminating flat grid-cell saturation).
+        val nearestObs = HashMap<GridCell, GridCell>(obsCells.size * 12)
+        val nearestObsD2 = HashMap<GridCell, Int>(obsCells.size * 12)
         for (c in obsCells) {
             for (dx in -2..2) {
                 for (dy in -2..2) {
                     val d2 = dx * dx + dy * dy
-                    val w = when {
-                        d2 == 0 -> 1.0
-                        d2 <= 2 -> 0.55
-                        d2 <= 5 -> 0.20
-                        else -> 0.0
-                    }
-                    if (w > 0.0) {
+                    if (d2 <= 5) {
                         val nc = GridCell(c.gx + dx, c.gy + dy)
-                        val prev = likelihood[nc] ?: 0.0
-                        if (w > prev) likelihood[nc] = w
+                        val prevD2 = nearestObsD2[nc]
+                        if (prevD2 == null || d2 < prevD2) {
+                            nearestObsD2[nc] = d2
+                            nearestObs[nc] = c
+                        }
                     }
                 }
             }
@@ -1517,52 +1518,102 @@ class MiniSlamEngine(
         val cx = hintX ?: robotX
         val cy = hintY ?: robotY
         val radM = searchRadiusM.coerceIn(0.20, 2.50)
-
-        // Precompute max possible raw score for [0..1] normalization
-        val maxRaw = obsBeams.size * 1.30 + freeBeams.size * 0.60
+        val sigmaM = (cellSizeM * 0.95).coerceIn(0.10, 0.22)
+        val invTwoSigma2 = 1.0 / (2.0 * sigmaM * sigmaM)
+        val rayStepM = (cellSizeM * 0.85).coerceAtLeast(0.10)
+        val endpointClearMarginM = max(0.18, cellSizeM * 1.15)
 
         fun evalPose(px: Double, py: Double, yawDeg: Double): Double {
-            if (grid[toCell(px, py)] == CellState.OBSTACLE) return -1.0
-            var raw = 0.0
+            val robotCellState = grid[toCell(px, py)]
+            if (robotCellState == CellState.OBSTACLE) return -1.0
+            val floorScore = when (robotCellState) {
+                CellState.VISITED -> 1.0
+                CellState.FREE -> 0.85
+                else -> 0.0
+            }
+
+            var obsScoreSum = 0.0
+            var rayScoreSum = 0.0
+
             for ((relDeg, distM) in obsBeams) {
                 val aRad = Math.toRadians(yawDeg + relDeg)
                 val sx = sin(aRad)
                 val sy = cos(aRad)
-                val endCell = toCell(px + sx * distM, py + sy * distM)
-                raw += (likelihood[endCell] ?: 0.0)
-                // Free-space consistency along interior of ray
-                val midCell = toCell(px + sx * (distM * 0.55), py + sy * (distM * 0.55))
-                val midState = grid[midCell]
-                when (midState) {
-                    CellState.FREE, CellState.VISITED -> raw += 0.30
-                    CellState.OBSTACLE -> raw -= 0.70
-                    else -> {}
+                val ex = px + sx * distM
+                val ey = py + sy * distM
+                val endCell = toCell(ex, ey)
+                val nearObs = nearestObs[endCell]
+                if (nearObs != null) {
+                    val distToObs = hypot(ex - nearObs.gx * cellSizeM, ey - nearObs.gy * cellSizeM)
+                    obsScoreSum += kotlin.math.exp(-(distToObs * distToObs) * invTwoSigma2)
+                } else {
+                    val endState = grid[endCell]
+                    if (endState == CellState.FREE || endState == CellState.VISITED) {
+                        obsScoreSum -= 0.25
+                    }
+                }
+
+                // Multi-step ray marching for interior free-space consistency & wall-penetration penalty
+                val maxInterior = distM - endpointClearMarginM
+                var samples = 0
+                var freeHits = 0
+                var wallHits = 0
+                var s = 0.18
+                while (s <= maxInterior) {
+                    samples++
+                    when (grid[toCell(px + sx * s, py + sy * s)]) {
+                        CellState.FREE, CellState.VISITED -> freeHits++
+                        CellState.OBSTACLE -> wallHits++
+                        else -> {}
+                    }
+                    s += rayStepM
+                }
+                rayScoreSum += if (samples == 0) {
+                    0.5
+                } else {
+                    (freeHits.toDouble() / samples) - wallHits * 0.75
                 }
             }
+
             for ((relDeg, distM) in freeBeams) {
                 val aRad = Math.toRadians(yawDeg + relDeg)
                 val sx = sin(aRad)
                 val sy = cos(aRad)
-                for (sampleD in doubleArrayOf(0.65, min(1.35, distM - 0.3))) {
-                    val st = grid[toCell(px + sx * sampleD, py + sy * sampleD)]
-                    when (st) {
-                        CellState.FREE, CellState.VISITED -> raw += 0.30
-                        CellState.OBSTACLE -> raw -= 0.75
+                val maxInterior = min(1.65, distM - 0.25)
+                var samples = 0
+                var freeHits = 0
+                var wallHits = 0
+                var s = 0.24
+                while (s <= maxInterior) {
+                    samples++
+                    when (grid[toCell(px + sx * s, py + sy * s)]) {
+                        CellState.FREE, CellState.VISITED -> freeHits++
+                        CellState.OBSTACLE -> wallHits++
                         else -> {}
                     }
+                    s += rayStepM
+                }
+                rayScoreSum += if (samples == 0) {
+                    0.5
+                } else {
+                    (freeHits.toDouble() / samples) - wallHits * 0.85
                 }
             }
-            val norm = (raw / maxRaw).coerceIn(0.0, 1.0)
-            // Gentle Gaussian prior near hint pose (max +0.06 bonus) to break ties without blocking real shifts
+
+            val obsMatch = (obsScoreSum / obsBeams.size).coerceIn(0.0, 1.0)
+            val rayConsistency = (rayScoreSum / totalBeams).coerceIn(-0.5, 1.0)
             val dHint = hypot(px - cx, py - cy)
-            val prior = 0.06 * kotlin.math.exp(-(dHint * dHint) / (2.0 * 0.55 * 0.55))
-            return (norm + prior).coerceAtMost(1.0)
+            val priorScore = kotlin.math.exp(-(dHint * dHint) / (2.0 * 0.55 * 0.55))
+
+            // Non-saturating weighted combination: sum of positive weights == 1.00
+            return (0.52 * obsMatch + 0.26 * rayConsistency + 0.12 * floorScore + 0.10 * priorScore)
+                .coerceIn(0.0, 1.0)
         }
 
-        // 2. Coarse search over (x, y, yaw)
+        // 2. Coarse search over (x, y, yaw) with spatial/angular diversity so one plateau cannot crowd out other peaks
         val stepXY = cellSizeM.coerceAtLeast(0.10)
         val steps = max(1, round(radM / stepXY).toInt())
-        val coarseTop = ArrayList<ScanMatchCandidate>(16)
+        val coarseTop = ArrayList<ScanMatchCandidate>(24)
 
         for (ix in -steps..steps) {
             val px = cx + ix * stepXY
@@ -1573,11 +1624,20 @@ class MiniSlamEngine(
                 var yaw = 0.0
                 while (yaw < 360.0) {
                     val sc = evalPose(px, py, yaw)
-                    if (sc > 0.20) {
-                        if (coarseTop.size < 12 || sc > coarseTop.last().score) {
+                    if (sc > 0.22) {
+                        val existingIdx = coarseTop.indexOfFirst { c ->
+                            hypot(c.x - px, c.y - py) <= 0.16 &&
+                                abs(shortestAngleDelta(c.yawDeg, yaw)) <= 20.0
+                        }
+                        if (existingIdx >= 0) {
+                            if (sc > coarseTop[existingIdx].score) {
+                                coarseTop[existingIdx] = ScanMatchCandidate(px, py, yaw, sc)
+                                coarseTop.sortByDescending { it.score }
+                            }
+                        } else if (coarseTop.size < 24 || sc > coarseTop.last().score) {
                             coarseTop.add(ScanMatchCandidate(px, py, yaw, sc))
                             coarseTop.sortByDescending { it.score }
-                            if (coarseTop.size > 12) coarseTop.removeAt(coarseTop.lastIndex)
+                            if (coarseTop.size > 24) coarseTop.removeAt(coarseTop.lastIndex)
                         }
                     }
                     yaw += 10.0
@@ -1598,9 +1658,9 @@ class MiniSlamEngine(
             )
         }
 
-        // 3. Fine refinement around top 5 coarse candidates (4cm / 2 deg resolution)
-        val refined = ArrayList<ScanMatchCandidate>(64)
-        for (seed in coarseTop.take(5)) {
+        // 3. Fine refinement around top 8 diverse coarse seeds (4cm / 2 deg resolution)
+        val refinedRaw = ArrayList<ScanMatchCandidate>(16)
+        for (seed in coarseTop.take(8)) {
             var bestLocal = seed
             for (dx in -2..2) {
                 val px = seed.x + dx * 0.04
@@ -1615,17 +1675,31 @@ class MiniSlamEngine(
                     }
                 }
             }
-            refined.add(bestLocal)
+            refinedRaw.add(bestLocal)
         }
-        refined.sortByDescending { it.score }
+        refinedRaw.sortByDescending { it.score }
 
-        val best = refined.first()
-        val secondDistinct = refined.firstOrNull { cand ->
-            hypot(cand.x - best.x, cand.y - best.y) > 0.30 ||
-                abs(shortestAngleDelta(best.yawDeg, cand.yawDeg)) > 25.0
-        }?.score ?: 0.0
+        // Deduplicate refined peaks that converged to the same pose basin
+        val distinctRefined = ArrayList<ScanMatchCandidate>(8)
+        for (cand in refinedRaw) {
+            val dup = distinctRefined.any { kept ->
+                hypot(cand.x - kept.x, cand.y - kept.y) <= 0.25 &&
+                    abs(shortestAngleDelta(cand.yawDeg, kept.yawDeg)) <= 22.0
+            }
+            if (!dup) distinctRefined.add(cand)
+        }
+
+        val best = distinctRefined.first()
+        val secondDistinct = distinctRefined.getOrNull(1)?.score ?: 0.0
         val margin = (best.score - secondDistinct).coerceAtLeast(0.0)
-        val okMatch = best.score >= minScore
+        val scoreOk = best.score >= minScore
+        val marginOk = secondDistinct <= 0.0 || margin >= minMargin
+        val okMatch = scoreOk && marginOk
+        val failReason = when {
+            !scoreOk -> "score_below_threshold (${round3(best.score)} < $minScore)"
+            !marginOk -> "ambiguous_match (margin=${round3(margin)} < $minMargin)"
+            else -> null
+        }
 
         ScanMatchResult(
             ok = true,
@@ -1635,8 +1709,8 @@ class MiniSlamEngine(
             margin = round3(margin),
             obstacleRays = obsBeams.size,
             freeRays = freeBeams.size,
-            reason = if (okMatch) null else "score_below_threshold (${round3(best.score)} < $minScore)",
-            topCandidates = refined.take(5).map {
+            reason = failReason,
+            topCandidates = distinctRefined.take(5).map {
                 ScanMatchCandidate(round2(it.x), round2(it.y), round1(it.yawDeg), round3(it.score))
             },
         )

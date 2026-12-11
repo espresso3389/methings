@@ -573,6 +573,7 @@ class ToolRegistry(
                 "yaw_deg" to prop("number", "Optional explicit map heading in degrees."),
                 "apply" to prop("boolean", "Whether to apply the re-aligned pose immediately (default true)."),
                 "min_score" to prop("number", "Minimum match score [0.3..0.99] required to apply (default 0.60 for scan_match, 0.74 for visual)."),
+                "min_margin" to prop("number", "For scan_match: minimum score margin above 2nd distinct pose hypothesis (default 0.03, range 0.0..0.5)."),
             ),
         ),
         tool(
@@ -1396,12 +1397,14 @@ class ToolRegistry(
                         val hintY = if (args.has("hint_y")) args.optDouble("hint_y") else (arPose?.lostY ?: arPose?.y)
                         val searchRadius = args.optDouble("search_radius_m", 0.65).coerceIn(0.20, 2.50)
                         val minScore = args.optDouble("min_score", 0.60).coerceIn(0.30, 0.99)
+                        val minMargin = args.optDouble("min_margin", 0.03).coerceIn(0.0, 0.50)
                         val sm = slamEngine.relocalizeByScanMatch(
                             beams = beams,
                             hintX = hintX,
                             hintY = hintY,
                             searchRadiusM = searchRadius,
                             minScore = minScore,
+                            minMargin = minMargin,
                         )
                         val didApply = apply && sm.applied && sm.best != null
                         if (didApply && sm.best != null) {
@@ -1425,6 +1428,7 @@ class ToolRegistry(
                                 put("mode", "scan_match")
                                 put("applied", didApply)
                                 put("min_score", minScore)
+                                put("min_margin", minMargin)
                                 put("score", sm.best?.score ?: 0.0)
                                 put("margin", sm.margin)
                                 put("obstacle_rays", sm.obstacleRays)
