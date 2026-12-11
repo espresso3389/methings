@@ -38,11 +38,11 @@ curl -fsSL https://methings.org/install.sh | bash
 <details>
 <summary>What the auto-installer does &amp; multi-device options</summary>
 
-1. Downloads and installs the latest **me.things v2** APK from [`methings.org`](https://methings.org/) and official GitHub **Termux (arm64)**.
+1. Downloads, verifies (SHA-256), and installs the latest **me.things v2** APK from [`methings.org`](https://methings.org/) along with official GitHub **Termux (arm64)** and **Shizuku** (auto-started via ADB).
 2. Automatically grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery optimization whitelist, and disables Android's Phantom Process Killer.
-3. Configures `allow-external-apps=true` in Termux and launches `me.things v2`.
+3. Configures `allow-external-apps=true` in Termux via `run-as` and verifies the live `me.things v2` service.
 4. **Multiple ADB devices connected?** The installer prompts you to pick a target interactively, or pass a specific serial via `$env:ADB_SERIAL="<id>"` (PowerShell) / `bash -s -- <id>` (macOS/Linux).
-5. Once **Shizuku** is enabled in Settings, future app updates require **zero PC/ADB** — update and auto-relaunch directly on-device or remotely over Tailscale.
+5. Grant **Shizuku** permission once in Settings to unlock **zero-PC / ADB-free** self-updates and automatic restarts directly on-device or remotely over Tailscale.
 
 </details>
 
