@@ -315,10 +315,27 @@ class LocalAdbController(private val context: Context) {
                     lastError = null
                     return@withContext Result.success("Already connected")
                 }
+                val cr = context.contentResolver
+                val autoBlockerOn = runCatching {
+                    Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
+                }.getOrDefault(false)
+                if (autoBlockerOn) {
+                    val msg = "Samsung Auto Blocker is ON (it disables Wireless Debugging). Turn Auto Blocker OFF first."
+                    lastError = msg
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                val adbWifiOn = runCatching {
+                    Settings.Global.getInt(cr, "adb_wifi_enabled", 1) == 1
+                }.getOrDefault(true)
+                if (!adbWifiOn) {
+                    val msg = "Wireless Debugging is OFF. Tap 'Open Developer Options' and turn Wireless Debugging ON."
+                    lastError = msg
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
                 val ok = if (port != null && port > 0) {
                     manager.connect("127.0.0.1", port)
                 } else {
-                    manager.autoConnect(context, 6_000L)
+                    manager.autoConnect(context, 10_000L)
                 }
                 if (!ok) {
                     val msg = "Could not find or connect to Wireless Debugging. Make sure Wi-Fi & Wireless Debugging are ON."
