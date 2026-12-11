@@ -113,8 +113,9 @@ class TailscaleController(
               curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"installed":false,"running":false,"busy":false,"backend_state":"NotInstalled","serve_url":"","error":""}' >/dev/null 2>&1
               exit 0
             fi
-            if [ ! -S "${'$'}SOCK" ] || ! pgrep -f "${'$'}TS_DIR/tailscaled" >/dev/null 2>&1; then
-              curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"installed":true,"running":false,"busy":false,"backend_state":"Stopped","serve_url":"","error":""}' >/dev/null 2>&1
+            if [ ! -S "${'$'}SOCK" ] || ! pgrep -x tailscaled >/dev/null 2>&1; then
+              LOG_TAIL=$(tail -n 4 "${'$'}TS_DIR/tailscaled.log" 2>/dev/null | tr '\n' ' ' | sed 's/"/\\"/g' | cut -c1-240 || true)
+              curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "{\"is_refresh\":true,\"installed\":true,\"running\":false,\"busy\":false,\"backend_state\":\"Stopped\",\"serve_url\":\"\",\"error\":\"${'$'}LOG_TAIL\"}" >/dev/null 2>&1
               exit 0
             fi
             ST_JSON=$("${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" status --json 2>/dev/null || echo '{}')
@@ -188,9 +189,9 @@ class TailscaleController(
             fi
 
             post_status '{"installed":true,"busy":true,"status_text":"tailscaled (userspace) を起動中...","error":""}'
-            if ! pgrep -f "${'$'}TS_DIR/tailscaled" >/dev/null 2>&1; then
+            if ! pgrep -x tailscaled >/dev/null 2>&1; then
               rm -f "${'$'}SOCK"
-              nohup "${'$'}TS_DIR/tailscaled" \
+              setsid "${'$'}TS_DIR/tailscaled" \
                 --tun=userspace-networking \
                 --statedir="${'$'}TS_DIR/state" \
                 --socket="${'$'}SOCK" \
@@ -261,9 +262,9 @@ class TailscaleController(
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             post_status() { curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "${'$'}1" >/dev/null 2>&1 || true; }
 
-            if ! pgrep -f "${'$'}TS_DIR/tailscaled" >/dev/null 2>&1; then
+            if ! pgrep -x tailscaled >/dev/null 2>&1; then
               rm -f "${'$'}SOCK"
-              nohup "${'$'}TS_DIR/tailscaled" \
+              setsid "${'$'}TS_DIR/tailscaled" \
                 --tun=userspace-networking \
                 --statedir="${'$'}TS_DIR/state" \
                 --socket="${'$'}SOCK" \
@@ -350,7 +351,7 @@ class TailscaleController(
               "${'$'}TS_DIR/tailscale" --socket="${'$'}SOCK" serve reset >/dev/null 2>&1 || true
               $logoutCmd
             fi
-            pkill -f "${'$'}TS_DIR/tailscaled" >/dev/null 2>&1 || true
+            pkill -x tailscaled >/dev/null 2>&1 || true
             rm -f "${'$'}SOCK"
             curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"installed":true,"running":false,"busy":false,"backend_state":"Stopped","serve_url":"","auth_url":"","status_text":"停止中","error":""}' >/dev/null 2>&1 || true
         """.trimIndent()
