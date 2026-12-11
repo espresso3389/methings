@@ -1,9 +1,15 @@
 package jp.espresso3389.methings.device
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +54,12 @@ class LocalAdbController(private val context: Context) {
         private const val KEY_PAIRED = "paired"
         private const val MAX_OUTPUT_BYTES = 256 * 1024
         private const val RC_MARKER = "__METHINGS_ADB_RC__"
+        const val ACTION_PAIR_REPLY = "jp.espresso3389.methings.v2.ADB_PAIR_REPLY"
+        const val EXTRA_PAIR_CODE = "adb_pair_code"
+        const val EXTRA_PAIR_HOST = "adb_pair_host"
+        const val EXTRA_PAIR_PORT = "adb_pair_port"
+        private const val NOTIF_CHANNEL_ID = "methings_adb_pairing"
+        private const val NOTIF_ID = 33399
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -57,6 +69,7 @@ class LocalAdbController(private val context: Context) {
 
     @Volatile private var lastError: String? = null
     @Volatile private var pairingMdns: AdbMdns? = null
+    @Volatile private var discoveredPairingHost: String? = null
     private val discoveredPairingPort = AtomicInteger(0)
 
     private val manager: MethingsAdbManager by lazy {
@@ -97,7 +110,12 @@ class LocalAdbController(private val context: Context) {
         runCatching {
             val mdns = AdbMdns(context, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { host: InetAddress?, port: Int ->
                 if (host != null && port > 0) {
-                    discoveredPairingPort.set(port)
+                    val hostStr = host.hostAddress
+                    val prev = discoveredPairingPort.getAndSet(port)
+                    discoveredPairingHost = hostStr
+                    if (prev != port) {
+                        showPairingInputNotification(hostStr ?: "127.0.0.1", port)
+                    }
                 }
             }
             pairingMdns = mdns
@@ -108,7 +126,77 @@ class LocalAdbController(private val context: Context) {
     fun stopPairingDiscovery() {
         runCatching { pairingMdns?.stop() }
         pairingMdns = null
+        discoveredPairingHost = null
         discoveredPairingPort.set(0)
+        cancelPairingNotification()
+    }
+
+    private fun ensureNotifChannel(nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                NOTIF_CHANNEL_ID,
+                "Wireless ADB Pairing",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Enter 6-digit Wireless Debugging pairing code without leaving Settings"
+            }
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    fun showPairingInputNotification(host: String, port: Int) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureNotifChannel(nm)
+            val remoteInput = RemoteInput.Builder(EXTRA_PAIR_CODE)
+                .setLabel("6-digit pairing code")
+                .build()
+            val replyIntent = Intent(context, AdbPairingReplyReceiver::class.java).apply {
+                action = ACTION_PAIR_REPLY
+                putExtra(EXTRA_PAIR_HOST, host)
+                putExtra(EXTRA_PAIR_PORT, port)
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val replyPi = PendingIntent.getBroadcast(context, 1, replyIntent, flags)
+            val action = NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_send,
+                "Enter pairing code",
+                replyPi,
+            ).addRemoteInput(remoteInput).build()
+
+            val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle("me.things Wireless ADB Pairing ($port)")
+                .setContentText("Tap \"Enter pairing code\" and type the 6-digit code shown on screen.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOngoing(false)
+                .addAction(action)
+                .build()
+            nm.notify(NOTIF_ID, notif)
+        }
+    }
+
+    fun showPairingResultNotification(ok: Boolean, message: String) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureNotifChannel(nm)
+            val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
+                .setSmallIcon(if (ok) android.R.drawable.checkbox_on_background else android.R.drawable.stat_notify_error)
+                .setContentTitle(if (ok) "me.things Wireless ADB Connected" else "me.things Pairing Failed")
+                .setContentText(message)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(NOTIF_ID, notif)
+        }
+    }
+
+    private fun cancelPairingNotification() {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+        }
     }
 
     fun openWirelessDebugSettings(): Result<Unit> {
@@ -123,7 +211,7 @@ class LocalAdbController(private val context: Context) {
         }
     }
 
-    suspend fun pair(port: Int?, pairingCode: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun pair(port: Int?, pairingCode: String, hostOverride: String? = null): Result<String> = withContext(Dispatchers.IO) {
         val cleanCode = pairingCode.replace(Regex("[^0-9]"), "")
         if (cleanCode.length != 6) {
             val msg = "6-digit pairing code required"
@@ -132,33 +220,42 @@ class LocalAdbController(private val context: Context) {
         }
         val targetPort = (port?.takeIf { it > 0 }) ?: discoveredPairingPort.get()
         if (targetPort <= 0) {
-            val msg = "Pairing port not found. Enter the port shown in Wireless Debugging -> Pair device with pairing code."
+            val msg = "Pairing port not found. Keep the \"Pair device with pairing code\" dialog open and reply via the notification."
             lastError = msg
             return@withContext Result.failure(IllegalArgumentException(msg))
         }
+        val candidates = linkedSetOf<String>().apply {
+            if (!hostOverride.isNullOrBlank()) add(hostOverride)
+            discoveredPairingHost?.takeIf { it.isNotBlank() }?.let { add(it) }
+            add("127.0.0.1")
+        }
         synchronized(connLock) {
-            try {
-                val ok = manager.pair("127.0.0.1", targetPort, cleanCode)
-                if (!ok) {
-                    val msg = "Pairing failed (check port $targetPort and 6-digit code)"
-                    lastError = msg
-                    return@withContext Result.failure(IllegalStateException(msg))
+            var lastEx: Exception? = null
+            var ok = false
+            for (h in candidates) {
+                try {
+                    if (manager.pair(h, targetPort, cleanCode)) {
+                        ok = true
+                        break
+                    }
+                } catch (e: Exception) {
+                    lastEx = e
                 }
-                prefs.edit()
-                    .putBoolean(KEY_PAIRED, true)
-                    .putBoolean(KEY_ENABLED, true)
-                    .apply()
-                stopPairingDiscovery()
-                lastError = null
-                // Immediately auto-connect to the active Wireless Debugging daemon
-                val connected = runCatching { manager.autoConnect(context, 6_000L) }.getOrDefault(false)
-                val msg = if (connected) "Paired & connected to Wireless ADB!" else "Paired! Tap Connect once Wireless Debugging is ON."
-                Result.success(msg)
-            } catch (e: Exception) {
-                val msg = e.message ?: e.javaClass.simpleName
-                lastError = msg
-                Result.failure(e)
             }
+            if (!ok) {
+                val msg = lastEx?.message ?: "Pairing failed on port $targetPort (keep Android's pairing dialog open!)"
+                lastError = msg
+                return@withContext Result.failure(lastEx ?: IllegalStateException(msg))
+            }
+            prefs.edit()
+                .putBoolean(KEY_PAIRED, true)
+                .putBoolean(KEY_ENABLED, true)
+                .apply()
+            stopPairingDiscovery()
+            lastError = null
+            val connected = runCatching { manager.autoConnect(context, 6_000L) }.getOrDefault(false)
+            val msg = if (connected) "Paired & connected to Wireless ADB!" else "Paired! Tap Connect once Wireless Debugging is ON."
+            Result.success(msg)
         }
     }
 

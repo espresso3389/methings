@@ -96,5 +96,9 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <receiver
+            android:name=".device.AdbPairingReplyReceiver"
+            android:exported="false" />
+
     </application>
 </manifest>
