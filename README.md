@@ -1,13 +1,110 @@
+<div align="center">
+
 # me.things v2
 
-A clean, standalone Android agent app that lets an AI inhabit your phone:
-- **USB-Serial & MicroPython (M5Stack / ESP32 / Arduino)**: First-class `usb-serial-for-android` driver support (CP210x, CH34x/CH9102, FTDI, ESP32-S3/C3 native CDC-ACM), persistent serial sessions, ESP32 DTR/RTS reset, and a built-in **MicroPython Raw REPL** client (`mpy_exec`, `mpy_put_file`, `mpy_get_file`, `mpy_list_files`, `mpy_soft_reset`).
-- **Android OS Possession**: `AccessibilityService` (UI tree inspection, tap/swipe/type, global actions, API 30+ `takeScreenshot` for vision) and `NotificationListenerService`.
-- **Minimal Standalone Agent Runtime**: Pure Kotlin + Jetpack Compose + OkHttp (Anthropic Claude & OpenAI-compatible APIs with multimodal screenshot support), running in a foreground service with zero NDK/Python/SSH/P2P bloat.
+**Turn your Android phone into the brain of an autonomous AI robot.**
 
-## Build
+[![Website](https://img.shields.io/badge/Website-methings.org-22d3ee?style=for-the-badge&logo=cloudflare&logoColor=white)](https://methings.org/)
+[![Download APK](https://img.shields.io/badge/Download-Latest%20APK-2563eb?style=for-the-badge&logo=android&logoColor=white)](https://methings.org/)
+[![Platform](https://img.shields.io/badge/Android-14%2B-34d399?style=for-the-badge&logo=android&logoColor=white)](#quick-install)
+[![Kotlin](https://img.shields.io/badge/Kotlin-JVM%20%2F%20Android-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)](#build-from-source)
+
+[Download & Releases](https://methings.org/) · [Quick Install](#quick-install) · [Capabilities](#key-capabilities) · [Architecture](#architecture) · [Build from Source](#build-from-source)
+
+</div>
+
+---
+
+**me.things v2** is a self-hosted, standalone Android agent environment that unifies **ARCore 6-DoF SLAM**, **camera & depth sensing**, **USB-Serial / MicroPython hardware control**, an **on-device QuickJS runtime**, a **LAN & Tailscale Remote Web UI**, and **Shizuku autonomous OTA self-updates** inside a single Android app.
+
+---
+
+## Quick Install
+
+Visit **[https://methings.org/](https://methings.org/)** for direct APK downloads and release notes, or run the **one-command ADB auto-installer** from your PC (enable **USB Debugging** or **Wireless Debugging** on your Android phone first):
+
+### Windows (PowerShell)
+
+```powershell
+irm https://methings.org/install.ps1 | iex
+```
+
+### macOS / Linux
+
+```bash
+curl -fsSL https://methings.org/install.sh | bash
+```
+
+<details>
+<summary>What the auto-installer does &amp; multi-device options</summary>
+
+1. Downloads and installs the latest **me.things v2** APK from [`methings.org`](https://methings.org/) and official GitHub **Termux (arm64)**.
+2. Automatically grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery optimization whitelist, and disables Android's Phantom Process Killer.
+3. Configures `allow-external-apps=true` in Termux and launches `me.things v2`.
+4. **Multiple ADB devices connected?** The installer prompts you to pick a target interactively, or pass a specific serial via `$env:ADB_SERIAL="<id>"` (PowerShell) / `bash -s -- <id>` (macOS/Linux).
+5. Once **Shizuku** is enabled in Settings, future app updates require **zero PC/ADB** — update and auto-relaunch directly on-device or remotely over Tailscale.
+
+</details>
+
+---
+
+## Key Capabilities
+
+| Area | Highlights |
+| --- | --- |
+| **ARCore 6-DoF SLAM & Submaps** | Real-time 2D occupancy grid, geo-tagged photo keyframes, 2D correlative scan matching (`slam_relocalize`), temporary submaps with deferred SE(2) map-to-map merge & visual photo cross-check (`slam_start_submap`, `slam_merge_submap`, `slam_undo_merge`), dynamic runtime tuning (`ar_slam_config`). |
+| **USB-Serial & MicroPython** | First-class `usb-serial-for-android` support (`CP210x`, `CH34x/CH9102`, `FTDI`, ESP32 native `CDC-ACM`), DTR/RTS reset, MicroPython Raw REPL (`mpy_exec`, `mpy_put_file`, `mpy_get_file`), and 20Hz closed-loop PID heading drive (`motor_pid_drive`). |
+| **On-Device QuickJS Runtime** | ES2023+ `async/await` autonomous control scripts (`run_script`), native Android Bitmap CV primitives (`img.*`), and non-blocking parallel vision callbacks (`ask_ai`). |
+| **LAN & Tailscale Remote Web UI** | Two-pane desktop/tablet dashboard with offline QR pairing, token auth, live interactive SLAM map (pan/zoom/pin previews), file browser, syntax-highlighted code viewer with line numbers, and an app-scoped userspace Tailscale tunnel (no Android VPN slot required). |
+| **Shizuku Autonomous OTA** | Standalone on-device `uid=2000` ADB shell (`shizuku_exec`) with audit logging, plus SHA-256 verified self-install & automatic relaunch (`app_self_update`) from `https://methings.org/`. |
+| **Android OS & CLI Harnesses** | `AccessibilityService` (UI tree, tap/swipe/type, screenshots), `NotificationListenerService`, camera + ML Kit OCR, sensors, and Termux CLI harness integration (Claude Code, Codex, Antigravity via local MCP). |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  User["User / Remote Browser\n(LAN or Tailscale HTTPS)"] <--> Bridge["DebugBridgeServer\n(127.0.0.1:33390)"]
+  Bridge <--> Agent["AgentRunner / MCP\n+ QuickJS ScriptEngine"]
+  Agent --> SLAM["ARCore 6-DoF SLAM\n+ MiniSlamEngine (2D Grid / Submaps)"]
+  Agent --> HW["USB-Serial / MicroPython\n(M5Stack / ESP32 / Motors)"]
+  Agent --> OS["Android OS\n(Camera / Sensors / A11y / Shizuku)"]
+  OTA["https://methings.org\n(Cloudflare Worker + KV)"] -->|"SHA-256 Verified OTA"| OS
+```
+
+### Repository Layout
+
+- [`android/`](android/) — Android 14+ application (Kotlin, Jetpack Compose, WebView Remote UI, ARCore, QuickJS, Shizuku, unit tests)
+- [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker hosting [`https://methings.org/`](https://methings.org/), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
+- [`scripts/`](scripts/) — Cross-platform ADB auto-installers (`install.ps1`, `install.sh`) and release publisher (`publish_release.ps1`)
+- [`docs/`](docs/) — Design notes and debugging guides
+
+---
+
+## Build from Source
 
 ```bash
 cd android
-./gradlew assembleDebug testDebugUnitTest
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
+
+On Windows PowerShell:
+
+```powershell
+cd android
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
+
+### Publishing an OTA Release
+
+```powershell
+# Uploads the built debug APK to https://methings.org/ and updates latest.json
+powershell -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -Notes "Release notes"
+```
+
+---
+
+<div align="center">
+  <sub>Visit <a href="https://methings.org/">methings.org</a> for the latest APK and one-command installer.</sub>
+</div>
