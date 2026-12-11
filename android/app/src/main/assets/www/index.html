@@ -1517,6 +1517,8 @@
       adb_turn_off: 'Disable ADB',
       adb_turn_on: 'Enable ADB',
       adb_re_pair_btn: 'Pair Again',
+      adb_auto_setup_btn: '⚡ 1-Tap Auto-Setup (Permissions + Termux + Ubuntu)',
+      adb_auto_setup_rerun: 'Re-run Auto-Setup',
       ts_sec: 'Tailscale (App-Scoped Tunnel)',
       ts_title: 'Secure Remote Access Anywhere (No VPN)',
       ts_wait_login: 'Needs Login',
@@ -1778,6 +1780,8 @@
       adb_turn_off: 'ADB を無効化',
       adb_turn_on: 'ADB を有効化',
       adb_re_pair_btn: '再ペアリング',
+      adb_auto_setup_btn: '⚡ 全権限＆Termux を 1 タップ自動セットアップ',
+      adb_auto_setup_rerun: '自動セットアップを再実行',
       ts_sec: 'Tailscale (me.things 専用トンネル)',
       ts_title: '外出先から安全にアクセス (VPN不要)',
       ts_wait_login: 'サインイン待ち',
@@ -3553,21 +3557,30 @@
       : tr('adb_not_paired');
     const showPair = !adb.paired || adbShowPairForm;
 
+    const allPermsOk = !!(p.accessibility && p.notifications && p.camera && p.location && p.battery && p.post_notifications && p.overlay);
+    const needsAutoSetup = !allPermsOk || !t.termux_installed || !t.external_apps_ready || !t.base_ubuntu_ready;
     const adbCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">Built-in Wireless ADB (Standalone)</div>
+            <div class="section-label">Step 1 · Built-in Wireless ADB (Zero-PC Setup)</div>
             <div class="card-title">${esc(tr('adb_title'))}</div>
           </div>
           <span class="pill ${adbPillClass}">${esc(adbPillText)}</span>
         </div>
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
-        ${!adb.enabled ? `
+        ${adb.auto_setup_error ? `<p class="muted" style="color:var(--red)">${esc(adb.auto_setup_error)}</p>` : ''}
+        ${adb.auto_setup_running ? `
+          <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(adb.auto_setup_label || tr('processing'))}</span><strong style="color:var(--green)">${adb.auto_setup_progress || 0}%</strong></div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${adb.auto_setup_progress || 10}%"></div></div>
+        ` : !adb.enabled ? `
           <p class="muted">${esc(tr('adb_disabled_desc'))}</p>
           <button class="btn emerald full" id="btnAdbToggle">${esc(tr('adb_turn_on'))}</button>
         ` : adb.ready ? `
           <p class="muted">${esc(tr('adb_ready_desc'))}</p>
+          ${needsAutoSetup
+            ? `<button class="btn emerald full" id="btnAdbAutoSetup">${esc(tr('adb_auto_setup_btn'))}</button>`
+            : `<button class="btn outline full" style="font-size:12px" id="btnAdbAutoSetup">${esc(tr('adb_auto_setup_rerun'))}</button>`}
           <div class="btn-row">
             <button class="btn cyan grow" id="btnAdbTest">${esc(tr('test_conn'))}</button>
             <button class="btn outline" id="btnAdbDisconnect">${esc(tr('adb_disconnect_btn'))}</button>
@@ -3677,13 +3690,13 @@
 
     const wrap = $('settingsContent');
     wrap.innerHTML = `
+      ${adbCardHtml}
+
       ${langCardHtml}
 
       ${remoteCardHtml}
 
       ${tailscaleCardHtml}
-
-      ${adbCardHtml}
 
       ${aiCoreCardHtml}
 
@@ -3894,6 +3907,12 @@
     };
 
     // Bind Built-in Wireless ADB actions
+    if ($('btnAdbAutoSetup')) $('btnAdbAutoSetup').onclick = async () => {
+      $('btnAdbAutoSetup').disabled = true;
+      await api('/ui/adb/auto_setup', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
     if ($('btnAdbOpenDev')) $('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if ($('btnAdbShowPair')) $('btnAdbShowPair').onclick = async () => {
       adbShowPairForm = true;

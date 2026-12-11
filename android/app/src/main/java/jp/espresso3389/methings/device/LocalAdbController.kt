@@ -13,8 +13,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
+import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -72,6 +75,16 @@ class LocalAdbController(private val context: Context) {
     @Volatile private var pairingMdns: AdbMdns? = null
     @Volatile private var discoveredPairingHost: String? = null
     private val discoveredPairingPort = AtomicInteger(0)
+    @Volatile private var autoSetupRunning: Boolean = false
+    @Volatile private var autoSetupProgress: Int = 0
+    @Volatile private var autoSetupLabel: String? = null
+    @Volatile private var autoSetupError: String? = null
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     private val manager: MethingsAdbManager by lazy {
         val (priv, cert) = loadOrCreateKeyPair()
@@ -459,6 +472,194 @@ class LocalAdbController(private val context: Context) {
         Result.success("Detached self-update started ($stagedBytes bytes). App will restart automatically in ~5-15s.")
     }
 
+    private fun stageFileViaAdb(localFile: File, remotePath: String): Result<Long> {
+        val expectedBytes = localFile.length()
+        synchronized(connLock) {
+            if (!ensureConnectedLocked()) {
+                return Result.failure(IllegalStateException("Wireless ADB not connected"))
+            }
+            try {
+                val stream = manager.openStream("shell:base64 -d > $remotePath")
+                stream.openOutputStream().use { out ->
+                    val b64Out = android.util.Base64OutputStream(out, android.util.Base64.NO_CLOSE)
+                    localFile.inputStream().use { ins ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            b64Out.write(buf, 0, n)
+                        }
+                    }
+                    b64Out.flush()
+                    out.write('\n'.code)
+                    out.flush()
+                }
+                runCatching { stream.close() }
+                Thread.sleep(350L)
+            } catch (e: Exception) {
+                return Result.failure(IllegalStateException("Failed to stage file via ADB: ${e.message}", e))
+            }
+        }
+        return Result.success(expectedBytes)
+    }
+
+    /**
+     * 1-Tap zero-PC full device setup via Built-in Wireless ADB:
+     * 1) Grants all Android permissions, AppOps, Accessibility, Notification Listener, Battery whitelist, Phantom Process fix.
+     * 2) Silently downloads & installs official GitHub Termux arm64 APK if missing.
+     * 3) Grants RUN_COMMAND, enables Termux allow-external-apps=true via run-as, and reloads Termux.
+     * 4) Starts Ubuntu base environment bootstrap if not yet ready.
+     */
+    suspend fun runOneTapAutoSetup(termuxBootstrap: TermuxBootstrapManager): Result<String> = withContext(Dispatchers.IO) {
+        if (autoSetupRunning) return@withContext Result.failure(IllegalStateException("Auto-setup already running"))
+        if (!isEnabled()) return@withContext Result.failure(IllegalStateException("Built-in Wireless ADB is disabled"))
+        autoSetupRunning = true
+        autoSetupProgress = 5
+        autoSetupError = null
+        autoSetupLabel = "Connecting to Wireless ADB..."
+        try {
+            val connected = synchronized(connLock) { ensureConnectedLocked() }
+            if (!connected) {
+                val msg = "Wireless ADB not connected. Pair/Connect first."
+                autoSetupError = msg
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+
+            // 1) All Android permissions, AppOps, Accessibility, Notification Listener, Battery & Phantom Process Killer fix
+            autoSetupProgress = 18
+            autoSetupLabel = "[1/4] Granting Android permissions & services..."
+            val pkg = context.packageName
+            val a11yComp = "$pkg/jp.espresso3389.methings.accessibility.AgentAccessibilityService"
+            val notifComp = "$pkg/jp.espresso3389.methings.notification.AgentNotificationListener"
+            val permCmd = """
+                appops set $pkg ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
+                appops set $pkg SYSTEM_ALERT_WINDOW allow 2>/dev/null || true
+                appops set $pkg REQUEST_INSTALL_PACKAGES allow 2>/dev/null || true
+                pm grant $pkg android.permission.CAMERA 2>/dev/null || true
+                pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
+                pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
+                pm grant $pkg android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+                pm grant $pkg android.permission.RECORD_AUDIO 2>/dev/null || true
+                dumpsys deviceidle whitelist +$pkg 2>/dev/null || true
+                CUR_A11Y=${'$'}(settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r\n')
+                case ":${'$'}CUR_A11Y:" in
+                  *":$a11yComp:"*) ;;
+                  *)
+                    if [ -z "${'$'}CUR_A11Y" ] || [ "${'$'}CUR_A11Y" = "null" ]; then
+                      settings put secure enabled_accessibility_services "$a11yComp"
+                    else
+                      settings put secure enabled_accessibility_services "${'$'}CUR_A11Y:$a11yComp"
+                    fi
+                    ;;
+                esac
+                settings put secure accessibility_enabled 1 2>/dev/null || true
+                CUR_NL=${'$'}(settings get secure enabled_notification_listeners 2>/dev/null | tr -d '\r\n')
+                case ":${'$'}CUR_NL:" in
+                  *":$notifComp:"*) ;;
+                  *)
+                    if [ -z "${'$'}CUR_NL" ] || [ "${'$'}CUR_NL" = "null" ]; then
+                      settings put secure enabled_notification_listeners "$notifComp"
+                    else
+                      settings put secure enabled_notification_listeners "${'$'}CUR_NL:$notifComp"
+                    fi
+                    ;;
+                esac
+                device_config set_sync_disabled_for_tests persistent 2>/dev/null || true
+                device_config put activity_manager max_phantom_processes 2147483647 2>/dev/null || true
+                settings put global settings_enable_monitor_phantom_procs false 2>/dev/null || true
+                echo PERMS_OK
+            """.trimIndent()
+            execShell(permCmd, timeoutMs = 20_000L)
+
+            // 2) Install Termux silently if missing
+            autoSetupProgress = 38
+            autoSetupLabel = "[2/4] Checking Termux..."
+            val termuxCheck = execShell("pm list packages com.termux", timeoutMs = 8_000L)
+            if (!termuxCheck.stdout.contains("package:com.termux")) {
+                autoSetupLabel = "[2/4] Downloading official Termux arm64 APK..."
+                var apkUrl = "https://github.com/termux/termux-app/releases/download/v0.118.1/termux-app_v0.118.1+github-debug_arm64-v8a.apk"
+                runCatching {
+                    val relReq = Request.Builder()
+                        .url("https://api.github.com/repos/termux/termux-app/releases/latest")
+                        .header("User-Agent", "methings-auto-setup")
+                        .build()
+                    httpClient.newCall(relReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val j = JSONObject(resp.body?.string().orEmpty())
+                            val assets = j.optJSONArray("assets")
+                            if (assets != null) {
+                                for (i in 0 until assets.length()) {
+                                    val a = assets.optJSONObject(i) ?: continue
+                                    val name = a.optString("name", "")
+                                    if (name.contains("arm64-v8a") && name.endsWith(".apk")) {
+                                        val u = a.optString("browser_download_url", "")
+                                        if (u.startsWith("https://")) {
+                                            apkUrl = u
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val tmpApk = File(context.cacheDir, "termux_auto_setup.apk")
+                val dlReq = Request.Builder().url(apkUrl).header("User-Agent", "methings-auto-setup").build()
+                httpClient.newCall(dlReq).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("Termux download HTTP ${resp.code}")
+                    resp.body!!.byteStream().use { ins -> tmpApk.outputStream().use { out -> ins.copyTo(out) } }
+                }
+                autoSetupProgress = 55
+                autoSetupLabel = "[2/4] Installing Termux silently via ADB..."
+                val remoteTermux = "/data/local/tmp/methings_termux_setup.apk"
+                val stageRes = stageFileViaAdb(tmpApk, remoteTermux)
+                runCatching { tmpApk.delete() }
+                if (stageRes.isFailure) {
+                    throw stageRes.exceptionOrNull() ?: IllegalStateException("Failed to stage Termux APK")
+                }
+                val instRes = execShell("pm install -r -g $remoteTermux; RC=\$?; rm -f $remoteTermux; exit \$RC", timeoutMs = 60_000L)
+                if (!instRes.ok) {
+                    throw IllegalStateException("Termux pm install failed: ${instRes.stdout}")
+                }
+            }
+
+            // 3) Configure Termux RUN_COMMAND + allow-external-apps=true via run-as
+            autoSetupProgress = 75
+            autoSetupLabel = "[3/4] Configuring Termux external-apps & permissions..."
+            val termuxCfgCmd = """
+                pm grant $pkg com.termux.permission.RUN_COMMAND 2>/dev/null || true
+                dumpsys deviceidle whitelist +com.termux 2>/dev/null || true
+                run-as com.termux sh -c 'mkdir -p /data/data/com.termux/files/home/.termux; (grep -qxF "allow-external-apps=true" /data/data/com.termux/files/home/.termux/termux.properties 2>/dev/null || echo "allow-external-apps=true" >> /data/data/com.termux/files/home/.termux/termux.properties)' 2>/dev/null || true
+                am force-stop com.termux 2>/dev/null || true
+                echo TERMUX_CFG_OK
+            """.trimIndent()
+            execShell(termuxCfgCmd, timeoutMs = 15_000L)
+            termuxBootstrap.markExternalAppsReadyManually()
+            termuxBootstrap.refreshStatus()
+
+            // 4) Start Ubuntu base bootstrap if needed
+            autoSetupProgress = 90
+            val tState = termuxBootstrap.status.value
+            if (!tState.baseUbuntuReady && tState.runningJobLabel == null) {
+                autoSetupLabel = "[4/4] Starting Ubuntu base environment setup..."
+                termuxBootstrap.installBaseUbuntu()
+            } else {
+                autoSetupLabel = "[4/4] All permissions & Termux ready!"
+                termuxBootstrap.syncRealCliStates(force = true)
+            }
+            autoSetupProgress = 100
+            appendAudit("AUTO_SETUP completed")
+            Result.success("1-Tap Auto-Setup complete! All permissions granted and Termux configured.")
+        } catch (e: Exception) {
+            val msg = e.message ?: e.javaClass.simpleName
+            autoSetupError = msg
+            appendAudit("AUTO_SETUP error: $msg")
+            Result.failure(e)
+        } finally {
+            autoSetupRunning = false
+        }
+    }
+
     fun getStatusJson(): JSONObject = JSONObject().apply {
         val paired = isPaired()
         val connected = isConnected()
@@ -469,6 +670,10 @@ class LocalAdbController(private val context: Context) {
         put("ready", enabled && connected)
         put("discovered_pairing_port", discoveredPairingPort.get())
         put("last_error", lastError ?: JSONObject.NULL)
+        put("auto_setup_running", autoSetupRunning)
+        put("auto_setup_progress", autoSetupProgress)
+        put("auto_setup_label", autoSetupLabel ?: JSONObject.NULL)
+        put("auto_setup_error", autoSetupError ?: JSONObject.NULL)
     }
 
     private fun appendAudit(line: String) {

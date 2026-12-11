@@ -744,6 +744,13 @@ class DebugBridgeServer(
                         .toString()
                 }
 
+                method == "POST" && path == "/ui/adb/auto_setup" -> {
+                    bgScope.launch {
+                        app.toolRegistry.localAdbController.runOneTapAutoSetup(app.termuxBootstrap)
+                    }
+                    200 to JSONObject().put("ok", true).put("started", true).toString()
+                }
+
                 method == "POST" && path == "/ui/aicore/status" -> {
                     val res = runBlocking { app.toolRegistry.aiCoreController.refreshStatus() }
                     200 to res.toString()
