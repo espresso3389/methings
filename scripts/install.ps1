@@ -10,7 +10,6 @@ param(
     [string]$Serial = $env:ADB_SERIAL,
     [string]$UpdateUrl = $(if ($env:METHINGS_UPDATE_URL) { $env:METHINGS_UPDATE_URL } else { "https://methings.org" }),
     [switch]$SkipMethingsInstall,
-    [switch]$SkipShizuku,
     [switch]$SkipUbuntu,
     [switch]$SkipTailscale,
     [switch]$SkipCliBootstrap
@@ -20,11 +19,9 @@ $ErrorActionPreference = "Stop"
 
 $Pkg = "jp.espresso3389.methings.v2"
 $TermuxPkg = "com.termux"
-$ShizukuPkg = "moe.shizuku.privileged.api"
 $A11yComp = "$Pkg/jp.espresso3389.methings.accessibility.AgentAccessibilityService"
 $NotifComp = "$Pkg/jp.espresso3389.methings.notification.AgentNotificationListener"
 $TermuxFallbackUrl = "https://github.com/termux/termux-app/releases/download/v0.118.1/termux-app_v0.118.1+github-debug_arm64-v8a.apk"
-$ShizukuFallbackUrl = "https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk"
 $McpUrl = "http://127.0.0.1:33390/mcp"
 $ProgressUrl = "http://127.0.0.1:33390/termux/progress"
 
@@ -121,37 +118,6 @@ try {
         Invoke-WebRequest -Uri $termuxUrl -OutFile $termuxApk -UseBasicParsing
         Invoke-Adb @("install", "-r", "-g", $termuxApk)
         if ($LASTEXITCODE -ne 0) { throw "adb install Termux failed" }
-    }
-
-    # 3b. Download, install & start official GitHub Shizuku APK (for standalone ADB & self-OTA)
-    $shizukuStarted = $false
-    if (-not $SkipShizuku) {
-        $hasShizuku = (Invoke-Adb @("shell", "pm", "list", "packages", $ShizukuPkg) | Out-String)
-        if ($hasShizuku -match "package:$ShizukuPkg") {
-            Write-Host "[3b/7] Shizuku already installed." -ForegroundColor Green
-        } else {
-            Write-Host "[3b/7] Downloading & installing Shizuku (GitHub release)..." -ForegroundColor Cyan
-            $shizukuUrl = $ShizukuFallbackUrl
-            try {
-                $sRel = Invoke-RestMethod -Uri "https://api.github.com/repos/RikkaApps/Shizuku/releases/latest" -Headers @{ "User-Agent" = "methings-installer" }
-                $sAsset = $sRel.assets | Where-Object { $_.name -like "*.apk" } | Select-Object -First 1
-                if ($sAsset -and $sAsset.browser_download_url) { $shizukuUrl = $sAsset.browser_download_url }
-            } catch {}
-            $shizukuApk = Join-Path $TmpDir "shizuku.apk"
-            Invoke-WebRequest -Uri $shizukuUrl -OutFile $shizukuApk -UseBasicParsing
-            Invoke-Adb @("install", "-r", "-g", $shizukuApk)
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "      [WARN] adb install Shizuku failed (exit $LASTEXITCODE); continuing..." -ForegroundColor Yellow
-            }
-        }
-        $startShizukuCmd = 'p=$(pm path moe.shizuku.privileged.api | sed "s/^package://"); d=$(dirname "$p"); if [ -x "$d/lib/arm64/libshizuku.so" ]; then "$d/lib/arm64/libshizuku.so"; elif [ -x "$d/lib/arm/libshizuku.so" ]; then "$d/lib/arm/libshizuku.so"; else exit 1; fi'
-        $szOut = (Invoke-Adb @("shell", $startShizukuCmd) 2>&1 | Out-String)
-        if ($LASTEXITCODE -eq 0) {
-            $shizukuStarted = $true
-            Write-Host "      [OK] Shizuku service started via ADB." -ForegroundColor Green
-        } else {
-            Write-Host "      [WARN] Could not auto-start Shizuku daemon ($($szOut.Trim())). You can start it in the Shizuku app." -ForegroundColor Yellow
-        }
     }
 
     # 4. Grant all Android permissions, AppOps & Phantom Process Killer fix
@@ -330,9 +296,6 @@ test -x "`$TS_DIR/tailscaled" && echo TS_READY
             }
             if ($missingPerms.Count -gt 0) {
                 $warnings += "Missing Android permissions: $($missingPerms -join ', ') (grant them in Settings)."
-            }
-            if (-not $SkipShizuku -and $st.shizuku -and (-not $st.shizuku.binder_alive)) {
-                $warnings += "Shizuku daemon is not active yet. Open Shizuku app and start via Wireless Debugging."
             }
         }
     } finally {

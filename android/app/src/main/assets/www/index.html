@@ -1507,11 +1507,9 @@
       adb_connected: 'CONNECTED',
       adb_paired: 'Paired',
       adb_not_paired: 'Not paired',
-      adb_pair_desc: 'Pair directly with Android Wireless Debugging (no Shizuku or PC needed). Enable Wireless Debugging in Developer Options, tap "Pair device with pairing code", and enter the port & 6-digit code below.',
+      adb_pair_desc: 'Tap "Open Developer Options" -> Wireless Debugging -> "Pair device with pairing code". A notification will appear automatically — enter the 6-digit code right in the notification without leaving Settings.',
       adb_open_dev_btn: 'Open Developer Options',
-      adb_port_ph: 'Pairing port (auto-detected if open)',
-      adb_code_ph: '6-digit pairing code',
-      adb_pair_btn: 'Pair & Connect',
+      adb_disabled_desc: 'Built-in Wireless ADB is disabled. Turn it back on to allow adb_exec and silent self-OTA.',
       adb_connect_desc: 'Already paired. Turn on Wireless Debugging (on Wi-Fi) and tap Connect.',
       adb_connect_btn: 'Connect Wireless ADB',
       adb_ready_desc: 'Built-in Wireless ADB (UID 2000) is connected. Supports adb_exec and silent self-OTA. All commands are audit-logged.',
@@ -1770,11 +1768,9 @@
       adb_connected: '接続中',
       adb_paired: 'ペアリング済',
       adb_not_paired: '未ペアリング',
-      adb_pair_desc: '外部アプリ（Shizuku）や PC なしで Android の「ワイヤレスデバッグ」に直接接続します。開発者オプションでワイヤレスデバッグを ON にし、「ペア設定コードによるデバイスのペア設定」のポートと 6 桁コードを入力してください。',
+      adb_pair_desc: '「開発者オプションを開く」→ ワイヤレスデバッグ →「ペア設定コードによるデバイスのペア設定」を開くと通知が自動で届きます。画面を切り替えずに通知欄へ 6 桁コードを入力してください。',
       adb_open_dev_btn: '開発者オプションを開く',
-      adb_port_ph: 'ペアリングポート（画面を開くと自動検出）',
-      adb_code_ph: '6 桁のペア設定コード',
-      adb_pair_btn: 'ペアリングして接続',
+      adb_disabled_desc: '内蔵ワイヤレス ADB は無効になっています。再度有効にすると adb_exec や自動自己 OTA 更新が使えます。',
       adb_connect_desc: 'ペアリング済みです。Wi-Fi 接続中にワイヤレスデバッグを ON にして「接続」を押してください。',
       adb_connect_btn: 'ワイヤレス ADB に接続',
       adb_ready_desc: '内蔵ワイヤレス ADB（UID 2000）接続中。adb_exec や無ダイアログ自己 OTA 更新が利用可能です（すべて監査ログに記録）。',
@@ -3567,30 +3563,24 @@
           <span class="pill ${adbPillClass}">${esc(adbPillText)}</span>
         </div>
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
-        ${adb.ready ? `
+        ${!adb.enabled ? `
+          <p class="muted">${esc(tr('adb_disabled_desc'))}</p>
+          <button class="btn emerald full" id="btnAdbToggle">${esc(tr('adb_turn_on'))}</button>
+        ` : adb.ready ? `
           <p class="muted">${esc(tr('adb_ready_desc'))}</p>
           <div class="btn-row">
             <button class="btn cyan grow" id="btnAdbTest">${esc(tr('test_conn'))}</button>
             <button class="btn outline" id="btnAdbDisconnect">${esc(tr('adb_disconnect_btn'))}</button>
             <button class="btn outline" id="btnAdbToggle">${esc(tr('adb_turn_off'))}</button>
           </div>
-        ` : showPair ? `
+        ` : !adb.paired ? `
           <p class="muted">${esc(tr('adb_pair_desc'))}</p>
-          <button class="btn outline full" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
-          <div class="btn-row">
-            <input class="field" id="adbPairPort" inputmode="numeric" placeholder="${esc(tr('adb_port_ph'))}" value="${adb.discovered_pairing_port > 0 ? adb.discovered_pairing_port : ''}" style="flex:1" />
-            <input class="field" id="adbPairCode" inputmode="numeric" maxlength="6" placeholder="${esc(tr('adb_code_ph'))}" style="flex:1" />
-          </div>
-          <div class="btn-row">
-            <button class="btn cyan grow" id="btnAdbPair">${esc(tr('adb_pair_btn'))}</button>
-            ${adb.paired ? `<button class="btn outline" id="btnAdbCancelPair">${esc(tr('cancel'))}</button>` : ''}
-          </div>
+          <button class="btn cyan full" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
         ` : `
           <p class="muted">${esc(tr('adb_connect_desc'))}</p>
           <div class="btn-row">
             <button class="btn emerald grow" id="btnAdbConnect">${esc(tr('adb_connect_btn'))}</button>
             <button class="btn outline" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
-            <button class="btn outline" id="btnAdbShowPair">${esc(tr('adb_re_pair_btn'))}</button>
           </div>
         `}
         ${adbTestOutput ? `<div class="terminal" id="adbTestTerm">${esc(adbTestOutput)}</div>` : ''}

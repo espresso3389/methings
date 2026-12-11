@@ -37,12 +37,10 @@ done
 
 PKG="jp.espresso3389.methings.v2"
 TERMUX_PKG="com.termux"
-SHIZUKU_PKG="moe.shizuku.privileged.api"
 A11Y_COMP="${PKG}/jp.espresso3389.methings.accessibility.AgentAccessibilityService"
 NOTIF_COMP="${PKG}/jp.espresso3389.methings.notification.AgentNotificationListener"
 UPDATE_URL="${METHINGS_UPDATE_URL:-https://methings.org}"
 TERMUX_FALLBACK_URL="https://github.com/termux/termux-app/releases/download/v0.118.1/termux-app_v0.118.1+github-debug_arm64-v8a.apk"
-SHIZUKU_FALLBACK_URL="https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk"
 MCP_URL="http://127.0.0.1:33390/mcp"
 PROGRESS_URL="http://127.0.0.1:33390/termux/progress"
 
@@ -157,25 +155,6 @@ else
   [ -z "$TERMUX_URL" ] && TERMUX_URL="$TERMUX_FALLBACK_URL"
   curl -fL --progress-bar "$TERMUX_URL" -o "$TMP_DIR/termux-arm64.apk"
   adb_cmd install -r -g "$TMP_DIR/termux-arm64.apk"
-fi
-
-# 3b. Download, install & start official GitHub Shizuku APK (for standalone ADB & self-OTA)
-if [ "${SKIP_SHIZUKU:-0}" != "1" ]; then
-  if adb_cmd shell pm list packages "$SHIZUKU_PKG" | grep -q "package:${SHIZUKU_PKG}"; then
-    c_ok "[3b/7] Shizuku already installed."
-  else
-    c_info "[3b/7] Downloading & installing Shizuku (GitHub release)..."
-    SHIZUKU_URL=$(curl -fsSL -H "User-Agent: methings-installer" https://api.github.com/repos/RikkaApps/Shizuku/releases/latest \
-      | grep -oE 'https://[^"]+\.apk' | head -n 1 || true)
-    [ -z "$SHIZUKU_URL" ] && SHIZUKU_URL="$SHIZUKU_FALLBACK_URL"
-    curl -fL --progress-bar "$SHIZUKU_URL" -o "$TMP_DIR/shizuku.apk"
-    adb_cmd install -r -g "$TMP_DIR/shizuku.apk" || c_warn "      [WARN] adb install Shizuku failed; continuing..."
-  fi
-  if adb_cmd shell 'p=$(pm path moe.shizuku.privileged.api | sed "s/^package://"); d=$(dirname "$p"); if [ -x "$d/lib/arm64/libshizuku.so" ]; then "$d/lib/arm64/libshizuku.so"; elif [ -x "$d/lib/arm/libshizuku.so" ]; then "$d/lib/arm/libshizuku.so"; else exit 1; fi' >/dev/null 2>&1; then
-    c_ok "      [OK] Shizuku service started via ADB."
-  else
-    c_warn "      [WARN] Could not auto-start Shizuku daemon. You can start it in the Shizuku app."
-  fi
 fi
 
 # 4. Grant all Android permissions & AppOps
