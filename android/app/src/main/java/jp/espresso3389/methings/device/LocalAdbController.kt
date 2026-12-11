@@ -268,7 +268,7 @@ class LocalAdbController(private val context: Context) {
             discoveredPairingHost?.takeIf { it.isNotBlank() }?.let { add(it) }
             add("127.0.0.1")
         }
-        synchronized(connLock) {
+        val connected = synchronized(connLock) {
             var lastEx: Exception? = null
             var ok = false
             for (h in candidates) {
@@ -292,10 +292,20 @@ class LocalAdbController(private val context: Context) {
                 .apply()
             stopPairingDiscovery()
             lastError = null
-            val connected = runCatching { manager.autoConnect(context, 6_000L) }.getOrDefault(false)
-            val msg = if (connected) "Paired & connected to Wireless ADB!" else "Paired! Tap Connect once Wireless Debugging is ON."
-            Result.success(msg)
+            runCatching { manager.autoConnect(context, 6_000L) }.getOrDefault(false)
         }
+        // Automatically collapse notification shade and bring me.things back to the foreground!
+        if (connected) {
+            runCatching {
+                val pkg = context.packageName
+                execShell(
+                    "cmd statusbar collapse 2>/dev/null || true; am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
+                    timeoutMs = 6_000L,
+                )
+            }
+        }
+        val msg = if (connected) "Paired & connected to Wireless ADB!" else "Paired! Tap Connect once Wireless Debugging is ON."
+        Result.success(msg)
     }
 
     suspend fun connect(port: Int? = null): Result<String> = withContext(Dispatchers.IO) {
