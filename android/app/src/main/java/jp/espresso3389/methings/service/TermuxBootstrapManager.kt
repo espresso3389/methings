@@ -132,8 +132,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-11"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-11 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-12"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-12 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -177,6 +177,14 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 ## On-Device Image Processing (`img.*` inside `run_script`) & Vector Charts
 - Fast native Android Bitmap CV globals (`5-30ms`, zero LLM calls): `img.info`, `img.find_color`, `img.diff`, `img.histogram_sim`, `img.crop`, `img.resize`, `img.draw`.
 - For charts/diagrams in chat replies, output a fenced ` ```svg ... ``` ` block — rendered inline in WebView!
+
+## On-Device Arduino / M5Stack C++ Compile & Flash (USB-C OTG)
+- You can compile and flash C++/Arduino firmware directly to an attached M5Stack / ESP32 from Ubuntu using `arduino-cli` + `esptool` over me.things' loopback RFC2217 bridge:
+  1. Call MCP tool `usb_serial_bridge_start()` -> exposes `rfc2217://127.0.0.1:33396` (full DTR/RTS + dynamic baud up to 460800+ bps).
+  2. Compile: `arduino-cli compile --fqbn m5stack:esp32:m5stack_atoms3 --export-binaries <sketch_dir>` (or `m5stack:esp32:m5stack_atom` for Atom Matrix).
+  3. Flash: `esptool --chip esp32s3 --port rfc2217://127.0.0.1:33396 --baud 460800 --before no-reset --after hard-reset write-flash -z 0x0 <bootloader.bin> 0x8000 <partitions.bin> 0xe000 <boot_app0.bin> 0x10000 <app.bin>`.
+     - Note: ESP32-S3 native USB boards (AtomS3) may need holding the side reset button ~2s (green LED) to enter Download Mode before flashing, and a short press afterwards to boot the new firmware.
+  4. Call `usb_serial_bridge_stop()`, then `serial_open({ baud_rate: 115200, dtr: true })` + `serial_read()` to verify live serial output!
 """
 
         const val ENABLE_EXTERNAL_APPS_CMD =
