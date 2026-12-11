@@ -261,8 +261,8 @@ function renderLandingHtml(manifest, origin) {
   const releaseSection = manifest
     ? `
       <div class="hero-actions">
-        <a class="btn primary" href="${escapeHtml(manifest.apkUrl)}">${dlSvg}<span>APK をダウンロード (${verText} · ${sizeText})</span></a>
-        <a class="btn ghost" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>GitHub</span></a>
+        <a class="btn primary" href="${escapeHtml(manifest.apkUrl)}">${dlSvg}<span>Download APK (${verText} · ${sizeText})</span></a>
+        <a class="btn ghost" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>View on GitHub</span></a>
       </div>
       <div class="release-strip">
         <span class="pill-live"><span class="dot"></span>${verText} <span class="dim">(code ${manifest.versionCode})</span></span>
@@ -272,23 +272,23 @@ function renderLandingHtml(manifest, origin) {
       <div class="hash-row">
         <span class="dim">SHA-256</span>
         <code id="apkSha">${escapeHtml(manifest.sha256)}</code>
-        <button class="mini-copy" type="button" onclick="copyText('apkSha', this)">コピー</button>
+        <button class="mini-copy" type="button" onclick="copyText('apkSha', this)">Copy</button>
       </div>
     `
     : `
       <div class="hero-actions">
-        <a class="btn ghost" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>GitHub で見る</span></a>
+        <a class="btn ghost" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>View on GitHub</span></a>
       </div>
       <p class="dim">No release has been published yet.</p>
     `;
 
   return `<!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Android端末単体で動く自律AIエージェント環境。ARCore SLAM・カメラ・USBシリアル・Tailscaleリモート・Shizuku自律OTA対応。" />
+  <meta name="description" content="Turn an Android phone into the brain of an autonomous AI robot. ARCore 6-DoF SLAM, camera, USB-Serial/MicroPython, QuickJS, LAN/Tailscale Remote UI, and Shizuku self-OTA." />
   <style>
     :root {
       --bg: #070a10;
@@ -478,17 +478,17 @@ function renderLandingHtml(manifest, origin) {
 
     <header class="hero">
       <div class="eyebrow">Android 14+ · Self-Hosted Autonomous AI Agent</div>
-      <h1>スマホを、自律AIロボットの頭脳に。</h1>
+      <h1>Turn your phone into an autonomous AI robot brain.</h1>
       <p class="sub">
-        ARCore 6-DoF SLAM・カメラ・USBシリアル（M5Stack / ESP32）・QuickJS 実行環境・LAN / Tailscale リモート UI を 1 つの Android アプリに統合。
+        ARCore 6-DoF SLAM, camera &amp; depth sensing, USB-Serial (M5Stack / ESP32), on-device QuickJS runtime, and LAN / Tailscale Remote Web UI — unified in a single Android app.
       </p>
       ${releaseSection}
     </header>
 
     <section class="card card-hi">
       <div class="sec-kicker">Quick Start · Recommended</div>
-      <h2>PC (ADB) からワンコマンド自動インストール</h2>
-      <p class="meta">Android の「開発者向けオプション」で <b>USB デバッグ</b>（またはワイヤレス デバッグ）を ON にして PC と接続し、以下を実行してください。</p>
+      <h2>One-Command ADB Auto-Install</h2>
+      <p class="meta">Enable <b>USB Debugging</b> (or Wireless Debugging) in Android Developer Options, connect your phone to your PC, and run:</p>
       <div class="term-shell">
         <div class="term-bar">
           <span class="term-dots"><i></i><i></i><i></i></span>
@@ -500,58 +500,58 @@ function renderLandingHtml(manifest, origin) {
         <div class="term-body">
           <span class="term-prompt" id="termPrompt">PS&gt;</span>
           <pre class="term-code" id="installCmd">irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
-          <button class="copy-btn" type="button" onclick="copyText('installCmd', this)">コピー</button>
+          <button class="copy-btn" type="button" onclick="copyText('installCmd', this)">Copy</button>
         </div>
       </div>
       <ol class="steps">
-        <li><code>methings.org</code> の最新 <b>me.things v2</b> APK と GitHub 公式 <b>Termux (arm64)</b> を自動ダウンロード＆インストールします。</li>
-        <li>制限付き設定・ユーザー補助・通知アクセス・カメラ／位置情報・バッテリー最適化除外・Phantom Process Killer 解除を一括設定します。</li>
-        <li>Termux の <code>allow-external-apps=true</code> を有効化し、<code>me.things v2</code> を自動起動します。</li>
-        <li>初回導入後に設定画面で <b>Shizuku</b> を ON にすると、次回からは PC（ADB）不要で端末単体から 1 タップ自己更新＆自動再起動できます。</li>
+        <li>Downloads and installs the latest <b>me.things v2</b> APK from <code>methings.org</code> and official GitHub <b>Termux (arm64)</b>.</li>
+        <li>Automatically grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery whitelist, and disables Android's Phantom Process Killer.</li>
+        <li>Configures <code>allow-external-apps=true</code> in Termux and launches <code>me.things v2</code>.</li>
+        <li>Enable <b>Shizuku</b> once in Settings to unlock 1-tap, ADB-free self-updates and automatic restarts directly on-device.</li>
       </ol>
-      ${manifest ? `<p class="meta" style="margin:12px 0 0;font-size:0.8rem">※ APK のみ手動インストール: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
+      ${manifest ? `<p class="meta" style="margin:12px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
     </section>
 
     <section class="feat-grid">
       <div class="feat">
         <span class="feat-icon">🗺️</span>
-        <h3>ARCore 6-DoF SLAM &amp; Submap</h3>
-        <p>リアルタイム 2D 占有グリッド、写真キーフレームピン、2D 相関スキャンマッチ＆一時サブマップ SE(2) 自動接合。</p>
+        <h3>ARCore 6-DoF SLAM &amp; Submaps</h3>
+        <p>Real-time 2D occupancy grids, geo-tagged photo keyframes, correlative scan matching, and deferred SE(2) submap merging.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🔌</span>
         <h3>USB-Serial / MicroPython &amp; QuickJS</h3>
-        <p>M5Stack / ESP32 と直接通信し、20Hz PID 走行やセンサー制御をオンデバイス QuickJS スクリプトで高速実行。</p>
+        <p>Talk directly to M5Stack / ESP32 boards with 20Hz PID driving, real-time sensor triggers, and on-device QuickJS scripts.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🌐</span>
-        <h3>LAN / Tailscale リモート Web UI</h3>
-        <p>PC やタブレットから QR 接続で2ペイン操作。チャット・リアルタイム SLAM マップ・コードプレビューに対応。</p>
+        <h3>LAN &amp; Tailscale Remote Web UI</h3>
+        <p>Two-pane desktop dashboard with QR pairing — chat, live SLAM map, file browser, and syntax-highlighted code preview.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">⚡</span>
-        <h3>Shizuku 自律 OTA アップデート</h3>
-        <p>SHA-256 検証付きでアプリ自身を安全に自己更新＆自動再起動。Tailscale 経由で外出先からも更新可能。</p>
+        <h3>Shizuku Autonomous OTA</h3>
+        <p>SHA-256 verified self-updates with automatic app relaunch — trigger updates locally or remotely over Tailscale with zero PC ADB.</p>
       </div>
     </section>
 
     <section class="util-row">
       <div class="card" style="margin-bottom:0">
         <div class="sec-kicker">In-App OTA Endpoint</div>
-        <h3>アプリ内アップデート URL</h3>
-        <p class="meta" style="margin-bottom:10px">me.things v2 の <b>設定 &rarr; Update Server URL</b> に指定します（初期設定済み）。</p>
+        <h3>Update Server URL</h3>
+        <p class="meta" style="margin-bottom:10px">Configured under <b>Settings &rarr; Update Server URL</b> inside me.things v2 (pre-configured by default).</p>
         <div class="url-bar">
           <code id="otaUrl">${escapeHtml(origin)}</code>
-          <button class="copy-btn" type="button" onclick="copyText('otaUrl', this)">コピー</button>
+          <button class="copy-btn" type="button" onclick="copyText('otaUrl', this)">Copy</button>
         </div>
       </div>
 
       <details class="trouble">
-        <summary>「未確認のデベロッパー」や Play プロテクトで止められた場合</summary>
+        <summary>Blocked by Play Protect or Restricted Settings?</summary>
         <ol class="steps">
-          <li>インストール警告が出たら <b>「詳細」</b>（または「詳細を表示」）をタップし、<b>「インストールする」</b> を選択してください。</li>
-          <li>Android の高度な保護機能でブロックされる場合は、<b>Google Play ストア &rarr; 右上アイコン &rarr; Play プロテクト &rarr; 右上⚙</b> を確認するか、上の <b>PC (ADB) 自動インストール</b> を使用してください。</li>
-          <li>インストール後にユーザー補助・通知アクセスが「制限付き設定」でブロックされる場合は、<b>設定 &rarr; アプリ &rarr; me.things v2 &rarr; 制限付き設定を許可</b> を有効にしてください。</li>
+          <li>If an install warning appears, tap <b>More details</b> &rarr; <b>Install anyway</b>.</li>
+          <li>If Android Advanced Protection / Play Protect blocks sideloading, check <b>Google Play Store &rarr; Profile &rarr; Play Protect &rarr; Settings</b>, or use the <b>One-Command ADB Auto-Install</b> above.</li>
+          <li>If Accessibility or Notification access is greyed out after installing, open <b>Android Settings &rarr; Apps &rarr; me.things v2 &rarr; &#8942; &rarr; Allow restricted settings</b>.</li>
         </ol>
       </details>
     </section>
@@ -588,7 +588,7 @@ function renderLandingHtml(manifest, origin) {
       if (!el || !navigator.clipboard) return;
       navigator.clipboard.writeText(el.textContent.trim()).then(() => {
         const orig = btn.textContent;
-        btn.textContent = '✓ コピー済';
+        btn.textContent = '✓ Copied';
         setTimeout(() => { btn.textContent = orig; }, 1500);
       }).catch(() => {});
     }
