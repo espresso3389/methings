@@ -1,4 +1,4 @@
-﻿<#
+#
 .SYNOPSIS
     me.things v2 — One-command full Android + Termux + Claude/Codex + MCP installer (Windows PowerShell)
 

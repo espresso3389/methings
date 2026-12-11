@@ -10,7 +10,7 @@ fs.mkdirSync(outDir, { recursive: true });
 for (const name of ["install.ps1", "install.sh"]) {
   const src = path.join(repoScripts, name);
   const dst = path.join(outDir, name);
-  let text = fs.readFileSync(src, "utf8");
+  let text = fs.readFileSync(src, "utf8").replace(/^\uFEFF/, "");
   if (name.endsWith(".sh")) {
     text = text.replace(/\r\n/g, "\n");
   }
