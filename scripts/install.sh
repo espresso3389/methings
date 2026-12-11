@@ -2,9 +2,38 @@
 # me.things v2 — One-command full Android + Termux + Claude/Codex + MCP installer (Linux / macOS)
 # Usage:
 #   curl -fsSL https://methings.org/install.sh | bash
+#   curl -fsSL https://methings.org/install.sh | bash -s -- <device_serial>
+#   curl -fsSL https://methings.org/install.sh | bash -s -- -s <device_serial>
 # Optional env vars:
 #   ADB_SERIAL=<serial>   METHINGS_UPDATE_URL=<url>   SKIP_METHINGS_INSTALL=1   SKIP_CLI_BOOTSTRAP=1
 set -euo pipefail
+
+SERIAL="${ADB_SERIAL:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s|--serial)
+      if [ $# -lt 2 ]; then echo "Missing argument for $1" >&2; exit 1; fi
+      SERIAL="$2"
+      shift 2
+      ;;
+    --serial=*)
+      SERIAL="${1#*=}"
+      shift
+      ;;
+    -h|--help)
+      echo "Usage: install.sh [-s <device_serial> | <device_serial>]"
+      exit 0
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+    *)
+      if [ -z "$SERIAL" ]; then SERIAL="$1"; fi
+      shift
+      ;;
+  esac
+done
 
 PKG="jp.espresso3389.methings.v2"
 TERMUX_PKG="com.termux"
@@ -32,9 +61,48 @@ if [ -z "$ADB_BIN" ]; then
   exit 1
 fi
 
-SERIAL="${ADB_SERIAL:-}"
 if [ -z "$SERIAL" ]; then
-  SERIAL=$("$ADB_BIN" devices | awk '$2=="device" {print $1; exit}')
+  DEV_SERIALS=()
+  DEV_LABELS=()
+  while IFS= read -r line; do
+    id=$(printf '%s\n' "$line" | awk '$2=="device" {print $1}')
+    if [ -n "$id" ]; then
+      model=$(printf '%s\n' "$line" | sed -nE 's/.*model:([^ ]+).*/\1/p')
+      DEV_SERIALS+=("$id")
+      if [ -n "$model" ]; then
+        DEV_LABELS+=("${id}  (${model})")
+      else
+        DEV_LABELS+=("${id}")
+      fi
+    fi
+  done < <("$ADB_BIN" devices -l)
+
+  COUNT=${#DEV_SERIALS[@]}
+  if [ "$COUNT" -eq 1 ]; then
+    SERIAL="${DEV_SERIALS[0]}"
+  elif [ "$COUNT" -gt 1 ]; then
+    echo ""
+    c_warn "Multiple ADB devices detected:"
+    for i in "${!DEV_LABELS[@]}"; do
+      printf '  [%d] %s\n' "$((i + 1))" "${DEV_LABELS[$i]}"
+    done
+    if [ -r /dev/tty ]; then
+      printf 'Select target device [1-%d] (default 1): ' "$COUNT" >/dev/tty
+      IFS= read -r choice </dev/tty || choice=""
+      if [ -z "$choice" ]; then
+        idx=0
+      elif [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "$COUNT" ]; then
+        idx=$((choice - 1))
+      else
+        c_err "Invalid selection: '$choice'. Pass serial via: bash -s -- <device_serial>"
+        exit 1
+      fi
+      SERIAL="${DEV_SERIALS[$idx]}"
+    else
+      c_err "Non-interactive shell with multiple devices. Pass serial via: bash -s -- <device_serial> or ADB_SERIAL=<serial>"
+      exit 1
+    fi
+  fi
 fi
 if [ -z "$SERIAL" ]; then
   c_err "No authorized ADB device found. Enable USB/Wireless debugging and connect your Android phone."

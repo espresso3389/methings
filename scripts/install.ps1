@@ -4,9 +4,12 @@
 
 .EXAMPLE
     irm https://methings.org/install.ps1 | iex
+    $env:ADB_SERIAL="<device_serial>"; irm https://methings.org/install.ps1 | iex
+    .\scripts\install.ps1 <device_serial>
     .\scripts\install.ps1 -Serial <device_serial>
 #>
 param(
+    [Parameter(Position = 0)]
     [string]$Serial = $env:ADB_SERIAL,
     [string]$UpdateUrl = $(if ($env:METHINGS_UPDATE_URL) { $env:METHINGS_UPDATE_URL } else { "https://methings.org" }),
     [switch]$SkipMethingsInstall,
@@ -34,8 +37,34 @@ if (-not $AdbBin) {
 }
 
 if (-not $Serial) {
-    $devLine = (& $AdbBin devices | Select-String "\tdevice$" | Select-Object -First 1)
-    if ($devLine) { $Serial = ($devLine.ToString() -replace "\tdevice$", "").Trim() }
+    $devices = @()
+    foreach ($line in (& $AdbBin devices -l)) {
+        if ($line -match '^(\S+)\s+device(?:\s+(.*))?$') {
+            $id = $Matches[1].Trim()
+            $meta = if ($Matches[2]) { $Matches[2].Trim() } else { "" }
+            $model = if ($meta -match 'model:(\S+)') { $Matches[1] } else { "" }
+            $devices += [PSCustomObject]@{ Serial = $id; Model = $model }
+        }
+    }
+    if ($devices.Count -eq 1) {
+        $Serial = $devices[0].Serial
+    } elseif ($devices.Count -gt 1) {
+        Write-Host ""
+        Write-Host "Multiple ADB devices detected:" -ForegroundColor Yellow
+        for ($i = 0; $i -lt $devices.Count; $i++) {
+            $label = if ($devices[$i].Model) { "$($devices[$i].Serial)  ($($devices[$i].Model))" } else { $devices[$i].Serial }
+            Write-Host ("  [{0}] {1}" -f ($i + 1), $label)
+        }
+        $choice = Read-Host "Select target device [1-$($devices.Count)] (default 1)"
+        if ([string]::IsNullOrWhiteSpace($choice)) {
+            $idx = 0
+        } elseif ($choice -match '^\d+$' -and [int]$choice -ge 1 -and [int]$choice -le $devices.Count) {
+            $idx = [int]$choice - 1
+        } else {
+            throw "Invalid selection: '$choice'. Re-run with -Serial <device_serial>."
+        }
+        $Serial = $devices[$idx].Serial
+    }
 }
 if (-not $Serial) {
     throw "No authorized ADB device found. Enable USB/Wireless debugging and connect your Android phone."

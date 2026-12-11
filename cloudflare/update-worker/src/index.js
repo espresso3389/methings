@@ -509,7 +509,8 @@ function renderLandingHtml(manifest, origin) {
         <li>Configures <code>allow-external-apps=true</code> in Termux and launches <code>me.things v2</code>.</li>
         <li>Enable <b>Shizuku</b> once in Settings to unlock 1-tap, ADB-free self-updates and automatic restarts directly on-device.</li>
       </ol>
-      ${manifest ? `<p class="meta" style="margin:12px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
+      <p class="meta" style="margin:12px 0 0;font-size:0.8rem">Multiple devices connected? The installer prompts you to pick one interactively, or pass a device ID via <code>$env:ADB_SERIAL="&lt;id&gt;"</code> (PowerShell) / <code>bash -s -- &lt;id&gt;</code> (macOS/Linux).</p>
+      ${manifest ? `<p class="meta" style="margin:6px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
     </section>
 
     <section class="feat-grid">
