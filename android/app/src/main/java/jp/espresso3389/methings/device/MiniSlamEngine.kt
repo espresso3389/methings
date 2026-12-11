@@ -449,7 +449,11 @@ class MiniSlamEngine(
      * discards any corrupted cells/trail/photos painted during the fall, and records a LostMarker at
      * the clean last-known pose. Returns the clean pose `(x, y, yawDeg)`.
      */
-    fun recordLostAndRollback(rollbackMs: Long = 2_000L, reason: String = "tracking_lost"): Triple<Double, Double, Double> =
+    fun recordLostAndRollback(
+        rollbackMs: Long = 2_000L,
+        reason: String = "tracking_lost",
+        tipObstacleDistM: Double = 0.24,
+    ): Triple<Double, Double, Double> =
         synchronized(lock) {
             val now = System.currentTimeMillis()
             val targetTs = now - rollbackMs.coerceIn(0L, 4_000L)
@@ -483,13 +487,12 @@ class MiniSlamEngine(
                 )
                 if (lostMarkers.size > 30) lostMarkers.removeAt(0)
             }
-            if (reason == "tipped_over") {
-                // Mark ~18cm..30cm ahead of the tip-over spot as OBSTACLE so frontier & BFS navigation avoid it!
+            if (reason == "tipped_over" && tipObstacleDistM > 0.05) {
                 val rad = Math.toRadians(robotYawDeg)
                 val fx = sin(rad)
                 val fy = cos(rad)
                 val curCell = toCell(robotX, robotY)
-                for (d in doubleArrayOf(0.18, 0.30)) {
+                for (d in doubleArrayOf(tipObstacleDistM * 0.75, tipObstacleDistM)) {
                     val obsCell = toCell(robotX + fx * d, robotY + fy * d)
                     if (obsCell != curCell) {
                         grid[obsCell] = CellState.OBSTACLE

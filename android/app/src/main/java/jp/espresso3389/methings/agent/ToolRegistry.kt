@@ -597,6 +597,21 @@ class ToolRegistry(
             obj(),
         ),
         tool(
+            "ar_slam_config",
+            "Get or dynamically tune ARCore SLAM depth band, overhang clearance, tip-over threshold, rollback window, and relocalization thresholds at runtime from JS/agent scripts (no hardcoded robot geometry).",
+            obj(
+                "depth_top_frac" to prop("number", "Top of portrait depth band [0.02..0.45] (lower catches higher overhangs, default 0.12)."),
+                "depth_bottom_frac" to prop("number", "Bottom of portrait depth band [0.25..0.88] (excludes chassis/floor, default 0.56)."),
+                "depth_upper_min_m" to prop("number", "Min valid obstacle distance in upper depth band in meters (default 0.24)."),
+                "depth_mid_min_m" to prop("number", "Min valid obstacle distance in mid depth band in meters (default 0.32)."),
+                "tip_obstacle_dist_m" to prop("number", "Distance ahead of tip-over spot to mark as OBSTACLE in meters (0 to disable, default 0.24)."),
+                "lost_rollback_ms" to prop("integer", "Map rollback duration in ms on tip/tracking-loss [0..4000] (default 2000)."),
+                "tip_angle_deg" to prop("number", "Pitch/roll angle threshold for tip-over detection [20..80] (default 45)."),
+                "tip_debounce_frames" to prop("integer", "Consecutive frames required to latch tip-over [1..10] (default 3)."),
+                "relocalize_low_kf_min_score" to prop("number", "Min visual match score when <4 keyframes exist [0.5..0.98] (default 0.84)."),
+            ),
+        ),
+        tool(
             "sensor_list",
             "List available hardware sensors on this Android device (accelerometer, gyroscope, light, pressure, etc.).",
             obj(),
@@ -1384,8 +1399,8 @@ class ToolRegistry(
                                 err(call, "Failed to capture live camera frame for relocalization")
                             } else {
                                 val requestedMinScore = args.optDouble("min_score", 0.74).coerceIn(0.3, 0.99)
-                                // Require stricter visual match when map has very few keyframes (< 4) to prevent false snaps
-                                val minScore = if (kfs.size < 4) maxOf(requestedMinScore, 0.84) else requestedMinScore
+                                val lowKfFloor = arCoreSlam.runtimeConfig.relocalizeLowKfMinScore
+                                val minScore = if (kfs.size < 4) maxOf(requestedMinScore, lowKfFloor) else requestedMinScore
                                 val curYaw = if (arCoreSlam.isRunning) arCoreSlam.getCurrentPose().yawDeg else null
                                 val maxYawDiff = args.optDouble("max_yaw_diff_deg", 75.0).coerceIn(15.0, 180.0)
                                 val scored = try {
@@ -1469,6 +1484,10 @@ class ToolRegistry(
                 "ar_slam_stop" -> {
                     arCoreSlam.stop()
                     ok(call, JSONObject().put("stopped", true).toString())
+                }
+
+                "ar_slam_config" -> {
+                    ok(call, arCoreSlam.updateRuntimeConfig(args).toString())
                 }
 
                 "sensor_list" -> {

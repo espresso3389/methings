@@ -48,6 +48,29 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.round
 
+data class SlamRuntimeConfig(
+    val depthTopFrac: Double = 0.12,
+    val depthBottomFrac: Double = 0.56,
+    val depthUpperMinM: Double = 0.24,
+    val depthMidMinM: Double = 0.32,
+    val tipObstacleDistM: Double = 0.24,
+    val lostRollbackMs: Long = 2_000L,
+    val tipAngleDeg: Double = 45.0,
+    val tipDebounceFrames: Int = 3,
+    val relocalizeLowKfMinScore: Double = 0.84,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("depth_top_frac", depthTopFrac)
+        .put("depth_bottom_frac", depthBottomFrac)
+        .put("depth_upper_min_m", depthUpperMinM)
+        .put("depth_mid_min_m", depthMidMinM)
+        .put("tip_obstacle_dist_m", tipObstacleDistM)
+        .put("lost_rollback_ms", lostRollbackMs)
+        .put("tip_angle_deg", tipAngleDeg)
+        .put("tip_debounce_frames", tipDebounceFrames)
+        .put("relocalize_low_kf_min_score", relocalizeLowKfMinScore)
+}
+
 data class ArSlamSnapshot(
     val running: Boolean = false,
     val trackingState: String = "STOPPED",
@@ -169,6 +192,28 @@ class ArCoreSlamEngine(
     private val lastFanBeams = DoubleArray(11) { Double.NaN }
     private val bumpLock = Any()
     private val bumpDetector = BumpDetector()
+
+    @Volatile
+    var runtimeConfig: SlamRuntimeConfig = SlamRuntimeConfig()
+        private set
+
+    fun updateRuntimeConfig(args: JSONObject): JSONObject {
+        val cur = runtimeConfig
+        val top = args.optDouble("depth_top_frac", cur.depthTopFrac).coerceIn(0.02, 0.45)
+        val bot = args.optDouble("depth_bottom_frac", cur.depthBottomFrac).coerceIn(top + 0.10, 0.88)
+        runtimeConfig = SlamRuntimeConfig(
+            depthTopFrac = top,
+            depthBottomFrac = bot,
+            depthUpperMinM = args.optDouble("depth_upper_min_m", cur.depthUpperMinM).coerceIn(0.12, 0.80),
+            depthMidMinM = args.optDouble("depth_mid_min_m", cur.depthMidMinM).coerceIn(0.15, 1.00),
+            tipObstacleDistM = args.optDouble("tip_obstacle_dist_m", cur.tipObstacleDistM).coerceIn(0.0, 0.80),
+            lostRollbackMs = args.optLong("lost_rollback_ms", cur.lostRollbackMs).coerceIn(0L, 4_000L),
+            tipAngleDeg = args.optDouble("tip_angle_deg", cur.tipAngleDeg).coerceIn(20.0, 80.0),
+            tipDebounceFrames = args.optInt("tip_debounce_frames", cur.tipDebounceFrames).coerceIn(1, 10),
+            relocalizeLowKfMinScore = args.optDouble("relocalize_low_kf_min_score", cur.relocalizeLowKfMinScore).coerceIn(0.50, 0.98),
+        )
+        return runtimeConfig.toJson()
+    }
 
     @Volatile
     private var workerThread: Thread? = null
@@ -439,11 +484,13 @@ class ArCoreSlamEngine(
             fun triggerLocalizationLost(reason: String, isTip: Boolean) {
                 if (isTip) wasTippedFlag = true
                 if (!localizationLostFlag) {
+                    val cfg = runtimeConfig
                     localizationLostFlag = true
                     lostReasonVal = reason
                     val (cleanX, cleanY, cleanYaw) = slamEngine.recordLostAndRollback(
-                        rollbackMs = 2_000L,
+                        rollbackMs = cfg.lostRollbackMs,
                         reason = reason,
+                        tipObstacleDistM = cfg.tipObstacleDistM,
                     )
                     lostXVal = cleanX
                     lostYVal = cleanY
@@ -497,7 +544,8 @@ class ArCoreSlamEngine(
                     // Offset by +90 deg so upright portrait = ~0 deg roll!
                     val rawRollDeg = Math.toDegrees(asin(rightAxis[1].toDouble().coerceIn(-1.0, 1.0)))
                     val rollDeg = ((rawRollDeg + 90.0 + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
-                    val tipped = abs(pitchDeg) > 45.0 || abs(rollDeg) > 45.0
+                    val cfgNow = runtimeConfig
+                    val tipped = abs(pitchDeg) > cfgNow.tipAngleDeg || abs(rollDeg) > cfgNow.tipAngleDeg
 
                     if (!anchorInitialized) {
                         anchorInitialized = true
@@ -631,7 +679,7 @@ class ArCoreSlamEngine(
                         baselineZ = baselineZ * 0.96 + rawZ * 0.04
                     }
                     tippedStreak = if (tipped) tippedStreak + 1 else 0
-                    val confirmedTipped = tippedStreak >= 3
+                    val confirmedTipped = tippedStreak >= cfgNow.tipDebounceFrames
                     if (confirmedTipped) {
                         lastTippedMs = now
                         triggerLocalizationLost("tipped_over", isTip = true)
@@ -911,12 +959,15 @@ class ArCoreSlamEngine(
             egoMask.updateOnMotion(grid)
         }
 
-        // Portrait rear camera (90 deg CW):
-        //   sensor X (0..w) -> portrait Top..Bottom (0.12..0.56 catches BOTH low head-height overhangs
-        //   up to ~20cm tall AND chair legs/boxes while avoiding bottom chassis wires & floor glare)
+        // Portrait rear camera (90 deg CW), configurable via ar_slam_config:
+        //   sensor X (0..w) -> portrait Top..Bottom (depthTopFrac..depthBottomFrac)
         //   sensor Y (0..h) -> portrait Right..Left (so small sy = RIGHT, large sy = LEFT)
-        val sxStart = (w * 0.12).toInt().coerceIn(0, w - 1)
-        val sxEnd = (w * 0.56).toInt().coerceIn(sxStart + 1, w)
+        val cfg = runtimeConfig
+        val sxStart = (w * cfg.depthTopFrac).toInt().coerceIn(0, w - 1)
+        val sxEnd = (w * cfg.depthBottomFrac).toInt().coerceIn(sxStart + 1, w)
+        val sxMidSplit = (w * ((cfg.depthTopFrac + cfg.depthBottomFrac) * 0.5)).toInt()
+        val upperMinMm = (cfg.depthUpperMinM * 1000.0).toInt()
+        val midMinMm = (cfg.depthMidMinM * 1000.0).toInt()
         val sy1 = (h * 0.12).toInt().coerceIn(0, h - 1)
         val sy2 = (h * 0.37).toInt().coerceIn(sy1 + 1, h)
         val sy3 = (h * 0.63).toInt().coerceIn(sy2 + 1, h)
@@ -943,8 +994,7 @@ class ArCoreSlamEngine(
                     if (offset + 1 < buf.limit()) {
                         val sample = buf.getShort(offset).toInt() and 0xFFFF
                         val mm = sample and 0x1FFF
-                        // Catch close overhangs (>= 24cm) in upper band and obstacles >= 32cm in mid band
-                        val minMm = if (sx < (w * 0.30).toInt()) 240 else 320
+                        val minMm = if (sx < sxMidSplit) upperMinMm else midMinMm
                         if (mm in minMm..5000) {
                             val m = mm / 1000.0
                             fanBins[fanIdx].add(m)
