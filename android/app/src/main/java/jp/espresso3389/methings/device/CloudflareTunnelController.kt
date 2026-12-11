@@ -219,12 +219,16 @@ class CloudflareTunnelController(
             nohup bash "${'$'}SUP" </dev/null >/dev/null 2>&1 &
             echo ${'$'}! > "${'$'}SUP_PIDF"
 
-            # 4) Wait up to 25s for initial Quick Tunnel URL
+            # 4) Disable ERR trap before polling for URL so transient missing file never triggers false error
+            trap - ERR
+            set +e
             for _ in $(seq 1 50); do
-              U=$(cat "${'$'}URLF" 2>/dev/null | tr -d '\r\n' || true)
-              if [ -n "${'$'}U" ]; then
-                post_status "{\"installed\":true,\"running\":true,\"busy\":false,\"tunnel_url\":\"${'$'}U\",\"status_text\":\"ONLINE\",\"error\":\"\"}"
-                exit 0
+              if [ -f "${'$'}URLF" ]; then
+                U=$(tr -d '\r\n' < "${'$'}URLF" 2>/dev/null || true)
+                if [ -n "${'$'}U" ]; then
+                  post_status "{\"installed\":true,\"running\":true,\"busy\":false,\"tunnel_url\":\"${'$'}U\",\"status_text\":\"ONLINE\",\"error\":\"\"}"
+                  exit 0
+                fi
               fi
               sleep 0.5
             done
