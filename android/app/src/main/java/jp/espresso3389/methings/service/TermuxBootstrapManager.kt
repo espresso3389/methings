@@ -944,7 +944,11 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
      */
     fun onOpenUrlRequest(url: String, code: String? = null): Boolean {
         if (url.isBlank() && code.isNullOrBlank()) return false
-        val cleanUrl = url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val cleanUrl = url
+            .replace(Regex("\u001B\\[[0-9;?]*[A-Za-z]"), "")
+            .trim()
+            .split(Regex("\\s+"))
+            .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
         _status.value = _status.value.copy(
             pendingAuthUrl = cleanUrl ?: _status.value.pendingAuthUrl,
             pendingDeviceCode = code ?: _status.value.pendingDeviceCode,
@@ -1717,7 +1721,7 @@ EOF
             mkdir -p "${'$'}HOME/.local/bin"
             cat <<'EOF' > "${'$'}HOME/.local/bin/methings-open"
 #!/bin/sh
-URL="${'$'}1"
+URL="${'$'}(printf '%s' "${'$'}1" | awk '{print ${'$'}1}')"
 if [ -n "${'$'}URL" ]; then
   curl -sS -X POST "$OPEN_URL_ENDPOINT" -H 'Content-Type: application/json' \
     -d "{\"url\":\"${'$'}URL\"}" >/dev/null 2>&1 || true
