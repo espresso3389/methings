@@ -1,13 +1,10 @@
+﻿# me.things v2 — One-command full Android + Termux + Claude/Codex + MCP installer (Windows PowerShell)
 #
-.SYNOPSIS
-    me.things v2 — One-command full Android + Termux + Claude/Codex + MCP installer (Windows PowerShell)
-
-.EXAMPLE
-    irm https://methings.org/install.ps1 | iex
-    $env:ADB_SERIAL="<device_serial>"; irm https://methings.org/install.ps1 | iex
-    .\scripts\install.ps1 <device_serial>
-    .\scripts\install.ps1 -Serial <device_serial>
-#>
+# Examples:
+#   irm https://methings.org/install.ps1 | iex
+#   $env:ADB_SERIAL="<device_serial>"; irm https://methings.org/install.ps1 | iex
+#   .\scripts\install.ps1 <device_serial>
+#   .\scripts\install.ps1 -Serial <device_serial>
 param(
     [Parameter(Position = 0)]
     [string]$Serial = $env:ADB_SERIAL,
