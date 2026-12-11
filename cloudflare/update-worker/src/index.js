@@ -13,6 +13,9 @@
 
 import installPs1 from "./generated/install.ps1";
 import installSh from "./generated/install.sh";
+import ogpPng from "./assets/ogp.png";
+
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#070a10"/><rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="url(#g)" fill-opacity="0.22" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.5"/><rect x="7" y="7" width="18" height="18" rx="4.5" fill="none" stroke="#22d3ee" stroke-width="2"/><circle cx="13" cy="14" r="1.5" fill="#22d3ee"/><circle cx="19" cy="14" r="1.5" fill="#22d3ee"/><path d="M12.5 19.5c1.8 1.2 5.2 1.2 7 0" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/></svg>`;
 
 const LATEST_KEY = "latest.json";
 
@@ -27,6 +30,27 @@ export default {
 
     if (request.method === "GET" && path === "/") {
       return handleLandingPage(url, env);
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/ogp.png") {
+      return new Response(request.method === "HEAD" ? null : ogpPng, {
+        status: 200,
+        headers: {
+          "content-type": "image/png",
+          "cache-control": "public, max-age=86400",
+          ...corsHeaders(),
+        },
+      });
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/favicon.svg") {
+      return new Response(request.method === "HEAD" ? null : FAVICON_SVG, {
+        status: 200,
+        headers: {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "cache-control": "public, max-age=86400",
+        },
+      });
     }
 
     if (request.method === "GET" && path === "/install.ps1") {
@@ -289,6 +313,23 @@ function renderLandingHtml(manifest, origin) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
   <meta name="description" content="Turn an Android phone into the brain of an autonomous AI robot with zero PC required. Built-in Wireless ADB Easy Setup, ARCore 6-DoF SLAM, USB-Serial/MicroPython/ESP32 flashing, QuickJS + AICore, and unified LAN/Tailscale Remote Web UI." />
+  <meta name="theme-color" content="#070a10" />
+  <link rel="canonical" href="${escapeHtml(origin)}/" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="me.things" />
+  <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI robot brain" />
+  <meta property="og:description" content="Self-hosted Android 14+ AI agent with Zero-PC Easy Setup, Built-in Wireless ADB, ARCore 6-DoF SLAM, USB-Serial / ESP32 flashing, QuickJS + AICore, and unified LAN &amp; Tailscale Remote Web UI." />
+  <meta property="og:url" content="${escapeHtml(origin)}/" />
+  <meta property="og:image" content="${escapeHtml(origin)}/ogp.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="me.things v2 — Autonomous Android AI Agent" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="me.things v2 — Turn your phone into an autonomous AI robot brain" />
+  <meta name="twitter:description" content="Self-hosted Android 14+ AI agent with Zero-PC Easy Setup, Built-in Wireless ADB, ARCore 6-DoF SLAM, USB-Serial / ESP32 flashing, and unified LAN &amp; Tailscale Remote Web UI." />
+  <meta name="twitter:image" content="${escapeHtml(origin)}/ogp.png" />
   <style>
     :root {
       --bg: #070a10;
