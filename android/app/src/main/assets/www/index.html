@@ -2360,17 +2360,19 @@
           <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'LAN ON' : 'ローカルのみ'}</span>
         </div>
         ${r.enabled ? (r.lan_ip ? `
-          <div class="qr-box">
-            <img class="qr-img" src="/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}" alt="Remote QR" />
-            <div class="url-box" id="remoteUrlText">${esc(r.url)}</div>
-            <div class="btn-row" style="width:100%">
-              <button class="btn cyan grow" id="btnCopyRemoteUrl">URLをコピー</button>
-              <button class="btn outline" id="btnRotateToken" title="アクセストークンを再発行">🔄 再発行</button>
-            </div>
+          <div class="url-box" id="remoteUrlText">${esc(r.url)}</div>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnCopyRemoteUrl">URLをコピー</button>
+            <button class="icon-btn" id="btnShowLanQr" title="QR コードを表示">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+            </button>
+            <button class="icon-btn" id="btnRotateToken" title="アクセストークンを再発行">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
           </div>
-          <p class="muted">同じ Wi-Fi 上の PC やスマホで QR コードを読み取ると、そのままチャットと 2ペイン部屋マップを操作できます。</p>
+          <p class="muted">同じ Wi-Fi 上の PC やスマホからチャットと 2ペイン部屋マップを操作できます。</p>
         ` : `<p class="muted" style="color:var(--amber)">Wi-Fi IP が取得できません。Wi-Fi に接続した状態で再度ご確認ください。</p>`) : `
-          <p class="muted">通常は端末内 (127.0.0.1) のみ待受します。ON にすると同一 Wi-Fi からブラウザで操作でき、QR コードが表示されます。</p>
+          <p class="muted">通常は端末内 (127.0.0.1) のみ待受します。ON にすると同一 Wi-Fi からブラウザで操作できます。</p>
         `}
         <button class="btn ${r.enabled ? 'outline' : 'emerald'} full" id="btnToggleRemote">
           ${r.enabled ? 'LAN リモートアクセスを OFF にする' : 'LAN リモートアクセスを ON にする'}
@@ -2415,7 +2417,7 @@
           <p class="muted">Shizuku (${esc(sz.mode)}, uid=${esc(sz.uid)}) が利用可能です。すべての実行コマンドは監査ログに記録されます。</p>
           <div class="btn-row">
             <button class="btn ${sz.enabled ? 'outline' : 'emerald'} grow" id="btnSzToggle">${sz.enabled ? 'Shizuku 実行を OFF' : 'Shizuku 実行を ON'}</button>
-            ${sz.enabled ? `<button class="btn cyan" id="btnSzTest">疎通テスト</button>` : ''}
+            ${sz.enabled ? `<button class="btn cyan" id="btnSzTest">疎通確認</button>` : ''}
           </div>
           ${shizukuTestOutput ? `<div class="terminal" id="szTestTerm">${esc(shizukuTestOutput)}</div>` : ''}
         `}
@@ -2447,14 +2449,16 @@
           <p class="muted" style="color:var(--cyan)">${esc(ts.status_text || '処理中...')}</p>
           ${ts.auth_url ? `<a class="btn cyan full" href="${esc(ts.auth_url)}" target="_blank">ブラウザでサインインを開く</a>` : ''}
         ` : ts.online ? `
-          <div class="qr-box">
-            <img class="qr-img" src="/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}" alt="Tailscale QR" />
-            <div class="url-box">${esc(ts.url)}</div>
-            <div class="btn-row" style="width:100%">
-              <button class="btn cyan grow" id="btnCopyTsUrl">URLをコピー</button>
-              <button class="btn outline" id="btnTsStop">停止</button>
-              <button class="btn outline" id="btnTsLogout" title="Tailscale ログアウト">ログアウト</button>
-            </div>
+          <div class="url-box">${esc(ts.url)}</div>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnCopyTsUrl">URLをコピー</button>
+            <button class="icon-btn" id="btnShowTsQr" title="QR コードを表示">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+            </button>
+            <button class="btn outline" id="btnTsStop">停止</button>
+            <button class="icon-btn amber" id="btnTsLogout" title="Tailscale ログアウト">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
           </div>
           <p class="muted">他のアプリに VPN を通さず、me.things (33390) だけをあなたの Tailnet へ公開しています（トークン認証併用）。</p>
         ` : !ts.installed ? `
@@ -2517,7 +2521,32 @@
       </div>
     `;
 
+    const showQrModal = (title, url, qrSrc) => {
+      openModal(`
+        <h3>${esc(title)}</h3>
+        <div class="qr-box">
+          <img class="qr-img" style="width:220px;height:220px" src="${qrSrc}" alt="QR Code" />
+          <div class="url-box">${esc(url)}</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn cyan grow" id="btnModalCopyUrl">URLをコピー</button>
+          <button class="btn outline" onclick="window._closeModal()">閉じる</button>
+        </div>
+      `);
+      $('btnModalCopyUrl').onclick = () => {
+        navigator.clipboard?.writeText(url).catch(() => {});
+        $('btnModalCopyUrl').textContent = '✓ コピーしました';
+        setTimeout(() => { if ($('btnModalCopyUrl')) $('btnModalCopyUrl').textContent = 'URLをコピー'; }, 1500);
+      };
+    };
+
     // Bind Remote Access actions
+    if ($('btnShowLanQr')) $('btnShowLanQr').onclick = () => {
+      showQrModal('LAN リモート接続 QR', r.url, `/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}`);
+    };
+    if ($('btnShowTsQr')) $('btnShowTsQr').onclick = () => {
+      showQrModal('Tailscale リモート接続 QR', ts.url, `/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}`);
+    };
     if ($('btnToggleRemote')) $('btnToggleRemote').onclick = async () => {
       $('btnToggleRemote').disabled = true;
       await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: !r.enabled }) });
