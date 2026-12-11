@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 128
-        versionName = "2.0.0-alpha128"
+        versionCode = 129
+        versionName = "2.0.0-alpha129"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -66,6 +66,9 @@ dependencies {
 
     // On-device offline OCR (ML Kit Text Recognition) for grounded visual servoing
     implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    // On-device Android AICore (Gemini Nano) via ML Kit GenAI Prompt API (text + multimodal vision)
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
 
     // Google ARCore for real-time 30fps non-AI 6-DoF VIO SLAM + Depth/PointCloud obstacle sensing
     implementation("com.google.ar:core:1.48.0")

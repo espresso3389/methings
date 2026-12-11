@@ -663,6 +663,22 @@ class DebugBridgeServer(
                     200 to res.toString()
                 }
 
+                method == "POST" && path == "/ui/aicore/status" -> {
+                    val res = runBlocking { app.toolRegistry.aiCoreController.refreshStatus() }
+                    200 to res.toString()
+                }
+
+                method == "POST" && path == "/ui/aicore/download" -> {
+                    200 to app.toolRegistry.aiCoreController.startDownload().toString()
+                }
+
+                method == "POST" && path == "/ui/aicore/test" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val prompt = req.optString("prompt", "Reply with one short sentence confirming Gemini Nano on-device inference works.")
+                    val res = runBlocking { app.toolRegistry.aiCoreController.generate(prompt = prompt, maxOutputTokens = 64) }
+                    200 to res.toString()
+                }
+
                 method == "POST" && path == "/ui/app_update/check" -> {
                     val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
                     val res = runBlocking { app.appUpdater.checkForUpdate(baseUrl) }
@@ -1121,6 +1137,8 @@ class DebugBridgeServer(
             put("remote", buildRemoteJson())
             put("shizuku", app.toolRegistry.shizukuController.getStatusJson())
             put("tailscale", app.tailscaleController.getStatusJson(accessToken))
+            put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
+            put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
         }
     }
 

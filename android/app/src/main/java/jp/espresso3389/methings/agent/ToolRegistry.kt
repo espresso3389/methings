@@ -14,6 +14,7 @@ import android.speech.tts.TextToSpeech
 import java.io.File
 import kotlin.math.sqrt
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
+import jp.espresso3389.methings.device.AiCoreController
 import jp.espresso3389.methings.device.ArCoreSlamEngine
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.MiniSlamEngine
@@ -57,6 +58,7 @@ class ToolRegistry(
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
     val shizukuController = ShizukuController(context)
+    val aiCoreController = AiCoreController()
     private val appUpdater = AppUpdater(context)
 
     init {
@@ -270,6 +272,24 @@ class ToolRegistry(
                 "check_only" to prop("boolean", "If true, only check latest.json without downloading or installing (default false)."),
                 "force" to prop("boolean", "If true, download and reinstall even if versionCode is not newer (default false)."),
             ),
+        ),
+        tool(
+            "aicore_status",
+            "Check on-device Android AICore (Gemini Nano) availability via ML Kit GenAI Prompt API (AVAILABLE, DOWNLOADABLE, DOWNLOADING, UNAVAILABLE). Set download=true to start downloading Gemini Nano when DOWNLOADABLE.",
+            obj(
+                "download" to prop("boolean", "If true and status is DOWNLOADABLE, start downloading the on-device Gemini Nano model (default false)."),
+            ),
+        ),
+        tool(
+            "aicore_prompt",
+            "Run fast, offline, zero-cost on-device inference on Android AICore (Gemini Nano) via ML Kit GenAI Prompt API. Supports text-only or multimodal (image_path + text) prompts — ideal for quick photo labeling, scene summaries, and lightweight classification from MCP or run_script.",
+            obj(
+                "prompt" to prop("string", "Prompt text to send to on-device Gemini Nano."),
+                "image_path" to prop("string", "Optional local image file path (e.g. from camera_capture saved_path or slam_query_photos) for multimodal vision inference."),
+                "temperature" to prop("number", "Optional sampling temperature [0.0..1.0]."),
+                "max_output_tokens" to prop("integer", "Optional max output tokens [16..1024]."),
+            ),
+            required = listOf("prompt"),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
@@ -936,6 +956,25 @@ class ToolRegistry(
                     val f = File(jsLibDir, "$name.js")
                     f.writeText(code, Charsets.UTF_8)
                     ok(call, JSONObject().put("ok", true).put("name", name).put("bytes", f.length()).toString())
+                }
+
+                "aicore_status" -> {
+                    val wantDownload = args.optBoolean("download", false)
+                    val st = aiCoreController.refreshStatus()
+                    if (wantDownload && st.optBoolean("downloadable", false)) {
+                        ok(call, aiCoreController.startDownload().toString())
+                    } else {
+                        ok(call, st.toString())
+                    }
+                }
+
+                "aicore_prompt" -> {
+                    val prompt = args.getString("prompt")
+                    val imagePath = args.optString("image_path", "").takeIf { it.isNotBlank() }
+                    val temp = if (args.has("temperature")) args.optDouble("temperature").toFloat() else null
+                    val maxTok = if (args.has("max_output_tokens")) args.optInt("max_output_tokens") else null
+                    val res = aiCoreController.generate(prompt, imagePath, temp, maxTok)
+                    ok(call, res.toString())
                 }
 
                 "serial_list" -> {

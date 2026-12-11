@@ -1566,6 +1566,20 @@
       lang_title: 'Display Language',
       lang_auto: 'Auto',
       lang_desc: 'Auto follows your browser/system locale (English or Japanese).',
+      setup_needed: 'SETUP NEEDED',
+      setup_gate_title: 'Agent Setup Required',
+      setup_gate_desc: 'No External CLI harness (Antigravity / Claude Code / Codex) is signed in yet. Open Settings to build Ubuntu and sign in to at least one agent.',
+      open_settings_btn: 'Open Settings →',
+      setup_required_ph: 'Complete agent setup in Settings first...',
+      aicore_sec: 'Android AICore (Gemini Nano)',
+      aicore_title: 'On-Device Offline AI (MCP & Scripts)',
+      aicore_avail_desc: 'Gemini Nano is ready on-device. External CLIs (via MCP) and run_script can call aicore_prompt for fast, free offline text & vision tasks.',
+      aicore_dl_desc: 'This device supports Gemini Nano via AICore. Download the on-device model to enable offline text & vision inference via MCP.',
+      aicore_dling_desc: 'Downloading Gemini Nano via Android AICore...',
+      aicore_unavail_desc: 'Android AICore (Gemini Nano) is not supported or unavailable on this device.',
+      aicore_dl_btn: 'Download Gemini Nano',
+      aicore_test_btn: 'Test On-Device Prompt',
+      aicore_recheck_btn: 'Recheck',
     },
     ja: {
       map_btn_title: '部屋マップ（SLAM & 写真ピン）',
@@ -1794,6 +1808,20 @@
       lang_title: '表示言語',
       lang_auto: '自動',
       lang_desc: '「自動」はブラウザ／端末の言語設定（日本語 / English）に合わせます。',
+      setup_needed: '要セットアップ',
+      setup_gate_title: 'エージェント未設定',
+      setup_gate_desc: 'まだ External CLI Harness（Antigravity / Claude Code / Codex）がサインインされていません。Settings で Ubuntu 構築とサインインを完了してからチャットを開始してください。',
+      open_settings_btn: 'Settings を開く →',
+      setup_required_ph: 'まず Settings でエージェントを設定してください...',
+      aicore_sec: 'Android AICore (Gemini Nano)',
+      aicore_title: '端末内オフライン AI（MCP / スクリプト対応）',
+      aicore_avail_desc: 'Gemini Nano が端末内で利用可能です。外部 CLI（MCP 経由）や run_script から aicore_prompt で高速・無料のオフラインテキスト／画像推論を呼べます。',
+      aicore_dl_desc: 'この端末は AICore（Gemini Nano）に対応しています。モデルをダウンロードすると MCP / スクリプトからオフライン推論が使えます。',
+      aicore_dling_desc: 'Android AICore で Gemini Nano をダウンロード中...',
+      aicore_unavail_desc: 'この端末では Android AICore（Gemini Nano）は利用できません。',
+      aicore_dl_btn: 'Gemini Nano をダウンロード',
+      aicore_test_btn: '端末内推論テスト',
+      aicore_recheck_btn: '再確認',
     },
   };
   function tr(key, vars) {
@@ -2757,10 +2785,18 @@
   });
   setMapOpen(mapOpen);
 
+  function isAgentReady(st) {
+    if (!st) return false;
+    const t = st.termux || {};
+    const hasCli = !!(t.base_ubuntu_ready && (t.authenticated_clis || []).length > 0);
+    return hasCli || !!st.has_builtin_llm;
+  }
+
   /* Chat rendering */
   function renderChatEntries(entries) {
     const sid = uiState?.status?.active_session_id || '';
-    const sig = sid + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
+    const ready = isAgentReady(uiState);
+    const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
     if (sig === lastEntriesSig) return;
     lastEntriesSig = sig;
 
@@ -2768,6 +2804,18 @@
     const nearBottom = (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
 
     if (!entries.length) {
+      if (!ready) {
+        list.innerHTML = `
+          <div class="empty-hero">
+            <span class="pill warn" style="margin-bottom:4px">${esc(tr('setup_needed'))}</span>
+            <h2>${esc(tr('setup_gate_title'))}</h2>
+            <p>${esc(tr('setup_gate_desc'))}</p>
+            <button class="btn cyan" id="btnGoSetup" style="margin-top:6px">${esc(tr('open_settings_btn'))}</button>
+          </div>
+        `;
+        if ($('btnGoSetup')) $('btnGoSetup').onclick = () => switchTab('settings');
+        return;
+      }
       list.innerHTML = `
         <div class="empty-hero">
           <h2>me.things</h2>
@@ -3203,11 +3251,13 @@
 
   /* Settings & Setup Tab */
   let shizukuTestOutput = '';
+  let aiCoreTestOutput = '';
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const sz = st.shizuku || { installed: false, binder_alive: false, permission_granted: false, enabled: false, ready: false, mode: 'unavailable' };
     const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, ac, acOut: aiCoreTestOutput, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     lastSettingsSig = sig;
 
@@ -3480,6 +3530,41 @@
       </div>
     `;
 
+    const acPillClass = ac.available ? 'ok' : (ac.downloadable || ac.downloading ? 'info' : 'warn');
+    const acDlMb = ac.downloaded_bytes ? `${(ac.downloaded_bytes / 1048576).toFixed(1)} MB` : '';
+    const acTotMb = ac.total_download_bytes ? ` / ${(ac.total_download_bytes / 1048576).toFixed(1)} MB` : '';
+    const aiCoreCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">${esc(tr('aicore_sec'))}</div>
+            <div class="card-title">${esc(tr('aicore_title'))}</div>
+          </div>
+          <span class="pill ${acPillClass}">${esc(ac.status || 'UNAVAILABLE')}</span>
+        </div>
+        ${ac.error ? `<p class="muted" style="color:var(--amber)">${esc(ac.error)}</p>` : ''}
+        ${ac.available ? `
+          <p class="muted">${esc(tr('aicore_avail_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAcTest">${esc(tr('aicore_test_btn'))}</button>
+            <button class="btn outline" id="btnAcRefresh">${esc(tr('aicore_recheck_btn'))}</button>
+          </div>
+          ${aiCoreTestOutput ? `<div class="terminal" id="acTestTerm">${esc(aiCoreTestOutput)}</div>` : ''}
+        ` : ac.downloading ? `
+          <p class="muted" style="color:var(--cyan)">${esc(tr('aicore_dling_desc'))} ${acDlMb}${acTotMb}</p>
+        ` : ac.downloadable ? `
+          <p class="muted">${esc(tr('aicore_dl_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAcDownload">${esc(tr('aicore_dl_btn'))}</button>
+            <button class="btn outline" id="btnAcRefresh">${esc(tr('aicore_recheck_btn'))}</button>
+          </div>
+        ` : `
+          <p class="muted">${esc(tr('aicore_unavail_desc'))}</p>
+          <button class="btn outline full" id="btnAcRefresh">${esc(tr('aicore_recheck_btn'))}</button>
+        `}
+      </div>
+    `;
+
     const wrap = $('settingsContent');
     wrap.innerHTML = `
       ${langCardHtml}
@@ -3489,6 +3574,8 @@
       ${tailscaleCardHtml}
 
       ${shizukuCardHtml}
+
+      ${aiCoreCardHtml}
 
       <div class="card">
         <div class="card-header">
@@ -3705,6 +3792,27 @@
       pollOnce();
     };
 
+    if ($('btnAcRefresh')) $('btnAcRefresh').onclick = async () => {
+      $('btnAcRefresh').disabled = true;
+      await api('/ui/aicore/status', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAcDownload')) $('btnAcDownload').onclick = async () => {
+      $('btnAcDownload').disabled = true;
+      await api('/ui/aicore/download', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAcTest')) $('btnAcTest').onclick = async () => {
+      $('btnAcTest').disabled = true;
+      $('btnAcTest').textContent = tr('running_dots');
+      const res = await api('/ui/aicore/test', { method: 'POST', body: JSON.stringify({}) });
+      aiCoreTestOutput = res.ok ? `[${res.duration_ms}ms] ${res.text}` : (`ERROR: ${res.error || JSON.stringify(res)}`);
+      lastSettingsSig = '';
+      pollOnce();
+    };
+
     // Bind Settings actions
     if ($('tDlApk')) $('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
     if ($('tGrantRun')) $('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
@@ -3799,12 +3907,26 @@
       ]);
       uiState = st;
 
-      // TopBar status + active agent icon + prominent Thinking bar
+      // TopBar status + active agent icon + prominent Thinking bar + Setup Gate
       const running = !!st.status.running;
-      $('statusDot').classList.toggle('busy', running);
-      $('statusLabel').textContent = running ? (st.status.status_text || tr('running_dots')) : 'READY';
+      const agentReady = isAgentReady(st);
+      const dot = $('statusDot');
+      dot.classList.toggle('busy', running);
+      dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';
+      dot.style.boxShadow = (!running && !agentReady) ? '0 0 8px rgba(245, 158, 11, 0.7)' : '';
+      $('statusLabel').textContent = running
+        ? (st.status.status_text || tr('running_dots'))
+        : (agentReady ? 'READY' : tr('setup_needed'));
       const cliObj = CLIS.find((c) => c.id === st.termux.selected_cli) || CLIS[0];
       $('activeAgentIcon').src = cliObj.icon;
+
+      // Gate composer when no External CLI harness / built-in LLM is ready
+      const ci = $('chatInput');
+      ci.disabled = !agentReady;
+      ci.placeholder = agentReady ? tr('chat_placeholder') : tr('setup_required_ph');
+      $('btnSend').disabled = !agentReady;
+      $('btnAttach').disabled = !agentReady;
+      $('btnMentionAt').disabled = !agentReady;
 
       if (running) {
         if (!runStartedAt) runStartedAt = Date.now();
