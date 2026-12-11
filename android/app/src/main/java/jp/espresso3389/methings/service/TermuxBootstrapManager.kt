@@ -132,8 +132,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-12"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-12 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-13"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-13 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -179,12 +179,22 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - For charts/diagrams in chat replies, output a fenced ` ```svg ... ``` ` block — rendered inline in WebView!
 
 ## On-Device Arduino / M5Stack C++ Compile & Flash (USB-C OTG)
-- You can compile and flash C++/Arduino firmware directly to an attached M5Stack / ESP32 from Ubuntu using `arduino-cli` + `esptool` over me.things' loopback RFC2217 bridge:
-  1. Call MCP tool `usb_serial_bridge_start()` -> exposes `rfc2217://127.0.0.1:33396` (full DTR/RTS + dynamic baud up to 460800+ bps).
-  2. Compile: `arduino-cli compile --fqbn m5stack:esp32:m5stack_atoms3 --export-binaries <sketch_dir>` (or `m5stack:esp32:m5stack_atom` for Atom Matrix).
-  3. Flash: `esptool --chip esp32s3 --port rfc2217://127.0.0.1:33396 --baud 460800 --before no-reset --after hard-reset write-flash -z 0x0 <bootloader.bin> 0x8000 <partitions.bin> 0xe000 <boot_app0.bin> 0x10000 <app.bin>`.
+- You can compile and flash C++/Arduino firmware directly to an attached M5Stack / ESP32 from Ubuntu using `arduino-cli` + `esptool` over me.things' loopback RFC2217 bridge (`rfc2217://127.0.0.1:33396`):
+  1. **First-time on-demand setup** (only if `arduino-cli` or `esptool` is not yet installed):
+     - Install tools:
+       `curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh && apt-get update -y && apt-get install -y python3 python3-pip python3-serial && pip3 install --break-system-packages -q esptool pyserial`
+     - Add M5Stack board index & install lightweight single-chip core (replace `CHIP=esp32s3` with `esp32` for Atom Matrix, `esp32s3` for AtomS3/CoreS3, `esp32c3`/`esp32c6` for RISC-V; drops unused chips/GDB/OpenOCD to save ~5.5 GB):
+       ```bash
+       CHIP=esp32s3
+       arduino-cli config init --overwrite && arduino-cli config add board_manager.additional_urls https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json && arduino-cli core update-index
+       python3 -c 'import json,os; p=os.path.expanduser("~/.arduino15/package_m5stack_index.json"); d=json.load(open(p)); chip=os.environ["CHIP"]; keep={f"{chip}-libs","esptool_py","mkspiffs","mklittlefs","dfu-util","esp-rv32" if chip[-2:] in ("c3","c5","c6","h2","p4") else "esp-x32"}; [pl.__setitem__("toolsDependencies",[t for t in pl.get("toolsDependencies",[]) if t["name"] in keep]) for pkg in d["packages"] for pl in pkg.get("platforms",[])]; json.dump(d,open(p,"w"))'
+       arduino-cli core install m5stack:esp32 && rm -rf ~/.arduino15/staging/packages
+       ```
+  2. **Bridge**: Call MCP tool `usb_serial_bridge_start()` -> exposes `rfc2217://127.0.0.1:33396` (full DTR/RTS + dynamic baud up to 460800+ bps). Detect chip anytime with `esptool --port rfc2217://127.0.0.1:33396 --before no-reset --after no-reset chip-id`.
+  3. **Compile**: `arduino-cli compile --fqbn m5stack:esp32:m5stack_atoms3 --export-binaries <sketch_dir>` (or `m5stack:esp32:m5stack_atom` for Atom Matrix).
+  4. **Flash**: `esptool --chip esp32s3 --port rfc2217://127.0.0.1:33396 --baud 460800 --before no-reset --after hard-reset write-flash -z 0x0 <bootloader.bin> 0x8000 <partitions.bin> 0xe000 <boot_app0.bin> 0x10000 <app.bin>`.
      - Note: ESP32-S3 native USB boards (AtomS3) may need holding the side reset button ~2s (green LED) to enter Download Mode before flashing, and a short press afterwards to boot the new firmware.
-  4. Call `usb_serial_bridge_stop()`, then `serial_open({ baud_rate: 115200, dtr: true })` + `serial_read()` to verify live serial output!
+  5. **Verify**: Call `usb_serial_bridge_stop()`, then `serial_open({ baud_rate: 115200, dtr: true })` + `serial_read()` to verify live serial output!
 """
 
         const val ENABLE_EXTERNAL_APPS_CMD =
