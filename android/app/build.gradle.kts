@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 135
-        versionName = "2.0.0-alpha135"
+        versionCode = 136
+        versionName = "2.0.0-alpha136"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -39,7 +39,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        aidl = true
     }
 }
 
@@ -79,9 +78,8 @@ dependencies {
     // Offline QR code generation for LAN remote UI access
     implementation("com.google.zxing:core:3.5.3")
 
-    // Shizuku SDK for optional standalone on-device ADB shell (UID 2000) execution
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Built-in standalone on-device Wireless ADB (ADB-TLS + SPAKE2 pairing, zero external apps)
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
 
     // Unit tests
     testImplementation("junit:junit:4.13.2")

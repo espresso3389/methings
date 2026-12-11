@@ -679,30 +679,69 @@ class DebugBridgeServer(
                     200 to buildRemoteJson().toString()
                 }
 
-                method == "POST" && path == "/ui/shizuku/config" -> {
+                method == "POST" && path == "/ui/adb/config" -> {
                     val req = if (body.isBlank()) JSONObject() else JSONObject(body)
                     if (req.has("enabled")) {
-                        app.toolRegistry.shizukuController.setEnabled(req.getBoolean("enabled"))
+                        app.toolRegistry.localAdbController.setEnabled(req.getBoolean("enabled"))
                     }
-                    200 to app.toolRegistry.shizukuController.getStatusJson().toString()
+                    200 to app.toolRegistry.localAdbController.getStatusJson().toString()
                 }
 
-                method == "POST" && path == "/ui/shizuku/request_permission" -> {
-                    200 to app.toolRegistry.shizukuController.requestPermission().toString()
+                method == "POST" && path == "/ui/adb/open_settings" -> {
+                    val r = app.toolRegistry.localAdbController.openWirelessDebugSettings()
+                    app.toolRegistry.localAdbController.startPairingDiscovery()
+                    200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
                 }
 
-                method == "POST" && path == "/ui/shizuku/open_app" -> {
-                    200 to app.toolRegistry.shizukuController.openShizukuApp().toString()
+                method == "POST" && path == "/ui/adb/discovery" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    if (req.optBoolean("start", true)) {
+                        app.toolRegistry.localAdbController.startPairingDiscovery()
+                    } else {
+                        app.toolRegistry.localAdbController.stopPairingDiscovery()
+                    }
+                    200 to app.toolRegistry.localAdbController.getStatusJson().toString()
                 }
 
-                method == "POST" && path == "/ui/shizuku/download_apk" -> {
-                    bgScope.launch { app.toolRegistry.shizukuController.downloadAndInstallApk() }
-                    200 to JSONObject().put("ok", true).toString()
+                method == "POST" && path == "/ui/adb/pair" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val port = req.optInt("port", 0).takeIf { it > 0 }
+                    val code = req.optString("code", "")
+                    val r = runBlocking { app.toolRegistry.localAdbController.pair(port, code) }
+                    200 to JSONObject()
+                        .put("ok", r.isSuccess)
+                        .put("message", r.getOrNull() ?: JSONObject.NULL)
+                        .put("error", r.exceptionOrNull()?.message ?: JSONObject.NULL)
+                        .put("status", app.toolRegistry.localAdbController.getStatusJson())
+                        .toString()
                 }
 
-                method == "POST" && path == "/ui/shizuku/test" -> {
-                    val res = runBlocking { app.toolRegistry.shizukuController.exec("id && uname -a", 10) }
-                    200 to res.toString()
+                method == "POST" && path == "/ui/adb/connect" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val port = req.optInt("port", 0).takeIf { it > 0 }
+                    val r = runBlocking { app.toolRegistry.localAdbController.connect(port) }
+                    200 to JSONObject()
+                        .put("ok", r.isSuccess)
+                        .put("message", r.getOrNull() ?: JSONObject.NULL)
+                        .put("error", r.exceptionOrNull()?.message ?: JSONObject.NULL)
+                        .put("status", app.toolRegistry.localAdbController.getStatusJson())
+                        .toString()
+                }
+
+                method == "POST" && path == "/ui/adb/disconnect" -> {
+                    app.toolRegistry.localAdbController.disconnect()
+                    200 to app.toolRegistry.localAdbController.getStatusJson().toString()
+                }
+
+                method == "POST" && path == "/ui/adb/test" -> {
+                    val r = runBlocking { app.toolRegistry.localAdbController.execShell("id && uname -a", 10_000L) }
+                    200 to JSONObject()
+                        .put("ok", r.ok)
+                        .put("exit_code", r.exitCode)
+                        .put("stdout", r.stdout)
+                        .put("stderr", r.stderr)
+                        .put("error", r.error ?: JSONObject.NULL)
+                        .toString()
                 }
 
                 method == "POST" && path == "/ui/aicore/status" -> {
@@ -735,7 +774,7 @@ class DebugBridgeServer(
                                 .put("latest_version_code", r.manifest.versionCode)
                                 .put("notes", r.manifest.notes)
                                 .put("published_at", r.manifest.publishedAt)
-                                .put("shizuku_ready", app.toolRegistry.shizukuController.isReady())
+                                .put("adb_ready", app.toolRegistry.localAdbController.isReady())
                                 .toString()
                         },
                         onFailure = { ex ->
@@ -762,8 +801,18 @@ class DebugBridgeServer(
                         val apkFile = app.appUpdater.downloadApk(check.manifest) {}.getOrElse { ex ->
                             return@runBlocking JSONObject().put("ok", false).put("error", "ダウンロード/検証失敗: ${ex.message}")
                         }
-                        if (app.toolRegistry.shizukuController.isReady()) {
-                            app.toolRegistry.shizukuController.selfInstallApkAndRelaunch(apkFile, check.manifest.versionName)
+                        if (app.toolRegistry.localAdbController.isReady()) {
+                            val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(apkFile)
+                            if (r.isSuccess) {
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("installing", true)
+                                    .put("method", "local_adb")
+                                    .put("target_version", check.manifest.versionName)
+                                    .put("message", r.getOrNull() ?: "更新を開始しました")
+                            } else {
+                                JSONObject().put("ok", false).put("error", r.exceptionOrNull()?.message ?: "ADB 更新失敗")
+                            }
                         } else if (app.appUpdater.canInstallPackages()) {
                             app.startActivity(app.appUpdater.createInstallIntent(apkFile))
                             JSONObject()
@@ -773,7 +822,7 @@ class DebugBridgeServer(
                                 .put("target_version", check.manifest.versionName)
                                 .put("message", "インストーラを開きました (v${check.manifest.versionName})")
                         } else {
-                            JSONObject().put("ok", false).put("error", "Shizuku が OFF かつ「不明なアプリのインストール」が未許可です。")
+                            JSONObject().put("ok", false).put("error", "内蔵 Wireless ADB が未接続かつ「不明なアプリのインストール」が未許可です。")
                         }
                     }
                     200 to out.toString()
@@ -1215,7 +1264,7 @@ class DebugBridgeServer(
             put("permissions", perms)
             put("slam", ar.toJson())
             put("remote", buildRemoteJson())
-            put("shizuku", app.toolRegistry.shizukuController.getStatusJson())
+            put("adb", app.toolRegistry.localAdbController.getStatusJson())
             put("tailscale", app.tailscaleController.getStatusJson(accessToken))
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())

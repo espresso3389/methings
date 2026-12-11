@@ -1503,18 +1503,22 @@
       remote_turn_off: 'Turn OFF LAN Remote Access',
       remote_turn_on: 'Turn ON LAN Remote Access',
       sz_stopped: 'Stopped',
-      sz_ungranted: 'Not granted',
-      sz_title: 'Standalone On-Device ADB Shell',
-      sz_not_inst_desc: 'Install Shizuku to run ADB-shell commands (UI input, settings, logs, self-OTA) directly on-device without a PC.',
-      downloading: 'Downloading...',
-      sz_dl_btn: 'Download & Install Shizuku',
-      sz_stopped_desc: 'Open Shizuku and start the service via Wireless Debugging (required after device reboot).',
-      sz_open_btn: 'Open Shizuku',
-      sz_perm_desc: 'Shizuku is running. Grant me.things permission to execute Shizuku commands.',
-      sz_grant_btn: 'Grant Shizuku Permission',
-      sz_ready_desc: 'Shizuku ({mode}, uid={uid}) is ready. All executed commands are audit-logged.',
-      sz_turn_off: 'Turn OFF Shizuku',
-      sz_turn_on: 'Turn ON Shizuku',
+      adb_title: 'Built-in Wireless ADB',
+      adb_connected: 'CONNECTED',
+      adb_paired: 'Paired',
+      adb_not_paired: 'Not paired',
+      adb_pair_desc: 'Pair directly with Android Wireless Debugging (no Shizuku or PC needed). Enable Wireless Debugging in Developer Options, tap "Pair device with pairing code", and enter the port & 6-digit code below.',
+      adb_open_dev_btn: 'Open Developer Options',
+      adb_port_ph: 'Pairing port (auto-detected if open)',
+      adb_code_ph: '6-digit pairing code',
+      adb_pair_btn: 'Pair & Connect',
+      adb_connect_desc: 'Already paired. Turn on Wireless Debugging (on Wi-Fi) and tap Connect.',
+      adb_connect_btn: 'Connect Wireless ADB',
+      adb_ready_desc: 'Built-in Wireless ADB (UID 2000) is connected. Supports adb_exec and silent self-OTA. All commands are audit-logged.',
+      adb_disconnect_btn: 'Disconnect',
+      adb_turn_off: 'Disable ADB',
+      adb_turn_on: 'Enable ADB',
+      adb_re_pair_btn: 'Pair Again',
       ts_sec: 'Tailscale (App-Scoped Tunnel)',
       ts_title: 'Secure Remote Access Anywhere (No VPN)',
       ts_wait_login: 'Needs Login',
@@ -1529,9 +1533,9 @@
       ts_daemon_desc: 'Tailscale daemon is running. Sign in to generate your private me.things HTTPS URL & QR code.',
       ts_login_btn: 'Sign In to Tailscale',
       check_updates: 'Check Updates',
-      app_ota_shizuku: 'Shizuku ON: 1-tap silent self-update & automatic relaunch.',
+      app_ota_shizuku: 'Wireless ADB connected: 1-tap silent self-update & automatic relaunch.',
       app_ota_manual: 'Check and install the latest release from methings.org.',
-      app_ota_shizuku_btn: 'Shizuku Auto-Update & Restart',
+      app_ota_shizuku_btn: 'Auto-Update & Restart (ADB)',
       app_ota_install_btn: 'Install Latest APK',
       web_guide_btn: 'Web Setup Guide',
       unknown_apps_btn: 'Install Permission',
@@ -1762,18 +1766,22 @@
       remote_turn_off: 'LAN リモートアクセスを OFF にする',
       remote_turn_on: 'LAN リモートアクセスを ON にする',
       sz_stopped: '停止中',
-      sz_ungranted: '未許可',
-      sz_title: 'Android 単体での ADB shell 実行',
-      sz_not_inst_desc: 'Shizuku を導入すると、PC なしで Android 単体から adb shell 相当（画面操作・設定変更・ログ取得・自己OTA等）を実行できます。',
-      downloading: 'ダウンロード中...',
-      sz_dl_btn: 'Shizuku をダウンロードして導入',
-      sz_stopped_desc: 'Shizuku アプリを開き「ワイヤレスデバッグ」からサービスを開始してください（端末再起動のたびに必要です）。',
-      sz_open_btn: 'Shizuku を開く',
-      sz_perm_desc: 'Shizuku サービスが稼働中です。me.things に Shizuku 実行権限を許可してください。',
-      sz_grant_btn: 'Shizuku 権限を許可',
-      sz_ready_desc: 'Shizuku ({mode}, uid={uid}) が利用可能です。すべての実行コマンドは監査ログに記録されます。',
-      sz_turn_off: 'Shizuku 実行を OFF',
-      sz_turn_on: 'Shizuku 実行を ON',
+      adb_title: '内蔵ワイヤレス ADB（単体完結）',
+      adb_connected: '接続中',
+      adb_paired: 'ペアリング済',
+      adb_not_paired: '未ペアリング',
+      adb_pair_desc: '外部アプリ（Shizuku）や PC なしで Android の「ワイヤレスデバッグ」に直接接続します。開発者オプションでワイヤレスデバッグを ON にし、「ペア設定コードによるデバイスのペア設定」のポートと 6 桁コードを入力してください。',
+      adb_open_dev_btn: '開発者オプションを開く',
+      adb_port_ph: 'ペアリングポート（画面を開くと自動検出）',
+      adb_code_ph: '6 桁のペア設定コード',
+      adb_pair_btn: 'ペアリングして接続',
+      adb_connect_desc: 'ペアリング済みです。Wi-Fi 接続中にワイヤレスデバッグを ON にして「接続」を押してください。',
+      adb_connect_btn: 'ワイヤレス ADB に接続',
+      adb_ready_desc: '内蔵ワイヤレス ADB（UID 2000）接続中。adb_exec や無ダイアログ自己 OTA 更新が利用可能です（すべて監査ログに記録）。',
+      adb_disconnect_btn: '切断',
+      adb_turn_off: 'ADB を無効化',
+      adb_turn_on: 'ADB を有効化',
+      adb_re_pair_btn: '再ペアリング',
       ts_sec: 'Tailscale (me.things 専用トンネル)',
       ts_title: '外出先から安全にアクセス (VPN不要)',
       ts_wait_login: 'サインイン待ち',
@@ -1788,9 +1796,9 @@
       ts_daemon_desc: 'Tailscale デーモン稼働中。Tailscale アカウントでサインインすると、自動的に me.things 専用 URL と QR コードが発行されます。',
       ts_login_btn: 'Tailscale にサインイン',
       check_updates: '更新確認',
-      app_ota_shizuku: 'Shizuku ON: 1タップで無ダイアログ自己更新＆自動再起動できます。',
+      app_ota_shizuku: '内蔵ワイヤレス ADB 接続中: 1タップで無ダイアログ自己更新＆自動再起動できます。',
       app_ota_manual: 'methings.org から最新版を確認・インストールできます。',
-      app_ota_shizuku_btn: 'Shizuku 自動更新 & 再起動',
+      app_ota_shizuku_btn: '自動更新 & 再起動 (ADB)',
       app_ota_install_btn: '最新版をインストール',
       web_guide_btn: 'Web セットアップガイド',
       unknown_apps_btn: '不明なアプリ許可',
@@ -3293,18 +3301,19 @@
   }
 
   /* Settings & Setup Tab */
-  let shizukuTestOutput = '';
+  let adbTestOutput = '';
+  let adbShowPairForm = false;
   let aiCoreTestOutput = '';
   let appUpdateInfo = null;
   let appUpdateAutoChecked = false;
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
-    const sz = st.shizuku || { installed: false, binder_alive: false, permission_granted: false, enabled: false, ready: false, mode: 'unavailable' };
+    const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
     const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, ts, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
-    if (!force && document.activeElement && document.activeElement.id === 'authCodeInput') return;
+    if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
     lastSettingsSig = sig;
 
     const t = st.termux;
@@ -3538,47 +3547,53 @@
       </div>
     `;
 
-    const szPillClass = sz.ready ? 'ok' : (sz.binder_alive ? 'info' : 'warn');
-    const szPillText = !sz.installed
-      ? tr('not_installed')
-      : !sz.binder_alive
-      ? tr('sz_stopped')
-      : !sz.permission_granted
-      ? tr('sz_ungranted')
-      : sz.enabled
-      ? `ON (${sz.mode === 'root' ? 'root' : 'ADB shell'})`
-      : 'OFF';
+    const adbPillClass = adb.ready ? 'ok' : (adb.paired ? 'info' : 'warn');
+    const adbPillText = adb.ready
+      ? tr('adb_connected')
+      : !adb.enabled
+      ? 'OFF'
+      : adb.paired
+      ? tr('adb_paired')
+      : tr('adb_not_paired');
+    const showPair = !adb.paired || adbShowPairForm;
 
-    const shizukuCardHtml = `
+    const adbCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">Shizuku (Standalone ADB)</div>
-            <div class="card-title">${esc(tr('sz_title'))}</div>
+            <div class="section-label">Built-in Wireless ADB (Standalone)</div>
+            <div class="card-title">${esc(tr('adb_title'))}</div>
           </div>
-          <span class="pill ${szPillClass}">${esc(szPillText)}</span>
+          <span class="pill ${adbPillClass}">${esc(adbPillText)}</span>
         </div>
-        ${!sz.installed ? `
-          <p class="muted">${esc(tr('sz_not_inst_desc'))}</p>
-          ${sz.download_progress != null ? `
-            <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(sz.download_status || tr('downloading'))}</span><strong style="color:var(--green)">${sz.download_progress}%</strong></div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${sz.download_progress}%"></div></div>
-          ` : (sz.download_status ? `<p class="muted" style="color:var(--cyan)">${esc(sz.download_status)}</p>` : '')}
-          <button class="btn cyan full" id="btnSzDlApk" ${sz.download_progress != null ? 'disabled' : ''}>${esc(tr('sz_dl_btn'))}</button>
-        ` : !sz.binder_alive ? `
-          <p class="muted">${esc(tr('sz_stopped_desc'))}</p>
-          <button class="btn cyan full" id="btnSzOpen">${esc(tr('sz_open_btn'))}</button>
-        ` : !sz.permission_granted ? `
-          <p class="muted">${esc(tr('sz_perm_desc'))}</p>
-          <button class="btn emerald full" id="btnSzGrant">${esc(tr('sz_grant_btn'))}</button>
-        ` : `
-          <p class="muted">${esc(tr('sz_ready_desc', { mode: sz.mode, uid: sz.uid }))}</p>
+        ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
+        ${adb.ready ? `
+          <p class="muted">${esc(tr('adb_ready_desc'))}</p>
           <div class="btn-row">
-            <button class="btn ${sz.enabled ? 'outline' : 'emerald'} grow" id="btnSzToggle">${sz.enabled ? esc(tr('sz_turn_off')) : esc(tr('sz_turn_on'))}</button>
-            ${sz.enabled ? `<button class="btn cyan" id="btnSzTest">${esc(tr('test_conn'))}</button>` : ''}
+            <button class="btn cyan grow" id="btnAdbTest">${esc(tr('test_conn'))}</button>
+            <button class="btn outline" id="btnAdbDisconnect">${esc(tr('adb_disconnect_btn'))}</button>
+            <button class="btn outline" id="btnAdbToggle">${esc(tr('adb_turn_off'))}</button>
           </div>
-          ${shizukuTestOutput ? `<div class="terminal" id="szTestTerm">${esc(shizukuTestOutput)}</div>` : ''}
+        ` : showPair ? `
+          <p class="muted">${esc(tr('adb_pair_desc'))}</p>
+          <button class="btn outline full" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
+          <div class="btn-row">
+            <input class="field" id="adbPairPort" inputmode="numeric" placeholder="${esc(tr('adb_port_ph'))}" value="${adb.discovered_pairing_port > 0 ? adb.discovered_pairing_port : ''}" style="flex:1" />
+            <input class="field" id="adbPairCode" inputmode="numeric" maxlength="6" placeholder="${esc(tr('adb_code_ph'))}" style="flex:1" />
+          </div>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAdbPair">${esc(tr('adb_pair_btn'))}</button>
+            ${adb.paired ? `<button class="btn outline" id="btnAdbCancelPair">${esc(tr('cancel'))}</button>` : ''}
+          </div>
+        ` : `
+          <p class="muted">${esc(tr('adb_connect_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn emerald grow" id="btnAdbConnect">${esc(tr('adb_connect_btn'))}</button>
+            <button class="btn outline" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
+            <button class="btn outline" id="btnAdbShowPair">${esc(tr('adb_re_pair_btn'))}</button>
+          </div>
         `}
+        ${adbTestOutput ? `<div class="terminal" id="adbTestTerm">${esc(adbTestOutput)}</div>` : ''}
       </div>
     `;
 
@@ -3678,7 +3693,7 @@
 
       ${tailscaleCardHtml}
 
-      ${shizukuCardHtml}
+      ${adbCardHtml}
 
       ${aiCoreCardHtml}
 
@@ -3716,14 +3731,14 @@
             ? (appUpdateInfo.has_update
                 ? `<strong style="color:var(--cyan)">${esc(tr('upd_new_ver', { ver: appUpdateInfo.latest_version }))}</strong>${appUpdateInfo.notes ? ` — ${esc(appUpdateInfo.notes)}` : ''}`
                 : esc(tr('upd_up_to_date', { cur: appUpdateInfo.current_version, lat: appUpdateInfo.latest_version })))
-            : (sz.ready ? esc(tr('app_ota_shizuku')) : esc(tr('app_ota_manual')))}
+            : (adb.ready ? esc(tr('app_ota_shizuku')) : esc(tr('app_ota_manual')))}
         </div>
         <div class="btn-row" style="margin-bottom:8px">
           <button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>
-          <button class="btn ${appUpdateInfo?.has_update ? (sz.ready ? 'cyan' : 'emerald') : 'outline'} grow" id="btnAppUpdInstall" ${appUpdateInfo?.has_update ? '' : 'disabled'}>${
+          <button class="btn ${appUpdateInfo?.has_update ? (adb.ready ? 'cyan' : 'emerald') : 'outline'} grow" id="btnAppUpdInstall" ${appUpdateInfo?.has_update ? '' : 'disabled'}>${
             appUpdateInfo?.has_update
-              ? (sz.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn')))
-              : (appUpdateInfo?.ok ? esc(tr('upd_up_to_date_btn')) : (sz.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn'))))
+              ? (adb.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn')))
+              : (appUpdateInfo?.ok ? esc(tr('upd_up_to_date_btn')) : (adb.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn'))))
           }</button>
         </div>
         <div class="btn-row">
@@ -3787,7 +3802,7 @@
     if ($('btnAppUpdInstall')) $('btnAppUpdInstall').onclick = async () => {
       const btn = $('btnAppUpdInstall');
       const box = $('appUpdStatus');
-      const idleLabel = sz.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn');
+      const idleLabel = adb.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn');
       btn.disabled = true; btn.textContent = tr('upd_dl_btn');
       box.textContent = tr('upd_dl_status');
       try {
@@ -3888,28 +3903,57 @@
       }
     };
 
-    // Bind Shizuku actions
-    if ($('btnSzDlApk')) $('btnSzDlApk').onclick = async () => {
-      $('btnSzDlApk').disabled = true;
-      await api('/ui/shizuku/download_apk', { method: 'POST' });
+    // Bind Built-in Wireless ADB actions
+    if ($('btnAdbOpenDev')) $('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
+    if ($('btnAdbShowPair')) $('btnAdbShowPair').onclick = async () => {
+      adbShowPairForm = true;
+      await api('/ui/adb/discovery', { method: 'POST', body: JSON.stringify({ start: true }) });
       lastSettingsSig = '';
       pollOnce();
     };
-    if ($('btnSzOpen')) $('btnSzOpen').onclick = () => api('/ui/shizuku/open_app', { method: 'POST' });
-    if ($('btnSzGrant')) $('btnSzGrant').onclick = async () => {
-      await api('/ui/shizuku/request_permission', { method: 'POST' });
-      setTimeout(() => { lastSettingsSig = ''; pollOnce(); }, 800);
-    };
-    if ($('btnSzToggle')) $('btnSzToggle').onclick = async () => {
-      await api('/ui/shizuku/config', { method: 'POST', body: JSON.stringify({ enabled: !sz.enabled }) });
+    if ($('btnAdbCancelPair')) $('btnAdbCancelPair').onclick = () => {
+      adbShowPairForm = false;
+      api('/ui/adb/discovery', { method: 'POST', body: JSON.stringify({ start: false }) });
       lastSettingsSig = '';
       pollOnce();
     };
-    if ($('btnSzTest')) $('btnSzTest').onclick = async () => {
-      $('btnSzTest').disabled = true;
-      $('btnSzTest').textContent = tr('running_dots');
-      const r = await api('/ui/shizuku/test', { method: 'POST' });
-      shizukuTestOutput = r.ok ? (r.stdout || 'OK').trim() : (`ERROR: ${r.error || r.stderr || JSON.stringify(r)}`);
+    if ($('btnAdbPair')) $('btnAdbPair').onclick = async () => {
+      const port = parseInt(($('adbPairPort')?.value || '').trim(), 10) || 0;
+      const code = ($('adbPairCode')?.value || '').trim();
+      $('adbPairPort')?.blur();
+      $('adbPairCode')?.blur();
+      $('btnAdbPair').disabled = true;
+      $('btnAdbPair').textContent = tr('running_dots');
+      const r = await api('/ui/adb/pair', { method: 'POST', body: JSON.stringify({ port, code }) });
+      adbTestOutput = r.ok ? (r.message || 'Paired!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
+      if (r.ok) adbShowPairForm = false;
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAdbConnect')) $('btnAdbConnect').onclick = async () => {
+      $('btnAdbConnect').disabled = true;
+      $('btnAdbConnect').textContent = tr('running_dots');
+      const r = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+      adbTestOutput = r.ok ? (r.message || 'Connected!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAdbDisconnect')) $('btnAdbDisconnect').onclick = async () => {
+      await api('/ui/adb/disconnect', { method: 'POST' });
+      adbTestOutput = '';
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAdbToggle')) $('btnAdbToggle').onclick = async () => {
+      await api('/ui/adb/config', { method: 'POST', body: JSON.stringify({ enabled: !adb.enabled }) });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAdbTest')) $('btnAdbTest').onclick = async () => {
+      $('btnAdbTest').disabled = true;
+      $('btnAdbTest').textContent = tr('running_dots');
+      const r = await api('/ui/adb/test', { method: 'POST' });
+      adbTestOutput = r.ok ? (r.stdout || 'OK').trim() : (`ERROR: ${r.error || r.stderr || JSON.stringify(r)}`);
       lastSettingsSig = '';
       pollOnce();
     };

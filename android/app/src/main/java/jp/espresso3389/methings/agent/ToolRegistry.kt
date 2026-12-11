@@ -20,7 +20,7 @@ import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.MiniSlamEngine
 import jp.espresso3389.methings.device.PermissionHelper
 import jp.espresso3389.methings.device.SensorController
-import jp.espresso3389.methings.device.ShizukuController
+import jp.espresso3389.methings.device.LocalAdbController
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.update.AppUpdater
@@ -58,7 +58,7 @@ class ToolRegistry(
     private val jsLibDir: File = File(context.filesDir, "js_lib").apply { mkdirs() }
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
-    val shizukuController = ShizukuController(context)
+    val localAdbController = LocalAdbController(context)
     val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
     val aiCoreController = AiCoreController()
     private val appUpdater = AppUpdater(context)
@@ -252,24 +252,24 @@ class ToolRegistry(
             ),
             required = listOf("name", "code"),
         ),
-        // --- Standalone On-Device ADB Shell via Shizuku (optional, requires user consent in Settings) ---
+        // --- Built-in Standalone On-Device Wireless ADB (ADB-TLS, zero external apps) ---
         tool(
-            "shizuku_status",
-            "Check Shizuku status (installed, binder_alive, permission_granted, enabled, ready, uid, mode).",
+            "adb_status",
+            "Check built-in standalone Wireless ADB status (paired, connected, enabled, ready, discovered_pairing_port).",
             obj(),
         ),
         tool(
-            "shizuku_exec",
-            "Execute a standalone on-device ADB-shell (UID 2000) command via Shizuku UserService (e.g. input tap, screencap, settings put, pm grant, dumpsys, logcat). Requires Shizuku running, permitted, and enabled in me.things Settings. All calls are audit-logged.",
+            "adb_exec",
+            "Execute a standalone on-device ADB-shell (UID 2000) command via built-in Wireless ADB (e.g. input tap, screencap, settings put, pm grant, dumpsys, logcat). Requires Wireless Debugging paired & enabled in me.things Settings. All calls are audit-logged.",
             obj(
-                "command" to prop("string", "Shell command to run in Shizuku privileged shell (sh -c)."),
-                "timeout_sec" to prop("integer", "Timeout in seconds (default 15, max 60)."),
+                "command" to prop("string", "Shell command to run in ADB shell (sh -c)."),
+                "timeout_sec" to prop("integer", "Timeout in seconds (default 15, max 120)."),
             ),
             required = listOf("command"),
         ),
         tool(
             "app_self_update",
-            "Check https://methings.org/ (configured update_server_url) for a new me.things APK and optionally download, verify SHA-256, and self-install + auto-relaunch via Shizuku (detached pm install -r -d ; am start) at your own safe idle timing without interrupting ongoing tasks. Set check_only=true to only check version info.",
+            "Check https://methings.org/ (configured update_server_url) for a new me.things APK and optionally download, verify SHA-256, and self-install + auto-relaunch via built-in Wireless ADB (detached pm install -r -d ; am start) at your own safe idle timing without interrupting ongoing tasks. Set check_only=true to only check version info.",
             obj(
                 "check_only" to prop("boolean", "If true, only check latest.json without downloading or installing (default false)."),
                 "force" to prop("boolean", "If true, download and reinstall even if versionCode is not newer (default false)."),
@@ -876,19 +876,21 @@ class ToolRegistry(
                     executeMotorPidDrive(call, args)
                 }
 
-                "shizuku_status" -> {
-                    ok(call, shizukuController.getStatusJson().toString())
+                "adb_status" -> {
+                    ok(call, localAdbController.getStatusJson().toString())
                 }
 
-                "shizuku_exec" -> {
+                "adb_exec" -> {
                     val cmd = args.getString("command")
-                    val timeoutSec = args.optInt("timeout_sec", 15)
-                    val res = shizukuController.exec(cmd, timeoutSec)
-                    if (res.optBoolean("ok", false)) {
-                        ok(call, res.toString())
-                    } else {
-                        ok(call, res.toString())
-                    }
+                    val timeoutMs = args.optInt("timeout_sec", 15).coerceIn(1, 120) * 1000L
+                    val r = localAdbController.execShell(cmd, timeoutMs)
+                    val out = JSONObject()
+                        .put("ok", r.ok)
+                        .put("exit_code", r.exitCode)
+                        .put("stdout", r.stdout)
+                        .put("stderr", r.stderr)
+                    if (r.error != null) out.put("error", r.error)
+                    ok(call, out.toString())
                 }
 
                 "app_self_update" -> {
@@ -898,7 +900,7 @@ class ToolRegistry(
                     val checkRes = appUpdater.checkForUpdate(baseUrl).getOrElse { ex ->
                         return err(call, "Update check failed: ${ex.message}")
                     }
-                    val shizukuReady = shizukuController.isReady()
+                    val adbReady = localAdbController.isReady()
                     if (checkOnly || (!checkRes.hasUpdate && !force)) {
                         ok(
                             call,
@@ -911,19 +913,30 @@ class ToolRegistry(
                                 .put("latest_version", checkRes.manifest.versionName)
                                 .put("latest_version_code", checkRes.manifest.versionCode)
                                 .put("notes", checkRes.manifest.notes)
-                                .put("shizuku_ready", shizukuReady)
+                                .put("adb_ready", adbReady)
                                 .toString()
                         )
                     } else {
                         val apkFile = appUpdater.downloadApk(checkRes.manifest) {}.getOrElse { ex ->
                             return err(call, "APK download/verify failed: ${ex.message}")
                         }
-                        if (shizukuReady) {
-                            val installRes = shizukuController.selfInstallApkAndRelaunch(apkFile, checkRes.manifest.versionName)
-                            installRes
-                                .put("current_version", checkRes.currentVersionName)
-                                .put("latest_version", checkRes.manifest.versionName)
-                            ok(call, installRes.toString())
+                        if (adbReady) {
+                            val r = localAdbController.selfInstallApkAndRelaunch(apkFile)
+                            if (r.isSuccess) {
+                                ok(
+                                    call,
+                                    JSONObject()
+                                        .put("ok", true)
+                                        .put("installing", true)
+                                        .put("method", "local_adb")
+                                        .put("current_version", checkRes.currentVersionName)
+                                        .put("latest_version", checkRes.manifest.versionName)
+                                        .put("message", r.getOrNull() ?: "Updating...")
+                                        .toString()
+                                )
+                            } else {
+                                err(call, r.exceptionOrNull()?.message ?: "Local ADB self-install failed")
+                            }
                         } else if (appUpdater.canInstallPackages()) {
                             context.startActivity(appUpdater.createInstallIntent(apkFile))
                             ok(
@@ -933,11 +946,11 @@ class ToolRegistry(
                                     .put("installing", true)
                                     .put("method", "android_installer_ui")
                                     .put("target_version", checkRes.manifest.versionName)
-                                    .put("message", "Opened Android package installer UI (Shizuku not enabled).")
+                                    .put("message", "Opened Android package installer UI (Wireless ADB not connected).")
                                     .toString()
                             )
                         } else {
-                            err(call, "Neither Shizuku nor Android unknown-app install permission is enabled.")
+                            err(call, "Neither Wireless ADB nor Android unknown-app install permission is enabled.")
                         }
                     }
                 }
