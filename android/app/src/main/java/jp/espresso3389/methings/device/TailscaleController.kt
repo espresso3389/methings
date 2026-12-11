@@ -107,8 +107,8 @@ class TailscaleController(
     fun refreshStatus(): Result<Unit> {
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
-            TS_BIN="${'$'}PREFIX/bin/tailscale"
-            TSD_BIN="${'$'}PREFIX/bin/tailscaled"
+            TS_BIN="${'$'}TS_DIR/tailscale"
+            TSD_BIN="${'$'}TS_DIR/tailscaled"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             if [ ! -x "${'$'}TS_BIN" ] || [ ! -x "${'$'}TSD_BIN" ]; then
@@ -179,8 +179,8 @@ class TailscaleController(
         val script = """
             set -e
             TS_DIR="${'$'}HOME/.methings/tailscale"
-            TS_BIN="${'$'}PREFIX/bin/tailscale"
-            TSD_BIN="${'$'}PREFIX/bin/tailscaled"
+            TS_BIN="${'$'}TS_DIR/tailscale"
+            TSD_BIN="${'$'}TS_DIR/tailscaled"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
             PIDF="${'$'}TS_DIR/tailscaled.pid"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
@@ -188,16 +188,13 @@ class TailscaleController(
             post_status() { curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d "${'$'}1" >/dev/null 2>&1 || true; }
             trap 'ERR_TAIL=$(tail -n 3 "${'$'}TS_DIR/install.log" 2>/dev/null | tr "\n" " " | sed "s/\"/\\\\\"/g" | cut -c1-200 || true); post_status "{\"busy\":false,\"error\":\"導入失敗: ${'$'}ERR_TAIL\"}"' ERR
 
-            # Clean up any incompatible Linux binary left from earlier versions
-            rm -f "${'$'}TS_DIR/tailscale" "${'$'}TS_DIR/tailscaled"
-
             if [ ! -x "${'$'}TSD_BIN" ] || [ ! -x "${'$'}TS_BIN" ]; then
-              post_status '{"busy":true,"status_text":"Termux Android版 Tailscale を導入中 (root-repo)...","error":""}'
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update -y >"${'$'}TS_DIR/install.log" 2>&1 || true
-              apt-get install -y -o Dpkg::Options::="--force-confold" root-repo >>"${'$'}TS_DIR/install.log" 2>&1
-              apt-get update -y >>"${'$'}TS_DIR/install.log" 2>&1
-              apt-get install -y -o Dpkg::Options::="--force-confold" tailscale >>"${'$'}TS_DIR/install.log" 2>&1
+              post_status '{"busy":true,"status_text":"Tailscale 最新版 (arm64) をダウンロード中...","error":""}'
+              TB=$(curl -fsSL "https://pkgs.tailscale.com/stable/?mode=json" | python3 -c "import sys,json; print(json.load(sys.stdin)['Tarballs']['arm64'])")
+              curl -fsSL "https://pkgs.tailscale.com/stable/${'$'}TB" -o "${'$'}TS_DIR/ts.tgz" 2>"${'$'}TS_DIR/install.log"
+              tar -xzf "${'$'}TS_DIR/ts.tgz" -C "${'$'}TS_DIR" --strip-components=1 2>>"${'$'}TS_DIR/install.log"
+              rm -f "${'$'}TS_DIR/ts.tgz"
+              chmod +x "${'$'}TSD_BIN" "${'$'}TS_BIN"
             fi
 
             post_status '{"installed":true,"busy":true,"status_text":"tailscaled (userspace) を起動中...","error":""}'
@@ -207,22 +204,25 @@ class TailscaleController(
               if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
             fi
             if [ "${'$'}ALIVE" = "0" ]; then
+              killall tailscaled 2>/dev/null || true
               [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
               rm -f "${'$'}SOCK" "${'$'}PIDF"
-              setsid "${'$'}TSD_BIN" \
+              setsid proot-distro login ubuntu --shared-tmp --bind "${'$'}TS_DIR:/ts" -- \
+                /ts/tailscaled \
                 --tun=userspace-networking \
-                --statedir="${'$'}TS_DIR/state" \
-                --socket="${'$'}SOCK" \
+                --statedir=/ts/state \
+                --socket=/ts/tailscaled.sock \
                 --no-logs-no-support \
                 >"${'$'}TS_DIR/tailscaled.log" 2>&1 </dev/null &
               echo ${'$'}! > "${'$'}PIDF"
             fi
-            for i in $(seq 1 25); do
+            for i in $(seq 1 30); do
               [ -S "${'$'}SOCK" ] && break
               sleep 0.3
             done
             if [ ! -S "${'$'}SOCK" ]; then
-              post_status '{"installed":true,"running":false,"busy":false,"error":"tailscaled ソケットの起動に失敗しました"}'
+              LOG_TAIL=$(tail -n 3 "${'$'}TS_DIR/tailscaled.log" 2>/dev/null | tr '\n' ' ' | sed 's/"/\\"/g' | cut -c1-200 || true)
+              post_status "{\"installed\":true,\"running\":false,\"busy\":false,\"error\":\"起動失敗: ${'$'}LOG_TAIL\"}"
               exit 1
             fi
 
@@ -277,8 +277,8 @@ class TailscaleController(
         }
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
-            TS_BIN="${'$'}PREFIX/bin/tailscale"
-            TSD_BIN="${'$'}PREFIX/bin/tailscaled"
+            TS_BIN="${'$'}TS_DIR/tailscale"
+            TSD_BIN="${'$'}TS_DIR/tailscaled"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
             PIDF="${'$'}TS_DIR/tailscaled.pid"
             LOGIN_PIDF="${'$'}TS_DIR/login.pid"
@@ -294,16 +294,18 @@ class TailscaleController(
               if echo "${'$'}ST_PROBE" | grep -q '"BackendState"'; then ALIVE=1; fi
             fi
             if [ "${'$'}ALIVE" = "0" ]; then
+              killall tailscaled 2>/dev/null || true
               [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
               rm -f "${'$'}SOCK" "${'$'}PIDF"
-              setsid "${'$'}TSD_BIN" \
+              setsid proot-distro login ubuntu --shared-tmp --bind "${'$'}TS_DIR:/ts" -- \
+                /ts/tailscaled \
                 --tun=userspace-networking \
-                --statedir="${'$'}TS_DIR/state" \
-                --socket="${'$'}SOCK" \
+                --statedir=/ts/state \
+                --socket=/ts/tailscaled.sock \
                 --no-logs-no-support \
                 >"${'$'}TS_DIR/tailscaled.log" 2>&1 </dev/null &
               echo ${'$'}! > "${'$'}PIDF"
-              for i in $(seq 1 25); do [ -S "${'$'}SOCK" ] && break; sleep 0.3; done
+              for i in $(seq 1 30); do [ -S "${'$'}SOCK" ] && break; sleep 0.3; done
             fi
 
             rm -f "${'$'}TS_DIR/up.log"
@@ -378,7 +380,7 @@ class TailscaleController(
         val logoutCmd = if (logout) "\"\$TS_BIN\" --socket=\"\$SOCK\" logout >/dev/null 2>&1 || true" else ""
         val script = """
             TS_DIR="${'$'}HOME/.methings/tailscale"
-            TS_BIN="${'$'}PREFIX/bin/tailscale"
+            TS_BIN="${'$'}TS_DIR/tailscale"
             SOCK="${'$'}TS_DIR/tailscaled.sock"
             REPORT="http://127.0.0.1:33390/ui/tailscale/report"
             if [ -S "${'$'}SOCK" ]; then
@@ -389,6 +391,7 @@ class TailscaleController(
             LOGIN_PIDF="${'$'}TS_DIR/login.pid"
             [ -f "${'$'}LOGIN_PIDF" ] && kill "$(cat "${'$'}LOGIN_PIDF")" 2>/dev/null || true
             [ -f "${'$'}PIDF" ] && kill "$(cat "${'$'}PIDF")" 2>/dev/null || true
+            killall tailscaled 2>/dev/null || true
             rm -f "${'$'}SOCK" "${'$'}PIDF" "${'$'}LOGIN_PIDF"
             curl -sS -X POST "${'$'}REPORT" -H 'Content-Type: application/json' -d '{"installed":true,"running":false,"busy":false,"backend_state":"Stopped","serve_url":"","auth_url":"","status_text":"停止中","error":""}' >/dev/null 2>&1 || true
         """.trimIndent()
