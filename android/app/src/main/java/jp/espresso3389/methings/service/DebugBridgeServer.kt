@@ -31,6 +31,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -70,6 +71,7 @@ class DebugBridgeServer(
     private val prefs = app.getSharedPreferences("remote_access_prefs", Context.MODE_PRIVATE)
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var lanEnabled: Boolean = prefs.getBoolean("lan_enabled", false)
+    @Volatile private var boundAllInterfaces: Boolean = false
     @Volatile private var accessToken: String = prefs.getString("access_token", null)?.takeIf { it.length >= 6 }
         ?: generateToken().also { prefs.edit().putString("access_token", it).apply() }
 
@@ -102,6 +104,34 @@ class DebugBridgeServer(
         return "http://$ip:$port/?token=$accessToken"
     }
 
+    private fun shouldBindAllInterfaces(): Boolean {
+        return lanEnabled || app.termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL
+    }
+
+    private fun ensureBindMatchesConfig() {
+        if (shouldBindAllInterfaces() != boundAllInterfaces) {
+            bgScope.launch {
+                kotlinx.coroutines.delay(150L)
+                rebindServer()
+            }
+        }
+    }
+
+    private fun isAvfBridgeClient(sock: Socket): Boolean {
+        val localAddr = sock.localAddress ?: return false
+        val remoteAddr = sock.inetAddress ?: return false
+        if (localAddr.isLoopbackAddress || remoteAddr.isLoopbackAddress) return true
+        val niName = runCatching { NetworkInterface.getByInetAddress(localAddr)?.name?.lowercase() }
+            .getOrNull() ?: return false
+        // When LAN remote access is OFF, reject external/Wi-Fi/cellular/tethering interfaces.
+        val externalPrefixes = listOf(
+            "wlan", "swlan", "ap", "p2p", "eth", "rmnet", "ccmni", "wwan", "clat",
+            "rndis", "usb", "ncm", "bt-pan", "tun", "wg", "tailscale"
+        )
+        if (externalPrefixes.any { niName.startsWith(it) }) return false
+        return localAddr.isSiteLocalAddress || localAddr.isLinkLocalAddress
+    }
+
     private fun rebindServer() {
         val old = serverSocket
         serverSocket = null
@@ -119,8 +149,13 @@ class DebugBridgeServer(
     private fun startAcceptLoop() {
         executor.execute {
             try {
-                val bindHost = if (lanEnabled) "0.0.0.0" else "127.0.0.1"
-                val ss = ServerSocket(port, 32, InetAddress.getByName(bindHost))
+                val bindAll = shouldBindAllInterfaces()
+                boundAllInterfaces = bindAll
+                val bindHost = if (bindAll) "0.0.0.0" else "127.0.0.1"
+                val ss = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(InetAddress.getByName(bindHost), port), 32)
+                }
                 serverSocket = ss
                 while (running.get() && serverSocket === ss) {
                     val client = ss.accept()
@@ -141,6 +176,11 @@ class DebugBridgeServer(
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
             sock.soTimeout = 120_000
+            if (!lanEnabled && sock.inetAddress?.isLoopbackAddress != true) {
+                val avfAllowed = app.termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL &&
+                    isAvfBridgeClient(sock)
+                if (!avfAllowed) return
+            }
             val input = BufferedInputStream(sock.getInputStream())
             val headerBytes = readUntilHeadersEnd(input) ?: return
             val headerText = String(headerBytes, StandardCharsets.UTF_8)
@@ -634,10 +674,7 @@ class DebugBridgeServer(
                         prefs.edit().putString("access_token", accessToken).apply()
                     }
                     if (changedBind) {
-                        bgScope.launch {
-                            kotlinx.coroutines.delay(150L)
-                            rebindServer()
-                        }
+                        ensureBindMatchesConfig()
                     }
                     200 to buildRemoteJson().toString()
                 }
@@ -895,10 +932,12 @@ class DebugBridgeServer(
                     val b = jp.espresso3389.methings.service.LinuxBackend.entries.firstOrNull { it.id == id }
                         ?: jp.espresso3389.methings.service.LinuxBackend.TERMUX
                     app.termuxBootstrap.setBackend(b)
+                    ensureBindMatchesConfig()
                     200 to JSONObject().put("ok", true).put("backend", b.id).toString()
                 }
 
                 method == "POST" && path == "/ui/linux/avf_probe" -> {
+                    ensureBindMatchesConfig()
                     val ok = app.termuxBootstrap.probeLinuxTerminal()
                     if (ok) app.termuxBootstrap.syncRealCliStates(force = true)
                     val st = app.termuxBootstrap.status.value
@@ -910,6 +949,7 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/ui/linux/avf_open_terminal" -> {
+                    ensureBindMatchesConfig()
                     val r = app.termuxBootstrap.copyAvfSetupAndOpenTerminal(accessToken)
                     200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
                 }
