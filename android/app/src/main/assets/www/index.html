@@ -3505,7 +3505,7 @@
         } else if (target === 'aicore') {
           await api('/ui/aicore/download', { method: 'POST' });
         } else if (target === 'auto_blocker') {
-          await api('/ui/device/open_auto_blocker', { method: 'POST' });
+          openAutoBlockerUi();
         } else if (target === 'easy_setup') {
           openSetupWizard();
         }
@@ -4187,9 +4187,9 @@
         </div>
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${adb.auto_setup_error ? `<p class="muted" style="color:var(--red)">${esc(adb.auto_setup_error)}</p>` : ''}
-        ${ab.present && ab.enabled ? `
+        ${ab.present && (ab.enabled || !adb.ready) ? `
           <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);margin-bottom:8px;display:flex;flex-direction:column;gap:8px">
-            <div style="font-size:12.5px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))} ON</div>
+            <div style="font-size:12.5px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))}${ab.enabled ? ' ON' : ''}</div>
             <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
             <button class="btn amber full" style="padding:7px 12px;font-size:12px" id="btnOpenAutoBlocker">${esc(tr('ab_open_btn'))}</button>
           </div>
@@ -4500,7 +4500,7 @@
     };
 
     // Bind Built-in Wireless ADB actions
-    if ($('btnOpenAutoBlocker')) $('btnOpenAutoBlocker').onclick = () => api('/ui/device/open_auto_blocker', { method: 'POST' });
+    if ($('btnOpenAutoBlocker')) $('btnOpenAutoBlocker').onclick = () => openAutoBlockerUi();
     if ($('btnAdbAutoSetup')) $('btnAdbAutoSetup').onclick = () => openSetupWizard();
     if ($('btnAdbOpenDev')) $('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if ($('btnAdbShowPair')) $('btnAdbShowPair').onclick = async () => {
@@ -4822,6 +4822,16 @@
     }
   });
 
+  function openAutoBlockerUi() {
+    const b = bridge();
+    if (b && typeof b.openAutoBlockerSettings === 'function') {
+      b.openAutoBlockerSettings();
+      api('/ui/device/open_auto_blocker', { method: 'POST', body: JSON.stringify({ watch_only: true }) }).catch(() => {});
+    } else {
+      api('/ui/device/open_auto_blocker', { method: 'POST', body: JSON.stringify({}) }).catch(() => {});
+    }
+  }
+
   function openSetupWizard() {
     wizOpen = true;
     wizStartedInstall = false;
@@ -4939,9 +4949,9 @@
     if (wizStep === 1) {
       bodyHtml = `
         <div class="card-title" style="font-size:16px">${esc(tr('wiz_adb_title'))}</div>
-        ${ab.present && ab.enabled ? `
+        ${ab.present && (ab.enabled || !adb.ready) ? `
           <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);display:flex;flex-direction:column;gap:8px">
-            <div style="font-size:13px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))} ON</div>
+            <div style="font-size:13px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))}${ab.enabled ? ' ON' : ''}</div>
             <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
             <button class="btn amber full" id="wizBtnAutoBlocker">${esc(tr('ab_open_btn'))}</button>
           </div>
@@ -5091,7 +5101,7 @@
     if ($('wizTermLog')) $('wizTermLog').scrollTop = $('wizTermLog').scrollHeight;
 
     $('wizBtnClose').onclick = closeSetupWizard;
-    if ($('wizBtnAutoBlocker')) $('wizBtnAutoBlocker').onclick = () => api('/ui/device/open_auto_blocker', { method: 'POST' });
+    if ($('wizBtnAutoBlocker')) $('wizBtnAutoBlocker').onclick = () => openAutoBlockerUi();
     if ($('wizBtnOpenDev')) $('wizBtnOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if ($('wizBtnConnect')) $('wizBtnConnect').onclick = async () => {
       $('wizBtnConnect').disabled = true;

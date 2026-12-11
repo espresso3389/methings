@@ -904,7 +904,9 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/ui/device/open_auto_blocker" -> {
-                    val opened = openAutoBlockerSettingsAndWatch()
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    val watchOnly = req?.optBoolean("watch_only", false) == true
+                    val opened = openAutoBlockerSettingsAndWatch(watchOnly = watchOnly)
                     200 to JSONObject()
                         .put("ok", opened)
                         .put("auto_blocker", buildAutoBlockerJson())
@@ -1349,7 +1351,13 @@ class DebugBridgeServer(
                 .put("blocking_unknown_apps", false)
         }
         val cr = app.contentResolver
-        val mainOn = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1 }.getOrDefault(false)
+        var readErr: String? = null
+        val mainOn = try {
+            android.provider.Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
+        } catch (e: Exception) {
+            readErr = e.message ?: e.javaClass.simpleName
+            false
+        }
         val strictOn = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_strict_protection_switch_enabled", 0) == 1 }.getOrDefault(false)
         val blockAdb = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_blocked_adb_cmd", 0) == 1 }.getOrDefault(false)
         val blockUnknown = runCatching { android.provider.Settings.Secure.getInt(cr, "rampart_blocked_unknown_apps", 0) == 1 }.getOrDefault(false)
@@ -1359,10 +1367,11 @@ class DebugBridgeServer(
             .put("strict", strictOn)
             .put("blocking_adb", mainOn || blockAdb)
             .put("blocking_unknown_apps", mainOn || blockUnknown)
+            .put("read_error", readErr ?: JSONObject.NULL)
     }
 
-    private fun openAutoBlockerSettingsAndWatch(): Boolean {
-        val opened = runCatching {
+    private fun openAutoBlockerSettingsAndWatch(watchOnly: Boolean = false): Boolean {
+        val opened = if (watchOnly) true else runCatching {
             val intent = android.content.Intent("com.samsung.android.rampart.action.MAIN_SETTING_ACTIVITY").apply {
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }

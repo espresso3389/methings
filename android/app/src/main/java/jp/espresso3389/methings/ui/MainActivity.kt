@@ -218,6 +218,15 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun openAutoBlockerSettings() = runOnUiThread {
+            runCatching {
+                startActivity(Intent("com.samsung.android.rampart.action.MAIN_SETTING_ACTIVITY"))
+            }.onFailure {
+                runCatching { startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+            }
+        }
+
+        @JavascriptInterface
         fun requestRunCommandPermission() = runOnUiThread {
             requestRuntimePermissions.launch(arrayOf(TermuxBootstrapManager.PERM_RUN_COMMAND))
         }
