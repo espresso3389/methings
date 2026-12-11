@@ -15,6 +15,7 @@ import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -616,8 +617,8 @@ class LocalAdbController(private val context: Context) {
                 }
             }
 
-            // 3) Configure Termux RUN_COMMAND + allow-external-apps=true via run-as
-            autoSetupProgress = 75
+            // 3) Configure Termux RUN_COMMAND + allow-external-apps=true via run-as, and initialize Termux bootstrap if freshly installed
+            autoSetupProgress = 72
             autoSetupLabel = "[3/4] Configuring Termux external-apps & permissions..."
             val termuxCfgCmd = """
                 pm grant $pkg com.termux.permission.RUN_COMMAND 2>/dev/null || true
@@ -627,6 +628,33 @@ class LocalAdbController(private val context: Context) {
                 echo TERMUX_CFG_OK
             """.trimIndent()
             execShell(termuxCfgCmd, timeoutMs = 15_000L)
+
+            val bashCheck = execShell("run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash && echo BASH_READY", timeoutMs = 8_000L)
+            if (!bashCheck.stdout.contains("BASH_READY")) {
+                autoSetupProgress = 80
+                autoSetupLabel = "[3/4] Initializing Termux bootstrap (auto-returning)..."
+                execShell("am start -n com.termux/.app.TermuxActivity", timeoutMs = 8_000L)
+                var bashReady = false
+                for (attempt in 1..30) {
+                    delay(1500L)
+                    val chk = execShell("run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash && echo BASH_READY", timeoutMs = 6_000L)
+                    if (chk.stdout.contains("BASH_READY")) {
+                        bashReady = true
+                        break
+                    }
+                }
+                if (!bashReady) {
+                    throw IllegalStateException("Termux bootstrap did not complete in time. Open Termux once and retry Auto-Setup.")
+                }
+                // Wait briefly for Termux initial session setup, then return to me.things
+                delay(1200L)
+                execShell(
+                    "run-as com.termux sh -c 'mkdir -p /data/data/com.termux/files/home/.termux; (grep -qxF \"allow-external-apps=true\" /data/data/com.termux/files/home/.termux/termux.properties 2>/dev/null || echo \"allow-external-apps=true\" >> /data/data/com.termux/files/home/.termux/termux.properties)' 2>/dev/null || true; " +
+                        "am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
+                    timeoutMs = 10_000L,
+                )
+                delay(800L)
+            }
             termuxBootstrap.markExternalAppsReadyManually()
             termuxBootstrap.refreshStatus()
 
