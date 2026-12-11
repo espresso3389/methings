@@ -2222,9 +2222,11 @@
   }
 
   /* Settings & Setup Tab */
+  let shizukuTestOutput = '';
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, v: st.status.app_version });
+    const sz = st.shizuku || { installed: false, binder_alive: false, permission_granted: false, enabled: false, ready: false, mode: 'unavailable' };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, sz, v: st.status.app_version });
     if (!force && sig === lastSettingsSig) return;
     lastSettingsSig = sig;
 
@@ -2380,9 +2382,55 @@
       </div>
     `;
 
+    const szPillClass = sz.ready ? 'ok' : (sz.binder_alive ? 'info' : 'warn');
+    const szPillText = !sz.installed
+      ? '未インストール'
+      : !sz.binder_alive
+      ? '停止中'
+      : !sz.permission_granted
+      ? '未許可'
+      : sz.enabled
+      ? `ON (${sz.mode === 'root' ? 'root' : 'ADB shell'})`
+      : 'OFF';
+
+    const shizukuCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">Shizuku (Standalone ADB)</div>
+            <div class="card-title">Android 単体での ADB shell 実行</div>
+          </div>
+          <span class="pill ${szPillClass}">${esc(szPillText)}</span>
+        </div>
+        ${!sz.installed ? `
+          <p class="muted">Shizuku を導入すると、PC なしで Android 単体から adb shell 相当（画面操作・設定変更・ログ取得等）を実行できます。</p>
+          ${sz.download_progress != null ? `
+            <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(sz.download_status || 'ダウンロード中...')}</span><strong style="color:var(--green)">${sz.download_progress}%</strong></div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${sz.download_progress}%"></div></div>
+          ` : (sz.download_status ? `<p class="muted" style="color:var(--cyan)">${esc(sz.download_status)}</p>` : '')}
+          <button class="btn cyan full" id="btnSzDlApk" ${sz.download_progress != null ? 'disabled' : ''}>Shizuku をダウンロードして導入</button>
+        ` : !sz.binder_alive ? `
+          <p class="muted">Shizuku アプリを開き「ワイヤレスデバッグ」からサービスを開始してください（端末再起動のたびに必要です）。</p>
+          <button class="btn cyan full" id="btnSzOpen">Shizuku を開く</button>
+        ` : !sz.permission_granted ? `
+          <p class="muted">Shizuku サービスが稼働中です。me.things に Shizuku 実行権限を許可してください。</p>
+          <button class="btn emerald full" id="btnSzGrant">Shizuku 権限を許可</button>
+        ` : `
+          <p class="muted">Shizuku (${esc(sz.mode)}, uid=${esc(sz.uid)}) が利用可能です。すべての実行コマンドは監査ログに記録されます。</p>
+          <div class="btn-row">
+            <button class="btn ${sz.enabled ? 'outline' : 'emerald'} grow" id="btnSzToggle">${sz.enabled ? 'Shizuku 実行を OFF' : 'Shizuku 実行を ON'}</button>
+            ${sz.enabled ? `<button class="btn cyan" id="btnSzTest">疎通テスト</button>` : ''}
+          </div>
+          ${shizukuTestOutput ? `<div class="terminal" id="szTestTerm">${esc(shizukuTestOutput)}</div>` : ''}
+        `}
+      </div>
+    `;
+
     const wrap = $('settingsContent');
     wrap.innerHTML = `
       ${remoteCardHtml}
+
+      ${shizukuCardHtml}
 
       <div class="card">
         <div class="card-header">
@@ -2450,6 +2498,32 @@
         btn.textContent = '✓ コピーしました';
         setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = 'URLをコピー'; }, 1500);
       }
+    };
+
+    // Bind Shizuku actions
+    if ($('btnSzDlApk')) $('btnSzDlApk').onclick = async () => {
+      $('btnSzDlApk').disabled = true;
+      await api('/ui/shizuku/download_apk', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnSzOpen')) $('btnSzOpen').onclick = () => api('/ui/shizuku/open_app', { method: 'POST' });
+    if ($('btnSzGrant')) $('btnSzGrant').onclick = async () => {
+      await api('/ui/shizuku/request_permission', { method: 'POST' });
+      setTimeout(() => { lastSettingsSig = ''; pollOnce(); }, 800);
+    };
+    if ($('btnSzToggle')) $('btnSzToggle').onclick = async () => {
+      await api('/ui/shizuku/config', { method: 'POST', body: JSON.stringify({ enabled: !sz.enabled }) });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnSzTest')) $('btnSzTest').onclick = async () => {
+      $('btnSzTest').disabled = true;
+      $('btnSzTest').textContent = '実行中...';
+      const r = await api('/ui/shizuku/test', { method: 'POST' });
+      shizukuTestOutput = r.ok ? (r.stdout || 'OK').trim() : (`ERROR: ${r.error || r.stderr || JSON.stringify(r)}`);
+      lastSettingsSig = '';
+      pollOnce();
     };
 
     // Bind Settings actions

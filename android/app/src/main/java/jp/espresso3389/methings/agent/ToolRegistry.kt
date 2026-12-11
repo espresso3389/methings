@@ -19,6 +19,7 @@ import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.MiniSlamEngine
 import jp.espresso3389.methings.device.PermissionHelper
 import jp.espresso3389.methings.device.SensorController
+import jp.espresso3389.methings.device.ShizukuController
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.usb.MicroPythonClient
@@ -54,6 +55,7 @@ class ToolRegistry(
     private val jsLibDir: File = File(context.filesDir, "js_lib").apply { mkdirs() }
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
+    val shizukuController = ShizukuController(context)
 
     init {
         seedDefaultJsLibs()
@@ -243,6 +245,21 @@ class ToolRegistry(
                 "code" to prop("string", "JavaScript module source (assign exports to module.exports)."),
             ),
             required = listOf("name", "code"),
+        ),
+        // --- Standalone On-Device ADB Shell via Shizuku (optional, requires user consent in Settings) ---
+        tool(
+            "shizuku_status",
+            "Check Shizuku status (installed, binder_alive, permission_granted, enabled, ready, uid, mode).",
+            obj(),
+        ),
+        tool(
+            "shizuku_exec",
+            "Execute a standalone on-device ADB-shell (UID 2000) command via Shizuku UserService (e.g. input tap, screencap, settings put, pm grant, dumpsys, logcat). Requires Shizuku running, permitted, and enabled in me.things Settings. All calls are audit-logged.",
+            obj(
+                "command" to prop("string", "Shell command to run in Shizuku privileged shell (sh -c)."),
+                "timeout_sec" to prop("integer", "Timeout in seconds (default 15, max 60)."),
+            ),
+            required = listOf("command"),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
@@ -761,6 +778,21 @@ class ToolRegistry(
 
                 "motor_pid_drive" -> {
                     executeMotorPidDrive(call, args)
+                }
+
+                "shizuku_status" -> {
+                    ok(call, shizukuController.getStatusJson().toString())
+                }
+
+                "shizuku_exec" -> {
+                    val cmd = args.getString("command")
+                    val timeoutSec = args.optInt("timeout_sec", 15)
+                    val res = shizukuController.exec(cmd, timeoutSec)
+                    if (res.optBoolean("ok", false)) {
+                        ok(call, res.toString())
+                    } else {
+                        ok(call, res.toString())
+                    }
                 }
 
                 "script_lib_list" -> {

@@ -629,6 +629,32 @@ class DebugBridgeServer(
                     200 to buildRemoteJson().toString()
                 }
 
+                method == "POST" && path == "/ui/shizuku/config" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    if (req.has("enabled")) {
+                        app.toolRegistry.shizukuController.setEnabled(req.getBoolean("enabled"))
+                    }
+                    200 to app.toolRegistry.shizukuController.getStatusJson().toString()
+                }
+
+                method == "POST" && path == "/ui/shizuku/request_permission" -> {
+                    200 to app.toolRegistry.shizukuController.requestPermission().toString()
+                }
+
+                method == "POST" && path == "/ui/shizuku/open_app" -> {
+                    200 to app.toolRegistry.shizukuController.openShizukuApp().toString()
+                }
+
+                method == "POST" && path == "/ui/shizuku/download_apk" -> {
+                    bgScope.launch { app.toolRegistry.shizukuController.downloadAndInstallApk() }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/shizuku/test" -> {
+                    val res = runBlocking { app.toolRegistry.shizukuController.exec("id && uname -a", 10) }
+                    200 to res.toString()
+                }
+
                 method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
 
                 method == "POST" && path == "/ui/cli/select" -> {
@@ -996,6 +1022,7 @@ class DebugBridgeServer(
             put("permissions", perms)
             put("slam", ar.toJson())
             put("remote", buildRemoteJson())
+            put("shizuku", app.toolRegistry.shizukuController.getStatusJson())
         }
     }
 
