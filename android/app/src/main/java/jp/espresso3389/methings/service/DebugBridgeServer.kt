@@ -297,12 +297,14 @@ class DebugBridgeServer(
                 }
 
                 method == "GET" && path == "/ui/remote_qr.svg" -> {
-                    val targetUrl = if (query["target"] == "tailscale") {
-                        app.tailscaleController.getServeUrlWithToken(accessToken)
+                    val targetUrl = when (query["target"]) {
+                        "tailscale" -> app.tailscaleController.getServeUrlWithToken(accessToken)
                             ?: getRemoteUrl()
                             ?: "http://127.0.0.1:$port/"
-                    } else {
-                        getRemoteUrl() ?: "http://127.0.0.1:$port/"
+                        "cloudflare" -> app.cloudflareTunnelController.getTunnelUrlWithToken(accessToken)
+                            ?: getRemoteUrl()
+                            ?: "http://127.0.0.1:$port/"
+                        else -> getRemoteUrl() ?: "http://127.0.0.1:$port/"
                     }
                     val svg = renderQrSvg(targetUrl)
                     HttpResp(200, "image/svg+xml; charset=utf-8", svg.toByteArray(StandardCharsets.UTF_8))
@@ -875,6 +877,27 @@ class DebugBridgeServer(
                     200 to app.tailscaleController.getStatusJson(accessToken).toString()
                 }
 
+                method == "POST" && path == "/ui/cloudflare/report" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    app.cloudflareTunnelController.onReport(req)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/cloudflare/refresh" -> {
+                    app.cloudflareTunnelController.refreshStatus()
+                    200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/cloudflare/start" -> {
+                    app.cloudflareTunnelController.startQuickTunnel()
+                    200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/cloudflare/stop" -> {
+                    app.cloudflareTunnelController.stop()
+                    200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
+                }
+
                 method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
 
                 method == "POST" && path == "/ui/cli/select" -> {
@@ -1282,6 +1305,7 @@ class DebugBridgeServer(
             put("remote", buildRemoteJson())
             put("adb", app.toolRegistry.localAdbController.getStatusJson())
             put("tailscale", app.tailscaleController.getStatusJson(accessToken))
+            put("cloudflare", app.cloudflareTunnelController.getStatusJson(accessToken))
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
         }

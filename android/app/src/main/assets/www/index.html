@@ -1786,6 +1786,10 @@
       setup_required_ph: 'Complete Easy Setup first...',
       remote_lan_sub: 'Local Wi-Fi (LAN)',
       remote_ts_sub: 'Tailscale VPN (Anywhere)',
+      remote_cf_sub: 'Cloudflare Quick Tunnel (No Account)',
+      cf_desc: 'Instant temporary HTTPS URL via cloudflared — no login or VPN app needed on the client.',
+      cf_start_btn: 'Start Quick Tunnel',
+      cf_qr_title: 'Cloudflare Tunnel QR Code',
       wiz_title: 'Easy Setup',
       wiz_step_adb: '1. ADB',
       wiz_step_select: '2. Select',
@@ -2077,6 +2081,10 @@
       setup_required_ph: 'まず簡単セットアップを完了してください...',
       remote_lan_sub: '同一 Wi-Fi（LAN）',
       remote_ts_sub: 'Tailscale VPN（外出先からも接続）',
+      remote_cf_sub: 'Cloudflare Quick Tunnel（アカウント不要）',
+      cf_desc: 'ログイン不要で一時 HTTPS URL を即発行。クライアント側の VPN アプリも不要です。',
+      cf_start_btn: 'Quick Tunnel を開始',
+      cf_qr_title: 'Cloudflare Tunnel 接続 QR',
       wiz_title: '簡単セットアップ',
       wiz_step_adb: '1. ADB',
       wiz_step_select: '2. 選択',
@@ -3609,8 +3617,9 @@
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
     const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
+    const cf = st.cloudflare || { installed: false, running: false, busy: false, online: false, url: '', status_text: '', error: '' };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, cf, ac, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
     lastSettingsSig = sig;
@@ -3828,14 +3837,21 @@
       ? (ts.backend_state === 'NeedsLogin' ? tr('ts_wait_login') : ts.backend_state || tr('ts_starting'))
       : tr('sz_stopped');
 
+    const cfPillClass = cf.online ? 'ok' : (cf.busy || cf.running ? 'info' : 'warn');
+    const cfPillText = cf.busy
+      ? tr('processing')
+      : cf.online
+      ? 'ONLINE'
+      : tr('sz_stopped');
+
     const remoteCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">Remote Web UI (LAN &amp; Tailscale)</div>
+            <div class="section-label">Remote Web UI (LAN · Tailscale · Cloudflare)</div>
             <div class="card-title">${esc(tr('remote_title'))}</div>
           </div>
-          <span class="pill ${(r.enabled || ts.online) ? 'ok' : 'warn'}">${ts.online ? 'VPN ON' : (r.enabled ? 'LAN ON' : esc(tr('local_only')))}</span>
+          <span class="pill ${(r.enabled || ts.online || cf.online) ? 'ok' : 'warn'}">${cf.online ? 'TUNNEL ON' : (ts.online ? 'VPN ON' : (r.enabled ? 'LAN ON' : esc(tr('local_only'))))}</span>
         </div>
 
         <div class="remote-sub">
@@ -3901,6 +3917,32 @@
             <div class="btn-row">
               <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnTsLogin">${esc(tr('ts_login_btn'))}</button>
               <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnTsStop">${esc(tr('stop'))}</button>
+            </div>
+          `}
+        </div>
+
+        <div class="remote-sub">
+          <div class="remote-sub-head">
+            <span class="remote-sub-title">${esc(tr('remote_cf_sub'))}</span>
+            <span class="pill ${cfPillClass}">${esc(cfPillText)}</span>
+          </div>
+          ${cf.error ? `<p class="muted" style="color:var(--red);margin-bottom:6px">${esc(cf.error)}</p>` : ''}
+          ${cf.busy ? `
+            <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(cf.status_text || tr('processing'))}</p>
+            <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+          ` : cf.online ? `
+            <div class="url-box" style="margin-bottom:6px">${esc(cf.url)}</div>
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyCfUrl">${esc(tr('copy_url'))}</button>
+              <button class="icon-btn" id="btnShowCfQr" title="${esc(tr('show_qr'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+              </button>
+              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnCfStop">${esc(tr('stop'))}</button>
+            </div>
+          ` : `
+            <div class="btn-row" style="align-items:center">
+              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('cf_desc'))}</span>
+              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnCfStart">${esc(tr('cf_start_btn'))}</button>
             </div>
           `}
         </div>
@@ -4136,6 +4178,29 @@
     };
     if ($('btnShowTsQr')) $('btnShowTsQr').onclick = () => {
       showQrModal(tr('ts_qr_title'), ts.url, `/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}`);
+    };
+    if ($('btnShowCfQr')) $('btnShowCfQr').onclick = () => {
+      showQrModal(tr('cf_qr_title'), cf.url, `/ui/remote_qr.svg?target=cloudflare&t=${encodeURIComponent((r.token || '') + '_' + (cf.tunnel_url || ''))}`);
+    };
+    if ($('btnCopyCfUrl')) $('btnCopyCfUrl').onclick = () => {
+      if (cf.url) {
+        navigator.clipboard?.writeText(cf.url).catch(() => {});
+        const btn = $('btnCopyCfUrl');
+        btn.textContent = tr('copied_url');
+        setTimeout(() => { if ($('btnCopyCfUrl')) $('btnCopyCfUrl').textContent = tr('copy_url'); }, 1500);
+      }
+    };
+    if ($('btnCfStart')) $('btnCfStart').onclick = async () => {
+      $('btnCfStart').disabled = true;
+      await api('/ui/cloudflare/start', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnCfStop')) $('btnCfStop').onclick = async () => {
+      $('btnCfStop').disabled = true;
+      await api('/ui/cloudflare/stop', { method: 'POST' });
+      lastSettingsSig = '';
+      pollOnce();
     };
     if ($('btnToggleRemote')) $('btnToggleRemote').onclick = async () => {
       $('btnToggleRemote').disabled = true;

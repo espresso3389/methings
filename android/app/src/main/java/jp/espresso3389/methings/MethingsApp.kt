@@ -9,6 +9,7 @@ import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.SensorController
+import jp.espresso3389.methings.device.CloudflareTunnelController
 import jp.espresso3389.methings.device.TailscaleController
 import jp.espresso3389.methings.program.ProgramEngine
 import jp.espresso3389.methings.service.TermuxBootstrapManager
@@ -46,6 +47,8 @@ class MethingsApp : Application() {
         private set
     lateinit var tailscaleController: TailscaleController
         private set
+    lateinit var cloudflareTunnelController: CloudflareTunnelController
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +72,7 @@ class MethingsApp : Application() {
         )
         termuxBootstrap = TermuxBootstrapManager(this)
         tailscaleController = TailscaleController(this, termuxBootstrap)
+        cloudflareTunnelController = CloudflareTunnelController(termuxBootstrap)
         toolRegistry.fastVisionFallback = { prompt, imgB64 ->
             termuxBootstrap.runFastVisionCheck(prompt, imgB64) ?: ""
         }
