@@ -20,6 +20,8 @@ data class ChatSessionData(
     val entries: List<ChatEntry> = emptyList(),
     val messages: List<ConversationMessage> = emptyList(),
     val cliSessionIds: Map<String, String> = emptyMap(),
+    val lastCliId: String? = null,
+    val lastModel: String? = null,
 )
 
 /**
@@ -37,6 +39,8 @@ class SessionStore(context: Context) {
                 put("id", session.id)
                 put("title", session.title)
                 put("updatedAtMs", session.updatedAtMs)
+                if (session.lastCliId != null) put("lastCliId", session.lastCliId)
+                if (session.lastModel != null) put("lastModel", session.lastModel)
                 if (session.cliSessionIds.isNotEmpty()) {
                     put("cliSessionIds", JSONObject().apply {
                         for ((k, v) in session.cliSessionIds) put(k, v)
@@ -197,6 +201,9 @@ class SessionStore(context: Context) {
                 }
             }
 
+            val lastCliId = if (root.has("lastCliId")) root.optString("lastCliId").takeIf { it.isNotBlank() } else null
+            val lastModel = if (root.has("lastModel")) root.optString("lastModel") else null
+
             return ChatSessionData(
                 id = id,
                 title = title,
@@ -204,6 +211,8 @@ class SessionStore(context: Context) {
                 entries = entries,
                 messages = messages,
                 cliSessionIds = cliSessionIds,
+                lastCliId = lastCliId,
+                lastModel = lastModel,
             )
         }
     }

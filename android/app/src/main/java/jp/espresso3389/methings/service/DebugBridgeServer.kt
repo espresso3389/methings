@@ -1314,9 +1314,11 @@ class DebugBridgeServer(
                     val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
                         ?: return 400 to JSONObject().put("error", "unknown cli").toString()
                     app.termuxBootstrap.selectActiveCli(cli)
-                    if (req.has("model")) {
-                        app.termuxBootstrap.selectModelForCli(cli, req.optString("model", ""))
+                    val explicitModel = if (req.has("model")) req.optString("model", "") else null
+                    if (explicitModel != null) {
+                        app.termuxBootstrap.selectModelForCli(cli, explicitModel)
                     }
+                    app.agentRunner.recordSessionAgentSelection(cli, explicitModel)
                     if (cli == CliHarness.ANTIGRAVITY) {
                         app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
                     } else if (cli == CliHarness.CODEX) {

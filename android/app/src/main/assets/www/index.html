@@ -3494,25 +3494,27 @@
         <span class="sess-title">${esc(s.title || 'New Chat')}</span>
         <div style="display:inline-flex;gap:2px;flex-shrink:0">
           <button class="icon-btn ghost" style="width:26px;height:26px;font-size:12px" data-ren="${esc(s.id)}" data-title="${esc(s.title || 'New Chat')}" title="Rename">✎</button>
-          <button class="icon-btn ghost" style="width:26px;height:26px;font-size:12px" data-del="${esc(s.id)}" title="Delete">✕</button>
+          <button class="icon-btn ghost" style="width:26px;height:26px;color:var(--red)" data-del="${esc(s.id)}" title="${esc(tr('delete'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
         </div>
       </div>
     `).join('') || `<p class="muted">${esc(tr('no_history'))}</p>`;
     list.querySelectorAll('.sess-item').forEach((el) => {
       el.addEventListener('click', async (e) => {
-        if (e.target.dataset.ren) {
+        const renBtn = e.target.closest('[data-ren]');
+        if (renBtn) {
           e.stopPropagation();
-          const cur = e.target.dataset.title || '';
+          const cur = renBtn.dataset.title || '';
           const next = prompt('Rename thread:', cur);
           if (next && next.trim() && next.trim() !== cur) {
-            await api('/sessions/rename', { method: 'POST', body: JSON.stringify({ id: e.target.dataset.ren, title: next.trim() }) });
+            await api('/sessions/rename', { method: 'POST', body: JSON.stringify({ id: renBtn.dataset.ren, title: next.trim() }) });
             renderDrawerSessions('');
           }
           return;
         }
-        if (e.target.dataset.del) {
+        const delBtn = e.target.closest('[data-del]');
+        if (delBtn) {
           e.stopPropagation();
-          await api(`/sessions?id=${encodeURIComponent(e.target.dataset.del)}`, { method: 'DELETE' });
+          await api(`/sessions?id=${encodeURIComponent(delBtn.dataset.del)}`, { method: 'DELETE' });
           lastEntriesSig = null;
           renderDrawerSessions('');
           pollOnce();
@@ -4425,16 +4427,17 @@
           </div>
           <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
             ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
-            <button class="icon-btn ghost" style="width:24px;height:24px;font-size:11px" data-ldel="${esc(e.path)}" title="Delete">✕</button>
+            <button class="icon-btn ghost" style="width:24px;height:24px;color:var(--red)" data-ldel="${esc(e.path)}" title="${esc(tr('delete'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
       `).join('');
       list.querySelectorAll('[data-lpath]').forEach((el) => {
         el.onclick = async (ev) => {
-          if (ev.target.dataset.ldel) {
+          const ldelBtn = ev.target.closest('[data-ldel]');
+          if (ldelBtn) {
             ev.stopPropagation();
-            if (!confirm(`Delete ${ev.target.dataset.ldel}?`)) return;
-            await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ev.target.dataset.ldel }) });
+            if (!confirm(`Delete ${ldelBtn.dataset.ldel}?`)) return;
+            await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ldelBtn.dataset.ldel }) });
             loadLinuxFiles();
             return;
           }
@@ -5767,7 +5770,7 @@
               ? `<button class="btn amber grow" data-pstop="${esc(p.id)}">${esc(tr('stop'))}</button>`
               : `<button class="btn emerald grow" data-prun="${esc(p.id)}">${esc(tr('run_now'))}</button>`}
             ${p.trigger === 'periodic' ? `<button class="btn outline" data-ptog="${esc(p.id)}" data-pen="${!p.enabled}">${p.enabled ? esc(tr('auto_off')) : esc(tr('auto_on'))}</button>` : ''}
-            <button class="icon-btn" data-pdel="${esc(p.id)}" title="${esc(tr('delete'))}">✕</button>
+            <button class="icon-btn" style="color:var(--red)" data-pdel="${esc(p.id)}" title="${esc(tr('delete'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
       `).join('') || `<p class="muted" style="font-size:12.5px">No scheduled programs yet.</p>`}
@@ -5791,7 +5794,7 @@
           ${t.action_payload ? `<div class="muted" style="font-size:12px">${esc(t.action_payload)}</div>` : ''}
           <div class="btn-row">
             <button class="btn outline grow" data-ttog="${esc(t.id)}" data-ten="${!t.enabled}">${t.enabled ? 'Disable' : 'Enable'}</button>
-            <button class="icon-btn" data-tdel="${esc(t.id)}" title="Delete">✕</button>
+            <button class="icon-btn" style="color:var(--red)" data-tdel="${esc(t.id)}" title="${esc(tr('delete'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
       `).join('') || `<p class="muted" style="font-size:12.5px">No event triggers yet (notification, battery, Wi-Fi, power, USB).</p>`}
@@ -5812,7 +5815,7 @@
           </div>
           <div class="btn-row">
             <button class="btn cyan grow" data-ashow="${esc(a.id)}">▶ Launch</button>
-            <button class="icon-btn" data-adel="${esc(a.id)}" title="Delete">✕</button>
+            <button class="icon-btn" style="color:var(--red)" data-adel="${esc(a.id)}" title="${esc(tr('delete'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
       `).join('') || `<p class="muted" style="font-size:12.5px">No HTML apps yet — ask the agent to build one with <code>ui_app_create</code>!</p>`}

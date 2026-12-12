@@ -49,6 +49,8 @@ class AgentRunner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val history = mutableListOf<ConversationMessage>()
     private val cliSessionIds = mutableMapOf<String, String>()
+    private var activeSessionCliId: String? = null
+    private var activeSessionModel: String? = null
     private val streamLock = Any()
     private val mentionLock = Object()
     private var activeRunId: String? = null
@@ -103,10 +105,27 @@ class AgentRunner(
         history.addAll(session.messages)
         cliSessionIds.clear()
         cliSessionIds.putAll(session.cliSessionIds)
+        activeSessionCliId = session.lastCliId
+        activeSessionModel = session.lastModel
+        if (session.lastCliId != null) {
+            val matched = CliHarness.entries.firstOrNull { it.id == session.lastCliId }
+            if (matched != null) {
+                termuxBootstrap?.selectActiveCli(matched)
+                if (session.lastModel != null) {
+                    termuxBootstrap?.selectModelForCli(matched, session.lastModel)
+                }
+            }
+        }
         _activeSessionId.value = session.id
         _activeSessionTitle.value = session.title
         _chatEntries.value = session.entries
         sessionStore.setLastActiveSessionId(session.id)
+    }
+
+    fun recordSessionAgentSelection(cli: CliHarness, model: String? = null) {
+        activeSessionCliId = cli.id
+        activeSessionModel = model ?: (termuxBootstrap?.status?.value?.selectedModels?.get(cli) ?: "")
+        persistActiveSession()
     }
 
     private fun persistActiveSession() {
@@ -114,6 +133,9 @@ class AgentRunner(
         // Keep only the latest 2 images in LLM message history and latest 8 in UI entries so session JSON stays fast & small
         val trimmedMessages = trimImagesInMessages(history.toList(), maxImages = 2)
         val trimmedEntries = trimImagesInEntries(_chatEntries.value, maxImages = 8)
+        val curSt = termuxBootstrap?.status?.value
+        val savedCliId = activeSessionCliId ?: curSt?.selectedCli?.id
+        val savedModel = activeSessionModel ?: curSt?.selectedCli?.let { curSt.selectedModels[it] ?: "" }
         val data = ChatSessionData(
             id = id,
             title = _activeSessionTitle.value,
@@ -121,6 +143,8 @@ class AgentRunner(
             entries = trimmedEntries,
             messages = trimmedMessages,
             cliSessionIds = cliSessionIds.toMap(),
+            lastCliId = savedCliId,
+            lastModel = savedModel,
         )
         sessionStore.saveSession(data)
         refreshSessionList()
@@ -132,7 +156,12 @@ class AgentRunner(
 
     fun newSession() {
         cancel()
-        val fresh = ChatSessionData()
+        val curSt = termuxBootstrap?.status?.value
+        val curCli = curSt?.selectedCli
+        val fresh = ChatSessionData(
+            lastCliId = curCli?.id,
+            lastModel = curCli?.let { curSt.selectedModels[it] ?: "" },
+        )
         sessionStore.saveSession(fresh)
         applySession(fresh)
         refreshSessionList()
@@ -400,6 +429,8 @@ class AgentRunner(
             if (chosenCli != st.selectedCli) {
                 bootstrap.selectActiveCli(chosenCli)
             }
+            activeSessionCliId = chosenCli.id
+            activeSessionModel = st.selectedModels[chosenCli] ?: ""
             val runId = UUID.randomUUID().toString().replace("-", "").take(12)
             val senderTag = when (chosenCli) {
                 CliHarness.ANTIGRAVITY -> "Antigravity"
