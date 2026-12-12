@@ -243,6 +243,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
     @Volatile private var avfProxyMigrationTriggered = false
+    @Volatile private var avfRunnerAutoUpgradeTriggered = false
     @Volatile private var activeAvfProxyPort: Int = AVF_PROXY_PORT
     @Volatile private var avfConsecutiveFailures = 0
 
@@ -401,6 +402,18 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                             runAvfBash(migrateScript, _status.value.statusText, "methings_avf_migrate.log")
                         }
                     }.start()
+                } else if (
+                    !avfRunnerAutoUpgradeTriggered &&
+                    j != null &&
+                    (!j.optBoolean("pty_support", false) || j.optInt("rfc2217_proxy_port", 0) <= 0)
+                ) {
+                    avfRunnerAutoUpgradeTriggered = true
+                    Thread {
+                        runCatching {
+                            Thread.sleep(2_000L)
+                            upgradeAvfRunnerForPty()
+                        }
+                    }.start()
                 }
                 true
             }
@@ -478,13 +491,16 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             val port = runCatching { JSONObject(hb).optInt("rfc2217_proxy_port", 33397) }.getOrDefault(33397)
             if (port > 0) return port
         }
-        // Existing AVF VM runner doesn't have the RFC2217 TCP forwarder yet — upgrade transparently!
-        if (upgradeAvfRunnerForPty()) {
-            val (hc2, hb2) = rawAvfRequest("GET", "/health", null)
-            if (hc2 == 200) {
-                val port = runCatching { JSONObject(hb2).optInt("rfc2217_proxy_port", 33397) }.getOrDefault(33397)
-                if (port > 0) return port
-            }
+        // NEVER restart runner.py synchronously inside an in-flight MCP tool call (it would drop the MCP proxy socket!).
+        // Schedule a delayed background upgrade instead.
+        if (!avfRunnerAutoUpgradeTriggered) {
+            avfRunnerAutoUpgradeTriggered = true
+            Thread {
+                runCatching {
+                    Thread.sleep(3_000L)
+                    upgradeAvfRunnerForPty()
+                }
+            }.start()
         }
         return 33397
     }
