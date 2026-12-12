@@ -800,12 +800,12 @@ function renderLandingHtml(manifest, origin) {
           <span style="width:42px"></span>
         </div>
         <div class="desktop-viewport" onclick="openLb('/screenshots/desktop_remote.jpg', false)" title="Click to enlarge">
-          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 E2EE Remote Web UI on desktop: Light-mode Agent Chat side-by-side with full-color btop in docked xterm.js Linux Terminal" loading="lazy" />
+          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 E2EE Remote Web UI on desktop: Dark-mode Agent Chat inspecting USB-C ESP32 &amp; Android sensors side-by-side with full-color btop in docked xterm.js Linux Terminal" loading="lazy" />
         </div>
       </div>
       <div class="desktop-cap">
         <strong>Zero-Knowledge E2EE Remote Web UI + Side-by-Side Linux Terminal</strong>
-        <span>Real unedited desktop browser view — Light-mode Agent Chat inspecting live Android state &amp; USB-C ESP32-S3 on the left, full-color <code>btop</code> running inside the phone's Debian AVF VM via docked <code>xterm.js</code> on the right.</span>
+        <span>Real unedited desktop browser view — Agent Chat inspecting USB-C ESP32 hardware &amp; 10 live Android sensors on the left, full-color <code>btop</code> running inside the phone's Debian AVF VM via docked <code>xterm.js</code> on the right.</span>
       </div>
 
       <div class="phones">
