@@ -1415,6 +1415,8 @@ class DebugBridgeServer(
             put("adb", app.toolRegistry.localAdbController.getStatusJson())
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("auto_blocker", buildAutoBlockerJson())
+            put("battery", buildBatteryJson())
+            put("network", buildNetworkJson())
             put("app_update", app.appUpdater.getStatusJson())
             put("ui_prefs", buildUiPrefsJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
@@ -1542,7 +1544,69 @@ class DebugBridgeServer(
         return JSONObject().apply {
             put("permissions", perms)
             put("features", features)
+            put("battery", state.optJSONObject("battery") ?: buildBatteryJson())
+            put("network", state.optJSONObject("network") ?: buildNetworkJson())
         }
+    }
+
+    private fun buildBatteryJson(): JSONObject = JSONObject().apply {
+        val intent = runCatching {
+            app.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = intent?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val pct = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else -1
+        val statusCode = intent?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val pluggedCode = intent?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val tempTenths = intent?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val voltageMv = intent?.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+        val charging = statusCode == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+            statusCode == android.os.BatteryManager.BATTERY_STATUS_FULL ||
+            pluggedCode != 0
+        val statusStr = when (statusCode) {
+            android.os.BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+            android.os.BatteryManager.BATTERY_STATUS_FULL -> "full"
+            android.os.BatteryManager.BATTERY_STATUS_DISCHARGING -> "discharging"
+            android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "not_charging"
+            else -> "unknown"
+        }
+        val pluggedStr = when (pluggedCode) {
+            android.os.BatteryManager.BATTERY_PLUGGED_AC -> "ac"
+            android.os.BatteryManager.BATTERY_PLUGGED_USB -> "usb"
+            android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
+            else -> "none"
+        }
+        put("level_pct", pct)
+        put("charging", charging)
+        put("status", statusStr)
+        put("plugged", pluggedStr)
+        if (tempTenths != Int.MIN_VALUE) put("temperature_c", tempTenths / 10.0)
+        if (voltageMv > 0) put("voltage_mv", voltageMv)
+    }
+
+    private fun buildNetworkJson(): JSONObject = JSONObject().apply {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val active = cm?.activeNetwork
+        val caps = active?.let { cm.getNetworkCapabilities(it) }
+        val wifi = app.toolRegistry.localAdbController.isWifiConnected()
+        val cellular = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val ethernet = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        val vpn = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+        val connected = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val transport = when {
+            wifi -> "wifi"
+            ethernet -> "ethernet"
+            cellular -> "cellular"
+            vpn -> "vpn"
+            else -> "none"
+        }
+        put("connected", connected)
+        put("transport", transport)
+        put("wifi_connected", wifi)
+        put("cellular_connected", cellular)
+        put("vpn_active", vpn)
+        put("metered", cm?.isActiveNetworkMetered == true)
+        put("lan_ip", getLanIpAddress() ?: JSONObject.NULL)
     }
 
     private fun buildRemoteJson(): JSONObject = JSONObject().apply {

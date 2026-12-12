@@ -146,8 +146,20 @@
     body[data-theme="light"] .photo-return-btn {
       color: #0e7490;
     }
+    body[data-theme="light"] .action-badge-card {
+      background: #ffffff;
+      border-color: #cbd5e1;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+    }
+    body[data-theme="light"] .action-badge-card.done {
+      background: #f0fdf4;
+      border-color: #86efac;
+    }
     body[data-theme="light"] .action-badge-title {
       color: #0f172a;
+    }
+    body[data-theme="light"] .action-badge-reason {
+      color: #475569;
     }
     body[data-theme="light"] .btn.cyan,
     body[data-theme="light"] .btn.emerald {
@@ -3691,6 +3703,7 @@
   }
 
   /* Chat rendering */
+  const actionBadgeErrors = {};
   function renderChatEntries(entries) {
     const sid = uiState?.status?.active_session_id || '';
     const ready = isAgentReady(uiState);
@@ -3698,10 +3711,11 @@
     const capSig = hasActionBadges && uiState ? JSON.stringify([
       uiState.permissions,
       uiState.remote?.enabled, uiState.remote?.url,
-      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url,
-      uiState.adb?.ready, uiState.adb?.paired,
-      uiState.aicore?.available, uiState.aicore?.downloading,
+      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error,
+      uiState.adb?.ready, uiState.adb?.paired, uiState.adb?.last_error,
+      uiState.aicore?.available, uiState.aicore?.downloading, uiState.aicore?.error,
       uiState.auto_blocker?.enabled,
+      actionBadgeErrors,
     ]) : '';
     const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
     if (sig === lastEntriesSig) return;
@@ -3778,6 +3792,13 @@
       const m = getActionBadgeMeta(act.target, uiState);
       const pillClass = m.enabled ? 'ok' : (m.busy ? 'info' : 'warn');
       const pillText = m.enabled ? `✓ ${tr('act_enabled')}` : (m.busy ? tr('processing') : tr('act_off'));
+      const errText = !m.enabled ? (
+        actionBadgeErrors[act.target]
+        || (act.target === 'wireless_adb' && uiState?.adb?.last_error)
+        || (act.target === 'remote_relay' && uiState?.relay?.error)
+        || (act.target === 'aicore' && uiState?.aicore?.error)
+        || ''
+      ) : '';
       return `
         <div class="action-badge-card ${m.enabled ? 'done' : ''}">
           <div class="action-badge-top">
@@ -3785,6 +3806,7 @@
             <span class="pill ${pillClass}">${esc(pillText)}</span>
           </div>
           ${act.reason ? `<div class="action-badge-reason">${esc(act.reason)}</div>` : ''}
+          ${errText ? `<div class="ota-err-box" style="margin:2px 0 0">${esc(errText)}</div>` : ''}
           ${m.enabled ? (m.url ? `
             <div class="btn-row">
               <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" data-act-copy="${esc(m.url)}">${esc(tr('copy_url'))}</button>
@@ -3920,19 +3942,28 @@
         }
         btn.disabled = true;
         btn.textContent = tr('running_dots');
-        if (target === 'remote_lan') {
-          await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: true }) });
-        } else if (target === 'remote_relay') {
-          await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
-        } else if (target === 'wireless_adb') {
-          if (uiState?.adb?.paired) await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
-          else await api('/ui/adb/open_settings', { method: 'POST' });
-        } else if (target === 'aicore') {
-          await api('/ui/aicore/download', { method: 'POST' });
-        } else if (target === 'auto_blocker') {
-          openAutoBlockerUi();
-        } else if (target === 'easy_setup') {
-          openSetupWizard();
+        delete actionBadgeErrors[target];
+        try {
+          let res = null;
+          if (target === 'remote_lan') {
+            res = await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: true }) });
+          } else if (target === 'remote_relay') {
+            res = await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
+          } else if (target === 'wireless_adb') {
+            if (uiState?.adb?.paired) res = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+            else res = await api('/ui/adb/open_settings', { method: 'POST' });
+          } else if (target === 'aicore') {
+            res = await api('/ui/aicore/download', { method: 'POST' });
+          } else if (target === 'auto_blocker') {
+            openAutoBlockerUi();
+          } else if (target === 'easy_setup') {
+            openSetupWizard();
+          }
+          if (res && res.ok === false && res.error) {
+            actionBadgeErrors[target] = res.error;
+          }
+        } catch (err) {
+          actionBadgeErrors[target] = err?.message || String(err);
         }
         lastEntriesSig = null;
         pollOnce();

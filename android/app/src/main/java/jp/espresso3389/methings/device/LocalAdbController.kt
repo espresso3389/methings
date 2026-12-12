@@ -138,6 +138,22 @@ class LocalAdbController(private val context: Context) {
 
     fun isReady(): Boolean = isEnabled() && isConnected()
 
+    fun isWifiConnected(): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            ?: return@runCatching false
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        if (activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
+            return@runCatching true
+        }
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { net ->
+            val caps = cm.getNetworkCapabilities(net)
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+    }.getOrDefault(false)
+
     fun startPairingDiscovery() {
         if (pairingMdns?.isRunning == true) return
         runCatching {
@@ -321,6 +337,11 @@ class LocalAdbController(private val context: Context) {
                 }.getOrDefault(false)
                 if (autoBlockerOn) {
                     val msg = "Samsung Auto Blocker is ON (it disables Wireless Debugging). Turn Auto Blocker OFF first."
+                    lastError = msg
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                if (!isWifiConnected()) {
+                    val msg = "Wi-Fi is not connected. Android Wireless Debugging requires an active Wi-Fi connection."
                     lastError = msg
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
@@ -886,10 +907,29 @@ class LocalAdbController(private val context: Context) {
         val paired = isPaired()
         val connected = isConnected()
         val enabled = isEnabled()
+        val wifiOk = isWifiConnected()
+        val cr = context.contentResolver
+        val autoBlockerOn = runCatching {
+            Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
+        }.getOrDefault(false)
+        val adbWifiOn = runCatching {
+            Settings.Global.getInt(cr, "adb_wifi_enabled", 1) == 1
+        }.getOrDefault(true)
+        val unavailableReason = when {
+            !enabled -> "Built-in Wireless ADB is disabled in me.things Settings."
+            autoBlockerOn -> "Samsung Auto Blocker is ON (blocks Wireless Debugging)."
+            !wifiOk -> "Wi-Fi is not connected (Android Wireless Debugging requires Wi-Fi)."
+            !adbWifiOn -> "Android Wireless Debugging is OFF in Developer Options."
+            else -> null
+        }
         put("paired", paired)
         put("connected", connected)
         put("enabled", enabled)
         put("ready", enabled && connected)
+        put("wifi_connected", wifiOk)
+        put("wireless_debugging_on", adbWifiOn)
+        put("can_connect", unavailableReason == null)
+        put("unavailable_reason", unavailableReason ?: JSONObject.NULL)
         put("discovered_pairing_port", discoveredPairingPort.get())
         put("last_error", lastError ?: JSONObject.NULL)
         put("auto_setup_running", autoSetupRunning)

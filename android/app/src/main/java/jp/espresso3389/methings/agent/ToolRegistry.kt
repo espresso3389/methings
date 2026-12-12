@@ -2322,6 +2322,12 @@ class ToolRegistry(
                         put("usb_serial_open", usbSerial.isOpen)
                         put("usb_devices_detected", usbSerial.listDevices().size)
                         put("has_reference_image", referenceImageBase64 != null)
+                        val cap = capabilitiesProvider?.invoke()
+                        if (cap != null) {
+                            cap.optJSONObject("battery")?.let { put("battery", it) }
+                            cap.optJSONObject("network")?.let { put("network", it) }
+                            cap.optJSONObject("features")?.optJSONObject("wireless_adb")?.let { put("wireless_adb", it) }
+                        }
                     }
                     ok(call, info.toString())
                 }
