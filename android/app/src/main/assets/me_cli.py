@@ -476,10 +476,10 @@ Usage:
   me entries [N]                        Show last N chat entries (default 10)
 
 Examples:
-  me chat "今バッテリー何％？" -w
-  git diff | me chat "変更点を要約して" -w
-  me send chart.png "このグラフを分析して"
-  me send firmware.bin "AtomS3に書き込んで"
+  me chat "What's the current battery level?" -w
+  git diff | me chat "Summarize these changes" -w
+  me send chart.png "Analyze this graph"
+  me send firmware.bin "Flash this to the connected AtomS3"
   me tool device_volume_set stream=music level=40
   me notify -t "Build" "Compilation finished!"
   echo "hello" | me clip""")

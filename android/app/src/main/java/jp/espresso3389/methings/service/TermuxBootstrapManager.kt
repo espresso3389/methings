@@ -407,7 +407,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                     j != null &&
                     (!j.optBoolean("pty_support", false) ||
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
-                        j.optInt("me_cli_version", 0) < 1)
+                        j.optInt("me_cli_version", 0) < 2)
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -520,7 +520,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 1")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 2")) {
                     return true
                 }
             }
@@ -566,7 +566,7 @@ PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "$AVF_PROXY_PORT"))
 HOST_PORT = int(os.environ.get("METHINGS_HOST_PORT", "$AVF_HOST_PORT"))
 RFC2217_PROXY_PORT = int(os.environ.get("METHINGS_RFC2217_PROXY_PORT", "33397"))
 RFC2217_HOST_PORT = int(os.environ.get("METHINGS_RFC2217_HOST_PORT", "33396"))
-ME_CLI_VERSION = 1
+ME_CLI_VERSION = 2
 ME_CLI_B64 = "$meCliB64"
 
 def install_me_cli():
