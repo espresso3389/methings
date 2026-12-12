@@ -1,11 +1,17 @@
 # Android USB tools
 
-Antigravity, Claude Code and Codex share these MCP tools for inspecting and controlling USB host peripherals connected to the Android device. Android USB permission is requested automatically when required.
+Antigravity, Claude Code and Codex share these MCP tools for inspecting and controlling USB host peripherals connected to the Android device. Android USB permission (and Android VPN consent for `usb_ecm_start`) is requested automatically when required.
 
 ## Discovery & Configuration
 
 - `serial_list({})` lists connected USB devices with `device_id`, `device_name`, `vid`, `pid`, `product_name`, `manufacturer`, `driver`, `has_permission`, `configuration_count`, and `configurations` (each containing `index`, `id` (`bConfigurationValue`), `name`, `is_cdc_ecm`, `is_cdc_ncm`, `is_rndis`, and `interfaces`).
 - `usb_set_configuration({"device_id":1002,"config_id":2,"prefer_cdc_ecm":true,"wait_after_ms":1500})` switches the active USB configuration of a multi-configuration USB device (for example, from Config 1 RNDIS to Config 2 CDC-ECM) via Android `UsbDeviceConnection.setConfiguration()`, then closes the handle so kernel class drivers (such as `cdc_ether`) can probe and bind. Returns `set_configuration_ok`, the selected configuration metadata, `new_interfaces`, and `network_interfaces_after`. Omit `device_id` to auto-select the first multi-configuration USB device; omit `config_id` with `prefer_cdc_ecm:true` to auto-select a CDC-ECM or CDC-NCM configuration.
+
+## USB Ethernet (CDC-ECM Userspace VPN Bridge)
+
+- `usb_ecm_start({"device_id":1002,"static_ip":"","prefix_len":24,"gateway_ip":"","dhcp_timeout_ms":4500,"mtu":1500})` starts a rootless userspace USB CDC-ECM driver bridged to an Android `VpnService` TUN interface. It switches/claims the CDC-ECM interfaces (detaching kernel `cdc_ether` if bound), sends `SET_ETHERNET_PACKET_FILTER`, negotiates IPv4 via DHCPv4 (or uses `static_ip` / `192.168.7.2/24` fallback), and routes **only the USB Ethernet subnet** through the TUN interface (never hijacking `0.0.0.0/0`, so Wi-Fi/internet and the remote relay remain unaffected). Once running, Chrome, WebView, Termux, Android Linux Terminal, and `me.things` can communicate with the USB device over standard IPv4 (HTTP, TCP, UDP, QUIC, WebTransport).
+- `usb_ecm_status({})` returns the live state (`running`, `phase`, `local_ip`, `prefix_len`, `gateway_ip`, `subnet_route`, `host_mac`, `peer_mac`, `via_dhcp`, `mtu`, `rx_packets`, `tx_packets`, `rx_bytes`, `tx_bytes`, `last_error`).
+- `usb_ecm_stop({})` stops the userspace USB CDC-ECM bridge, tears down the TUN interface, and releases the USB device.
 
 ## USB-Serial & RFC2217 Bridge
 

@@ -4,6 +4,11 @@
     const wrap = $('usbContent');
     const isOpen = !!uiState?.status?.usb_open;
     const count = uiState?.status?.usb_devices || 0;
+    const ecm = uiState?.status?.usb_ecm || {};
+    const ecmRunning = !!ecm.running;
+    const ecmSummary = ecmRunning
+      ? `${ecm.local_ip || ''} -> ${ecm.gateway_ip || ''} (${ecm.subnet_route || ''}, rx ${ecm.rx_packets || 0} / tx ${ecm.tx_packets || 0})`
+      : (ecm.last_error ? `Error: ${ecm.last_error}` : 'Stopped (subnet-only VPN TUN bridge for CDC-ECM devices)');
     wrap.innerHTML = `
       <div class="card">
         <div class="card-header">
@@ -17,8 +22,18 @@
           <button class="btn outline grow" id="uScan">${esc(tr('scan'))}</button>
           <button class="btn ${isOpen ? 'amber' : 'emerald'} grow" id="uToggle">${isOpen ? esc(tr('disconnect')) : esc(tr('connect_115200'))}</button>
         </div>
-        <div class="btn-row" style="margin-top:8px">
-          <button class="btn outline grow" id="uSwitchEcm">Switch CDC-ECM</button>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">USB Ethernet (CDC-ECM)</div>
+            <div class="card-title" style="font-size:13.5px">${esc(ecmSummary)}</div>
+          </div>
+          <span class="pill ${ecmRunning ? 'ok' : 'warn'}">${ecmRunning ? 'VPN UP' : 'OFF'}</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn ${ecmRunning ? 'amber' : 'emerald'} grow" id="uEcmToggle">${ecmRunning ? 'Stop USB Ethernet' : 'Start USB Ethernet (VPN)'}</button>
+          <button class="btn outline" id="uSwitchEcm">Config 2 Only</button>
         </div>
       </div>
       <div class="card">
@@ -32,6 +47,14 @@
       const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'serial_list', arguments: {} }) });
       usbOutput = r.text || JSON.stringify(r);
       $('usbTerm').textContent = usbOutput;
+    };
+    $('uEcmToggle').onclick = async () => {
+      const name = ecmRunning ? 'usb_ecm_stop' : 'usb_ecm_start';
+      $('usbTerm').textContent = ecmRunning ? 'Stopping USB Ethernet bridge...' : 'Starting USB Ethernet (CDC-ECM) VPN bridge...';
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name, arguments: {} }) });
+      usbOutput = r.text || JSON.stringify(r);
+      $('usbTerm').textContent = usbOutput;
+      pollOnce();
     };
     $('uSwitchEcm').onclick = async () => {
       $('usbTerm').textContent = 'Switching USB configuration to CDC-ECM...';

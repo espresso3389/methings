@@ -75,6 +75,15 @@
         </service>
 
         <service
+            android:name=".usb.UsbEcmVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".accessibility.AgentAccessibilityService"
             android:exported="false"
             android:label="@string/accessibility_service_label"

@@ -31,6 +31,8 @@ import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
+import jp.espresso3389.methings.usb.UsbEcmBridgeController
+import jp.espresso3389.methings.usb.UsbEcmState
 import jp.espresso3389.methings.usb.UsbSerialRfc2217Bridge
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -76,6 +78,7 @@ class ToolRegistry(
     val arCoreSlam = ArCoreSlamEngine(context, slamEngine)
     val localAdbController = LocalAdbController(context)
     val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
+    val usbEcmBridge = UsbEcmBridgeController(context, usbSerial)
     val aiCoreController = AiCoreController()
     val deviceControlController = DeviceControlController(context)
     val audioRecorderController = AudioRecorderController(context)
@@ -762,6 +765,28 @@ class ToolRegistry(
                 "prefer_cdc_ecm" to prop("boolean", "Auto-select a CDC-ECM or CDC-NCM configuration when config_id is omitted (default true)."),
                 "wait_after_ms" to prop("integer", "Milliseconds to wait for kernel network interface binding after switching (default 1500, max 5000)."),
             ),
+        ),
+        tool(
+            "usb_ecm_start",
+            "Start a rootless userspace USB Ethernet (CDC-ECM) bridge using Android VpnService (subnet-only TUN route; never hijacks 0.0.0.0/0 so Wi-Fi/internet stays intact). Automatically claims CDC-ECM, negotiates IPv4 via DHCPv4 (or static IP), and bridges Ethernet L2/ARP/IPv4 so Chrome, WebView, Termux, AVF, and HTTP/UDP/QUIC/WebTransport can reach the USB device directly.",
+            obj(
+                "device_id" to prop("integer", "Optional USB device_id from serial_list. Omit to auto-select the first CDC-ECM device."),
+                "static_ip" to prop("string", "Optional static local IPv4 (e.g. '192.168.7.2'). Omit to negotiate via DHCPv4 automatically."),
+                "prefix_len" to prop("integer", "Optional IPv4 subnet prefix length (default 24 when using static_ip or fallback)."),
+                "gateway_ip" to prop("string", "Optional peer/gateway IPv4 (e.g. '192.168.7.1')."),
+                "dhcp_timeout_ms" to prop("integer", "DHCPv4 handshake timeout in ms (default 4500, range 1000-12000)."),
+                "mtu" to prop("integer", "TUN MTU in bytes (default 1500, range 576-1500)."),
+            ),
+        ),
+        tool(
+            "usb_ecm_stop",
+            "Stop the userspace USB Ethernet (CDC-ECM) VpnService bridge and release the USB device.",
+            obj(),
+        ),
+        tool(
+            "usb_ecm_status",
+            "Get the live status, negotiated IPv4/subnet/MAC, and packet counters of the userspace USB Ethernet (CDC-ECM) bridge.",
+            obj(),
         ),
         tool(
             "serial_open",
@@ -1909,6 +1934,36 @@ class ToolRegistry(
                 "usb_serial_bridge_stop" -> {
                     usbSerialBridge.stop()
                     ok(call, JSONObject().put("ok", true).put("status", "stopped").toString())
+                }
+
+                "usb_ecm_start" -> {
+                    val deviceId = if (args.has("device_id")) args.optInt("device_id") else null
+                    val staticIp = args.optString("static_ip", "").takeIf { it.isNotBlank() }
+                    val prefixLen = if (args.has("prefix_len")) args.optInt("prefix_len") else null
+                    val gatewayIp = args.optString("gateway_ip", "").takeIf { it.isNotBlank() }
+                    val dhcpTimeoutMs = args.optLong("dhcp_timeout_ms", 4500L)
+                    val mtu = args.optInt("mtu", 1500)
+                    val res = usbEcmBridge.start(
+                        deviceId = deviceId,
+                        staticIp = staticIp,
+                        prefixLen = prefixLen,
+                        gatewayIp = gatewayIp,
+                        dhcpTimeoutMs = dhcpTimeoutMs,
+                        mtu = mtu,
+                    )
+                    res.fold(
+                        onSuccess = { st -> ok(call, usbEcmStateToJson(st).put("ok", true).toString()) },
+                        onFailure = { err(call, it.message ?: "Failed to start USB CDC-ECM bridge") },
+                    )
+                }
+
+                "usb_ecm_stop" -> {
+                    usbEcmBridge.stop()
+                    ok(call, usbEcmStateToJson(usbEcmBridge.snapshotState()).put("ok", true).toString())
+                }
+
+                "usb_ecm_status" -> {
+                    ok(call, usbEcmStateToJson(usbEcmBridge.snapshotState()).put("ok", true).toString())
                 }
 
                 "mpy_exec" -> {
@@ -3525,6 +3580,29 @@ class ToolRegistry(
             if (b !== kfBmp && !b.isRecycled) b.recycle()
             if (!kfBmp.isRecycled) kfBmp.recycle()
         }
+    }
+
+    private fun usbEcmStateToJson(st: UsbEcmState): JSONObject = JSONObject().apply {
+        put("running", st.running)
+        put("phase", st.phase)
+        if (st.deviceId != null) put("device_id", st.deviceId)
+        put("device_name", st.deviceName)
+        put("product_name", st.productName)
+        put("vid", st.vid)
+        put("pid", st.pid)
+        put("local_ip", st.localIp)
+        put("prefix_len", st.prefixLen)
+        put("gateway_ip", st.gatewayIp)
+        put("subnet_route", st.subnetRoute)
+        put("host_mac", st.hostMac)
+        put("peer_mac", st.peerMac)
+        put("via_dhcp", st.viaDhcp)
+        put("mtu", st.mtu)
+        put("rx_packets", st.rxPackets)
+        put("tx_packets", st.txPackets)
+        put("rx_bytes", st.rxBytes)
+        put("tx_bytes", st.txBytes)
+        if (st.lastError.isNotBlank()) put("last_error", st.lastError)
     }
 
     private fun ok(call: ToolCall, text: String) = ToolResult(call.id, call.name, text, isError = false)

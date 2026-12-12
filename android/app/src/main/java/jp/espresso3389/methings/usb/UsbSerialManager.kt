@@ -625,6 +625,11 @@ class UsbSerialManager(private val context: Context) : SerialTransport {
         _state.value = _state.value.copy(recentLog = logBuilder.toString())
     }
 
+    suspend fun ensurePermission(device: UsbDevice, timeoutMs: Long = 20_000L): Boolean {
+        if (usbManager.hasPermission(device)) return true
+        return requestUsbPermission(device, timeoutMs)
+    }
+
     private suspend fun requestUsbPermission(device: UsbDevice, timeoutMs: Long): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         val receiver = object : BroadcastReceiver() {
