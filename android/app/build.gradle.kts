@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 209
-        versionName = "2.0.0-alpha209"
+        versionCode = 210
+        versionName = "2.0.0-alpha210"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -86,4 +86,30 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+}
+
+// The encrypted relay and the local WebView consume the same self-contained page.
+abstract class BundleWebUi : DefaultTask() {
+    @get:InputDirectory
+    abstract val webSource: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val webAssets: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val template = webSource.get().file("index.html").asFile.readText()
+        val page = Regex("""(?m)^// include ([a-z0-9]+[.]js)\r?$""").replace(template) {
+            webSource.get().file(it.groupValues[1]).asFile.readText()
+        }
+        val target = webAssets.get().file("www/index.html").asFile
+        target.parentFile.mkdirs()
+        target.writeText(page)
+    }
+}
+androidComponents.onVariants { variant ->
+    val bundleWebUi = tasks.register<BundleWebUi>("bundle${variant.name.replaceFirstChar { it.uppercase() }}WebUi") {
+        webSource.set(layout.projectDirectory.dir("src/main/web"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleWebUi, BundleWebUi::webAssets)
 }

@@ -1307,10 +1307,14 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         _status.value = _status.value.copy(selectedModels = next)
     }
 
-    fun fetchAgyModelsIfNeeded(force: Boolean = false) {
+    val modelRefresh = ConcurrentHashMap<String, String>()
+
+    fun fetchAgyModelsIfNeeded(force: Boolean = false): String? {
         val st = _status.value
-        if (!st.linuxReady || CliHarness.ANTIGRAVITY !in st.installedClis) return
-        if (!force && st.availableAgyModels.isNotEmpty()) return
+        if (!st.linuxReady || CliHarness.ANTIGRAVITY !in st.installedClis) return null
+        if (!force && st.availableAgyModels.isNotEmpty()) return null
+        val requestId = java.util.UUID.randomUUID().toString()
+        modelRefresh["agy"] = requestId
         val inner = """
             ITEMS=""
             while IFS=${'$'}'\t' read -r ID LABEL; do
@@ -1321,17 +1325,21 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
               [ -z "${'$'}LB_E" ] && LB_E="${'$'}ID_E"
               [ -n "${'$'}ITEMS" ] && ITEMS="${'$'}ITEMS,"
               ITEMS="${'$'}ITEMS{\"id\":\"${'$'}ID_E\",\"label\":\"${'$'}LB_E\"}"
-            done < <("${'$'}HOME/.local/bin/agy" models 2>/dev/null)
+            done < <(timeout 25s "${'$'}HOME/.local/bin/agy" models 2>/dev/null)
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-              -d "{\"event\":\"agy_models\",\"models\":[${'$'}ITEMS]}" >/dev/null 2>&1 || true
+              -d "{\"event\":\"agy_models\",\"request_id\":\"$requestId\",\"models\":[${'$'}ITEMS]}" >/dev/null 2>&1 || true
         """.trimIndent()
         runLinuxBash(inner, _status.value.statusText, logName = "methings_models.log", background = true)
+            .onFailure { modelRefresh.replace("agy", requestId, "$requestId:error") }
+        return requestId
     }
 
-    fun fetchCodexModelsIfNeeded(force: Boolean = false) {
+    fun fetchCodexModelsIfNeeded(force: Boolean = false): String? {
         val st = _status.value
-        if (!st.linuxReady || CliHarness.CODEX !in st.installedClis) return
-        if (!force && st.availableCodexModels.isNotEmpty()) return
+        if (!st.linuxReady || CliHarness.CODEX !in st.installedClis) return null
+        if (!force && st.availableCodexModels.isNotEmpty()) return null
+        val requestId = java.util.UUID.randomUUID().toString()
+        modelRefresh["codex"] = requestId
         val inner = """
             python3 - <<'PY'
 import json, subprocess, urllib.request
@@ -1339,7 +1347,7 @@ import json, subprocess, urllib.request
 models = []
 try:
     p = subprocess.Popen(
-        ['codex', 'app-server'],
+        ['timeout', '25s', 'codex', 'app-server'],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -1376,16 +1384,17 @@ try:
 except Exception:
     pass
 
-if models:
-    payload = json.dumps({"event": "codex_models", "models": models}).encode("utf-8")
-    req = urllib.request.Request("$PROGRESS_URL", data=payload, headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        urllib.request.urlopen(req, timeout=5)
-    except Exception:
-        pass
+payload = json.dumps({"event": "codex_models", "request_id": "$requestId", "models": models}).encode("utf-8")
+req = urllib.request.Request("$PROGRESS_URL", data=payload, headers={"Content-Type": "application/json"}, method="POST")
+try:
+    urllib.request.urlopen(req, timeout=5)
+except Exception:
+    pass
 PY
         """.trimIndent()
         runLinuxBash(inner, _status.value.statusText, logName = "methings_codex_models.log", background = true)
+            .onFailure { modelRefresh.replace("codex", requestId, "$requestId:error") }
+        return requestId
     }
 
     private val pendingFastVision = ConcurrentHashMap<String, CompletableDeferred<String>>()
@@ -1841,36 +1850,21 @@ PY
             }
             return
         }
-        if (event == "agy_models") {
+        if (event == "agy_models" || event == "codex_models") {
+            val key = event.removeSuffix("_models")
+            val requestId = json.optString("request_id")
+            if (modelRefresh[key] != requestId) return
             val arr = json.optJSONArray("models")
-            val list = mutableListOf<Pair<String, String>>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id", "").trim()
-                    val label = o.optString("label", "").trim().ifEmpty { id }
-                    if (id.isNotEmpty()) list.add(id to label)
-                }
+            val list = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+                val item = arr?.optJSONObject(i) ?: return@mapNotNull null
+                val id = item.optString("id").trim().ifEmpty { return@mapNotNull null }
+                id to item.optString("label").trim().ifEmpty { id }
             }
             if (list.isNotEmpty()) {
-                _status.value = _status.value.copy(availableAgyModels = list)
+                _status.value = if (key == "agy") _status.value.copy(availableAgyModels = list)
+                    else _status.value.copy(availableCodexModels = list)
             }
-            return
-        }
-        if (event == "codex_models") {
-            val arr = json.optJSONArray("models")
-            val list = mutableListOf<Pair<String, String>>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id", "").trim()
-                    val label = o.optString("label", "").trim().ifEmpty { id }
-                    if (id.isNotEmpty()) list.add(id to label)
-                }
-            }
-            if (list.isNotEmpty()) {
-                _status.value = _status.value.copy(availableCodexModels = list)
-            }
+            modelRefresh.replace(key, requestId, requestId + if (list.isEmpty()) ":error" else ":ok")
             return
         }
         if (event == "auth_failed") {

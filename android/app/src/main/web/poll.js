@@ -1,0 +1,192 @@
+  /* Android hardware/gesture Back handler (called by MainActivity onBackPressedDispatcher) */
+  window.__handleAndroidBack = function () {
+    const ov = $('appOverlay');
+    if (ov && ov.style.display === 'block') {
+      closeHtmlAppOverlay(true);
+      return true;
+    }
+    const lb = $('lightbox');
+    if (lb && lb.classList.contains('open')) {
+      lb.classList.remove('open');
+      return true;
+    }
+    const mw = $('modalWrap');
+    if (mw && mw.classList.contains('open')) {
+      closeModal();
+      return true;
+    }
+    const sw = $('setupWizardWrap');
+    if (sw && sw.classList.contains('open')) {
+      closeSetupWizard();
+      return true;
+    }
+    const dw = $('drawerOverlay');
+    if (dw && dw.classList.contains('open')) {
+      dw.classList.remove('open');
+      return true;
+    }
+    if (typeof mapOpen !== 'undefined' && mapOpen) {
+      if (typeof activeWsTab !== 'undefined' && typeof wsTabs !== 'undefined') {
+        const curTab = wsTabs.find((t) => t.id === activeWsTab);
+        if (curTab && !curTab.pinned) {
+          closeWorkspaceTab(curTab.id);
+        }
+      }
+      setMapOpen(false);
+      return true;
+    }
+    if (typeof activeTab !== 'undefined' && activeTab !== 'agent') {
+      switchTab('agent');
+      return true;
+    }
+    return false;
+  };
+
+  /* Main Polling Loop (fast loopback 750ms) */
+  let pollSequence = 0, appliedPoll = 0;
+  async function pollOnce() {
+    const sequence = ++pollSequence;
+    try {
+      const [st, ent] = await Promise.all([
+        api('/ui/state'),
+        activeTab === 'agent' ? api('/entries?last=120') : Promise.resolve(null),
+      ]);
+      if (sequence < appliedPoll || !st.status) return;
+      appliedPoll = sequence;
+      uiState = st;
+      switchDraft(st.status.active_session_id);
+      observeModels?.(st.termux);
+      if (st.ui_prefs) applyUiPrefs(st.ui_prefs, true);
+
+      // Auto-reload remote web UI when the Android app updates to a new version
+      const curVerCode = Number(st.status?.app_version_code || 0);
+      if (curVerCode > 0) {
+        if (!window.__mtInitialVerCode) {
+          window.__mtInitialVerCode = curVerCode;
+        } else if (!bridge() && curVerCode !== window.__mtInitialVerCode && !window.__mtReloading) {
+          window.__mtReloading = true;
+          const toast = $('otaReloadToast');
+          if (toast) {
+            toast.textContent = currentLang() === 'ja'
+              ? `🔄 v${st.status.app_version || curVerCode} に更新されました — 再読み込み中...`
+              : `🔄 Updated to v${st.status.app_version || curVerCode} — Reloading...`;
+            toast.style.display = 'block';
+          }
+          setTimeout(() => {
+            try {
+              if (window.parent && window.parent !== window && window.parent.__mtE2eeFetch) {
+                window.parent.location.reload();
+              } else {
+                window.location.reload();
+              }
+            } catch (_) {
+              window.location.reload();
+            }
+          }, 700);
+          return;
+        }
+      }
+
+      // Sync fullscreen interactive HTML app overlay with server state
+      if (st.active_app && st.active_app.id && st.active_app.url) {
+        openHtmlAppOverlay(st.active_app);
+      } else if (activeAppSig) {
+        closeHtmlAppOverlay(false);
+      }
+
+      // TopBar status + active agent icon + prominent Thinking bar + Setup Gate
+      const running = !!st.status.running;
+      const agentReady = isAgentReady(st);
+      const dot = $('statusDot');
+      dot.classList.toggle('busy', running);
+      dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';
+      dot.style.boxShadow = (!running && !agentReady) ? '0 0 8px rgba(245, 158, 11, 0.7)' : '';
+      $('statusLabel').textContent = running
+        ? (st.status.status_text || tr('running_dots'))
+        : (agentReady ? tr('ready_label') : tr('setup_needed'));
+      const devName = (st.status?.device_name || st.ui_prefs?.device_name || '').trim();
+      if (devName) {
+        const chip = $('deviceNameChip');
+        if (chip) {
+          chip.textContent = devName;
+          chip.style.display = !bridge() ? 'inline-block' : 'none';
+        }
+        const wantTitle = `${devName} · me.things`;
+        if (document.title !== wantTitle) document.title = wantTitle;
+        try {
+          if (window.parent && window.parent !== window && window.parent.document.title !== wantTitle) {
+            window.parent.document.title = wantTitle;
+          }
+        } catch (_) {}
+      }
+      const authedList = st.termux.authenticated_clis || [];
+      const effCliId = st.termux.selected_cli;
+      const cliObj = CLIS.find((c) => c.id === effCliId) || CLIS[0];
+      const model = st.termux.selected_models?.[effCliId] || tr('default_model');
+      const label = $('composerModel');
+      label.textContent = cliObj.short + ' · ' + model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+      label.title = label.textContent;
+      label.hidden = !agentReady;
+      $('activeAgentIcon').src = cliObj.icon;
+      $('btnAgentPicker').style.display = agentReady ? '' : 'none';
+
+      // Gate composer when no External CLI harness / built-in LLM is ready
+      const ci = $('chatInput');
+      ci.disabled = !agentReady;
+      ci.placeholder = agentReady ? tr('chat_placeholder') : tr('setup_required_ph');
+      $('btnSend').disabled = !agentReady || sending;
+      $('btnAttach').disabled = !agentReady;
+      $('btnMentionAt').disabled = !agentReady;
+
+      if (running) {
+        if (!runStartedAt) runStartedAt = Date.now();
+        const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
+        $('thinkingBar').classList.add('visible');
+        $('thinkingIcon').src = cliObj.icon;
+        $('thinkingText').textContent = st.status.status_text || tr('cli_thinking', { cli: cliObj.short });
+        $('thinkingElapsed').textContent = `${elapsed}s`;
+      } else {
+        runStartedAt = 0;
+        $('thinkingBar').classList.remove('visible');
+      }
+
+      // Separate Stop button when running, keeping Send usable for instant mid-run interrupt!
+      $('btnStop').classList.toggle('visible', running);
+      const sendBtn = $('btnSend');
+      sendBtn.classList.remove('stop');
+      sendBtn.title = running ? tr('send_interrupt_title') : tr('send_title');
+
+      // Settings badge
+      const p = st.permissions;
+      const missing = [p.accessibility, p.notifications, p.camera, p.location, p.battery, p.post_notifications, p.overlay, (st.termux.base_ubuntu_ready && (st.termux.authenticated_clis || []).length > 0)].filter(x => !x).length;
+      const badge = $('settingsBadge');
+      badge.textContent = String(missing);
+      badge.classList.toggle('visible', missing > 0);
+
+      // Unified SLAM Map status & live refresh (only fetches when map panel is open!)
+      const slam = st.slam || {};
+      $('btnSnapNow').style.display = slam.running ? 'inline-flex' : 'none';
+      if (slam.running) {
+        const pose = slam.pose || {};
+        const clr = slam.clearance || {};
+        $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}${slam.localization_lost ? tr('slam_lost_tag') : ''}`;
+        if (mapOpen && Date.now() - lastSlamMapFetch > 1000) {
+          lastSlamMapFetch = Date.now();
+          fetchAndDrawSlamMap();
+        }
+      } else {
+        $('slamHudText').textContent = tr('slam_idle_hud');
+        if (mapOpen && Date.now() - lastSlamMapFetch > 2500) {
+          lastSlamMapFetch = Date.now();
+          fetchAndDrawSlamMap();
+        }
+      }
+
+      if (ent && (!ent.session_id || ent.session_id === st.status.active_session_id)) renderChatEntries(ent.entries || []);
+      if (activeTab === 'settings') renderSettings(st, false);
+      if (activeTab === 'programs') loadPrograms(false);
+      if (wizOpen) renderSetupWizard(st, false);
+    } catch (e) {
+      // Loopback server warming up
+    }
+  }

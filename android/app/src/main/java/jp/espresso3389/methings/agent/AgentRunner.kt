@@ -51,7 +51,6 @@ class AgentRunner(
     private val cliSessionIds = mutableMapOf<String, String>()
     private var activeSessionCliId: String? = null
     private var activeSessionModel: String? = null
-    private val streamLock = Any()
     private val mentionLock = Object()
     private var activeRunId: String? = null
     private var activeStreamEntryId: Long? = null
@@ -122,12 +121,18 @@ class AgentRunner(
         sessionStore.setLastActiveSessionId(session.id)
     }
 
-    fun recordSessionAgentSelection(cli: CliHarness, model: String? = null) {
+    @Synchronized
+    fun recordSessionAgentSelection(cli: CliHarness, model: String?, expectedSession: String?): Boolean {
+        if (sessionBusy || (expectedSession != null && expectedSession != _activeSessionId.value)) return false
+        termuxBootstrap?.selectActiveCli(cli)
+        if (model != null) termuxBootstrap?.selectModelForCli(cli, model)
         activeSessionCliId = cli.id
         activeSessionModel = model ?: (termuxBootstrap?.status?.value?.selectedModels?.get(cli) ?: "")
         persistActiveSession()
+        return true
     }
 
+    @Synchronized
     private fun persistActiveSession() {
         val id = _activeSessionId.value.ifBlank { return }
         // Keep only the latest 2 images in LLM message history and latest 8 in UI entries so session JSON stays fast & small
@@ -154,8 +159,12 @@ class AgentRunner(
         _sessions.value = sessionStore.listSummaries()
     }
 
-    fun newSession() {
-        cancel()
+    private var pendingTurn: Any? = null
+    private val sessionBusy get() = pendingTurn != null || _isRunning.value || activeJob?.isActive == true
+
+    @Synchronized
+    fun newSession(): Boolean {
+        if (sessionBusy) return false
         val curSt = termuxBootstrap?.status?.value
         val curCli = curSt?.selectedCli
         val fresh = ChatSessionData(
@@ -165,19 +174,23 @@ class AgentRunner(
         sessionStore.saveSession(fresh)
         applySession(fresh)
         refreshSessionList()
+        return true
     }
 
-    fun switchSession(id: String) {
-        if (id == _activeSessionId.value) return
-        cancel()
-        val loaded = sessionStore.loadSession(id) ?: return
+    @Synchronized
+    fun switchSession(id: String): Boolean {
+        if (id == _activeSessionId.value) return true
+        if (sessionBusy) return false
+        val loaded = sessionStore.loadSession(id) ?: return false
         applySession(loaded)
         refreshSessionList()
+        return true
     }
 
-    fun deleteSession(id: String) {
+    @Synchronized
+    fun deleteSession(id: String): Boolean {
         val deletingActive = id == _activeSessionId.value
-        if (deletingActive) cancel()
+        if (deletingActive && sessionBusy) return false
         sessionStore.deleteSession(id)
         val remaining = sessionStore.listSummaries()
         if (deletingActive) {
@@ -187,8 +200,10 @@ class AgentRunner(
             applySession(next)
         }
         refreshSessionList()
+        return true
     }
 
+    @Synchronized
     fun renameSession(id: String, newTitle: String): Boolean {
         val clean = newTitle.trim().take(80)
         if (clean.isEmpty()) return false
@@ -207,7 +222,6 @@ class AgentRunner(
         val q = query.trim().lowercase()
         val results = org.json.JSONArray()
         if (q.isEmpty()) return results
-        persistActiveSession()
         val summaries = sessionStore.listSummaries()
         for (sum in summaries) {
             if (results.length() >= limit) break
@@ -243,14 +257,16 @@ class AgentRunner(
         return sessionStore.exportSessionJson(id)
     }
 
+    @Synchronized
     fun importSessionJson(jsonText: String): Result<ChatSessionData> = runCatching {
-        cancel()
+        check(!sessionBusy) { "Session busy" }
         val imported = sessionStore.importSessionJson(jsonText)
         applySession(imported)
         refreshSessionList()
         imported
     }
 
+    @Synchronized
     fun sendUserMessage(
         prompt: String,
         attachment: PendingAttachment? = null,
@@ -259,9 +275,12 @@ class AgentRunner(
         triggerCli: Boolean? = null,
         interrupt: Boolean = false,
         captureNow: Boolean = false,
-    ) {
+        expectedSession: String? = null,
+        expectedCli: String? = null,
+    ): String? {
+        if (expectedSession != null && expectedSession != _activeSessionId.value) return "session_changed"
         val trimmed = prompt.trim()
-        if (trimmed.isEmpty() && attachment == null && !captureNow) return
+        if (trimmed.isEmpty() && attachment == null && !captureNow) return "empty_prompt"
         val normalizedSender = sender.trim().ifEmpty { "@user" }
         val lower = trimmed.lowercase()
 
@@ -269,13 +288,23 @@ class AgentRunner(
         // - Messages explicitly addressed to external agents (@dev / @pc / @ext) without addressing an on-device CLI
         //   are recorded and wake up waiting external listeners without unnecessarily firing the local CLI.
         val targetsExternalOnly = (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
-            !lower.contains("@agy") && !lower.contains("@claude") && !lower.contains("@codex") && !lower.contains("@all")
+            !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")
         val shouldTriggerCli = triggerCli ?: !targetsExternalOnly
 
+        val state = termuxBootstrap?.status?.value
+        if (shouldTriggerCli && state != null) {
+            if (expectedCli != null && expectedCli != state.selectedCli.id) return "session_changed"
+            if (!state.linuxReady || requestedCli(trimmed, state.selectedCli) !in state.authenticatedClis) {
+                return "agent_unavailable"
+            }
+        }
         // If interrupting an active run or capturing live view right now, run async so we freeze hardware
         // & snap the exact frame/SLAM pose at this millisecond before dispatching the new turn.
         val needsPreAction = (shouldTriggerCli && _isRunning.value && interrupt) || captureNow
+        if (pendingTurn != null || (shouldTriggerCli && _isRunning.value && !interrupt)) return "session_busy"
         if (needsPreAction) {
+            val token = Any()
+            pendingTurn = token
             scope.launch {
                 val wasRunning = _isRunning.value
                 if (wasRunning && interrupt) {
@@ -285,9 +314,6 @@ class AgentRunner(
                 val snap = if (captureNow || (wasRunning && interrupt && attachment == null && toolRegistry.arCoreSlam.isRunning)) {
                     runCatching { toolRegistry.captureInstantSnapshot(tag = "user_now") }.getOrNull()
                 } else null
-                if (wasRunning && interrupt) {
-                    cancel(stopSlam = false, silent = true)
-                }
                 val finalAttachment = attachment ?: snap?.let {
                     PendingAttachment(
                         name = "now_${it.keyframeId ?: "view"}.jpg",
@@ -298,20 +324,27 @@ class AgentRunner(
                 val effectivePrompt = trimmed.ifEmpty {
                     if (captureNow) "今カメラに映っているこれだよ！確認してください。" else ""
                 }
-                dispatchUserMessageInternal(
-                    trimmed = effectivePrompt,
-                    attachment = finalAttachment,
-                    maxSteps = maxSteps,
-                    normalizedSender = normalizedSender,
-                    shouldTriggerCli = shouldTriggerCli,
-                    snap = snap,
-                    wasInterrupt = wasRunning && interrupt,
-                )
+                synchronized(this@AgentRunner) {
+                    if (pendingTurn !== token) return@launch
+                    if (wasRunning && interrupt) cancel(stopSlam = false, silent = true)
+                    dispatchUserMessageInternal(
+                        trimmed = effectivePrompt,
+                        attachment = finalAttachment,
+                        maxSteps = maxSteps,
+                        normalizedSender = normalizedSender,
+                        shouldTriggerCli = shouldTriggerCli,
+                        snap = snap,
+                        wasInterrupt = wasRunning && interrupt,
+                    )
+                }
+            }.invokeOnCompletion {
+                synchronized(this@AgentRunner) {
+                    if (pendingTurn === token) pendingTurn = null
+                }
             }
-            return
+            return null
         }
 
-        if (shouldTriggerCli && _isRunning.value) return
         dispatchUserMessageInternal(
             trimmed = trimmed,
             attachment = attachment,
@@ -321,8 +354,10 @@ class AgentRunner(
             snap = null,
             wasInterrupt = false,
         )
+        return null
     }
 
+    // Both direct sends and asynchronous captures hold the session monitor here.
     private fun dispatchUserMessageInternal(
         trimmed: String,
         attachment: PendingAttachment?,
@@ -332,7 +367,6 @@ class AgentRunner(
         snap: ToolRegistry.InstantSnapshot?,
         wasInterrupt: Boolean,
     ) {
-        val lower = trimmed.lowercase()
         // Auto-title session from the first user prompt
         if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
             val rawTitle = trimmed.ifBlank { attachment?.name ?: "New Chat" }
@@ -402,25 +436,13 @@ class AgentRunner(
         val bootstrap = termuxBootstrap
         if (bootstrap != null) {
             val st = bootstrap.status.value
-            val mentionedCli = when {
-                lower.contains("@agy") && CliHarness.ANTIGRAVITY in st.authenticatedClis -> CliHarness.ANTIGRAVITY
-                lower.contains("@claude") && CliHarness.CLAUDE in st.authenticatedClis -> CliHarness.CLAUDE
-                lower.contains("@codex") && CliHarness.CODEX in st.authenticatedClis -> CliHarness.CODEX
-                else -> null
-            }
-            val chosenCli = mentionedCli ?: when {
-                st.selectedCli in st.authenticatedClis -> st.selectedCli
-                st.authenticatedClis.isNotEmpty() -> st.authenticatedClis.first()
-                st.selectedCli in st.installedClis -> st.selectedCli
-                st.installedClis.isNotEmpty() -> st.installedClis.first()
-                else -> null
-            }
-            if (!st.linuxReady || chosenCli == null) {
+            val chosenCli = requestedCli(trimmed, st.selectedCli)
+            if (!st.linuxReady || chosenCli !in st.authenticatedClis) {
                 appendEntry(
                     ChatEntry(
                         role = ChatRole.ERROR,
-                        title = "External CLI Harness 未設定",
-                        text = "Settings タブで External CLI Harness（Antigravity / Claude Code / Codex）を導入＆サインインしてください。",
+                        title = chosenCli.displayName,
+                        text = "Agent unavailable. Sign in or choose another agent.",
                     )
                 )
                 persistActiveSession()
@@ -437,12 +459,10 @@ class AgentRunner(
                 CliHarness.CLAUDE -> "Claude"
                 CliHarness.CODEX -> "Codex"
             }
-            synchronized(streamLock) {
-                activeRunId = runId
-                activeStreamEntryId = null
-                activeRunEmittedAssistant = false
-                activeRunSenderLabel = senderTag
-            }
+            activeRunId = runId
+            activeStreamEntryId = null
+            activeRunEmittedAssistant = false
+            activeRunSenderLabel = senderTag
             _isRunning.value = true
             _statusText.value = "${chosenCli.displayName} 実行中..."
 
@@ -464,10 +484,8 @@ class AgentRunner(
                 attachmentText = attachment?.textContent,
             )
             if (res.isFailure) {
-                synchronized(streamLock) {
-                    activeRunId = null
-                    activeStreamEntryId = null
-                }
+                activeRunId = null
+                activeStreamEntryId = null
                 _isRunning.value = false
                 _statusText.value = "Idle"
                 appendEntry(
@@ -585,13 +603,12 @@ class AgentRunner(
         }
     }
 
+    @Synchronized
     fun cancel(stopSlam: Boolean = true, silent: Boolean = false) {
-        val hadCliRun = synchronized(streamLock) {
-            val active = activeRunId != null
-            activeRunId = null
-            activeStreamEntryId = null
-            active
-        }
+        pendingTurn = null
+        val hadCliRun = activeRunId != null
+        activeRunId = null
+        activeStreamEntryId = null
         if (hadCliRun) {
             termuxBootstrap?.cancelCliChatTurn()
             scope.launch { toolRegistry.emergencyStopHardware(stopSlam = stopSlam) }
@@ -614,7 +631,7 @@ class AgentRunner(
      * via POST /termux/chat_event and updates the chat timeline live.
      */
     fun onCliStreamEvent(runId: String, cliId: String, json: JSONObject) {
-        synchronized(streamLock) {
+        synchronized(this) {
             if (activeRunId == null || runId != activeRunId) return
             val cliName = CliHarness.entries.firstOrNull { it.id == cliId }?.displayName ?: cliId
 
@@ -801,7 +818,7 @@ class AgentRunner(
      * surfacing live photos (camera_capture / camera_stitch / slam_map) and tool results directly in Chat UI.
      */
     fun onMcpToolExecuted(toolName: String, res: ToolResult) {
-        synchronized(streamLock) {
+        synchronized(this) {
             if (activeRunId == null) return
             activeStreamEntryId = null
             _statusText.value = "MCP: $toolName"
@@ -906,8 +923,9 @@ class AgentRunner(
         }
     }
 
+    @Synchronized
     fun compactNow() {
-        if (_isRunning.value) return
+        if (sessionBusy) return
         if (history.size < 6) {
             appendEntry(
                 ChatEntry(
@@ -1014,13 +1032,15 @@ class AgentRunner(
         persistActiveSession()
     }
 
-    fun clearHistory() {
-        cancel()
+    @Synchronized
+    fun clearHistory(expectedSession: String? = null): Boolean {
+        if (sessionBusy || (expectedSession != null && _activeSessionId.value != expectedSession)) return false
         history.clear()
         cliSessionIds.clear()
         _chatEntries.value = emptyList()
         _activeSessionTitle.value = "New Chat"
         persistActiveSession()
+        return true
     }
 
     private fun appendEntry(entry: ChatEntry) {
@@ -1195,4 +1215,12 @@ class AgentRunner(
         )
         return jpPatterns.any { t.contains(it) } || enPatterns.any { lower.contains(it) }
     }
+}
+
+private val cliMention = Regex("""(?:^|\s)@(agy|claude|codex)\b""", RegexOption.IGNORE_CASE)
+
+internal fun requestedCli(prompt: String, selected: CliHarness): CliHarness {
+    val message = prompt.substringBefore("\n\nAttached file `")
+    val handle = cliMention.find(message)?.groupValues?.get(1) ?: return selected
+    return CliHarness.entries.first { it.id.equals(handle, ignoreCase = true) }
 }

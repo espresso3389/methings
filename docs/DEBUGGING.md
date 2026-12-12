@@ -1,0 +1,32 @@
+# v2 chat development
+
+## Build and check
+
+From the repository root on Windows, use PowerShell.
+
+```powershell
+android/gradlew.bat -p android :app:testDebugUnitTest :app:assembleDebug
+$deps = Join-Path $env:TEMP "methings-webtest-210"
+npm install --prefix $deps --no-audit --no-fund --ignore-scripts jsdom@26
+$env:NODE_PATH = Join-Path $deps "node_modules"
+node --test scripts/web_ui.test.cjs
+```
+
+Node 22+ and jsdom are test-only dependencies. The test runs the generated page with a mock bridge. For UI-only changes, run the Gradle task `:app:bundleDebugWebUi` before the Node test. QuickJS tests that need the Android native library may be skipped on the host.
+
+## Internal WebView protocol
+
+The local page and the remote relay use the same bundle. The default local URL is `http://127.0.0.1:33390/`. Never log prompts, attachment data, sign-in callbacks or tokens.
+
+- `GET /sessions` includes optional `cli` and `model` per summary. Older sessions may omit both.
+- `POST /sessions/new`, `POST /sessions/switch`, deleting the current session and `POST /chat/clear` reject a busy session with HTTP 409. The emergency stop remains explicit via `POST /cancel`.
+- `POST /ui/cli/select` accepts `cli`, an optional `model` and an optional `session_id`. An empty model resets to the CLI default. A missing model retains the saved choice.
+- `POST /ui/cli/refresh_models` returns request IDs in `requests` keyed by CLI. Match the ID against `GET /ui/state` under `termux.model_refresh`. A bare ID is pending. The suffixes `:ok` and `:error` indicate completion. An unsuccessful refresh keeps the previous list. The picker stops waiting after 30 seconds.
+- The UI pairs `GET /entries` results with the active session ID. It saves text drafts in tab-scoped session storage and keeps file attachments in memory only until the chat changes.
+
+## Manual checks
+
+1. On a phone and a desktop relay, check English and Japanese with narrow and wide layouts. Open two chats, select different models, type drafts, switch back and reload. Confirm the selection survives app restart. Drafts only persist for the current browser session.
+2. Request models from Codex and Antigravity. Test delayed completion, empty lists, closing the dialog and switching agents during refresh. A late reply must never reopen a dialog or overwrite custom input.
+3. With an unavailable CLI, verify that the draft stays visible and no other provider receives the message. Choose a signed-in CLI explicitly before retrying.
+4. While a turn runs, check that a switch is rejected and does not stop the turn. After completion, test rename, cancelled deletion, confirmed deletion and clearing history.

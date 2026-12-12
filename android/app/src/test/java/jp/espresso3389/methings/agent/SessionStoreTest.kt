@@ -1,12 +1,70 @@
 package jp.espresso3389.methings.agent
 
+import jp.espresso3389.methings.service.CliHarness
 import org.json.JSONObject
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionStoreTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    fun switchingAndReopeningRetainIndependentSelections() {
+        var active: String? = null
+        fun open() = SessionStore(temp.root, { active }, { active = it })
+        val store = open()
+        val a = ChatSessionData(id = "a", lastCliId = "codex", lastModel = "custom", updatedAtMs = 10)
+        val b = ChatSessionData(id = "b", lastCliId = "claude", lastModel = "", updatedAtMs = 20)
+        store.saveSession(a)
+        store.saveSession(b)
+        store.setLastActiveSessionId(b.id)
+        assertEquals(listOf("claude", "codex"), store.listSummaries().map { it.lastCliId })
+        store.setLastActiveSessionId(a.id)
+        val reopened = open()
+        assertEquals(a, reopened.loadSession(reopened.getLastActiveSessionId()!!))
+        assertEquals(b, reopened.loadSession(b.id))
+        assertEquals(listOf("", "custom"), reopened.listSummaries().map { it.lastModel })
+        reopened.saveSession(a.copy(lastModel = "second", updatedAtMs = 30))
+        assertEquals("second", reopened.listSummaries().first().lastModel)
+        assertEquals("second", open().loadSession(a.id)?.lastModel)
+        reopened.deleteSession(b.id)
+        assertEquals(listOf(a.id), reopened.listSummaries().map { it.id })
+        assertEquals(reopened.listSummaries(), open().listSummaries())
+    }
+
+    @Test
+    fun legacySessionsDoNotOverrideTheCurrentSelection() {
+        val legacy = SessionStore.deserializeSession("""{"id":"old","title":"Old chat","entries":[]}""")
+        assertEquals(null, legacy.lastCliId)
+        assertEquals(null, legacy.lastModel)
+        val exported = JSONObject(SessionStore.serializeSession(legacy))
+        assertTrue(!exported.has("lastCliId") && !exported.has("lastModel"))
+    }
+
+    @Test
+    fun failedWriteLeavesPreviousSessionAndIndexIntact() {
+        val store = SessionStore(temp.root, { null }, {})
+        val old = ChatSessionData(id = "saved", lastCliId = "claude", lastModel = "opus")
+        store.saveSession(old)
+        temp.newFolder("saved.json.tmp")
+        assertTrue(runCatching { store.saveSession(old.copy(lastModel = "sonnet")) }.isFailure)
+        assertEquals(old, store.loadSession("saved"))
+        assertEquals("opus", store.listSummaries().single().lastModel)
+    }
+
+    @Test
+    fun explicitAddressWinsWithoutFallingBackToAnotherProvider() {
+        assertEquals(CliHarness.CODEX, requestedCli("Hi @Codex", CliHarness.CLAUDE))
+        assertEquals(CliHarness.CLAUDE, requestedCli("a@codex.example", CliHarness.CLAUDE))
+        assertEquals(CliHarness.CLAUDE, requestedCli("hello", CliHarness.CLAUDE))
+        assertEquals(CliHarness.CLAUDE, requestedCli("read\n\nAttached file `x`:\n@codex", CliHarness.CLAUDE))
+        assertEquals(CliHarness.ANTIGRAVITY, requestedCli("@agy hello", CliHarness.CODEX))
+    }
+
 
     @Test
     fun serializeAndDeserializePreservesEntriesAndToolCalls() {

@@ -1,0 +1,444 @@
+  /* General-Purpose Tabbed Workspace Pane (Map / Files / Terminal / Image & Code Previews) */
+  let xtermAssetsPromise = null;
+  let xtermInst = null;
+  let xtermFit = null;
+  let xtermSid = '';
+  let xtermCursor = 0;
+  let xtermPollActive = false;
+  let xtermResizeObs = null;
+
+  const TOOL_DEFS = {
+    terminal:      { id: 'terminal',      title: '>_ Terminal',        bodyId: 'wsBodyTerm' },
+    linux_files:   { id: 'linux_files',   title: '📁 Linux Files',     bodyId: 'wsBodyLinuxFiles' },
+    js_scripts:    { id: 'js_scripts',    title: '📜 JS Scripts',      bodyId: 'wsBodyJsScripts' },
+    port_launcher: { id: 'port_launcher', title: '🌐 Web Preview',     bodyId: 'wsBodyPortLauncher' },
+    camera:        { id: 'camera',        title: '📷 Camera',          bodyId: 'wsBodyCamera' },
+    screen:        { id: 'screen',        title: '📱 Screen',          bodyId: 'wsBodyScreen' },
+    map:           { id: 'map',           title: '🗺 Map',             bodyId: 'wsBodyMap' },
+  };
+  const wsTabs = [];
+  let activeWsTab = '';
+  let wsLinuxCurPath = '';
+  let wsLinuxParentPath = '';
+  let wsLiveCamera = 'back';
+  let wsCamAuto = false;
+  let wsCamTimer = null;
+  let wsCamBusy = false;
+  let wsScrAuto = false;
+  let wsScrTimer = null;
+  let wsScrBusy = false;
+
+  function syncWsHeaderButtons() {
+    $('btnToolsMenu')?.classList.toggle('active', mapOpen);
+  }
+
+  function closeToolsMenu() {
+    $('toolsMenuPopup')?.classList.remove('open');
+  }
+
+  function openToolTab(toolId) {
+    closeToolsMenu();
+    const def = TOOL_DEFS[toolId];
+    if (!def) return;
+    openWorkspaceTab({ id: def.id, title: def.title, toolId: def.id });
+  }
+
+  $('btnToolsMenu')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    $('toolsMenuPopup')?.classList.toggle('open');
+  });
+  $('btnWsAddTool')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    $('toolsMenuPopup')?.classList.toggle('open');
+  });
+  $('toolsMenuPopup')?.querySelectorAll('[data-open-tool]').forEach((btn) => {
+    btn.addEventListener('click', () => openToolTab(btn.dataset.openTool));
+  });
+  document.addEventListener('click', (ev) => {
+    const m = $('toolsMenuPopup');
+    if (m && m.classList.contains('open') && !m.contains(ev.target) && ev.target !== $('btnToolsMenu') && ev.target !== $('btnWsAddTool')) {
+      m.classList.remove('open');
+    }
+  });
+
+  function renderWsTabs() {
+    const bar = $('wsTabs');
+    if (!bar) return;
+    bar.innerHTML = wsTabs.map((t) => `
+      <div class="ws-tab ${t.id === activeWsTab ? 'active' : ''}" data-wst="${esc(t.id)}">
+        <span>${esc(t.title)}</span>
+        <span class="ws-tab-x" data-wsx="${esc(t.id)}">✕</span>
+      </div>
+    `).join('');
+    bar.querySelectorAll('[data-wst]').forEach((el) => {
+      el.onclick = (ev) => {
+        if (ev.target.dataset.wsx) {
+          ev.stopPropagation();
+          closeWorkspaceTab(ev.target.dataset.wsx);
+          return;
+        }
+        selectWorkspaceTab(el.dataset.wst);
+      };
+    });
+  }
+
+  function renderWsActiveBody() {
+    Object.values(TOOL_DEFS).forEach((d) => {
+      const el = $(d.bodyId);
+      if (el) el.classList.toggle('active', activeWsTab === d.id);
+    });
+    syncWsHeaderButtons();
+    if (activeWsTab !== 'terminal' || !mapOpen) xtermPollActive = false;
+    if (activeWsTab !== 'camera' || !mapOpen) stopCamLoop();
+    if (activeWsTab !== 'screen' || !mapOpen) stopScrLoop();
+
+    const prev = $('wsBodyPreview');
+    const tab = wsTabs.find((t) => t.id === activeWsTab);
+    if (!tab || tab.toolId) {
+      prev.classList.remove('active');
+      if (activeWsTab === 'map') {
+        requestAnimationFrame(() => fetchAndDrawSlamMap());
+      } else if (activeWsTab === 'linux_files') {
+        loadLinuxFiles();
+      } else if (activeWsTab === 'js_scripts') {
+        loadJsScripts();
+      } else if (activeWsTab === 'terminal' && mapOpen) {
+        termConnect(false);
+      } else if (activeWsTab === 'camera' && mapOpen) {
+        if (wsCamAuto) startCamLoop();
+        else if ($('wsCamImg')?.style.display === 'none') captureCamFrame();
+      } else if (activeWsTab === 'screen' && mapOpen) {
+        if (wsScrAuto) startScrLoop();
+        else if ($('wsScrImg')?.style.display === 'none') captureScrFrame();
+      }
+      return;
+    }
+    prev.classList.add('active');
+    if (tab.kind === 'image') {
+      prev.innerHTML = `
+        ${tab.subtitle ? `<div class="muted" style="font-family:var(--font-mono);font-size:11.5px">${esc(tab.subtitle)}</div>` : ''}
+        <div class="ws-img-stage">
+          ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
+        </div>
+        <div class="btn-row">
+          ${tab.downloadUrl ? `<a class="btn outline grow" href="${esc(tab.downloadUrl)}" download="${esc(tab.downloadName || 'file')}">⬇ Download</a>` : ''}
+          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>` : ''}
+        </div>
+      `;
+      if ($('btnWsGoPin')) $('btnWsGoPin').onclick = () => {
+        sendPrompt(tab.goPrompt, { interrupt: true });
+      };
+    } else if (tab.kind === 'linux_edit') {
+      const lang = tab.lang || guessCodeLang(tab.name || tab.path);
+      const isEditing = !!tab.editing;
+      prev.innerHTML = `
+        <div class="card-header" style="gap:6px;flex-wrap:wrap">
+          <span class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(tab.path || tab.title)}</span>
+          <div style="display:inline-flex;gap:4px;flex-shrink:0;flex-wrap:wrap">
+            <div class="ws-seg">
+              <button type="button" class="${!isEditing ? 'active' : ''}" id="btnWsLinuxView">👁 View</button>
+              <button type="button" class="${isEditing ? 'active' : ''}" id="btnWsLinuxEdit">✎ Edit</button>
+            </div>
+            ${isEditing ? `<button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 ${esc(tr('save'))}</button>` : ''}
+            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇ Download</a>
+            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk">💬 Ask Agent</button>
+          </div>
+        </div>
+        ${isEditing
+          ? `<textarea class="ws-edit-area" id="wsLinuxEditor" spellcheck="false"></textarea>`
+          : `<div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', lang)}</div>`}
+      `;
+      $('btnWsLinuxView').onclick = () => {
+        const ed = $('wsLinuxEditor');
+        if (ed) tab.content = ed.value;
+        tab.editing = false;
+        renderWsActiveBody();
+      };
+      $('btnWsLinuxEdit').onclick = () => {
+        tab.editing = true;
+        renderWsActiveBody();
+      };
+      if (isEditing) {
+        const ed = $('wsLinuxEditor');
+        ed.value = tab.content || '';
+        const doSave = async () => {
+          const btn = $('btnWsLinuxSave');
+          if (btn) btn.textContent = 'Saving...';
+          try {
+            const r = await api('/ui/linux/fs/write', {
+              method: 'POST',
+              body: JSON.stringify({ path: tab.path, content: ed.value }),
+            });
+            tab.content = ed.value;
+            if (btn) btn.textContent = r.ok ? tr('file_saved') : tr('request_failed');
+            setTimeout(() => { if ($('btnWsLinuxSave')) $('btnWsLinuxSave').textContent = '💾 ' + tr('save'); }, 1400);
+          } catch (_) {
+            if (btn) btn.textContent = 'Error';
+          }
+        };
+        $('btnWsLinuxSave').onclick = doSave;
+        ed.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+            ev.preventDefault();
+            doSave();
+          } else if (ev.key === 'Tab') {
+            ev.preventDefault();
+            const s = ed.selectionStart, e = ed.selectionEnd;
+            ed.value = ed.value.slice(0, s) + '  ' + ed.value.slice(e);
+            ed.selectionStart = ed.selectionEnd = s + 2;
+          }
+        });
+      }
+      $('btnWsLinuxAsk').onclick = () => {
+        chatInput.value = (chatInput.value ? chatInput.value + ' ' : '') + `\`${tab.path}\` `;
+        chatInput.dispatchEvent(new Event('input'));
+        chatInput.focus();
+      };
+    } else if (tab.kind === 'port_preview') {
+      const baseSrc = `/proxy/${tab.port}${tab.subPath || '/'}`;
+      prev.innerHTML = `
+        <div style="display:flex;gap:6px;align-items:center">
+          <span class="pill info" style="font-size:11px;flex-shrink:0">:${tab.port}</span>
+          <input class="field" id="wsPortPathInput" value="${esc(tab.subPath || '/')}" style="padding:5px 8px;font-size:12px;font-family:var(--font-mono);flex:1" />
+          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsPortReload">↻ Reload</button>
+          <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="${esc(baseSrc)}" target="_blank">↗ New Tab</a>
+        </div>
+        <iframe id="wsPortFrame" src="${esc(baseSrc)}" style="flex:1;min-height:0;width:100%;border:1px solid var(--border);border-radius:10px;background:#fff"></iframe>
+      `;
+      const reloadPort = () => {
+        let sp = ($('wsPortPathInput')?.value || '/').trim();
+        if (!sp.startsWith('/')) sp = '/' + sp;
+        tab.subPath = sp;
+        const fr = $('wsPortFrame');
+        if (fr) fr.src = `/proxy/${tab.port}${sp}`;
+      };
+      $('btnWsPortReload').onclick = reloadPort;
+      $('wsPortPathInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') reloadPort(); });
+    } else {
+      prev.innerHTML = `
+        <div class="card-header">
+          <span class="muted" style="font-family:var(--font-mono);font-size:12px">${esc(tab.subtitle || tab.title)}</span>
+          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">${esc(tr('copy'))}</button>
+        </div>
+        <div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', tab.lang || 'js')}</div>
+      `;
+      if ($('btnWsCopyCode')) $('btnWsCopyCode').onclick = () => {
+        navigator.clipboard?.writeText(tab.content || '').catch(() => {});
+        $('btnWsCopyCode').textContent = tr('copied');
+        setTimeout(() => { if ($('btnWsCopyCode')) $('btnWsCopyCode').textContent = tr('copy'); }, 1400);
+      };
+    }
+  }
+
+  function selectWorkspaceTab(id) {
+    activeWsTab = id;
+    renderWsTabs();
+    renderWsActiveBody();
+  }
+
+  function openWorkspaceTab(tabDef) {
+    const isMobile = window.innerWidth < 900;
+    const existing = wsTabs.find((t) => t.id === tabDef.id);
+    if (existing) {
+      Object.assign(existing, tabDef);
+    } else {
+      wsTabs.push(tabDef);
+      const maxTabs = isMobile ? 3 : 8;
+      if (wsTabs.length > maxTabs) {
+        wsTabs.shift();
+      }
+    }
+    activeWsTab = tabDef.id;
+    if (!mapOpen) setMapOpen(true);
+    renderWsTabs();
+    renderWsActiveBody();
+  }
+
+  function closeWorkspaceTab(id) {
+    const idx = wsTabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    wsTabs.splice(idx, 1);
+    if (!wsTabs.length) {
+      activeWsTab = '';
+      setMapOpen(false);
+      return;
+    }
+    if (activeWsTab === id) {
+      activeWsTab = wsTabs[Math.max(0, idx - 1)]?.id || wsTabs[0].id;
+    }
+    renderWsTabs();
+    renderWsActiveBody();
+  }
+
+  async function loadLinuxFiles() {
+    const list = $('wsLinuxFilesList');
+    if (!list) return;
+    list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
+    try {
+      const res = await api(`/ui/linux/fs/list?path=${encodeURIComponent(wsLinuxCurPath || '')}`);
+      if (!res || !res.ok) {
+        list.innerHTML = `<p class="muted" style="color:var(--amber)">${esc(res?.error || 'Linux VM unavailable')}</p>`;
+        return;
+      }
+      wsLinuxCurPath = res.path || '';
+      wsLinuxParentPath = res.parent || '/';
+      if ($('wsLinuxPathBar')) $('wsLinuxPathBar').textContent = wsLinuxCurPath;
+      const entries = res.entries || [];
+      if (!entries.length) {
+        list.innerHTML = `<p class="muted">(empty directory)</p>`;
+        return;
+      }
+      list.innerHTML = entries.map((e) => `
+        <div class="ws-file-item" data-lpath="${esc(e.path)}" data-ldir="${e.is_dir ? '1' : '0'}" data-lname="${esc(e.name)}">
+          <div style="min-width:0;flex:1">
+            <div style="font-family:var(--font-mono);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.is_dir ? '📁' : '📄'} ${esc(e.name)}</div>
+          </div>
+          <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
+            ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
+            <button class="icon-btn ghost" style="width:24px;height:24px;color:var(--red)" data-ldel="${esc(e.path)}" title="${esc(tr('delete'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+          </div>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-lpath]').forEach((el) => {
+        el.onclick = async (ev) => {
+          const ldelBtn = ev.target.closest('[data-ldel]');
+          if (ldelBtn) {
+            ev.stopPropagation();
+            if (!confirmDelete(ldelBtn.dataset.ldel)) return;
+            await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ldelBtn.dataset.ldel }) });
+            loadLinuxFiles();
+            return;
+          }
+          const p = el.dataset.lpath;
+          const name = el.dataset.lname || p.split('/').pop();
+          if (el.dataset.ldir === '1') {
+            wsLinuxCurPath = p;
+            loadLinuxFiles();
+            return;
+          }
+          const r = await api(`/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
+          if (!r || !r.ok) {
+            alert(r?.error || tr('file_read_failed'));
+            return;
+          }
+          if (r.binary) {
+            if ((r.mime || '').startsWith('image/')) {
+              openWorkspaceTab({
+                id: `lf_${p}`,
+                title: `🖼 ${name}`,
+                subtitle: p,
+                kind: 'image',
+                url: `data:${r.mime};base64,${r.data_b64}`,
+                downloadUrl: `/ui/linux/fs/download?path=${encodeURIComponent(p)}`,
+                downloadName: name,
+              });
+            } else {
+              window.open(`/ui/linux/fs/download?path=${encodeURIComponent(p)}`, '_blank');
+            }
+          } else {
+            openWorkspaceTab({
+              id: `lf_${p}`,
+              title: `📝 ${name}`,
+              name,
+              path: p,
+              kind: 'linux_edit',
+              content: r.content || '',
+            });
+          }
+        };
+      });
+    } catch (err) {
+      list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(err.message || err)}</p>`;
+    }
+  }
+
+  async function loadJsScripts() {
+    const list = $('wsJsScriptsList');
+    if (!list) return;
+    list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
+    try {
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
+      const parsed = JSON.parse(r.text || '{}');
+      const mods = parsed.modules || [];
+      if (!mods.length) {
+        list.innerHTML = `<p class="muted">${esc(tr('no_js_files'))}</p>`;
+        return;
+      }
+      list.innerHTML = mods.map((m) => `
+        <div class="ws-file-item" data-jsmod="${esc(m.name)}">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:13px;font-weight:600">📄 ${esc(m.name)}.js</div>
+            <div class="muted" style="font-size:11px">js_lib/${esc(m.name)}.js</div>
+          </div>
+          <span class="pill info">${Math.round((m.bytes || 0) / 102.4) / 10} KB</span>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-jsmod]').forEach((el) => {
+        el.onclick = async () => {
+          const name = el.dataset.jsmod;
+          const res = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
+          const d = JSON.parse(res.text || '{}');
+          openWorkspaceTab({
+            id: `file_${name}`,
+            title: `📄 ${name}.js`,
+            subtitle: `js_lib/${name}.js`,
+            kind: 'code',
+            content: d.code || res.text || '',
+          });
+        };
+      });
+    } catch (err) {
+      list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(tr('load_error', { msg: err.message }))}</p>`;
+    }
+  }
+
+  $('btnRefreshLinuxFiles')?.addEventListener('click', loadLinuxFiles);
+  $('btnRefreshJsScripts')?.addEventListener('click', loadJsScripts);
+  $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadLinuxFiles(); } });
+  $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadLinuxFiles(); });
+  $('btnWsLinuxNew')?.addEventListener('click', async () => {
+    const fn = prompt(tr('file_name'), 'script.py');
+    if (!fn || !fn.trim()) return;
+    const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
+    const full = `${base}/${fn.trim()}`;
+    await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, content: '' }) });
+    loadLinuxFiles();
+    openWorkspaceTab({ id: `lf_${full}`, title: `📝 ${fn.trim()}`, name: fn.trim(), path: full, kind: 'linux_edit', content: '', editing: true });
+  });
+  $('btnWsLinuxUpload')?.addEventListener('click', () => $('wsLinuxUploadInput')?.click());
+  $('wsLinuxUploadInput')?.addEventListener('change', async (ev) => {
+    const f = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { alert(tr('file_limit')); return; }
+    const b64 = await new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve(String(rd.result || '').split(',')[1] || '');
+      rd.onerror = reject;
+      rd.readAsDataURL(f);
+    });
+    const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
+    const full = `${base}/${f.name}`;
+    const r = await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, data_b64: b64 }) });
+    if (!r?.ok) alert(r?.error || tr('upload_failed'));
+    loadLinuxFiles();
+  });
+  const openPortPreviewTab = (portVal) => {
+    const port = parseInt(String(portVal || '').trim(), 10);
+    if (!port || port < 1024 || port > 65535) { alert(tr('port_range')); return; }
+    openWorkspaceTab({
+      id: `port_${port}`,
+      title: `🌐 :${port}`,
+      kind: 'port_preview',
+      port,
+      subPath: '/',
+    });
+  };
+  $('btnOpenPortPreview')?.addEventListener('click', () => openPortPreviewTab($('wsPortNumberInput')?.value));
+  $('wsPortNumberInput')?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') openPortPreviewTab(ev.target.value); });
+  document.querySelectorAll('[data-port-preset]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if ($('wsPortNumberInput')) $('wsPortNumberInput').value = b.dataset.portPreset;
+      openPortPreviewTab(b.dataset.portPreset);
+    });
+  });

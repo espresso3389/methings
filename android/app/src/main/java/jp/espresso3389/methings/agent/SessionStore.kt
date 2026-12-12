@@ -4,6 +4,8 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 data class ChatSessionSummary(
@@ -11,6 +13,8 @@ data class ChatSessionSummary(
     val title: String,
     val updatedAtMs: Long,
     val messageCount: Int,
+    val lastCliId: String?,
+    val lastModel: String?,
 )
 
 data class ChatSessionData(
@@ -27,10 +31,17 @@ data class ChatSessionData(
 /**
  * Multi-session JSON persistence + export/import serializer under filesDir/sessions/.
  */
-class SessionStore(context: Context) {
-
-    private val dir = File(context.filesDir, "sessions").apply { mkdirs() }
-    private val prefs = context.getSharedPreferences("methings_v2_sessions", Context.MODE_PRIVATE)
+class SessionStore internal constructor(
+    private val dir: File,
+    private val readActiveId: () -> String?,
+    private val saveActiveId: (String) -> Unit,
+) {
+    constructor(context: Context) : this(
+        File(context.filesDir, "sessions").apply { mkdirs() },
+        { context.getSharedPreferences("methings_v2_sessions", Context.MODE_PRIVATE).getString("active_session_id", null) },
+        { id -> context.getSharedPreferences("methings_v2_sessions", Context.MODE_PRIVATE)
+            .edit().putString("active_session_id", id).apply() },
+    )
 
     companion object {
         fun serializeSession(session: ChatSessionData): String {
@@ -217,13 +228,16 @@ class SessionStore(context: Context) {
         }
     }
 
-    fun getLastActiveSessionId(): String? = prefs.getString("active_session_id", null)
+    fun getLastActiveSessionId(): String? = readActiveId()
 
-    fun setLastActiveSessionId(id: String) {
-        prefs.edit().putString("active_session_id", id).apply()
-    }
+    fun setLastActiveSessionId(id: String) = saveActiveId(id)
 
-    fun listSummaries(): List<ChatSessionSummary> {
+    private val summaries by lazy { readSummaries().associateBy { it.id }.toMutableMap() }
+
+    @Synchronized
+    fun listSummaries() = summaries.values.sortedByDescending { it.updatedAtMs }
+
+    private fun readSummaries(): List<ChatSessionSummary> {
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
         return files.mapNotNull { f ->
             runCatching {
@@ -232,9 +246,11 @@ class SessionStore(context: Context) {
                 val title = root.optString("title", "New Chat")
                 val updatedAt = root.optLong("updatedAtMs", f.lastModified())
                 val count = root.optJSONArray("entries")?.length() ?: 0
-                ChatSessionSummary(id, title, updatedAt, count)
+                ChatSessionSummary(id, title, updatedAt, count,
+                    root.optString("lastCliId").ifBlank { null },
+                    if (root.has("lastModel")) root.optString("lastModel") else null)
             }.getOrNull()
-        }.sortedByDescending { it.updatedAtMs }
+        }
     }
 
     fun loadSession(id: String): ChatSessionData? {
@@ -243,19 +259,28 @@ class SessionStore(context: Context) {
         return runCatching { deserializeSession(f.readText(), forceNewId = false) }.getOrNull()
     }
 
+    @Synchronized
     fun saveSession(session: ChatSessionData) {
         val f = fileFor(session.id)
-        val tmp = File(dir, "${session.id}.json.tmp")
-        tmp.writeText(serializeSession(session))
-        if (f.exists()) f.delete()
-        if (!tmp.renameTo(f)) {
-            tmp.copyTo(f, overwrite = true)
+        val tmp = File(dir, "${f.name}.tmp")
+        try {
+            tmp.outputStream().use {
+                it.write(serializeSession(session).toByteArray())
+                it.fd.sync()
+            }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
             tmp.delete()
         }
+        summaries[session.id] = ChatSessionSummary(session.id, session.title, session.updatedAtMs,
+            session.entries.size, session.lastCliId, session.lastModel)
     }
 
+    @Synchronized
     fun deleteSession(id: String) {
-        fileFor(id).delete()
+        val file = fileFor(id)
+        check(!file.exists() || file.delete()) { "Could not delete session" }
+        summaries.remove(id)
     }
 
     fun exportSessionJson(id: String): String? {

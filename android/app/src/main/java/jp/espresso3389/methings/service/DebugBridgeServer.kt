@@ -547,6 +547,9 @@ class DebugBridgeServer(
         }
     }
 
+    private fun conflict(reason: String = "session_busy") =
+        409 to JSONObject().put("ok", false).put("error", reason).toString()
+
     private fun routeJson(method: String, path: String, query: Map<String, String>, body: String): Pair<Int, String> {
         return try {
             when {
@@ -622,7 +625,9 @@ class DebugBridgeServer(
 
                 method == "GET" && path == "/entries" -> {
                     val lastN = query["last"]?.toIntOrNull() ?: 20
-                    val entries = app.agentRunner.chatEntries.value.takeLast(lastN.coerceIn(1, 200))
+                    val (sessionId, entries) = synchronized(app.agentRunner) {
+                        app.agentRunner.activeSessionId.value to app.agentRunner.chatEntries.value.takeLast(lastN.coerceIn(1, 200))
+                    }
                     val arr = JSONArray()
                     for (e in entries) {
                         arr.put(JSONObject().apply {
@@ -639,7 +644,7 @@ class DebugBridgeServer(
                             if (e.slamKeyframeId != null) put("slam_keyframe_id", e.slamKeyframeId)
                         })
                     }
-                    200 to JSONObject().put("count", arr.length()).put("entries", arr).toString(2)
+                    200 to JSONObject().put("session_id", sessionId).put("count", arr.length()).put("entries", arr).toString(2)
                 }
 
                 method == "POST" && path == "/chat" -> {
@@ -685,14 +690,17 @@ class DebugBridgeServer(
                             }
                         }
                     }
-                    app.agentRunner.sendUserMessage(
+                    val rejection = app.agentRunner.sendUserMessage(
                         prompt = prompt,
                         attachment = attachment,
                         sender = sender,
                         triggerCli = triggerCli,
                         interrupt = interrupt,
                         captureNow = captureNow,
+                        expectedSession = json.optString("session_id").takeIf { it.isNotBlank() },
+                        expectedCli = json.optString("selected_cli").takeIf { it.isNotBlank() },
                     )
+                    if (rejection != null) return conflict(rejection)
                     if (!wait) {
                         200 to JSONObject().put("ok", true).put("sender", sender).put("sent", prompt).put("has_image", imgB64 != null).toString()
                     } else {
@@ -734,12 +742,14 @@ class DebugBridgeServer(
 
                 method == "GET" && path == "/sessions" -> {
                     val arr = JSONArray()
-                    for (s in app.agentRunner.sessions.value) {
+                    for (s in app.sessionStore.listSummaries()) {
                         arr.put(JSONObject().apply {
                             put("id", s.id)
                             put("title", s.title)
                             put("updated_at_ms", s.updatedAtMs)
                             put("message_count", s.messageCount)
+                            put("cli", s.lastCliId)
+                            put("model", s.lastModel)
                             put("active", s.id == app.agentRunner.activeSessionId.value)
                         })
                     }
@@ -747,19 +757,19 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && (path == "/new_session" || path == "/sessions/new") -> {
-                    app.agentRunner.newSession()
+                    if (!app.agentRunner.newSession()) return conflict()
                     200 to JSONObject().put("ok", true).put("session_id", app.agentRunner.activeSessionId.value).toString()
                 }
 
                 method == "POST" && path == "/sessions/switch" -> {
                     val id = JSONObject(body).getString("id")
-                    app.agentRunner.switchSession(id)
+                    if (!app.agentRunner.switchSession(id)) return conflict()
                     200 to JSONObject().put("ok", true).put("session_id", app.agentRunner.activeSessionId.value).toString()
                 }
 
                 method == "DELETE" && path == "/sessions" -> {
                     val id = query["id"] ?: return 400 to JSONObject().put("error", "id query param required").toString()
-                    app.agentRunner.deleteSession(id)
+                    if (!app.agentRunner.deleteSession(id)) return conflict()
                     200 to JSONObject().put("ok", true).put("deleted", id).toString()
                 }
 
@@ -855,7 +865,10 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/chat/clear" -> {
-                    app.agentRunner.clearHistory()
+                    val sid = if (body.isBlank()) null else JSONObject(body).optString("session_id").takeIf { it.isNotBlank() }
+                    if (!app.agentRunner.clearHistory(sid)) {
+                        return conflict(if (sid != null && sid != app.agentRunner.activeSessionId.value) "session_changed" else "session_busy")
+                    }
                     200 to JSONObject().put("ok", true).toString()
                 }
 
@@ -1313,26 +1326,18 @@ class DebugBridgeServer(
                     val req = JSONObject(body)
                     val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
                         ?: return 400 to JSONObject().put("error", "unknown cli").toString()
-                    app.termuxBootstrap.selectActiveCli(cli)
-                    val explicitModel = if (req.has("model")) req.optString("model", "") else null
-                    if (explicitModel != null) {
-                        app.termuxBootstrap.selectModelForCli(cli, explicitModel)
-                    }
-                    app.agentRunner.recordSessionAgentSelection(cli, explicitModel)
-                    if (cli == CliHarness.ANTIGRAVITY) {
-                        app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
-                    } else if (cli == CliHarness.CODEX) {
-                        app.termuxBootstrap.fetchCodexModelsIfNeeded(force = false)
-                    }
+                    val model = if (req.has("model")) req.optString("model").trim() else null
+                    val sid = req.optString("session_id").takeIf { it.isNotBlank() }
+                    if (!app.agentRunner.recordSessionAgentSelection(cli, model, sid)) return conflict()
                     200 to JSONObject().put("ok", true).toString()
                 }
 
                 method == "POST" && path == "/ui/cli/refresh_models" -> {
-                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
-                    val cliId = req.optString("cli", "")
-                    if (cliId.isEmpty() || cliId == "agy") app.termuxBootstrap.fetchAgyModelsIfNeeded(force = true)
-                    if (cliId.isEmpty() || cliId == "codex") app.termuxBootstrap.fetchCodexModelsIfNeeded(force = true)
-                    200 to JSONObject().put("ok", true).toString()
+                    val cli = if (body.isBlank()) "" else JSONObject(body).optString("cli")
+                    val requests = JSONObject()
+                    if (cli.isEmpty() || cli == "agy") requests.put("agy", app.termuxBootstrap.fetchAgyModelsIfNeeded(true))
+                    if (cli.isEmpty() || cli == "codex") requests.put("codex", app.termuxBootstrap.fetchCodexModelsIfNeeded(true))
+                    200 to JSONObject().put("ok", requests.length() > 0).put("requests", requests).toString()
                 }
 
                 method == "POST" && path == "/ui/cli/install" -> {
@@ -1570,8 +1575,10 @@ class DebugBridgeServer(
                         val prompt = args.getString("prompt")
                         val wait = args.optBoolean("wait", true)
                         val beforeCount = app.agentRunner.chatEntries.value.size
-                        app.agentRunner.sendUserMessage(prompt)
-                        if (!wait) {
+                        val rejection = app.agentRunner.sendUserMessage(prompt)
+                        if (rejection != null) {
+                            okRpc(mcpTextResult(JSONObject().put("ok", false).put("error", rejection).toString()))
+                        } else if (!wait) {
                             okRpc(mcpTextResult(JSONObject().put("ok", true).put("sent", prompt).toString()))
                         } else {
                             val replyObj = waitForAgentTurn(beforeCount, 90_000L)
@@ -1666,6 +1673,7 @@ class DebugBridgeServer(
     }
 
     private fun buildUiStateJson(): JSONObject {
+        val refresh = app.termuxBootstrap.modelRefresh.toMap()
         val t = app.termuxBootstrap.status.value
         val ar = app.toolRegistry.arCoreSlam.liveState.value
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -1706,6 +1714,7 @@ class DebugBridgeServer(
             put("selected_models", JSONObject().apply {
                 for ((k, v) in t.selectedModels) put(k.id, v)
             })
+            put("model_refresh", JSONObject(refresh))
             put("available_agy_models", JSONArray().apply {
                 for ((id, label) in t.availableAgyModels) {
                     put(JSONObject().put("id", id).put("label", label))
@@ -2162,10 +2171,8 @@ class DebugBridgeServer(
                     val switchTo = args.optBoolean("switch_to", false)
                     val created = jp.espresso3389.methings.agent.ChatSessionData(title = title)
                     app.sessionStore.saveSession(created)
-                    if (switchTo) {
-                        app.agentRunner.switchSession(created.id)
-                    }
-                    JSONObject().put("ok", true).put("session_id", created.id).put("title", created.title).put("switched", switchTo)
+                    val switched = switchTo && app.agentRunner.switchSession(created.id)
+                    JSONObject().put("ok", true).put("session_id", created.id).put("title", created.title).put("switched", switched)
                 }
 
                 "session_rename" -> {
@@ -2174,16 +2181,14 @@ class DebugBridgeServer(
                     if (sid.isEmpty() || title.isEmpty()) {
                         return JSONObject().put("ok", false).put("error", "session_id and title are required")
                     }
-                    val data = app.sessionStore.loadSession(sid)
-                        ?: return JSONObject().put("ok", false).put("error", "session not found: $sid")
-                    app.sessionStore.saveSession(data.copy(title = title, updatedAtMs = System.currentTimeMillis()))
+                    if (!app.agentRunner.renameSession(sid, title)) return JSONObject().put("ok", false).put("error", "session not found")
                     JSONObject().put("ok", true).put("session_id", sid).put("title", title)
                 }
 
                 "session_delete" -> {
                     val sid = args.optString("session_id", "").trim()
                     if (sid.isEmpty()) return JSONObject().put("ok", false).put("error", "session_id is required")
-                    app.agentRunner.deleteSession(sid)
+                    if (!app.agentRunner.deleteSession(sid)) return JSONObject().put("ok", false).put("error", "session_busy")
                     JSONObject().put("ok", true).put("session_id", sid).put("deleted", true)
                 }
 
@@ -2202,11 +2207,10 @@ class DebugBridgeServer(
                             JSONObject().put("ok", true).put("action", "check_updates").put("started", true)
                         }
                         "select" -> {
-                            if (cli != null) app.termuxBootstrap.selectActiveCli(cli)
-                            val model = args.optString("model", "").trim()
-                            if (model.isNotEmpty()) {
-                                val targetCli = cli ?: app.termuxBootstrap.status.value.selectedCli
-                                app.termuxBootstrap.selectModelForCli(targetCli, model)
+                            val targetCli = cli ?: app.termuxBootstrap.status.value.selectedCli
+                            val model = if (args.has("model")) args.optString("model").trim() else null
+                            if (!app.agentRunner.recordSessionAgentSelection(targetCli, model, null)) {
+                                return JSONObject().put("ok", false).put("error", "session_busy")
                             }
                             JSONObject().put("ok", true).put("action", "select")
                                 .put("selected_cli", app.termuxBootstrap.status.value.selectedCli.id)

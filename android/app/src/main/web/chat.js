@@ -1,0 +1,438 @@
+  /* Chat rendering */
+  const actionBadgeErrors = {};
+  function renderChatEntries(entries) {
+    const sid = uiState?.status?.active_session_id || '';
+    const ready = isAgentReady(uiState);
+    const hasActionBadges = entries.some((e) => !!parseActionBadge(e));
+    const hasSettingsCards = entries.some((e) => !!parseSettingsCard(e));
+    const capSig = (hasActionBadges || hasSettingsCards) && uiState ? JSON.stringify([
+      uiState.permissions,
+      uiState.remote?.enabled, uiState.remote?.url,
+      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error, uiState.relay?.unlimited,
+      uiState.adb?.ready, uiState.adb?.paired, uiState.adb?.last_error,
+      uiState.aicore?.available, uiState.aicore?.downloading, uiState.aicore?.error,
+      uiState.auto_blocker?.enabled,
+      hasSettingsCards ? uiState.termux : null,
+      hasSettingsCards ? uiState.app_update : null,
+      hasSettingsCards ? uiState.ui_prefs : null,
+      hasSettingsCards ? appUpdateInfo : null,
+      hasSettingsCards ? adbTestOutput : null,
+      hasSettingsCards ? aiCoreTestOutput : null,
+      actionBadgeErrors,
+    ]) : '';
+    const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + (document.body.dataset.theme || 'dark') + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
+    if (sig === lastEntriesSig) return;
+    const isInitialLoad = lastEntriesSig === null;
+    lastEntriesSig = sig;
+    if (!isInitialLoad && autoTtsEnabled && entries.length) {
+      const lastE = entries[entries.length - 1];
+      if (lastE.role === 'ASSISTANT' && lastE.id !== lastSpokenEntryId && (lastE.text || '').trim()) {
+        lastSpokenEntryId = lastE.id;
+        speakReplyText(lastE.text);
+      }
+    } else if (entries.length) {
+      const lastA = [...entries].reverse().find((e) => e.role === 'ASSISTANT');
+      if (lastA) lastSpokenEntryId = lastA.id;
+    }
+
+    const list = $('chatList');
+    const lastUser = entries.findLast(e => e.role === 'USER');
+    const retryable = lastUser && lastUser.text && !lastUser.has_image &&
+      (!lastUser.sender || lastUser.sender === '@user') && !lastUser.text.includes('[[MEDIA_ATTACHMENT:');
+    const nearBottom = (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
+
+    if (!entries.length) {
+      if (!ready) {
+        list.innerHTML = `
+          <div class="empty-hero">
+            <span class="pill warn" style="margin-bottom:4px">${esc(tr('setup_needed'))}</span>
+            <h2>${esc(tr('setup_gate_title'))}</h2>
+            <p>${esc(tr('setup_gate_desc'))}</p>
+            <div class="btn-row" style="margin-top:8px;justify-content:center;width:100%;max-width:340px">
+              <button class="btn emerald grow" id="btnEasySetup">${esc(tr('easy_setup_btn'))}</button>
+              <button class="btn outline" id="btnGoSetup">${esc(tr('open_settings_btn'))}</button>
+            </div>
+          </div>
+        `;
+        if ($('btnEasySetup')) $('btnEasySetup').onclick = () => openSetupWizard();
+        if ($('btnGoSetup')) $('btnGoSetup').onclick = () => switchTab('settings');
+        return;
+      }
+      list.innerHTML = `
+        <div class="empty-hero">
+          <h2>me.things</h2>
+          <p>${esc(tr('welcome_desc'))}</p>
+          <div class="quick-chips">
+            <button class="chip" data-qp="${esc(tr('qp_look_prompt'))}">${esc(tr('qp_look_label'))}</button>
+            <button class="chip" data-qp="${esc(tr('qp_usb_prompt'))}">${esc(tr('qp_usb_label'))}</button>
+            <button class="chip" data-qp="${esc(tr('qp_explore_prompt'))}">${esc(tr('qp_explore_label'))}</button>
+          </div>
+        </div>
+      `;
+      list.querySelectorAll('[data-qp]').forEach((b) => {
+        b.onclick = () => sendPrompt(b.dataset.qp);
+      });
+      return;
+    }
+
+    // Group consecutive non-image TOOL entries into one clean collapsible group,
+    // and consecutive image/file/app TOOL cards into a horizontal flow container!
+    const isFlowCardTool = (e) =>
+      e.role === 'TOOL' && (!!e.has_image || !!parseFileCard(e) || !!parseAppCard(e));
+    const blocks = [];
+    for (const e of entries) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e)) {
+        const last = blocks[blocks.length - 1];
+        if (last && last.type === 'tool_group') {
+          last.items.push(e);
+        } else {
+          blocks.push({ type: 'tool_group', items: [e] });
+        }
+      } else if (isFlowCardTool(e)) {
+        const last = blocks[blocks.length - 1];
+        if (last && last.type === 'card_flow') {
+          last.items.push(e);
+        } else {
+          blocks.push({ type: 'card_flow', items: [e] });
+        }
+      } else {
+        blocks.push({ type: 'single', entry: e });
+      }
+    }
+
+    const renderSlamBadge = (e) => {
+      if (typeof e.slam_x !== 'number' || typeof e.slam_y !== 'number') return '';
+      const x = e.slam_x.toFixed(2);
+      const y = e.slam_y.toFixed(2);
+      const yaw = typeof e.slam_yaw === 'number' ? `${Math.round(e.slam_yaw)}°` : '--';
+      const kf = e.slam_keyframe_id ? ` #${esc(e.slam_keyframe_id)}` : '';
+      return `
+        <div class="photo-slam-bar">
+          <span>📍 (${x}m, ${y}m) · ${yaw}${kf}</span>
+          <button class="photo-return-btn" data-ret-x="${x}" data-ret-y="${y}" data-ret-yaw="${typeof e.slam_yaw === 'number' ? e.slam_yaw.toFixed(1) : ''}" data-ret-kf="${esc(e.slam_keyframe_id || '')}">${esc(tr('return_there'))}</button>
+        </div>
+      `;
+    };
+
+    const renderActionBadge = (e, act) => {
+      const m = getActionBadgeMeta(act.target, uiState);
+      const isRemote = !bridge();
+      const needsDeviceUi = isRemote && (!!m.bridgeFn || (act.target === 'wireless_adb' && !uiState?.adb?.paired));
+      const devOnlyLbl = currentLang() === 'ja' ? '端末側で操作' : 'Device only';
+      const pillClass = m.enabled ? 'ok' : (m.busy ? 'info' : 'warn');
+      const pillText = m.enabled ? `✓ ${tr('act_enabled')}` : (m.busy ? tr('processing') : tr('act_off'));
+      const errText = !m.enabled ? (
+        actionBadgeErrors[act.target]
+        || (act.target === 'wireless_adb' && uiState?.adb?.last_error)
+        || (act.target === 'remote_relay' && uiState?.relay?.error)
+        || (act.target === 'aicore' && uiState?.aicore?.error)
+        || ''
+      ) : '';
+      return `
+        <div class="action-badge-card ${m.enabled ? 'done' : ''}">
+          <div class="action-badge-top">
+            <span class="action-badge-title"><span>${m.icon}</span><span>${esc(m.label)}</span></span>
+            <span class="pill ${pillClass}">${esc(pillText)}</span>
+          </div>
+          ${act.reason ? `<div class="action-badge-reason">${esc(act.reason)}</div>` : ''}
+          ${errText ? `<div class="ota-err-box" style="margin:2px 0 0">${esc(errText)}</div>` : ''}
+          ${m.enabled ? (m.url ? `
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" data-act-copy="${esc(m.url)}">${esc(tr('copy_url'))}</button>
+            </div>
+          ` : '') : m.busy ? `
+            <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+          ` : needsDeviceUi ? `
+            <button class="btn outline full" style="padding:8px 12px;font-size:12.5px" disabled title="${esc(devOnlyLbl)}">${esc(m.btn)} (${esc(devOnlyLbl)})</button>
+          ` : `
+            <button class="btn cyan full" style="padding:8px 12px;font-size:12.5px" data-act-target="${esc(act.target)}">${esc(m.btn)}</button>
+          `}
+        </div>
+      `;
+    };
+
+    function renderMediaAttachmentCard(fc) {
+      const sizeBytes = Number(fc.size_bytes || 0);
+      const sz = sizeBytes >= 1048576
+        ? `${(sizeBytes / 1048576).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
+      const mime = String(fc.mime_type || '').toLowerCase();
+      const fname = String(fc.filename || 'file');
+      const kind = fc.kind || (
+        mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname) ? 'audio'
+        : mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname) ? 'video'
+        : 'file'
+      );
+      if (kind === 'audio') {
+        return `
+          <div class="media-card" data-media-url="${esc(fc.url)}">
+            <div class="media-card-head">
+              <span class="file-card-icon">🎵</span>
+              <div class="file-card-info">
+                <div class="file-card-name">${esc(fname)}</div>
+                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+              </div>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+            </div>
+            <audio controls preload="metadata" src="${esc(fc.url)}"></audio>
+          </div>
+        `;
+      }
+      if (kind === 'video') {
+        return `
+          <div class="media-card" data-media-url="${esc(fc.url)}">
+            <div class="media-card-head">
+              <span class="file-card-icon">🎬</span>
+              <div class="file-card-info">
+                <div class="file-card-name">${esc(fname)}</div>
+                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+              </div>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+            </div>
+            <video controls playsinline preload="metadata" src="${esc(fc.url)}"></video>
+          </div>
+        `;
+      }
+      const icon = /\.pdf$/i.test(fname) ? '📕' : /\.(zip|tar|gz|7z|rar)$/i.test(fname) ? '🗜️' : /\.apk$/i.test(fname) ? '📦' : '📎';
+      return `
+        <div class="file-card">
+          <span class="file-card-icon">${icon}</span>
+          <div class="file-card-info">
+            <div class="file-card-name">${esc(fname)}</div>
+            <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+          </div>
+          <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+        </div>
+      `;
+    }
+
+    function splitMediaMarkers(rawText) {
+      let clean = String(rawText || '');
+      const cards = [];
+      clean = clean.replace(/\[\[MEDIA_ATTACHMENT:(\{[^\n]+\})\]\]/g, (_, jStr) => {
+        try {
+          const obj = JSON.parse(jStr);
+          if (obj && obj.url && obj.filename) cards.push(obj);
+        } catch (_) {}
+        return '';
+      }).trim();
+      return { clean, cards };
+    }
+
+    const renderSingleTool = (e) => {
+      const act = parseActionBadge(e);
+      if (act) return renderActionBadge(e, act);
+      const sc = parseSettingsCard(e);
+      if (sc && uiState) {
+        const cardHtml = renderSettingsCardComponent(sc.card, uiState);
+        if (cardHtml) {
+          return `
+            <div class="inline-settings-card" data-inline-card="${esc(sc.card)}">
+              ${sc.reason ? `<div class="inline-settings-note">${esc(sc.reason)}</div>` : ''}
+              ${cardHtml}
+            </div>
+          `;
+        }
+      }
+      const fc = parseFileCard(e);
+      if (fc) {
+        return renderMediaAttachmentCard(fc);
+      }
+      const ac = parseAppCard(e);
+      if (ac) {
+        const openLbl = currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen';
+        const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
+        return `
+          <div class="file-card">
+            <span class="file-card-icon">🖥️</span>
+            <div class="file-card-info">
+              <div class="file-card-name">${esc(ac.title || ac.id)}</div>
+              <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
+            </div>
+            <button class="btn cyan" style="padding:6px 12px;font-size:12px" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
+          </div>
+        `;
+      }
+      const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
+      return `
+        <div class="tool-card ${e.has_image ? 'has-img' : ''}">
+          <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
+            <div class="tool-head-left">
+              <span class="tool-name">${esc(e.title || 'Tool')}</span>
+            </div>
+            <span style="font-size:11px;color:var(--ink-muted)">${esc(tr('details'))}</span>
+          </div>
+          <div class="tool-body">${esc(e.text || '')}</div>
+          ${imgHtml}
+        </div>
+      `;
+    };
+
+    const preservedMedia = new Map();
+    list.querySelectorAll('.media-card[data-media-url]').forEach((mc) => {
+      const k = mc.dataset.mediaUrl;
+      if (k && !preservedMedia.has(k)) preservedMedia.set(k, mc);
+    });
+
+    list.innerHTML = blocks.map((b) => {
+      if (b.type === 'card_flow') {
+        return `<div class="card-flow">${b.items.map(renderSingleTool).join('')}</div>`;
+      }
+      if (b.type === 'tool_group') {
+        if (b.items.length === 1) return renderSingleTool(b.items[0]);
+        const latestTitle = b.items[b.items.length - 1].title || 'Tool';
+        return `
+          <div class="tool-group">
+            <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
+              <div class="tool-head-left">
+                <span class="tool-name">${esc(tr('tool_exec_group', { n: b.items.length, title: latestTitle }))}</span>
+              </div>
+              <span style="font-size:11px;color:var(--ink-muted)">${esc(tr('expand'))}</span>
+            </div>
+            <div class="tool-group-body">
+              ${b.items.map(renderSingleTool).join('')}
+            </div>
+          </div>
+        `;
+      }
+      const e = b.entry;
+      if (e.role === 'USER') {
+        const imgHtml = e.has_image ? `<div class="img-card"><img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}</div>` : '';
+        const { clean, cards } = splitMediaMarkers(e.text);
+        const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
+        const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
+        const isExt = e.sender && e.sender !== '@user';
+        if (isExt) {
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}</div>`;
+        }
+        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}</div>`;
+      }
+      if (e.role === 'ASSISTANT') {
+        const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
+        return `<div class="msg-row assistant">${tag}<div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
+      }
+      if (e.role === 'ERROR') {
+        return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}
+          ${retryable && e === entries.at(-1) && !/^(Cancelled|停止しました)/.test(e.text)
+            ? `<button class="btn outline" id="retryTurn">${esc(tr('retry_send'))}</button>` : ''}</div></div>`;
+      }
+      return renderSingleTool(e);
+    }).join('');
+
+    if ($('retryTurn')) $('retryTurn').onclick = () => {
+      if (sid !== draftId) return;
+      const handle = lastUser.text.trim().match(/(?:^|\s)@(claude|codex|agy)\b/i);
+      const agent = handle ? handle[1] : uiState.termux.selected_cli;
+      if (confirm(tr('retry_confirm', { agent }))) sendPrompt(lastUser.text, { retry: true });
+    };
+
+    if (preservedMedia.size) {
+      list.querySelectorAll('.media-card[data-media-url]').forEach((mc) => {
+        const old = preservedMedia.get(mc.dataset.mediaUrl);
+        if (old) {
+          preservedMedia.delete(mc.dataset.mediaUrl);
+          mc.replaceWith(old);
+        }
+      });
+    }
+
+    list.querySelectorAll('[data-lb]').forEach((img) => {
+      img.onclick = () => {
+        const src = img.dataset.lb;
+        const m = src.match(/id=([^&]+)/);
+        const tagId = m ? m[1].slice(-4) : 'img';
+        openWorkspaceTab({
+          id: `img_${src}`,
+          title: tr('image_tab_title', { id: tagId }),
+          kind: 'image',
+          url: src,
+          subtitle: src,
+        });
+      };
+    });
+    list.querySelectorAll('[data-ret-x]').forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const x = btn.dataset.retX;
+        const y = btn.dataset.retY;
+        const yaw = btn.dataset.retYaw;
+        const kf = btn.dataset.retKf;
+        const kfLabel = kf ? ` (#${kf})` : '';
+        const yawLabel = yaw ? `, yaw=${yaw}°` : '';
+        sendPrompt(tr('return_photo_prompt', { kf: kfLabel, x, y, yaw: yawLabel }), { interrupt: true });
+      };
+    });
+    list.querySelectorAll('[data-launch-app]').forEach((btn) => {
+      btn.onclick = async () => {
+        const appId = btn.dataset.launchApp;
+        if (!appId) return;
+        btn.disabled = true;
+        try {
+          const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true }) });
+          if (r && r.active_app) openHtmlAppOverlay(r.active_app);
+        } catch (_) {}
+        btn.disabled = false;
+      };
+    });
+    list.querySelectorAll('[data-act-copy]').forEach((btn) => {
+      btn.onclick = () => {
+        const u = btn.dataset.actCopy;
+        if (u) {
+          navigator.clipboard?.writeText(u).catch(() => {});
+          btn.textContent = tr('copied_url');
+          setTimeout(() => { btn.textContent = tr('copy_url'); }, 1500);
+        }
+      };
+    });
+    list.querySelectorAll('[data-act-target]').forEach((btn) => {
+      btn.onclick = async () => {
+        const target = btn.dataset.actTarget;
+        const m = getActionBadgeMeta(target, uiState);
+        if (m.bridgeFn) {
+          const b = bridge();
+          if (b && typeof b[m.bridgeFn] === 'function') {
+            b[m.bridgeFn]();
+          } else {
+            alert(tr('act_need_app_bridge'));
+          }
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = tr('running_dots');
+        delete actionBadgeErrors[target];
+        try {
+          let res = null;
+          if (target === 'remote_lan') {
+            res = await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: true }) });
+          } else if (target === 'remote_relay') {
+            res = await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
+          } else if (target === 'wireless_adb') {
+            if (uiState?.adb?.paired) res = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+            else res = await api('/ui/adb/open_settings', { method: 'POST' });
+          } else if (target === 'aicore') {
+            res = await api('/ui/aicore/download', { method: 'POST' });
+          } else if (target === 'auto_blocker') {
+            openAutoBlockerUi();
+          } else if (target === 'easy_setup') {
+            openSetupWizard();
+          }
+          if (res && res.ok === false && res.error) {
+            actionBadgeErrors[target] = res.error;
+          }
+        } catch (err) {
+          actionBadgeErrors[target] = err?.message || String(err);
+        }
+        lastEntriesSig = null;
+        pollOnce();
+      };
+    });
+    if (uiState) {
+      list.querySelectorAll('[data-inline-card]').forEach((cardEl) => {
+        bindSettingsContainer(cardEl, uiState);
+      });
+    }
+    renderMermaidCards(list);
+    if (nearBottom) {
+      list.scrollTop = list.scrollHeight;
+    }
+  }

@@ -1,0 +1,1211 @@
+  /* Settings & Setup Tab (modular independent card components) */
+  let adbTestOutput = '';
+  let adbShowPairForm = false;
+  let aiCoreTestOutput = '';
+  let appUpdateInfo = null;
+  let appUpdateAutoChecked = false;
+
+  function renderSettingsCardComponent(cardId, st) {
+    if (!st) return '';
+    const cards = buildSettingsCards(st);
+    const raw = cards[cardId] || '';
+    if (!raw) return '';
+    // Scope all element IDs to data-sc so the same card can render in both Settings and Chat without ID collisions
+    return raw.replace(/\bid="([^"]+)"/g, 'data-sc="$1"');
+  }
+
+  function renderSettings(st, force = false) {
+    const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
+    const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
+    const ab = st.auto_blocker || { present: false, enabled: false };
+    const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
+    const up = uiPrefsState;
+    const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    if (!force && sig === lastSettingsSig) return;
+    if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
+    lastSettingsSig = sig;
+
+    const wrap = $('settingsContent');
+    const cards = buildSettingsCards(st);
+    wrap.innerHTML = [
+      cards.appearance,
+      cards.remote,
+      cards.adb,
+      cards.cli,
+      cards.aicore,
+      cards.permissions,
+      cards.ota,
+    ].join('\n');
+    bindSettingsContainer(wrap, st);
+  }
+
+  let lastOpenedRemoteAuthUrl = '';
+  function buildSettingsCards(st) {
+    const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
+    const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
+    const ab = st.auto_blocker || { present: false, enabled: false };
+    const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
+    const up = uiPrefsState;
+    const t = st.termux;
+    const p = st.permissions;
+    const inst = new Set(t.installed_clis || []);
+    const auth = new Set(t.authenticated_clis || []);
+    const anyBusy = !!(t.installing_cli || t.checking_cli);
+    const updates = Object.entries(t.cli_updates || {}).filter(([, u]) => u.has_update);
+
+    const isAvf = t.backend === 'linux_terminal';
+    const hasAvf = !!(t.linux_terminal_installed || isAvf);
+    const backendSwitcherHtml = hasAvf ? `
+      <div class="btn-row" style="margin-bottom:8px">
+        <button class="btn ${!isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="termux">${esc(tr('backend_termux'))}</button>
+        <button class="btn ${isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="linux_terminal">${esc(tr('backend_avf'))}</button>
+      </div>
+    ` : '';
+
+    let harnessHtml = '';
+    if (isAvf && !t.linux_terminal_installed) {
+      harnessHtml = `<p class="muted">${esc(tr('avf_not_inst'))}</p>`;
+    } else if (isAvf && !t.linux_terminal_ready) {
+      if (t.avf_configured) {
+        harnessHtml = `
+          <p class="muted" style="color:var(--amber)">${esc(tr('avf_sleeping_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAvfCopyOpen">${esc(tr('avf_wake_open'))}</button>
+            <button class="btn outline" id="btnAvfProbe">${esc(tr('avf_check_conn'))}</button>
+          </div>
+          <details style="margin-top:8px">
+            <summary class="muted" style="cursor:pointer;font-size:12px">${esc(tr('avf_show_setup_cmd'))}</summary>
+            <div class="terminal" style="user-select:all;margin-top:6px">${esc(t.avf_setup_cmd || '')}</div>
+          </details>
+        `;
+      } else {
+        harnessHtml = `
+          <p class="muted">${esc(tr('avf_setup_desc'))}</p>
+          <div class="terminal" style="user-select:all">${esc(t.avf_setup_cmd || '')}</div>
+          <button class="btn cyan full" id="btnAvfCopyOpen">${esc(tr('avf_copy_open'))}</button>
+          <button class="btn outline full" id="btnAvfProbe">${esc(tr('avf_check_conn'))}</button>
+        `;
+      }
+    } else if (!isAvf && t.stage === 'NEED_TERMUX') {
+      harnessHtml = `
+        <p class="muted">${esc(tr('termux_need_apk'))}</p>
+        ${t.download_progress != null ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.download_progress}%"></div></div>` : ''}
+        <button class="btn cyan full" id="tDlApk">${esc(tr('termux_dl_apk'))}</button>
+      `;
+    } else if (!isAvf && t.stage === 'NEED_RUN_COMMAND_PERMISSION') {
+      harnessHtml = `
+        <p class="muted">${esc(tr('termux_need_perm'))}</p>
+        <button class="btn cyan full" id="tGrantRun">${esc(tr('termux_grant_perm'))}</button>
+      `;
+    } else if (!isAvf && t.stage === 'NEED_EXTERNAL_APPS') {
+      harnessHtml = `
+        <p class="muted">${esc(tr('termux_ext_desc'))}</p>
+        <div class="terminal">${esc(t.enable_cmd)}</div>
+        <button class="btn cyan full" id="tCopyOpen">${esc(tr('termux_copy_open'))}</button>
+        <button class="btn outline full" id="tMarkExt">${esc(tr('termux_already_set'))}</button>
+      `;
+    } else if (!isAvf && t.stage === 'NEED_BASE_UBUNTU') {
+      harnessHtml = `
+        <p class="muted">${esc(tr('termux_base_desc'))}</p>
+        <button class="btn emerald full" id="tInstallBase">${esc(tr('termux_install_base'))}</button>
+      `;
+    } else if (!isAvf && t.stage === 'BOOTSTRAPPING') {
+      harnessHtml = `
+        <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(t.running_job_label || tr('processing'))}</span><strong style="color:var(--green)">${t.job_progress}%</strong></div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>
+        <button class="btn outline full" id="tCancelJob">${esc(tr('cancel'))}</button>
+      `;
+    } else {
+      const avfBanner = isAvf ? `<p class="muted" style="color:var(--green);margin-bottom:6px">${esc(tr('avf_connected', { info: t.linux_terminal_info || 'debian' }))}</p>` : '';
+      const errBanner = t.error_text ? `
+        <div class="cli-item" style="border-color:rgba(239,68,68,0.5);background:rgba(239,68,68,0.08);margin-bottom:8px">
+          <div style="font-size:12px;color:var(--red);line-height:1.45;word-break:break-word">⚠ ${esc(t.error_text)}</div>
+        </div>
+      ` : '';
+      const updateBanner = updates.length ? `
+        <div class="cli-item" style="border-color:rgba(245,158,11,0.5);background:var(--amber-soft)">
+          <div class="card-header">
+            <strong style="color:var(--amber);font-size:13px">${esc(tr('cli_updates_avail', { n: updates.length }))}</strong>
+            <button class="btn amber" style="padding:5px 10px;font-size:12px" id="tUpdAll" ${anyBusy ? 'disabled' : ''}>${esc(tr('update_all'))}</button>
+          </div>
+          ${updates.map(([id, u]) => `
+            <div class="card-header">
+              <span style="font-size:12.5px">${CLIS.find(c => c.id === id)?.name || id} (v${esc(u.current)} → v${esc(u.latest)})</span>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px;border-color:var(--amber);color:var(--amber)" data-upd="${id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('update_btn'))}</button>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+
+      harnessHtml = `
+        ${avfBanner}
+        ${errBanner}
+        ${updateBanner}
+        ${CLIS.map((c) => {
+          const isInst = inst.has(c.id);
+          const isAuth = auth.has(c.id);
+          const isInstNow = t.installing_cli === c.id;
+          const isChkNow = t.checking_cli === c.id;
+          const isAuthNow = t.authenticating_cli === c.id;
+          const ver = (t.cli_versions && t.cli_versions[c.id]) || (t.cli_updates?.[c.id]?.current) || '';
+          const upd = t.cli_updates?.[c.id];
+          const hlth = t.health_results?.[c.id];
+          let sub = '';
+          let subColor = 'var(--ink-secondary)';
+          if (isInstNow) { sub = t.running_job_label || tr('processing'); subColor = 'var(--cyan)'; }
+          else if (isAuthNow) {
+            sub = t.auth_code_submitted
+              ? tr('auth_verifying_title')
+              : (t.pending_auth_url ? tr('auth_waiting_title') : tr('auth_preparing_title'));
+            subColor = 'var(--cyan)';
+          }
+          else if (isChkNow) { sub = tr('checking_mcp'); subColor = 'var(--cyan)'; }
+          else if (hlth) { sub = hlth.message; subColor = hlth.ok ? 'var(--green)' : 'var(--amber)'; }
+          else if (upd?.has_update) { sub = tr('update_avail_sub', { cur: upd.current, lat: upd.latest }); subColor = 'var(--amber)'; }
+          else if (isAuth) { sub = tr('mcp_ok'); subColor = 'var(--green)'; }
+          else if (isInst) { sub = tr('signin_required'); subColor = 'var(--amber)'; }
+          else { sub = tr('not_installed'); }
+
+          return `
+            <div class="cli-item ${isAuth ? 'ready' : ''}">
+              <div class="cli-top">
+                <img class="cli-icon" src="${c.icon}" alt="${c.name}" />
+                <div class="cli-info">
+                  <div class="cli-name-row">
+                    <span class="cli-name">${c.name}</span>
+                    ${isInst && ver ? `<span class="cli-ver">v${esc(ver)}</span>` : ''}
+                  </div>
+                  <div class="cli-sub" style="color:${subColor}">${esc(sub)}</div>
+                </div>
+                ${isInstNow
+                  ? `<strong style="color:var(--green);font-size:13px">${t.job_progress}%</strong>`
+                  : !isInst
+                  ? `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-inst="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('install_btn'))}</button>`
+                  : `<span class="pill ${isAuth ? 'ok' : 'warn'}">${isAuth ? esc(tr('ready_pill')) : esc(tr('not_signed_in_pill'))}</span>`}
+              </div>
+              ${isInst && !isInstNow && !isAuthNow ? `
+                <div class="btn-row">
+                  ${!isAuth
+                    ? `<button class="btn cyan grow" data-signin="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('sign_in'))}</button>`
+                    : `<button class="btn emerald grow" data-health="${c.id}" ${anyBusy ? 'disabled' : ''}>${isChkNow ? esc(tr('checking')) : esc(tr('test_conn'))}</button>
+                       <button class="icon-btn" data-signin="${c.id}" title="${esc(tr('re_signin_title'))}" ${anyBusy ? 'disabled' : ''}>
+                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                       </button>`}
+                  <button class="icon-btn ${upd?.has_update ? 'amber' : ''}" data-upd-ask="${c.id}" title="${esc(tr('update_title'))}" ${anyBusy ? 'disabled' : ''}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                  ${isAuth ? `
+                    <button class="icon-btn amber" data-signout="${c.id}" title="${esc(tr('sign_out_title'))}" ${anyBusy ? 'disabled' : ''}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    </button>` : ''}
+                </div>
+              ` : ''}
+              ${isInstNow ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>` : ''}
+              ${isAuthNow ? (
+                t.auth_code_submitted ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--green);font-weight:700">
+                      <span class="dot running" style="flex-shrink:0"></span>
+                      <span>${esc(tr('auth_verifying_title'))}</span>
+                    </div>
+                    <div class="muted" style="font-size:12px">${esc(tr('auth_verifying_desc'))}</div>
+                    <div class="progress-bar indeterminate"><div class="progress-fill"></div></div>
+                    <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                  </div>
+                ` : !t.pending_auth_url ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--cyan);font-weight:700">
+                      <span class="dot running" style="flex-shrink:0"></span>
+                      <span>${esc(tr('auth_preparing_title'))}</span>
+                    </div>
+                    <div class="muted" style="font-size:12px">${esc(tr('auth_preparing_desc'))}</div>
+                    <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+                    <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                  </div>
+                ` : (t.pending_device_code ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:10px">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:var(--bg-raised);border:1px solid rgba(34,211,238,0.45)">
+                      <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
+                        <div style="font-size:11px;font-weight:600;color:var(--ink-muted);line-height:1.2">Device Code</div>
+                        <div style="font-family:var(--font-mono);font-size:20px;font-weight:800;letter-spacing:0.1em;color:var(--cyan);line-height:1.25;user-select:all">${esc(t.pending_device_code)}</div>
+                      </div>
+                      <button class="btn cyan" style="padding:7px 14px;font-size:12px;flex-shrink:0" id="btnCopyDeviceCode" data-dcode="${esc(t.pending_device_code)}">Copy</button>
+                    </div>
+                    <div class="muted" style="font-size:12px">${currentLang() === 'ja' ? '「サインインページを開く」を押すとコードが自動コピーされ、ブラウザが開きます。' : 'Click Open Sign-In Page to copy the code and open the sign-in tab.'}</div>
+                    <div class="btn-row">
+                      <button class="btn emerald grow" style="font-size:12.5px;padding:8px 12px" id="btnReopenAuthUrl">${currentLang() === 'ja' ? 'サインインページを開く ↗' : 'Open Sign-In Page ↗'}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
+                  </div>
+                ` : (!bridge() && lastOpenedRemoteAuthUrl !== t.pending_auth_url) ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:10px">
+                    <div class="muted" style="font-size:12px;line-height:1.5">${currentLang() === 'ja' ? '準備ができました。下のボタンからサインインしてください。<br>※ 認証後に「このサイトにアクセスできません」と表示されても正常です。そのままアドレスバーの URL をコピーしてここに戻ってきてください。' : 'Ready. Click below to sign in.<br>Note: Seeing "This site can\'t be reached" after approving is normal — just copy the URL from the address bar and paste it back here.'}</div>
+                    <div class="btn-row">
+                      <button class="btn emerald grow" style="font-size:12.5px;padding:8px 12px" id="btnReopenAuthUrl">${currentLang() === 'ja' ? 'サインインページを開く ↗' : 'Open Sign-In Page ↗'}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
+                  </div>
+                ` : `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div class="muted" style="font-size:12px">${!bridge()
+                      ? (currentLang() === 'ja' ? '認証後に表示されたコード、またはリダイレクト先の http://localhost:... URL を貼り付けて送信してください（接続拒否画面で OK です）。' : 'Paste the auth code OR the redirected http://localhost:... URL below (the connection-refused page is expected).')
+                      : esc(tr('auth_waiting_desc'))}</div>
+                    <input class="field" id="authCodeInput" placeholder="${!bridge() ? (currentLang() === 'ja' ? '認証コード または http://localhost:... URL' : 'Auth code or http://localhost:... URL') : esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                    <div class="btn-row">
+                      <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
+                    <button class="btn outline full" style="font-size:11.5px;padding:5px 10px" id="btnReopenAuthUrl">${esc(tr('auth_reopen_browser'))} ↗</button>
+                  </div>
+                `)
+              ) : ''}
+            </div>
+          `;
+        }).join('')}
+      `;
+    }
+
+    const permItems = [
+      { key: 'accessibility', label: tr('perm_a11y'), ok: p.accessibility, fn: 'openAccessibilitySettings' },
+      { key: 'notifications', label: tr('perm_notif'), ok: p.notifications, fn: 'openNotificationListenerSettings' },
+      { key: 'camera', label: tr('perm_camera'), ok: p.camera, fn: 'requestCameraPermission' },
+      { key: 'microphone', label: currentLang() === 'ja' ? 'マイク（音声録音）' : 'Microphone (Audio)', ok: p.microphone, fn: 'requestMicrophonePermission' },
+      { key: 'bluetooth', label: currentLang() === 'ja' ? 'Bluetooth / BLE' : 'Bluetooth / BLE', ok: p.bluetooth, fn: 'requestBluetoothPermission' },
+      { key: 'media_images', label: currentLang() === 'ja' ? '写真・スクリーンショット' : 'Photos & Screenshots', ok: p.media_images, fn: 'requestMediaImagesPermission' },
+      { key: 'location', label: tr('perm_loc'), ok: p.location, fn: 'requestLocationPermission' },
+      { key: 'battery', label: tr('perm_battery'), ok: p.battery, fn: 'requestIgnoreBatteryOptimizations' },
+      { key: 'post_notifications', label: tr('perm_post_notif'), ok: p.post_notifications, fn: 'requestPostNotificationsPermission' },
+      { key: 'overlay', label: tr('perm_overlay'), ok: p.overlay, fn: 'openOverlaySettings' },
+    ];
+
+    const accents = [
+      { id: 'cyan', color: '#22d3ee' },
+      { id: 'emerald', color: '#10b981' },
+      { id: 'violet', color: '#8b5cf6' },
+      { id: 'amber', color: '#f59e0b' },
+      { id: 'rose', color: '#f43f5e' },
+    ];
+    const langCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">${esc(tr('ui_appearance_sec'))}</div>
+            <div class="card-title">${esc(tr('ui_appearance_title'))}</div>
+          </div>
+          <span class="pill info">${esc((up.theme || 'dark').toUpperCase())} · ${currentLang().toUpperCase()}</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('ui_theme_label'))}</div>
+        <div class="btn-row" style="margin-bottom:10px">
+          <button class="btn ${(up.theme || 'dark') === 'dark' ? 'cyan' : 'outline'} grow" data-set-theme="dark">🌙 ${esc(tr('ui_theme_dark'))}</button>
+          <button class="btn ${up.theme === 'light' ? 'cyan' : 'outline'} grow" data-set-theme="light">☀️ ${esc(tr('ui_theme_light'))}</button>
+          <button class="btn ${up.theme === 'auto' ? 'cyan' : 'outline'} grow" data-set-theme="auto">🌗 ${esc(tr('ui_theme_auto'))}</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+          <div>
+            <div class="muted" style="font-size:11.5px;margin-bottom:2px">${esc(tr('ui_accent_label'))}</div>
+            <div class="accent-row">
+              ${accents.map((a) => `<button class="accent-dot ${(up.accent || 'cyan') === a.id ? 'active' : ''}" style="background:${a.color}" data-set-accent="${a.id}" title="${a.id}"></button>`).join('')}
+            </div>
+          </div>
+          <div style="flex:1;min-width:160px">
+            <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('ui_font_label'))}</div>
+            <div class="btn-row">
+              <button class="btn ${Number(up.font_scale || 1) < 0.96 ? 'cyan' : 'outline'} grow" style="padding:5px 8px;font-size:11.5px" data-set-fscale="0.9">${esc(tr('ui_font_sm'))}</button>
+              <button class="btn ${Number(up.font_scale || 1) >= 0.96 && Number(up.font_scale || 1) <= 1.06 ? 'cyan' : 'outline'} grow" style="padding:5px 8px;font-size:11.5px" data-set-fscale="1.0">${esc(tr('ui_font_md'))}</button>
+              <button class="btn ${Number(up.font_scale || 1) > 1.06 ? 'cyan' : 'outline'} grow" style="padding:5px 8px;font-size:11.5px" data-set-fscale="1.12">${esc(tr('ui_font_lg'))}</button>
+            </div>
+          </div>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('lang_title'))}</div>
+        <div class="btn-row" style="margin-bottom:10px">
+          <button class="btn ${langPref === 'auto' ? 'cyan' : 'outline'} grow" data-set-lang="auto">${esc(tr('lang_auto'))}</button>
+          <button class="btn ${langPref === 'en' ? 'cyan' : 'outline'} grow" data-set-lang="en">English</button>
+          <button class="btn ${langPref === 'ja' ? 'cyan' : 'outline'} grow" data-set-lang="ja">日本語</button>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">${currentLang() === 'ja' ? 'デバイス名（ブラウザタイトル・ヘッダーに表示）' : 'Device Name (shown in browser title & header)'}</div>
+        <div class="btn-row">
+          <input class="field" id="inpDeviceName" value="${esc(st.ui_prefs?.device_name || st.status?.device_name || '')}" placeholder="${esc(st.ui_prefs?.default_device_name || 'Android')}" style="flex:1;padding:6px 10px;font-size:12.5px" />
+          <button class="btn cyan" style="padding:6px 12px;font-size:12px" id="btnSaveDeviceName">${esc(tr('save'))}</button>
+        </div>
+        ${up.custom_css ? `
+          <div class="btn-row" style="margin-top:10px;align-items:center">
+            <span class="muted" style="flex:1;margin:0;font-size:11.5px;color:var(--amber)">✨ ${esc(tr('ui_custom_css_active'))}</span>
+            <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnClearCustomCss">${esc(tr('ui_custom_css_clear'))}</button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    const isRemote = !bridge();
+    const devOnlyLbl = currentLang() === 'ja' ? '端末側で操作' : 'Device only';
+    const remotePermNote = currentLang() === 'ja'
+      ? '※ Android の設定画面や確認ダイアログを開く操作は、リモートからは実行できません（端末側で操作してください）。'
+      : 'Actions that open Android Settings or system dialogs can only be performed directly on the device.';
+    const remoteOtaNote = currentLang() === 'ja'
+      ? '※ Wireless ADB が未接続のため、更新には Android 端末側でのインストール確認が必要です（リモートからは実行不可）。'
+      : 'Wireless ADB is not connected; installing updates requires on-device confirmation and is disabled from remote.';
+
+    const rlPillClass = rl.connected ? 'ok' : (rl.enabled ? 'info' : 'warn');
+    const rlUnlimited = !!rl.unlimited;
+    const rlRemMin = Math.max(1, Math.ceil((rl.remaining_sec || 0) / 60));
+    const rlRemLabel = rlUnlimited
+      ? (currentLang() === 'ja' ? '無制限' : 'No limit')
+      : tr('relay_rem_min', { min: rlRemMin });
+    const rlPillText = rl.connected
+      ? `ON · ${rlRemLabel}`
+      : rl.enabled
+      ? tr('processing')
+      : 'OFF';
+    const ttlChoices = [
+      { v: 30, label: currentLang() === 'ja' ? '30分' : '30m' },
+      { v: 120, label: currentLang() === 'ja' ? '2時間' : '2h' },
+      { v: 480, label: currentLang() === 'ja' ? '8時間' : '8h' },
+      { v: 0, label: currentLang() === 'ja' ? '無制限' : '∞' },
+    ];
+
+    const remoteCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">Remote Web UI &amp; Rescue (Relay · LAN)</div>
+            <div class="card-title">${esc(tr('remote_title'))}</div>
+          </div>
+          <span class="pill ${(r.enabled || rl.connected) ? 'ok' : (rl.enabled ? 'info' : 'warn')}">${rl.connected ? 'RELAY ON' : (r.enabled ? 'LAN ON' : esc(tr('local_only')))}</span>
+        </div>
+
+        <div class="remote-sub">
+          <div class="remote-sub-head">
+            <span class="remote-sub-title">${esc(tr('remote_relay_sub'))}</span>
+            <span class="pill ${rlPillClass}">${esc(rlPillText)}</span>
+          </div>
+          ${rl.error ? `<p class="muted" style="color:var(--red);margin-bottom:6px">${esc(rl.error)}</p>` : ''}
+          ${rl.enabled ? `
+            ${rl.connected && rl.url ? `
+              <div class="url-box" style="margin-bottom:6px">${esc(rl.url)}</div>
+              <div class="btn-row">
+                <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyRelayUrl">${esc(tr('copy_url'))}</button>
+                <button class="icon-btn" id="btnShowRelayQr" title="${esc(tr('show_qr'))}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+                </button>
+                <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnRelayStop">${esc(tr('stop'))}</button>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <span class="muted" style="font-size:11px;margin:0">${esc(rlRemLabel)} · ${esc(tr('relay_reqs', { n: rl.req_count || 0 }))}</span>
+                ${(rlUnlimited || isRemote) ? '' : `
+                  <div style="display:flex;gap:5px">
+                    <button class="btn outline" style="padding:3px 8px;font-size:11px" id="btnRelayExtend">+1h</button>
+                    <button class="btn outline" style="padding:3px 8px;font-size:11px" id="btnRelayUnlimited">${currentLang() === 'ja' ? '無制限にする' : 'No limit'}</button>
+                  </div>
+                `}
+              </div>
+            ` : `
+              <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(rl.status_text || tr('relay_connecting'))}</p>
+              <div class="progress-bar indeterminate" style="margin-bottom:8px"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+              <button class="btn outline full" style="padding:7px 10px;font-size:12px" id="btnRelayStop">${esc(tr('stop'))}</button>
+            `}
+          ` : `
+            <p class="muted" style="margin:0 0 8px 0;font-size:12px">${esc(tr('relay_desc'))}</p>
+            <div class="btn-row" style="align-items:center;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;gap:4px;flex:1;min-width:170px">
+                ${ttlChoices.map(c => `<button type="button" class="btn ${relayTtlPref === c.v ? 'cyan' : 'outline'}" data-relay-ttl="${c.v}" style="padding:5px 8px;font-size:11.5px;flex:1" ${isRemote ? 'disabled' : ''}>${esc(c.label)}</button>`).join('')}
+              </div>
+              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnRelayStart" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('relay_start_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
+            </div>
+          `}
+        </div>
+
+        <div class="remote-sub">
+          <div class="remote-sub-head">
+            <span class="remote-sub-title">${esc(tr('remote_lan_sub'))}</span>
+            <span class="pill ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'ON' : 'OFF'}</span>
+          </div>
+          ${r.enabled ? (r.lan_ip ? `
+            <div class="url-box" id="remoteUrlText" style="margin-bottom:6px">${esc(r.url)}</div>
+            <div class="btn-row">
+              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyRemoteUrl">${esc(tr('copy_url'))}</button>
+              <button class="icon-btn" id="btnShowLanQr" title="${esc(tr('show_qr'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+              </button>
+              <button class="icon-btn" id="btnRotateToken" title="${esc(tr('rotate_token_title'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              </button>
+              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnToggleRemote">${esc(tr('stop'))}</button>
+            </div>
+          ` : `
+            <p class="muted" style="color:var(--amber);margin-bottom:6px">${esc(tr('remote_no_ip'))}</p>
+            <button class="btn outline full" style="padding:7px 10px;font-size:12px" id="btnToggleRemote">${esc(tr('remote_turn_off'))}</button>
+          `) : `
+            <div class="btn-row" style="align-items:center">
+              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('remote_off_desc'))}</span>
+              <button class="btn emerald" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnToggleRemote">${esc(tr('remote_turn_on'))}</button>
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+
+    const adbPillClass = adb.ready ? 'ok' : (adb.paired ? 'info' : 'warn');
+    const adbPillText = adb.ready
+      ? tr('adb_connected')
+      : !adb.enabled
+      ? 'OFF'
+      : adb.paired
+      ? tr('adb_paired')
+      : tr('adb_not_paired');
+    const showPair = !adb.paired || adbShowPairForm;
+
+    const allPermsOk = !!(p.accessibility && p.notifications && p.camera && p.location && p.battery && p.post_notifications && p.overlay);
+    const needsAutoSetup = !allPermsOk || (isAvf ? false : (!t.termux_installed || !t.external_apps_ready || !t.base_ubuntu_ready));
+    const adbCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">Step 1 · Built-in Wireless ADB (Zero-PC Setup)</div>
+            <div class="card-title">${esc(tr('adb_title'))}</div>
+          </div>
+          <span class="pill ${adbPillClass}">${esc(adbPillText)}</span>
+        </div>
+        ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
+        ${adb.auto_setup_error ? `<p class="muted" style="color:var(--red)">${esc(adb.auto_setup_error)}</p>` : ''}
+        ${ab.present && (ab.enabled || !adb.ready) ? `
+          <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);margin-bottom:8px;display:flex;flex-direction:column;gap:8px">
+            <div style="font-size:12.5px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))}${ab.enabled ? ' ON' : ''}</div>
+            <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
+            <button class="btn amber full" style="padding:7px 12px;font-size:12px" id="btnOpenAutoBlocker" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('ab_open_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
+          </div>
+        ` : ''}
+        ${adb.auto_setup_running ? `
+          <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(adb.auto_setup_label || tr('processing'))}</span><strong style="color:var(--green)">${adb.auto_setup_progress || 0}%</strong></div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${adb.auto_setup_progress || 10}%"></div></div>
+        ` : !adb.enabled ? `
+          <p class="muted">${esc(tr('adb_disabled_desc'))}</p>
+          <button class="btn emerald full" id="btnAdbToggle">${esc(tr('adb_turn_on'))}</button>
+        ` : adb.ready ? `
+          <p class="muted">${esc(tr('adb_ready_desc'))}</p>
+          ${needsAutoSetup
+            ? `<button class="btn emerald full" id="btnAdbAutoSetup">${esc(tr('adb_auto_setup_btn'))}</button>`
+            : `<button class="btn outline full" style="font-size:12px" id="btnAdbAutoSetup">${esc(tr('adb_auto_setup_rerun'))}</button>`}
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAdbTest">${esc(tr('test_conn'))}</button>
+            <button class="btn outline" id="btnAdbDisconnect">${esc(tr('adb_disconnect_btn'))}</button>
+            <button class="btn outline" id="btnAdbToggle">${esc(tr('adb_turn_off'))}</button>
+          </div>
+        ` : !adb.paired ? `
+          <p class="muted">${esc(tr('adb_pair_desc'))}</p>
+          <button class="btn cyan full" id="btnAdbOpenDev" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('adb_open_dev_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
+        ` : `
+          <p class="muted">${esc(tr('adb_connect_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn emerald grow" id="btnAdbConnect">${esc(tr('adb_connect_btn'))}</button>
+            <button class="btn outline" id="btnAdbOpenDev" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('adb_open_dev_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
+          </div>
+        `}
+        ${adbTestOutput ? `<div class="terminal" id="adbTestTerm">${esc(adbTestOutput)}</div>` : ''}
+      </div>
+    `;
+
+    const acPillClass = ac.available ? 'ok' : (ac.downloadable || ac.downloading ? 'info' : 'warn');
+    const acDlMb = ac.downloaded_bytes ? `${(ac.downloaded_bytes / 1048576).toFixed(1)} MB` : '';
+    const acTotMb = ac.total_download_bytes ? ` / ${(ac.total_download_bytes / 1048576).toFixed(1)} MB` : '';
+    const aiCoreCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">${esc(tr('aicore_sec'))}</div>
+            <div class="card-title">${esc(tr('aicore_title'))}</div>
+          </div>
+          <span class="pill ${acPillClass}">${esc(ac.status || 'UNAVAILABLE')}</span>
+        </div>
+        ${ac.error ? `<p class="muted" style="color:var(--amber)">${esc(ac.error)}</p>` : ''}
+        ${ac.available ? `
+          <p class="muted">${esc(tr('aicore_avail_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAcTest">${esc(tr('aicore_test_btn'))}</button>
+            <button class="btn outline" id="btnAcRefresh">${esc(tr('aicore_recheck_btn'))}</button>
+          </div>
+          ${aiCoreTestOutput ? `<div class="terminal" id="acTestTerm">${esc(aiCoreTestOutput)}</div>` : ''}
+        ` : ac.downloading ? `
+          <p class="muted" style="color:var(--cyan)">${esc(tr('aicore_dling_desc'))} ${acDlMb}${acTotMb}</p>
+        ` : ac.downloadable ? `
+          <p class="muted">${esc(tr('aicore_dl_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAcDownload">${esc(tr('aicore_dl_btn'))}</button>
+            <button class="btn outline" id="btnAcRefresh">${esc(tr('aicore_recheck_btn'))}</button>
+          </div>
+        ` : `
+          <p class="muted">${esc(tr('aicore_unavail_desc'))}</p>
+          <button class="btn outline full" id="btnAcRefresh">${esc(tr('aicore_recheck_btn'))}</button>
+        `}
+      </div>
+    `;
+
+    const cliCardHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div class="section-label">External CLI Harness</div>
+          ${t.stage === 'READY' ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="tCheckUpd" ${anyBusy || t.checking_updates ? 'disabled' : ''}>${t.checking_updates ? esc(tr('checking')) : esc(tr('check_updates'))}</button>` : ''}
+        </div>
+        ${backendSwitcherHtml}
+        ${harnessHtml}
+      </div>
+    `;
+
+    const permsCardHtml = `
+      <div class="card">
+        <div class="section-label">Android Permissions</div>
+        ${isRemote ? `<p class="muted" style="font-size:11.5px;margin:0 0 8px 0">${esc(remotePermNote)}</p>` : ''}
+        ${permItems.map((it) => `
+          <div class="perm-row ${it.ok ? 'ok' : ''}">
+            <span style="font-size:13px">${esc(it.label)}</span>
+            ${it.ok
+              ? '<span class="pill ok">OK</span>'
+              : isRemote
+              ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" disabled title="${esc(devOnlyLbl)}">${esc(devOnlyLbl)}</button>`
+              : `<button class="btn outline" style="padding:5px 10px;font-size:12px" data-bridge="${it.fn}">${esc(tr('grant'))}</button>`}
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    const otaCardHtml = (() => {
+        const curVer = st.status.app_version || '2.0';
+        const phase = ota.phase || 'idle';
+        const otaBusy = !!ota.busy;
+        const hasUpd = !!(appUpdateInfo && appUpdateInfo.ok && appUpdateInfo.has_update);
+        const targetVer = (ota.target_version || (appUpdateInfo && appUpdateInfo.latest_version) || '').trim();
+        const shortTarget = targetVer.replace(/^2\.0\.0-/, '') || targetVer;
+        const showDiff = (hasUpd || otaBusy) && !!targetVer && targetVer !== curVer;
+        const sizeBytes = ota.total_bytes || (appUpdateInfo && appUpdateInfo.size_bytes) || 0;
+        const sizeMb = sizeBytes > 0 ? `${(sizeBytes / 1048576).toFixed(1)} MB` : '';
+        const dlMb = ota.downloaded_bytes > 0 ? `${(ota.downloaded_bytes / 1048576).toFixed(1)}` : '0.0';
+        const totMb = sizeBytes > 0 ? `${(sizeBytes / 1048576).toFixed(1)} MB` : '';
+        const pct = Math.max(0, Math.min(100, Number(ota.percent || 0)));
+
+        let pillText = `v${curVer}`;
+        let pillCls = 'info';
+        if (phase === 'checking') { pillText = tr('ota_pill_checking'); pillCls = 'info'; }
+        else if (phase === 'downloading') { pillText = tr('ota_pill_dl', { pct }); pillCls = 'info'; }
+        else if (phase === 'verifying') { pillText = tr('ota_pill_verify'); pillCls = 'info'; }
+        else if (phase === 'installing') { pillText = tr('ota_pill_install'); pillCls = 'warn'; }
+        else if (phase === 'restarting') { pillText = tr('ota_pill_restart'); pillCls = 'ok'; }
+        else if (phase === 'error') { pillText = tr('ota_pill_err'); pillCls = 'warn'; }
+        else if (hasUpd) { pillText = tr('ota_pill_avail'); pillCls = 'info'; }
+        else if (appUpdateInfo && appUpdateInfo.ok) { pillText = tr('ota_pill_latest'); pillCls = 'ok'; }
+
+        let progHtml = '';
+        if (otaBusy) {
+          const s1Cls = phase === 'checking' || phase === 'downloading' ? 'active' : 'done';
+          const s2Cls = phase === 'verifying' ? 'active' : (phase === 'installing' || phase === 'restarting' ? 'done' : '');
+          const s3Cls = phase === 'installing' ? 'active amber' : (phase === 'restarting' ? 'done' : '');
+          const s4Cls = phase === 'restarting' ? 'active' : '';
+          const s1Txt = s1Cls === 'done' ? tr('ota_step1_done') : (s1Cls === 'active' ? tr('ota_step1_act') : tr('ota_step1_idle'));
+          const s2Txt = s2Cls === 'done' ? tr('ota_step2_done') : (s2Cls === 'active' ? tr('ota_step2_act') : tr('ota_step2_idle'));
+          const s3Txt = s3Cls === 'done' ? tr('ota_step3_done') : (s3Cls.startsWith('active') ? tr('ota_step3_act') : tr('ota_step3_idle'));
+          const s4Txt = s4Cls === 'active' ? tr('ota_step4_act') : tr('ota_step4_idle');
+          let metaTxt = tr('ota_msg_checking');
+          let metaNum = ota.detail || '';
+          let barPct = 10;
+          let barStyle = '';
+          if (phase === 'downloading') {
+            metaTxt = tr('ota_msg_dl');
+            metaNum = totMb ? `${dlMb} / ${totMb} (${pct}%)` : `${pct}%`;
+            barPct = Math.max(4, pct);
+          } else if (phase === 'verifying') {
+            metaTxt = tr('ota_msg_verify');
+            metaNum = 'SHA-256';
+            barPct = 100;
+          } else if (phase === 'installing') {
+            metaTxt = ota.method === 'local_adb' ? tr('ota_msg_install_adb') : tr('ota_msg_install_ui');
+            metaNum = ota.detail || 'pm install -r';
+            barPct = 82;
+            barStyle = 'background:linear-gradient(90deg,#d97706,#fbbf24)';
+          } else if (phase === 'restarting') {
+            metaTxt = tr('ota_msg_restart');
+            metaNum = '100%';
+            barPct = 100;
+            barStyle = 'background:linear-gradient(90deg,#059669,#34d399)';
+          }
+          progHtml = `
+            <div class="ota-prog-box">
+              <div class="ota-steps">
+                <div class="ota-step ${s1Cls}">${esc(s1Txt)}</div>
+                <div class="ota-step ${s2Cls}">${esc(s2Txt)}</div>
+                <div class="ota-step ${s3Cls}">${esc(s3Txt)}</div>
+                <div class="ota-step ${s4Cls}">${esc(s4Txt)}</div>
+              </div>
+              <div class="ota-meta">
+                <span class="ota-meta-text">${esc(metaTxt)}</span>
+                <span class="ota-meta-num" style="${phase === 'installing' ? 'color:var(--amber)' : (phase === 'restarting' ? 'color:var(--green)' : '')}">${esc(metaNum)}</span>
+              </div>
+              <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${barPct}%;${barStyle}"></div></div>
+            </div>
+          `;
+        }
+
+        const errMsg = phase === 'error' && ota.error
+          ? ota.error
+          : (appUpdateInfo && appUpdateInfo.ok === false ? (appUpdateInfo.error || 'Update check failed') : '');
+
+        const isUiInstaller = phase === 'installing' && ota.method === 'android_installer_ui';
+        let installBtnCls = hasUpd ? (adb.ready ? 'cyan' : 'emerald') : 'outline';
+        let installBtnTxt = hasUpd
+          ? (adb.ready ? tr('ota_btn_update_adb', { ver: shortTarget }) : tr('ota_btn_update_ui', { ver: shortTarget }))
+          : (appUpdateInfo && appUpdateInfo.ok ? tr('upd_up_to_date_btn') : (adb.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn')));
+        if (isUiInstaller) { installBtnCls = 'cyan'; installBtnTxt = tr('ota_btn_reopen_installer'); }
+        else if (phase === 'checking') { installBtnCls = 'outline'; installBtnTxt = tr('checking'); }
+        else if (phase === 'downloading') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_dl', { pct }); }
+        else if (phase === 'verifying') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_verify'); }
+        else if (phase === 'installing') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_install'); }
+        else if (phase === 'restarting') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_restart'); }
+
+        return `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="section-label">App OTA Update &amp; Guide</div>
+                <div class="card-title">${esc(tr('ota_card_title'))}</div>
+              </div>
+              <span class="pill ${pillCls}">${esc(pillText)}</span>
+            </div>
+            <div class="ota-ver-card ${showDiff ? 'has-upd' : ''}">
+              ${showDiff ? `
+                <div class="ota-ver-row">
+                  <div class="ota-ver-box">
+                    <span class="ota-ver-cap">${esc(tr('ota_cap_cur'))}</span>
+                    <span class="ota-ver-cur">v${esc(curVer)}</span>
+                  </div>
+                  <span class="ota-ver-arrow">→</span>
+                  <div class="ota-ver-box">
+                    <span class="ota-ver-cap">${esc(tr('ota_cap_new'))}</span>
+                    <span class="ota-ver-new">v${esc(targetVer)}</span>
+                  </div>
+                </div>
+                ${!otaBusy && appUpdateInfo && (appUpdateInfo.notes || sizeMb) ? `
+                  <div class="ota-ver-notes">
+                    <div class="ota-ver-notes-head">
+                      <span>${esc(tr('ota_notes_label'))}</span>
+                      ${sizeMb ? `<span class="ota-ver-size">${esc(sizeMb)}</span>` : ''}
+                    </div>
+                    ${appUpdateInfo.notes ? esc(appUpdateInfo.notes) : esc(adb.ready ? tr('app_ota_shizuku') : tr('app_ota_manual'))}
+                  </div>
+                ` : ''}
+              ` : `
+                <div class="ota-ver-row">
+                  <div class="ota-ver-box">
+                    <span class="ota-ver-cap">${esc(tr('ota_cap_cur_only'))}</span>
+                    <span class="ota-ver-new ok">v${esc(curVer)}</span>
+                  </div>
+                  ${appUpdateInfo && appUpdateInfo.ok ? `<span class="ota-ver-size" style="color:var(--green)">${esc(tr('ota_latest_mark'))}</span>` : ''}
+                </div>
+              `}
+            </div>
+            ${progHtml}
+            ${isRemote && !adb.ready ? `<p class="muted" style="font-size:11.5px;color:var(--amber);margin:0 0 8px 0">${esc(remoteOtaNote)}</p>` : ''}
+            ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
+            <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
+              ${otaBusy
+                ? `<button class="btn outline grow" id="btnAppUpdReset">${esc(tr('ota_btn_reset'))}</button>`
+                : `<button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>`}
+              ${isUiInstaller
+                ? `<button class="btn cyan grow" id="btnAppUpdReopen" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(installBtnTxt)}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>`
+                : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy || (isRemote && !adb.ready)) ? 'disabled' : ''}>${esc(installBtnTxt)}${(isRemote && !adb.ready && hasUpd) ? ` (${esc(devOnlyLbl)})` : ''}</button>`}
+            </div>
+            ${otaBusy ? '' : `
+              <div class="btn-row">
+                <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
+                <button class="btn outline" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : 'data-bridge="openInstallPermission"'}>${esc(tr('unknown_apps_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
+              </div>
+            `}
+          </div>
+        `;
+    })();
+
+    return {
+      appearance: langCardHtml,
+      remote: remoteCardHtml,
+      adb: adbCardHtml,
+      cli: cliCardHtml,
+      aicore: aiCoreCardHtml,
+      permissions: permsCardHtml,
+      ota: otaCardHtml,
+    };
+  }
+
+  function bindSettingsContainer(wrap, st) {
+    if (!wrap || !st) return;
+    const q = (id) => wrap.querySelector(`[data-sc="${id}"]`) || wrap.querySelector(`#${id}`);
+    const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
+    const t = st.termux || {};
+    const auth = new Set(t.authenticated_clis || []);
+    const refreshViews = () => { lastSettingsSig = ''; lastEntriesSig = null; pollOnce(); };
+
+    wrap.querySelectorAll('[data-set-lang]').forEach((b) => {
+      b.onclick = () => setLangPref(b.dataset.setLang);
+    });
+    wrap.querySelectorAll('[data-set-theme]').forEach((b) => {
+      b.onclick = () => saveUiPrefs({ theme: b.dataset.setTheme });
+    });
+    wrap.querySelectorAll('[data-set-accent]').forEach((b) => {
+      b.onclick = () => saveUiPrefs({ accent: b.dataset.setAccent });
+    });
+    wrap.querySelectorAll('[data-set-fscale]').forEach((b) => {
+      b.onclick = () => saveUiPrefs({ font_scale: parseFloat(b.dataset.setFscale) });
+    });
+    if (q('btnClearCustomCss')) q('btnClearCustomCss').onclick = () => saveUiPrefs({ custom_css: '' });
+
+    const showQrModal = (title, url, qrSrc) => {
+      openModal(`
+        <h3>${esc(title)}</h3>
+        <div class="qr-box">
+          <img class="qr-img" style="width:220px;height:220px" src="${qrSrc}" alt="QR Code" />
+          <div class="url-box">${esc(url)}</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn cyan grow" id="btnModalCopyUrl">${esc(tr('copy_url'))}</button>
+          <button class="btn outline" onclick="window._closeModal()">${esc(tr('close'))}</button>
+        </div>
+      `);
+      $('btnModalCopyUrl').onclick = () => {
+        navigator.clipboard?.writeText(url).catch(() => {});
+        $('btnModalCopyUrl').textContent = tr('copied_url');
+        setTimeout(() => { if ($('btnModalCopyUrl')) $('btnModalCopyUrl').textContent = tr('copy_url'); }, 1500);
+      };
+    };
+
+    // Bind App OTA Update actions
+    const runAppUpdateCheck = async (showSpinner = true) => {
+      const btn = q('btnAppUpdCheck');
+      const box = q('appUpdStatus');
+      if (showSpinner && btn) { btn.disabled = true; btn.textContent = tr('checking'); }
+      try {
+        const res = await api('/ui/app_update/check', { method: 'POST' });
+        appUpdateInfo = res;
+        if (!res.ok) {
+          if (box) box.textContent = tr('upd_check_err', { err: res.error || 'unknown' });
+        } else {
+          lastSettingsSig = ''; lastEntriesSig = null;
+          if (uiState) renderSettings(uiState, true);
+        }
+      } catch (e) {
+        if (box) box.textContent = tr('upd_check_fail', { err: e.message });
+      } finally {
+        if (showSpinner && q('btnAppUpdCheck')) {
+          q('btnAppUpdCheck').disabled = false;
+          q('btnAppUpdCheck').textContent = tr('check_updates');
+        }
+      }
+    };
+    if (!appUpdateAutoChecked) {
+      appUpdateAutoChecked = true;
+      runAppUpdateCheck(false);
+    }
+    if (q('btnAppUpdCheck')) q('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
+    if (q('btnAppUpdReset')) q('btnAppUpdReset').onclick = async () => {
+      q('btnAppUpdReset').disabled = true;
+      await api('/ui/app_update/reset', { method: 'POST' }).catch(() => {});
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAppUpdReopen')) q('btnAppUpdReopen').onclick = async () => {
+      q('btnAppUpdReopen').disabled = true;
+      await api('/ui/app_update/reopen_installer', { method: 'POST' }).catch(() => {});
+      setTimeout(() => { if (q('btnAppUpdReopen')) q('btnAppUpdReopen').disabled = false; }, 1000);
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAppUpdInstall')) q('btnAppUpdInstall').onclick = async () => {
+      const btn = q('btnAppUpdInstall');
+      if (btn) { btn.disabled = true; btn.textContent = tr('checking'); }
+      try {
+        await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
+      } catch (e) {
+        if (q('appUpdStatus')) {
+          q('appUpdStatus').style.display = 'block';
+          q('appUpdStatus').className = 'ota-err-box';
+          q('appUpdStatus').textContent = tr('upd_fail', { err: e.message });
+        }
+      }
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+
+    // Bind Remote Access actions
+    if (q('btnSaveDeviceName')) q('btnSaveDeviceName').onclick = async () => {
+      const val = (q('inpDeviceName')?.value || '').trim();
+      await api('/ui/prefs', { method: 'POST', body: JSON.stringify({ device_name: val }) });
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if (q('btnCopyDeviceCode')) q('btnCopyDeviceCode').onclick = () => {
+      const code = q('btnCopyDeviceCode').dataset.dcode || '';
+      navigator.clipboard?.writeText(code).catch(() => {});
+      q('btnCopyDeviceCode').textContent = '✓ Copied';
+      setTimeout(() => { if (q('btnCopyDeviceCode')) q('btnCopyDeviceCode').textContent = 'Copy'; }, 1400);
+    };
+    if (q('btnShowLanQr')) q('btnShowLanQr').onclick = () => {
+      showQrModal(tr('lan_qr_title'), r.url, `/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}`);
+    };
+    if (q('btnShowRelayQr')) q('btnShowRelayQr').onclick = () => {
+      showQrModal(tr('relay_qr_title'), rl.url, `/ui/remote_qr.svg?target=relay&t=${encodeURIComponent(rl.session_id || '')}`);
+    };
+    if (q('btnCopyRelayUrl')) q('btnCopyRelayUrl').onclick = () => {
+      if (rl.url) {
+        navigator.clipboard?.writeText(rl.url).catch(() => {});
+        const btn = q('btnCopyRelayUrl');
+        btn.textContent = tr('copied_url');
+        setTimeout(() => { if (q('btnCopyRelayUrl')) q('btnCopyRelayUrl').textContent = tr('copy_url'); }, 1500);
+      }
+    };
+    wrap.querySelectorAll('[data-relay-ttl]').forEach((b) => {
+      b.onclick = () => {
+        relayTtlPref = Number(b.dataset.relayTtl || 0);
+        try { localStorage.setItem('methings_relay_ttl', String(relayTtlPref)); } catch (_) {}
+        lastSettingsSig = ''; lastEntriesSig = null;
+        if (uiState) renderSettings(uiState, true);
+      };
+    });
+    if (q('btnRelayStart')) q('btnRelayStart').onclick = async () => {
+      q('btnRelayStart').disabled = true;
+      await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: relayTtlPref }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnRelayExtend')) q('btnRelayExtend').onclick = async () => {
+      q('btnRelayExtend').disabled = true;
+      await api('/ui/relay/extend', { method: 'POST', body: JSON.stringify({ add_minutes: 60 }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnRelayUnlimited')) q('btnRelayUnlimited').onclick = async () => {
+      q('btnRelayUnlimited').disabled = true;
+      await api('/ui/relay/extend', { method: 'POST', body: JSON.stringify({ unlimited: true }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnRelayStop')) q('btnRelayStop').onclick = async () => {
+      q('btnRelayStop').disabled = true;
+      await api('/ui/relay/stop', { method: 'POST' });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnToggleRemote')) q('btnToggleRemote').onclick = async () => {
+      q('btnToggleRemote').disabled = true;
+      await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: !r.enabled }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnRotateToken')) q('btnRotateToken').onclick = () => {
+      openModal(`
+        <h3>${esc(tr('rot_tok_h3'))}</h3>
+        <p class="muted">${esc(tr('rot_tok_desc'))}</p>
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn amber grow" id="cfRotTok">${esc(tr('rot_tok_btn'))}</button>
+        </div>
+      `);
+      $('cfRotTok').onclick = async () => {
+        closeModal();
+        await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ rotate_token: true }) });
+        lastSettingsSig = ''; lastEntriesSig = null;
+        pollOnce();
+      };
+    };
+    if (q('btnCopyRemoteUrl')) q('btnCopyRemoteUrl').onclick = () => {
+      if (r.url) {
+        navigator.clipboard?.writeText(r.url).catch(() => {});
+        const btn = q('btnCopyRemoteUrl');
+        btn.textContent = tr('copied_url');
+        setTimeout(() => { if (q('btnCopyRemoteUrl')) q('btnCopyRemoteUrl').textContent = tr('copy_url'); }, 1500);
+      }
+    };
+
+    // Bind Built-in Wireless ADB actions
+    if (q('btnOpenAutoBlocker')) q('btnOpenAutoBlocker').onclick = () => openAutoBlockerUi();
+    if (q('btnAdbAutoSetup')) q('btnAdbAutoSetup').onclick = () => openSetupWizard();
+    if (q('btnAdbOpenDev')) q('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
+    if (q('btnAdbShowPair')) q('btnAdbShowPair').onclick = async () => {
+      adbShowPairForm = true;
+      await api('/ui/adb/discovery', { method: 'POST', body: JSON.stringify({ start: true }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAdbCancelPair')) q('btnAdbCancelPair').onclick = () => {
+      adbShowPairForm = false;
+      api('/ui/adb/discovery', { method: 'POST', body: JSON.stringify({ start: false }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAdbPair')) q('btnAdbPair').onclick = async () => {
+      const port = parseInt((q('adbPairPort')?.value || '').trim(), 10) || 0;
+      const code = (q('adbPairCode')?.value || '').trim();
+      q('adbPairPort')?.blur();
+      q('adbPairCode')?.blur();
+      q('btnAdbPair').disabled = true;
+      q('btnAdbPair').textContent = tr('running_dots');
+      const r = await api('/ui/adb/pair', { method: 'POST', body: JSON.stringify({ port, code }) });
+      adbTestOutput = r.ok ? (r.message || 'Paired!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
+      if (r.ok) adbShowPairForm = false;
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAdbConnect')) q('btnAdbConnect').onclick = async () => {
+      q('btnAdbConnect').disabled = true;
+      q('btnAdbConnect').textContent = tr('running_dots');
+      const r = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+      adbTestOutput = r.ok ? (r.message || 'Connected!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAdbDisconnect')) q('btnAdbDisconnect').onclick = async () => {
+      await api('/ui/adb/disconnect', { method: 'POST' });
+      adbTestOutput = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAdbToggle')) q('btnAdbToggle').onclick = async () => {
+      await api('/ui/adb/config', { method: 'POST', body: JSON.stringify({ enabled: !adb.enabled }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAdbTest')) q('btnAdbTest').onclick = async () => {
+      q('btnAdbTest').disabled = true;
+      q('btnAdbTest').textContent = tr('running_dots');
+      const r = await api('/ui/adb/test', { method: 'POST' });
+      adbTestOutput = r.ok ? (r.stdout || 'OK').trim() : (`ERROR: ${r.error || r.stderr || JSON.stringify(r)}`);
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+
+    if (q('btnAcRefresh')) q('btnAcRefresh').onclick = async () => {
+      q('btnAcRefresh').disabled = true;
+      await api('/ui/aicore/status', { method: 'POST' });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAcDownload')) q('btnAcDownload').onclick = async () => {
+      q('btnAcDownload').disabled = true;
+      await api('/ui/aicore/download', { method: 'POST' });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAcTest')) q('btnAcTest').onclick = async () => {
+      q('btnAcTest').disabled = true;
+      q('btnAcTest').textContent = tr('running_dots');
+      const res = await api('/ui/aicore/test', { method: 'POST', body: JSON.stringify({}) });
+      aiCoreTestOutput = res.ok ? `[${res.duration_ms}ms] ${res.text}` : (`ERROR: ${res.error || JSON.stringify(res)}`);
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+
+    // Bind Settings actions
+    wrap.querySelectorAll('[data-set-backend]').forEach((b) => {
+      b.onclick = async () => {
+        await api('/ui/linux/backend', { method: 'POST', body: JSON.stringify({ backend: b.dataset.setBackend }) });
+        lastSettingsSig = ''; lastEntriesSig = null;
+        pollOnce();
+      };
+    });
+    if (q('btnAvfCopyOpen')) q('btnAvfCopyOpen').onclick = async () => {
+      navigator.clipboard?.writeText(t.avf_setup_cmd || '').catch(() => {});
+      await api('/ui/linux/avf_open_terminal', { method: 'POST' });
+    };
+    if (q('btnAvfProbe')) q('btnAvfProbe').onclick = async () => {
+      q('btnAvfProbe').disabled = true;
+      q('btnAvfProbe').textContent = tr('checking');
+      await api('/ui/linux/avf_probe', { method: 'POST' });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnSubmitAuthCode')) q('btnSubmitAuthCode').onclick = async () => {
+      const inp = q('authCodeInput');
+      const code = inp ? inp.value.trim() : '';
+      if (!code) return;
+      const cid = q('btnSubmitAuthCode').dataset.authCli;
+      if (inp) inp.blur();
+      q('btnSubmitAuthCode').disabled = true;
+      q('btnSubmitAuthCode').textContent = tr('auth_verifying_title');
+      if (uiState && uiState.termux) {
+        uiState.termux.auth_code_submitted = true;
+        renderSettings(uiState, true);
+      }
+      await api('/ui/cli/submit_code', { method: 'POST', body: JSON.stringify({ cli: cid, code }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnCancelAuth')) q('btnCancelAuth').onclick = async () => {
+      await api('/ui/cli/cancel_auth', { method: 'POST' });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnReopenAuthUrl')) q('btnReopenAuthUrl').onclick = () => {
+      if (t.pending_device_code) {
+        navigator.clipboard?.writeText(t.pending_device_code).catch(() => {});
+      }
+      if (t.pending_auth_url) {
+        lastOpenedRemoteAuthUrl = t.pending_auth_url;
+        if (bridge()?.openUrl) bridge().openUrl(t.pending_auth_url);
+        else window.open(t.pending_auth_url, '_blank', 'noopener,noreferrer');
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
+      }
+    };
+    if (q('tDlApk')) q('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
+    if (q('tGrantRun')) q('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
+    if (q('tCopyOpen')) q('tCopyOpen').onclick = () => {
+      navigator.clipboard?.writeText(t.enable_cmd).catch(() => {});
+      bridge()?.copyAndOpenTermux(t.enable_cmd);
+    };
+    if (q('tMarkExt')) q('tMarkExt').onclick = () => api('/ui/termux/mark_external_apps', { method: 'POST' });
+    if (q('tInstallBase')) q('tInstallBase').onclick = () => api('/ui/termux/install_base', { method: 'POST' });
+    if (q('tCancelJob')) q('tCancelJob').onclick = () => api('/ui/cli/cancel_job', { method: 'POST' });
+    if (q('tCheckUpd')) q('tCheckUpd').onclick = () => api('/ui/cli/check_updates', { method: 'POST' });
+    if (q('tUpdAll')) q('tUpdAll').onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) });
+    if (q('btnWebGuide')) q('btnWebGuide').onclick = () => bridge()?.openUrl('https://methings.org/');
+
+    wrap.querySelectorAll('[data-bridge]').forEach((b) => {
+      b.onclick = () => bridge()?.[b.dataset.bridge]?.();
+    });
+    wrap.querySelectorAll('[data-inst]').forEach((b) => {
+      b.onclick = () => api('/ui/cli/install', { method: 'POST', body: JSON.stringify({ cli: b.dataset.inst }) });
+    });
+    wrap.querySelectorAll('[data-health]').forEach((b) => {
+      b.onclick = () => api('/ui/cli/health', { method: 'POST', body: JSON.stringify({ cli: b.dataset.health }) });
+    });
+    wrap.querySelectorAll('[data-upd]').forEach((b) => {
+      b.onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ cli: b.dataset.upd }) });
+    });
+    wrap.querySelectorAll('[data-upd-ask]').forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.updAsk;
+        const cname = CLIS.find(x => x.id === cid)?.name || cid;
+        const ver = t.cli_versions?.[cid];
+        openModal(`
+          <h3>${esc(tr('cli_upd_h3', { name: cname }))}</h3>
+          <p class="muted">${esc(tr('cli_upd_desc', { ver: ver ? tr('cli_cur_ver', { ver }) : '' }))}</p>
+          <div class="btn-row">
+            <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+            <button class="btn cyan grow" id="cfUpd">${esc(tr('update_btn'))}</button>
+          </div>
+        `);
+        $('cfUpd').onclick = () => { closeModal(); api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ cli: cid }) }); };
+      };
+    });
+    wrap.querySelectorAll('[data-signout]').forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.signout;
+        const cname = CLIS.find(x => x.id === cid)?.name || cid;
+        openModal(`
+          <h3>${esc(tr('cli_signout_h3', { name: cname }))}</h3>
+          <p class="muted">${esc(tr('cli_signout_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+            <button class="btn amber grow" id="cfOut">${esc(tr('sign_out'))}</button>
+          </div>
+        `);
+        $('cfOut').onclick = () => { closeModal(); api('/ui/cli/signout', { method: 'POST', body: JSON.stringify({ cli: cid }) }); };
+      };
+    });
+    wrap.querySelectorAll('[data-signin]').forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.signin;
+        const cname = CLIS.find(x => x.id === cid)?.name || cid;
+        openCliSignInModal(cid, cname, auth.has(cid));
+      };
+    });
+  }
+
+  function openCliSignInModal(cid, cname, isRe) {
+    const isRemote = !bridge();
+    openModal(`
+      <h3>${esc(tr(isRe ? 'cli_resignin_h3' : 'cli_signin_h3', { name: cname }))}</h3>
+      <p class="muted">${esc(tr(isRe ? 'cli_resignin_desc' : 'cli_signin_desc'))}</p>
+      ${isRemote ? `<p class="muted" style="font-size:11.5px;color:var(--cyan)">💻 ${currentLang() === 'ja' ? 'PCブラウザモード：認証URLをこのブラウザで開けます（Codex は Device Code、Antigravity / Claude は認証コード貼り付け方式）' : 'PC Browser mode: opens sign-in URL in this browser (Device Code for Codex, code paste for Antigravity & Claude).'}</p>` : ''}
+      <button class="btn cyan full" id="siOauth">${esc(tr('oauth_btn'))}</button>
+      <button class="btn outline full" id="siKeyMode">${esc(tr('apikey_btn'))}</button>
+      <div id="siKeyWrap" style="display:none;flex-direction:column;gap:8px">
+        <input class="field" id="siKeyVal" placeholder="${esc(tr('apikey_ph'))}" />
+        <button class="btn emerald full" id="siKeySave">${esc(tr('apikey_save'))}</button>
+      </div>
+      <button class="btn outline full" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+    `);
+    $('siOauth').onclick = () => {
+      closeModal();
+      api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'oauth', remote: isRemote }) });
+      lastWizSig = '';
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    $('siKeyMode').onclick = () => { $('siKeyWrap').style.display = 'flex'; };
+    $('siKeySave').onclick = () => {
+      const k = $('siKeyVal').value.trim();
+      if (!k) return;
+      closeModal();
+      api('/ui/cli/signin', { method: 'POST', body: JSON.stringify({ cli: cid, mode: 'apikey', api_key: k }) });
+      lastWizSig = '';
+      lastSettingsSig = '';
+      pollOnce();
+    };
+  }
+
+  let mermaidLoadPromise = null;
+  let mermaidRenderSeq = 0;
+  function ensureMermaidLoaded() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (mermaidLoadPromise) return mermaidLoadPromise;
+    mermaidLoadPromise = (async () => {
+      // Load via fetch + Blob URL so it works both locally and over E2EE Remote Relay
+      const resp = await fetch('/mermaid.min.js');
+      if (!resp.ok) throw new Error('mermaid.min.js HTTP ' + resp.status);
+      const code = await resp.text();
+      const blobUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = blobUrl;
+        s.onload = () => { URL.revokeObjectURL(blobUrl); resolve(); };
+        s.onerror = (e) => { URL.revokeObjectURL(blobUrl); reject(e); };
+        document.head.appendChild(s);
+      });
+      return window.mermaid;
+    })().catch((e) => {
+      mermaidLoadPromise = null;
+      throw e;
+    });
+    return mermaidLoadPromise;
+  }
+
+  async function renderMermaidCards(root) {
+    if (!root) return;
+    const cards = Array.from(root.querySelectorAll('.mermaid-card[data-mermaid]'));
+    if (!cards.length) return;
+    try {
+      const m = await ensureMermaidLoaded();
+      const isLight = document.body.dataset.theme === 'light';
+      m.initialize({
+        startOnLoad: false,
+        theme: isLight ? 'default' : 'dark',
+        securityLevel: 'strict',
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans JP", sans-serif',
+      });
+      for (const el of cards) {
+        if (!el.isConnected) continue;
+        const src = el.dataset.mermaid || '';
+        if (!src || el.dataset.mermaidRendered === (isLight ? 'light' : 'dark')) continue;
+        try {
+          const rid = 'mmd_' + (++mermaidRenderSeq);
+          const { svg } = await m.render(rid, src);
+          if (!el.isConnected) continue;
+          el.innerHTML = svg;
+          el.dataset.mermaidRendered = isLight ? 'light' : 'dark';
+        } catch (_) {
+          // Keep original code block fallback on syntax error
+        }
+      }
+    } catch (_) {}
+  }
