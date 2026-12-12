@@ -556,14 +556,14 @@ class LocalAdbController(private val context: Context) {
         val pkg = context.packageName
         val mainActivity = "jp.espresso3389.methings.ui.MainActivity"
         val detachCmd =
-            "nohup sh -c '" +
+            "(setsid sh -c '" +
                 "sleep 1.2; " +
                 "pm install -r -d $stagePath >$logPath 2>&1; " +
                 "RC=\$?; echo EXIT=\$RC >>$logPath; " +
                 "rm -f $stagePath; " +
                 "sleep 0.6; " +
                 "am start -n $pkg/$mainActivity >>$logPath 2>&1" +
-                "' </dev/null >/dev/null 2>&1 &"
+                "' </dev/null >/dev/null 2>&1 &); sleep 0.3; echo LAUNCHED"
 
         val launch = execShell(detachCmd, timeoutMs = 8_000L)
         if (!launch.ok) {
