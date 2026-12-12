@@ -289,6 +289,11 @@ class DebugBridgeServer(
                     HttpResp(200, "text/html; charset=utf-8", bytes)
                 }
 
+                method == "GET" && path == "/mermaid.min.js" -> {
+                    val bytes = app.assets.open("www/mermaid.min.js").use { it.readBytes() }
+                    HttpResp(200, "application/javascript; charset=utf-8", bytes)
+                }
+
                 method == "GET" && path.startsWith("/icons/") -> {
                     val name = path.removePrefix("/icons/")
                     if (name.contains("/") || name.contains("..")) {
