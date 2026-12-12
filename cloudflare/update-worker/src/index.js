@@ -893,53 +893,258 @@ function renderLandingHtml(manifest, origin) {
 }
 
 // ============================================================================
-// Android Native Remote Relay / Rescue Bridge (Cloudflare Durable Objects)
+// Android Native Zero-Knowledge E2EE Remote Relay (Cloudflare Durable Objects)
+// - Worker NEVER sees decryption keys, app tokens, or plaintext payloads.
+// - Key & token live strictly in the URL #fragment (never sent over HTTP).
+// - Worker only serves a static E2EE bootstrap loader (GET /r/<sid>/) and
+//   forwards opaque AES-256-GCM envelopes (POST /r/<sid>/e2ee <-> WebSocket).
 // ============================================================================
 
 async function handleRelayRoute(request, url, env) {
   if (!env.RELAY_DO) {
     return jsonResponse({ error: "relay_not_configured" }, 503);
   }
-  // /r/<sid> or /r/<sid>/...
   const rest = url.pathname.slice(3); // after "/r/"
   const slashIdx = rest.indexOf("/");
   const sid = (slashIdx === -1 ? rest : rest.slice(0, slashIdx)).trim();
   if (!sid || !/^[a-zA-Z0-9_-]{8,48}$/.test(sid)) {
     return jsonResponse({ error: "invalid_session_id" }, 400);
   }
+  // Redirect /r/<sid> -> /r/<sid>/ (browsers preserve #fragment across 302)
+  if (slashIdx === -1 && request.method === "GET") {
+    return Response.redirect(`${url.origin}/r/${sid}/`, 302);
+  }
+  const subPath = slashIdx === -1 ? "/" : (rest.slice(slashIdx) || "/");
+  // Static E2EE browser loader (no Durable Object hit needed)
+  if (request.method === "GET" && subPath === "/") {
+    return new Response(renderE2eeLoaderHtml(sid), {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+      },
+    });
+  }
   const id = env.RELAY_DO.idFromName(sid);
   const stub = env.RELAY_DO.get(id);
   return stub.fetch(request);
 }
 
-function bytesToBase64(bytes) {
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+function renderE2eeLoaderHtml(sid) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<meta name="referrer" content="no-referrer" />
+<title>me.things E2EE Remote</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;background:#0b0e14;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center}
+  .badge{font-size:11px;font-weight:700;letter-spacing:.08em;color:#22d3ee;background:rgba(34,211,238,.12);border:1px solid rgba(34,211,238,.35);padding:4px 10px;border-radius:999px;text-transform:uppercase}
+  .msg{font-size:14px;color:#94a3b8;max-width:420px;line-height:1.5}
+  .err{color:#fca5a5}
+  #appFrame{position:fixed;inset:0;width:100%;height:100%;border:0;display:none;background:#0b0e14}
+</style>
+</head>
+<body>
+<div id="boot">
+  <span class="badge">Zero-Knowledge E2EE · AES-256-GCM</span>
+  <div id="bootMsg" class="msg">Connecting encrypted channel to device...</div>
+</div>
+<iframe id="appFrame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"></iframe>
+<script>
+(async function () {
+  const SID = ${JSON.stringify(sid)};
+  const ENDPOINT = '/r/' + encodeURIComponent(SID) + '/e2ee';
+  const boot = document.getElementById('boot');
+  const bootMsg = document.getElementById('bootMsg');
+  const frame = document.getElementById('appFrame');
+
+  function fail(msg) {
+    boot.style.display = 'flex';
+    frame.style.display = 'none';
+    bootMsg.className = 'msg err';
+    bootMsg.textContent = msg;
   }
-  return btoa(bin);
-}
 
-function base64ToBytes(b64) {
-  if (!b64) return new Uint8Array(0);
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-function parseCookieValue(cookieHeader, name) {
-  if (!cookieHeader) return "";
-  const parts = cookieHeader.split(";");
-  for (const p of parts) {
-    const idx = p.indexOf("=");
-    if (idx === -1) continue;
-    if (p.slice(0, idx).trim() === name) {
-      return decodeURIComponent(p.slice(idx + 1).trim());
+  function b64UrlToBytes(s) {
+    const pad = '='.repeat((4 - (s.length % 4)) % 4);
+    const b64 = (s + pad).replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function b64ToBytes(b64) {
+    if (!b64) return new Uint8Array(0);
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bytesToB64(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
     }
+    return btoa(bin);
   }
-  return "";
+
+  const hash = (location.hash || '').replace(/^#/, '');
+  const hp = new URLSearchParams(hash);
+  const keyStr = (hp.get('k') || '').trim();
+  const appToken = (hp.get('t') || '').trim();
+  if (!keyStr) {
+    return fail('Missing E2EE key in URL #fragment. Copy the full URL from me.things Settings.');
+  }
+  if (!window.crypto || !window.crypto.subtle) {
+    return fail('Web Crypto API requires HTTPS.');
+  }
+
+  let cryptoKey;
+  const aad = new TextEncoder().encode(SID);
+  try {
+    const rawKey = b64UrlToBytes(keyStr);
+    if (rawKey.length !== 32) throw new Error('Invalid key length');
+    cryptoKey = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  } catch (e) {
+    return fail('Invalid E2EE key: ' + e.message);
+  }
+
+  async function encryptObj(obj) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const pt = new TextEncoder().encode(JSON.stringify(obj));
+    const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, cryptoKey, pt);
+    return { iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ctBuf)) };
+  }
+  async function decryptObj(env) {
+    const iv = b64ToBytes(env.iv);
+    const ct = b64ToBytes(env.ct);
+    const ptBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, cryptoKey, ct);
+    return JSON.parse(new TextDecoder().decode(ptBuf));
+  }
+
+  async function e2eeRawRequest(input, init) {
+    let method = (init && init.method) ? String(init.method).toUpperCase() : 'GET';
+    let urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '/');
+    const u = new URL(urlStr, 'http://local.methings');
+    const headers = {};
+    if (init && init.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+      } else if (Array.isArray(init.headers)) {
+        init.headers.forEach(([k, v]) => { headers[String(k).toLowerCase()] = String(v); });
+      } else {
+        Object.keys(init.headers).forEach((k) => { headers[k.toLowerCase()] = String(init.headers[k]); });
+      }
+    }
+    if (appToken && !headers['authorization']) {
+      headers['authorization'] = 'Bearer ' + appToken;
+    }
+    let bodyB64 = '';
+    if (init && init.body != null && method !== 'GET' && method !== 'HEAD') {
+      if (typeof init.body === 'string') {
+        bodyB64 = bytesToB64(new TextEncoder().encode(init.body));
+      } else if (init.body instanceof ArrayBuffer) {
+        bodyB64 = bytesToB64(new Uint8Array(init.body));
+      } else if (ArrayBuffer.isView(init.body)) {
+        bodyB64 = bytesToB64(new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength));
+      } else if (init.body instanceof Blob) {
+        bodyB64 = bytesToB64(new Uint8Array(await init.body.arrayBuffer()));
+      } else {
+        bodyB64 = bytesToB64(new TextEncoder().encode(String(init.body)));
+      }
+    }
+    const envReq = await encryptObj({
+      method,
+      path: u.pathname || '/',
+      query: (u.search || '').replace(/^\\?/, ''),
+      headers,
+      body_b64: bodyB64,
+    });
+    const resp = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(envReq),
+    });
+    if (!resp.ok) {
+      let errText = 'Relay HTTP ' + resp.status;
+      try { const j = await resp.json(); if (j && j.error) errText = j.error; } catch (_) {}
+      throw new Error(errText);
+    }
+    const envRes = await resp.json();
+    if (envRes.error) throw new Error(envRes.error);
+    return decryptObj(envRes);
+  }
+
+  window.__mtE2eeFetch = async function (input, init) {
+    const res = await e2eeRawRequest(input, init);
+    const bytes = b64ToBytes(res.body_b64 || '');
+    const h = new Headers();
+    const rh = res.headers || {};
+    Object.keys(rh).forEach((k) => {
+      const lk = k.toLowerCase();
+      if (lk === 'set-cookie' || lk === 'content-length' || lk === 'transfer-encoding') return;
+      const v = rh[k];
+      if (Array.isArray(v)) v.forEach((x) => h.append(k, String(x)));
+      else h.set(k, String(v));
+    });
+    return new Response(bytes, { status: Number(res.status || 200), headers: h });
+  };
+
+  const blobCache = new Map();
+  window.__mtE2eeLoadImg = async function (img, origSrc) {
+    if (!origSrc || !origSrc.startsWith('/') || origSrc.startsWith('//')) return;
+    if (img.dataset.e2eeLoaded === origSrc) return;
+    img.dataset.e2eeLoaded = origSrc;
+    try {
+      const isStatic = origSrc.startsWith('/icons/');
+      if (isStatic && blobCache.has(origSrc)) {
+        img.src = blobCache.get(origSrc);
+        return;
+      }
+      const r = await window.__mtE2eeFetch(origSrc);
+      if (!r.ok) return;
+      const blob = await r.blob();
+      const objUrl = URL.createObjectURL(blob);
+      if (isStatic) blobCache.set(origSrc, objUrl);
+      img.src = objUrl;
+    } catch (_) {}
+  };
+
+  try {
+    const rootRes = await e2eeRawRequest('/', { method: 'GET' });
+    let html = new TextDecoder().decode(b64ToBytes(rootRes.body_b64 || ''));
+    const hookScript = '<script>(function(){' +
+      'var origFetch=window.fetch;' +
+      'window.fetch=function(i,init){' +
+      '  var s=typeof i==="string"?i:(i&&i.url?i.url:"");' +
+      '  if(s.startsWith("/")&&!s.startsWith("//"))return window.parent.__mtE2eeFetch(s,init);' +
+      '  return origFetch.call(this,i,init);' +
+      '};' +
+      'function patchImg(im){var s=im.getAttribute("src");if(s&&s.startsWith("/")&&!s.startsWith("//")){window.parent.__mtE2eeLoadImg(im,s);}}' +
+      'var mo=new MutationObserver(function(ms){ms.forEach(function(m){' +
+      '  if(m.type==="attributes"&&m.target.tagName==="IMG")patchImg(m.target);' +
+      '  m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType!==1)return;if(n.tagName==="IMG")patchImg(n);n.querySelectorAll&&n.querySelectorAll("img[src^=\\"/\\"]").forEach(patchImg);});' +
+      '});});' +
+      'mo.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["src"]});' +
+      'document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll("img[src^=\\"/\\"]").forEach(patchImg);});' +
+      '})();<\\/script>';
+    const headIdx = html.indexOf('<head>');
+    html = headIdx !== -1 ? (html.slice(0, headIdx + 6) + hookScript + html.slice(headIdx + 6)) : (hookScript + html);
+    frame.srcdoc = html;
+    boot.style.display = 'none';
+    frame.style.display = 'block';
+  } catch (e) {
+    fail('Could not establish E2EE session: ' + (e.message || e));
+  }
+})();
+</script>
+</body>
+</html>`;
 }
 
 export class RelaySession {
@@ -948,7 +1153,6 @@ export class RelaySession {
     this.env = env;
     this.deviceWs = null;
     this.deviceKey = "";
-    this.clientKey = "";
     this.reqSeq = 0;
     this.pending = new Map();
   }
@@ -957,15 +1161,13 @@ export class RelaySession {
     const url = new URL(request.url);
     const rest = url.pathname.slice(3); // after "/r/"
     const slashIdx = rest.indexOf("/");
-    const sid = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
     const subPath = slashIdx === -1 ? "/" : (rest.slice(slashIdx) || "/");
 
-    // 1) Device WebSocket uplink: GET /r/<sid>/ws?dk=...&ck=...
+    // 1) Device WebSocket uplink: GET /r/<sid>/ws?dk=...
     if (subPath === "/ws" && (request.headers.get("upgrade") || "").toLowerCase() === "websocket") {
       const dk = (url.searchParams.get("dk") || "").trim();
-      const ck = (url.searchParams.get("ck") || "").trim();
-      if (dk.length < 16 || ck.length < 16) {
-        return jsonResponse({ error: "missing_keys" }, 400);
+      if (dk.length < 16) {
+        return jsonResponse({ error: "missing_device_key" }, 400);
       }
       if (this.deviceWs && this.deviceKey && this.deviceKey !== dk) {
         return jsonResponse({ error: "session_in_use" }, 409);
@@ -979,7 +1181,6 @@ export class RelaySession {
       server.accept();
       this.deviceWs = server;
       this.deviceKey = dk;
-      this.clientKey = ck;
 
       server.addEventListener("message", (ev) => {
         try {
@@ -988,7 +1189,7 @@ export class RelaySession {
             server.send(JSON.stringify({ type: "pong", ts: Date.now() }));
             return;
           }
-          if (msg.type === "http_res" && msg.id && this.pending.has(msg.id)) {
+          if ((msg.type === "e2ee_res" || msg.type === "e2ee_err") && msg.id && this.pending.has(msg.id)) {
             const p = this.pending.get(msg.id);
             this.pending.delete(msg.id);
             clearTimeout(p.timer);
@@ -1013,114 +1214,55 @@ export class RelaySession {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2) Client HTTP request proxied over WebSocket to Android localhost:33390
-    if (!this.deviceWs || !this.clientKey) {
-      return jsonResponse({ error: "device_offline", message: "Device relay is not connected or has expired." }, 503);
-    }
-
-    const qKey = (url.searchParams.get("k") || "").trim();
-    const hKey = (request.headers.get("x-relay-key") || "").trim();
-    const cKey = parseCookieValue(request.headers.get("cookie") || "", "mt_relay_k");
-    const providedKey = qKey || hKey || cKey;
-    if (!providedKey || providedKey !== this.clientKey) {
-      return jsonResponse({ error: "unauthorized_relay_key" }, 401);
-    }
-
-    // Ensure /r/<sid> without trailing slash redirects to /r/<sid>/ so relative paths work cleanly
-    if (slashIdx === -1 && request.method === "GET") {
-      const redir = new URL(request.url);
-      redir.pathname = `/r/${sid}/`;
-      return Response.redirect(redir.toString(), 302);
-    }
-
-    // Strip relay's own `k` param before forwarding query to local server
-    const fwdParams = new URLSearchParams(url.searchParams);
-    fwdParams.delete("k");
-    const fwdQuery = fwdParams.toString();
-
-    const fwdHeaders = {};
-    for (const [k, v] of request.headers.entries()) {
-      const lk = k.toLowerCase();
-      if (["host", "cf-connecting-ip", "cf-ipcountry", "cf-ray", "cf-visitor", "x-forwarded-proto", "x-real-ip", "x-relay-key", "accept-encoding"].includes(lk)) {
-        continue;
+    // 2) Opaque E2EE envelope relay: POST /r/<sid>/e2ee
+    if (request.method === "POST" && subPath === "/e2ee") {
+      if (!this.deviceWs) {
+        return jsonResponse({ error: "device_offline", message: "Device relay is not connected or has expired." }, 503);
       }
-      fwdHeaders[lk] = v;
-    }
-
-    let bodyB64 = "";
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      const buf = new Uint8Array(await request.arrayBuffer());
-      if (buf.length > 8 * 1024 * 1024) {
-        return jsonResponse({ error: "payload_too_large" }, 413);
-      }
-      if (buf.length > 0) bodyB64 = bytesToBase64(buf);
-    }
-
-    const reqId = `r${++this.reqSeq}_${Date.now()}`;
-    const resMsg = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(reqId);
-        reject(new Error("relay_timeout"));
-      }, 60_000);
-      this.pending.set(reqId, { resolve, reject, timer });
+      let envBody;
       try {
-        this.deviceWs.send(JSON.stringify({
-          type: "http_req",
-          id: reqId,
-          method: request.method,
-          path: subPath,
-          query: fwdQuery,
-          headers: fwdHeaders,
-          body_b64: bodyB64,
-        }));
-      } catch (e) {
-        clearTimeout(timer);
-        this.pending.delete(reqId);
-        reject(e);
-      }
-    }).catch((err) => ({
-      status: 502,
-      headers: { "content-type": "application/json; charset=utf-8" },
-      body_b64: bytesToBase64(new TextEncoder().encode(JSON.stringify({ error: err.message || "relay_error" }))),
-    }));
-
-    const outHeaders = new Headers();
-    const rawHeaders = resMsg.headers || {};
-    for (const [k, v] of Object.entries(rawHeaders)) {
-      const lk = k.toLowerCase();
-      if (lk === "content-length" || lk === "transfer-encoding" || lk === "connection") continue;
-      if (lk === "set-cookie") {
-        const list = Array.isArray(v) ? v : [v];
-        for (const sc of list) {
-          outHeaders.append("set-cookie", String(sc).replace(/Path=\//i, `Path=/r/${sid}/`));
+        const raw = await request.text();
+        if (raw.length > 12 * 1024 * 1024) {
+          return jsonResponse({ error: "payload_too_large" }, 413);
         }
-      } else {
-        outHeaders.set(k, String(v));
+        envBody = JSON.parse(raw);
+      } catch (_) {
+        return jsonResponse({ error: "invalid_json" }, 400);
+      }
+      if (!envBody || typeof envBody.iv !== "string" || typeof envBody.ct !== "string") {
+        return jsonResponse({ error: "invalid_e2ee_envelope" }, 400);
+      }
+
+      const reqId = `e${++this.reqSeq}_${Date.now()}`;
+      try {
+        const resMsg = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            this.pending.delete(reqId);
+            reject(new Error("relay_timeout"));
+          }, 60_000);
+          this.pending.set(reqId, { resolve, reject, timer });
+          try {
+            this.deviceWs.send(JSON.stringify({
+              type: "e2ee_req",
+              id: reqId,
+              iv: envBody.iv,
+              ct: envBody.ct,
+            }));
+          } catch (e) {
+            clearTimeout(timer);
+            this.pending.delete(reqId);
+            reject(e);
+          }
+        });
+        if (resMsg.type === "e2ee_err") {
+          return jsonResponse({ error: resMsg.error || "e2ee_auth_failed" }, Number(resMsg.status || 403));
+        }
+        return jsonResponse({ iv: resMsg.iv, ct: resMsg.ct }, 200);
+      } catch (err) {
+        return jsonResponse({ error: err.message || "relay_error" }, 502);
       }
     }
-    if (qKey && qKey === this.clientKey) {
-      outHeaders.append("set-cookie", `mt_relay_k=${encodeURIComponent(this.clientKey)}; Path=/r/${sid}/; HttpOnly; Secure; SameSite=Lax`);
-    }
-    outHeaders.set("cache-control", "no-store");
 
-    let bodyBytes = base64ToBytes(resMsg.body_b64 || "");
-    const ct = (outHeaders.get("content-type") || "").toLowerCase();
-    if (ct.includes("text/html") && bodyBytes.length > 0) {
-      const prefix = `/r/${sid}`;
-      const patchScript = `<script>(function(){var P=${JSON.stringify(prefix)};function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith(P+'/')){return P+u;}return u;}var of=window.fetch;window.fetch=function(i,init){if(typeof i==='string')i=rw(i);else if(i&&i.url){try{var nu=new URL(i.url);if(nu.origin===location.origin&&nu.pathname.startsWith('/')&&!nu.pathname.startsWith(P+'/')){i=new Request(P+nu.pathname+nu.search,i);}}catch(_){}}return of.call(this,i,init);};if(window.EventSource){var OE=window.EventSource;window.EventSource=function(u,c){return new OE(rw(u),c);};window.EventSource.prototype=OE.prototype;}var mo=new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType!==1)return;if(n.tagName==='IMG'&&n.getAttribute('src'))n.setAttribute('src',rw(n.getAttribute('src')));n.querySelectorAll&&n.querySelectorAll('img[src^="/"]').forEach(function(im){im.setAttribute('src',rw(im.getAttribute('src')));});});});});mo.observe(document.documentElement,{childList:true,subtree:true});})();</script>`;
-      let html = new TextDecoder().decode(bodyBytes);
-      const headIdx = html.indexOf("<head>");
-      if (headIdx !== -1) {
-        html = html.slice(0, headIdx + 6) + patchScript + html.slice(headIdx + 6);
-      } else {
-        html = patchScript + html;
-      }
-      bodyBytes = new TextEncoder().encode(html);
-    }
-
-    return new Response(request.method === "HEAD" ? null : bodyBytes, {
-      status: Number(resMsg.status || 200),
-      headers: outHeaders,
-    });
+    return jsonResponse({ error: "e2ee_only_endpoint" }, 404);
   }
 }

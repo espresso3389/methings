@@ -10,19 +10,25 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
- * Pure-Android native Remote Relay & Rescue Bridge over OkHttp WebSocket.
+ * Pure-Android Zero-Knowledge E2EE Remote Relay & Rescue Bridge over OkHttp WebSocket.
  *
  * - Zero external binaries, zero dependency on Termux or Android Linux Terminal (AVF).
- * - OFF by default. When enabled, opens an outbound WebSocket to `wss://methings.org/r/<sid>/ws`
- *   and proxies authenticated HTTPS requests from PC browsers or external AI agents directly to
- *   me.things' local HTTP server (`127.0.0.1:33390`).
+ * - OFF by default. When enabled, opens an outbound WebSocket to `wss://methings.org/r/<sid>/ws?dk=...`.
+ * - Generates a fresh 256-bit AES-GCM key (`e2eeKey`) that is NEVER sent to Cloudflare; it is placed
+ *   strictly in the URL `#fragment` (`https://methings.org/r/<sid>/#k=<b64url>&t=<appToken>`).
+ * - All requests and responses are encrypted end-to-end with AES-256-GCM (96-bit random IV,
+ *   128-bit auth tag, AAD = sessionId). Tampered or unauthenticated packets are rejected on-device.
  * - Automatically expires after `ttlMinutes` (default 30 min) or immediately when turned OFF.
  */
 class RemoteRelayController(private val context: Context) {
@@ -53,14 +59,15 @@ class RemoteRelayController(private val context: Context) {
         .build()
 
     private val exec = Executors.newScheduledThreadPool(3) { r ->
-        Thread(r, "methings-relay").apply { isDaemon = true }
+        Thread(r, "methings-e2ee-relay").apply { isDaemon = true }
     }
 
     @Volatile private var enabled: Boolean = false
     @Volatile private var connected: Boolean = false
     @Volatile private var sessionId: String = ""
     @Volatile private var deviceKey: String = ""
-    @Volatile private var clientKey: String = ""
+    @Volatile private var e2eeKeyBytes: ByteArray? = null
+    @Volatile private var e2eeKeyB64Url: String = ""
     @Volatile private var expiresAtMs: Long = 0L
     @Volatile private var statusText: String = ""
     @Volatile private var errorText: String = ""
@@ -82,6 +89,36 @@ class RemoteRelayController(private val context: Context) {
         return sb.toString()
     }
 
+    private fun generateE2eeKey(): Pair<ByteArray, String> {
+        val raw = ByteArray(32) // 256-bit AES key
+        rng.nextBytes(raw)
+        val b64Url = Base64.encodeToString(raw, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        return raw to b64Url
+    }
+
+    private fun decryptEnvelope(sid: String, keyBytes: ByteArray, ivB64: String, ctB64: String): JSONObject {
+        val iv = Base64.decode(ivB64, Base64.DEFAULT)
+        val ct = Base64.decode(ctB64, Base64.DEFAULT)
+        require(iv.size == 12 && ct.size >= 16) { "invalid_iv_or_ct" }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
+        val pt = cipher.doFinal(ct)
+        return JSONObject(String(pt, StandardCharsets.UTF_8))
+    }
+
+    private fun encryptEnvelope(sid: String, keyBytes: ByteArray, payload: JSONObject): Pair<String, String> {
+        val iv = ByteArray(12)
+        rng.nextBytes(iv)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
+        val ct = cipher.doFinal(payload.toString().toByteArray(StandardCharsets.UTF_8))
+        val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(ct, Base64.NO_WRAP)
+        return ivB64 to ctB64
+    }
+
     fun isEnabled(): Boolean = enabled
     fun isConnected(): Boolean = enabled && connected
 
@@ -89,15 +126,17 @@ class RemoteRelayController(private val context: Context) {
         val clampedTtl = ttlMinutes.coerceIn(5, 180)
         synchronized(lock) {
             stopLocked(clearKeys = true)
-            sessionId = randomHex(12)
+            sessionId = randomHex(16)
             deviceKey = randomHex(32)
-            clientKey = randomHex(32)
+            val (rawKey, b64Key) = generateE2eeKey()
+            e2eeKeyBytes = rawKey
+            e2eeKeyB64Url = b64Key
             expiresAtMs = System.currentTimeMillis() + clampedTtl * 60_000L
             enabled = true
             connected = false
             reqCount.set(0)
             errorText = ""
-            statusText = "methings.org へ接続中..."
+            statusText = "methings.org (E2EE) へ接続中..."
             connectLocked()
             heartbeatTask = exec.scheduleWithFixedDelay({
                 runCatching { tickHeartbeat() }
@@ -127,7 +166,8 @@ class RemoteRelayController(private val context: Context) {
         if (clearKeys) {
             sessionId = ""
             deviceKey = ""
-            clientKey = ""
+            e2eeKeyBytes = null
+            e2eeKeyB64Url = ""
             expiresAtMs = 0L
         }
     }
@@ -150,7 +190,8 @@ class RemoteRelayController(private val context: Context) {
 
     private fun connectLocked() {
         if (!enabled || sessionId.isEmpty()) return
-        val wsUrl = "$RELAY_BASE_WSS/r/$sessionId/ws?dk=$deviceKey&ck=$clientKey"
+        // Notice: e2eeKey is NEVER sent to Cloudflare Worker; only deviceKey for uplink auth.
+        val wsUrl = "$RELAY_BASE_WSS/r/$sessionId/ws?dk=$deviceKey"
         val req = Request.Builder().url(wsUrl).build()
         val mySid = sessionId
         activeWs = wsClient.newWebSocket(req, object : WebSocketListener() {
@@ -162,12 +203,12 @@ class RemoteRelayController(private val context: Context) {
                     }
                     connected = true
                     errorText = ""
-                    statusText = "接続中 (methings.org)"
+                    statusText = "E2EE 接続中 (AES-256-GCM)"
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                exec.execute { handleWsMessage(webSocket, text) }
+                exec.execute { handleWsMessage(webSocket, mySid, text) }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -209,21 +250,39 @@ class RemoteRelayController(private val context: Context) {
         }
     }
 
-    private fun handleWsMessage(ws: WebSocket, text: String) {
+    private fun handleWsMessage(ws: WebSocket, sid: String, text: String) {
         val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
-        if (msg.optString("type") != "http_req") return
+        if (msg.optString("type") != "e2ee_req") return
         val id = msg.optString("id", "")
         if (id.isEmpty()) return
+
+        val keyBytes = e2eeKeyBytes
+        if (keyBytes == null || sessionId != sid) {
+            runCatching {
+                ws.send(JSONObject().put("type", "e2ee_err").put("id", id).put("status", 403).put("error", "session_closed").toString())
+            }
+            return
+        }
+
+        val plainReq = try {
+            decryptEnvelope(sid, keyBytes, msg.optString("iv", ""), msg.optString("ct", ""))
+        } catch (_: Exception) {
+            runCatching {
+                ws.send(JSONObject().put("type", "e2ee_err").put("id", id).put("status", 403).put("error", "e2ee_decrypt_failed").toString())
+            }
+            return
+        }
+
         reqCount.incrementAndGet()
 
-        val method = msg.optString("method", "GET").uppercase()
-        val path = msg.optString("path", "/").let { if (it.startsWith("/")) it else "/$it" }
-        val query = msg.optString("query", "")
+        val method = plainReq.optString("method", "GET").uppercase()
+        val path = plainReq.optString("path", "/").let { if (it.startsWith("/")) it else "/$it" }
+        val query = plainReq.optString("query", "")
         val targetUrl = if (query.isNotEmpty()) "$LOCAL_BASE$path?$query" else "$LOCAL_BASE$path"
 
-        val resJson = try {
+        val plainRes = try {
             val reqBuilder = Request.Builder().url(targetUrl)
-            val hdrObj = msg.optJSONObject("headers")
+            val hdrObj = plainReq.optJSONObject("headers")
             if (hdrObj != null) {
                 val keys = hdrObj.keys()
                 while (keys.hasNext()) {
@@ -233,7 +292,7 @@ class RemoteRelayController(private val context: Context) {
                     if (v.isNotEmpty()) reqBuilder.header(k, v)
                 }
             }
-            val bodyB64 = msg.optString("body_b64", "")
+            val bodyB64 = plainReq.optString("body_b64", "")
             val ct = hdrObj?.optString("content-type", "")?.takeIf { it.isNotBlank() }
             if (method == "GET" || method == "HEAD") {
                 reqBuilder.method(method, null)
@@ -258,8 +317,6 @@ class RemoteRelayController(private val context: Context) {
                     }
                 }
                 JSONObject().apply {
-                    put("type", "http_res")
-                    put("id", id)
                     put("status", resp.code)
                     put("headers", outHeaders)
                     put("body_b64", Base64.encodeToString(outBytes, Base64.NO_WRAP))
@@ -268,28 +325,38 @@ class RemoteRelayController(private val context: Context) {
         } catch (e: Exception) {
             val errBody = JSONObject().put("error", e.message ?: "local_proxy_failed").toString()
             JSONObject().apply {
-                put("type", "http_res")
-                put("id", id)
                 put("status", 502)
                 put("headers", JSONObject().put("content-type", "application/json; charset=utf-8"))
                 put("body_b64", Base64.encodeToString(errBody.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             }
         }
-        runCatching { ws.send(resJson.toString()) }
+
+        runCatching {
+            val (ivB64, ctB64) = encryptEnvelope(sid, keyBytes, plainRes)
+            ws.send(
+                JSONObject()
+                    .put("type", "e2ee_res")
+                    .put("id", id)
+                    .put("iv", ivB64)
+                    .put("ct", ctB64)
+                    .toString()
+            )
+        }
     }
 
     fun getStatusJson(accessToken: String? = null): JSONObject {
         val now = System.currentTimeMillis()
         val remSec = if (enabled && expiresAtMs > now) ((expiresAtMs - now) / 1000L).toInt() else 0
-        val url = if (enabled && sessionId.isNotEmpty() && clientKey.isNotEmpty()) {
-            val tokPart = if (!accessToken.isNullOrBlank()) "&token=$accessToken" else ""
-            "$RELAY_BASE_HTTPS/r/$sessionId/?k=$clientKey$tokPart"
+        val url = if (enabled && sessionId.isNotEmpty() && e2eeKeyB64Url.isNotEmpty()) {
+            val tokPart = if (!accessToken.isNullOrBlank()) "&t=$accessToken" else ""
+            "$RELAY_BASE_HTTPS/r/$sessionId/#k=$e2eeKeyB64Url$tokPart"
         } else {
             ""
         }
         return JSONObject().apply {
             put("enabled", enabled)
             put("connected", enabled && connected)
+            put("e2ee", true)
             put("session_id", sessionId)
             put("url", url)
             put("expires_at_ms", expiresAtMs)
