@@ -1502,6 +1502,9 @@ class DebugBridgeServer(
                 } else true
             )
             put("camera", ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            put("microphone", app.toolRegistry.audioRecorderController.hasPermission())
+            put("bluetooth", app.toolRegistry.bleController.hasPermissions())
+            put("media_images", app.toolRegistry.mediaClipboardController.hasMediaImagesPermission())
             put("location", ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             put("overlay", Settings.canDrawOverlays(app))
         }

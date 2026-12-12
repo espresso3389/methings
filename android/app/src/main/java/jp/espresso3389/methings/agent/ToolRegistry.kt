@@ -16,13 +16,18 @@ import kotlin.math.sqrt
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.device.AiCoreController
 import jp.espresso3389.methings.device.ArCoreSlamEngine
+import jp.espresso3389.methings.device.AudioRecorderController
+import jp.espresso3389.methings.device.BleController
 import jp.espresso3389.methings.device.CameraController
+import jp.espresso3389.methings.device.DeviceControlController
+import jp.espresso3389.methings.device.MediaClipboardController
 import jp.espresso3389.methings.device.MiniSlamEngine
 import jp.espresso3389.methings.device.PermissionHelper
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.device.LocalAdbController
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.script.ScriptEngine
+import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
@@ -71,6 +76,11 @@ class ToolRegistry(
     val localAdbController = LocalAdbController(context)
     val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
     val aiCoreController = AiCoreController()
+    val deviceControlController = DeviceControlController(context)
+    val audioRecorderController = AudioRecorderController(context)
+    val mediaClipboardController = MediaClipboardController(context)
+    val bleController = BleController(context)
+    @Volatile var triggerEngine: TriggerEngine? = null
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
     @Volatile var appActionHandler: ((action: String, args: JSONObject) -> JSONObject)? = null
     private val appUpdater = AppUpdater(context)
@@ -347,7 +357,7 @@ class ToolRegistry(
             obj(
                 "target" to prop(
                     "string",
-                    "Target capability key: accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages, remote_lan, remote_relay, wireless_adb, aicore, auto_blocker, or easy_setup.",
+                    "Target capability key: accessibility, notifications, camera, microphone, bluetooth, media_images, location, battery, post_notifications, overlay, install_packages, remote_lan, remote_relay, wireless_adb, aicore, auto_blocker, or easy_setup.",
                 ),
                 "reason" to prop(
                     "string",
@@ -496,6 +506,182 @@ class ToolRegistry(
                 "reason" to prop("string", "Optional short note shown above the inline card."),
             ),
             listOf("card"),
+        ),
+        // --- Device State, Media/Volume Control & Quiet Notifications ---
+        tool(
+            "device_state",
+            "Get live Android device state: screen ON/OFF, lock status, foreground app package, active media sessions (playing app, track title, artist, playback state), audio volumes, ringer mode, and screen brightness.",
+            obj(),
+        ),
+        tool(
+            "device_volume_set",
+            "Set Android audio volume (0-100%) for a stream (music, ring, alarm, or notification).",
+            obj(
+                "stream" to prop("string", "Audio stream: 'music' (default), 'ring', 'alarm', or 'notification'."),
+                "percent" to prop("integer", "Target volume percentage (0-100)."),
+            ),
+            listOf("percent"),
+        ),
+        tool(
+            "device_ringer_set",
+            "Set Android ringer mode ('normal', 'vibrate', or 'silent').",
+            obj(
+                "mode" to prop("string", "Ringer mode: 'normal', 'vibrate', or 'silent'."),
+            ),
+            listOf("mode"),
+        ),
+        tool(
+            "media_control",
+            "Control active media playback (e.g. YouTube, Spotify, music player): play, pause, toggle, next, previous, or stop.",
+            obj(
+                "action" to prop("string", "Action: 'play', 'pause', 'toggle', 'next', 'previous', or 'stop'."),
+                "package" to prop("string", "Optional package filter (e.g. 'youtube', 'spotify')."),
+            ),
+            listOf("action"),
+        ),
+        tool(
+            "notify_user",
+            "Send a quiet (or alert) Android notification to the user's status bar without speaking aloud via TTS.",
+            obj(
+                "title" to prop("string", "Notification title."),
+                "body" to prop("string", "Notification body text."),
+                "silent" to prop("boolean", "If true (default), posts silently without sound/vibration."),
+            ),
+            listOf("body"),
+        ),
+        // --- Microphone Recording ---
+        tool(
+            "audio_record",
+            "Record a short audio clip (1-30 seconds, M4A/AAC) from the device microphone with a visible recording indicator notification. Delivers the audio directly via MCP audio content block and local download_url.",
+            obj(
+                "duration_sec" to prop("integer", "Recording duration in seconds (1-30, default 5)."),
+            ),
+        ),
+        // --- Clipboard & Recent Media ---
+        tool(
+            "clipboard_get",
+            "Read the current text from the Android clipboard.",
+            obj(),
+        ),
+        tool(
+            "clipboard_set",
+            "Write text to the Android clipboard.",
+            obj(
+                "text" to prop("string", "Text to copy to clipboard."),
+                "label" to prop("string", "Optional clipboard label."),
+            ),
+            listOf("text"),
+        ),
+        tool(
+            "media_recent_list",
+            "List recent photos or screenshots from the Android gallery (MediaStore).",
+            obj(
+                "limit" to prop("integer", "Number of items to return (1-50, default 10)."),
+                "kind" to prop("string", "Filter: 'all' (default), 'screenshots', or 'photos'."),
+            ),
+        ),
+        tool(
+            "media_recent_get",
+            "Retrieve a recent photo or screenshot by MediaStore id or list index (0 = most recent) and return it directly as an MCP image content block.",
+            obj(
+                "id" to prop("integer", "Optional MediaStore image id from media_recent_list."),
+                "index" to prop("integer", "0-based index when id is omitted (0 = most recent, default 0)."),
+                "kind" to prop("string", "Filter when using index: 'all' (default), 'screenshots', or 'photos'."),
+            ),
+        ),
+        // --- Bluetooth Low Energy (BLE) ---
+        tool(
+            "ble_scan",
+            "Scan for nearby Bluetooth Low Energy (BLE) devices and return addresses, names, RSSI, service UUIDs, and manufacturer data.",
+            obj(
+                "duration_sec" to prop("integer", "Scan duration in seconds (1-15, default 5)."),
+                "name_filter" to prop("string", "Optional case-insensitive substring filter on device name or MAC address."),
+            ),
+        ),
+        tool(
+            "ble_connect",
+            "Connect to a BLE GATT device by MAC address and discover its services.",
+            obj(
+                "address" to prop("string", "BLE device MAC address (e.g. 'AA:BB:CC:DD:EE:FF')."),
+            ),
+            listOf("address"),
+        ),
+        tool(
+            "ble_services",
+            "List discovered GATT services and characteristics (with READ/WRITE/NOTIFY properties) for a connected BLE device.",
+            obj(
+                "address" to prop("string", "Connected BLE device MAC address."),
+            ),
+            listOf("address"),
+        ),
+        tool(
+            "ble_read",
+            "Read a GATT characteristic value from a connected BLE device (returns hex, base64, and utf8).",
+            obj(
+                "address" to prop("string", "Connected BLE device MAC address."),
+                "service_uuid" to prop("string", "GATT service UUID."),
+                "characteristic_uuid" to prop("string", "GATT characteristic UUID."),
+            ),
+            listOf("address", "service_uuid", "characteristic_uuid"),
+        ),
+        tool(
+            "ble_write",
+            "Write hex or UTF-8 bytes to a GATT characteristic on a connected BLE device.",
+            obj(
+                "address" to prop("string", "Connected BLE device MAC address."),
+                "service_uuid" to prop("string", "GATT service UUID."),
+                "characteristic_uuid" to prop("string", "GATT characteristic UUID."),
+                "hex" to prop("string", "Hex string to write (e.g. '570100'). Provide either hex or utf8."),
+                "utf8" to prop("string", "UTF-8 string to write. Provide either hex or utf8."),
+                "with_response" to prop("boolean", "Use WRITE_TYPE_DEFAULT (true, default) or WRITE_TYPE_NO_RESPONSE (false)."),
+            ),
+            listOf("address", "service_uuid", "characteristic_uuid"),
+        ),
+        tool(
+            "ble_disconnect",
+            "Disconnect and close a BLE GATT connection.",
+            obj(
+                "address" to prop("string", "BLE device MAC address."),
+            ),
+            listOf("address"),
+        ),
+        // --- Event-Driven Trigger Engine ---
+        tool(
+            "trigger_list",
+            "List all persistent event-driven automation triggers (notification, battery_low, power_connected, power_disconnected, wifi_connected, wifi_disconnected, usb_attached, usb_detached).",
+            obj(),
+        ),
+        tool(
+            "trigger_add",
+            "Create a persistent event-driven trigger that fires an agent prompt, runs a saved JS program, or sends a silent notification when a device event occurs.",
+            obj(
+                "name" to prop("string", "Short descriptive name for the trigger."),
+                "event" to prop("string", "Event type: 'notification', 'battery_low', 'power_connected', 'power_disconnected', 'wifi_connected', 'wifi_disconnected', 'usb_attached', or 'usb_detached'."),
+                "package_contains" to prop("string", "For 'notification': optional substring match on package name."),
+                "text_contains" to prop("string", "For 'notification': optional substring match on title/text."),
+                "threshold_pct" to prop("integer", "For 'battery_low': battery percentage threshold (1-99, default 20)."),
+                "action_type" to prop("string", "Action on fire: 'prompt' (default, sends chat prompt to agent), 'program' (runs saved program id), or 'notify' (silent notification)."),
+                "action_payload" to prop("string", "Prompt text (supports {event}, {package}, {title}, {text}, {battery_pct}), program id, or notification text."),
+                "cooldown_sec" to prop("integer", "Minimum seconds between firings (default 60)."),
+            ),
+            listOf("event", "action_payload"),
+        ),
+        tool(
+            "trigger_remove",
+            "Delete an event-driven trigger by id.",
+            obj(
+                "id" to prop("string", "Trigger id from trigger_list."),
+            ),
+            listOf("id"),
+        ),
+        tool(
+            "trigger_toggle",
+            "Enable or disable an event-driven trigger by id.",
+            obj(
+                "id" to prop("string", "Trigger id from trigger_list."),
+                "enabled" to prop("boolean", "true to enable, false to pause."),
+            ),
+            listOf("id", "enabled"),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
@@ -1227,9 +1413,159 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
                 }
 
+                "device_state" -> {
+                    ok(call, deviceControlController.getDeviceState().toString())
+                }
+                "device_volume_set" -> {
+                    val stream = args.optString("stream", "music")
+                    val pct = args.optInt("percent", 50)
+                    val res = deviceControlController.setVolume(stream, pct)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "device_ringer_set" -> {
+                    val mode = args.optString("mode", "normal")
+                    val res = deviceControlController.setRingerMode(mode)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "media_control" -> {
+                    val action = args.optString("action", "toggle")
+                    val pkg = args.optString("package", "").takeIf { it.isNotBlank() }
+                    val res = deviceControlController.mediaControl(action, pkg)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "notify_user" -> {
+                    val title = args.optString("title", "me.things")
+                    val body = args.optString("body", "")
+                    val silent = args.optBoolean("silent", true)
+                    val res = deviceControlController.notifyUser(title, body, silent)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "audio_record" -> {
+                    val dur = args.optInt("duration_sec", 5)
+                    val rec = audioRecorderController.record(dur)
+                    val baseUrl = (localBaseUrlProvider?.invoke() ?: "http://127.0.0.1:33390").trimEnd('/')
+                    val downloadUrl = "$baseUrl${rec.url}"
+                    setLatestAttachmentFile(rec.file, rec.filename, rec.mimeType, rec.url, "audio")
+                    val meta = JSONObject()
+                        .put("ok", true)
+                        .put("filename", rec.filename)
+                        .put("mime_type", rec.mimeType)
+                        .put("duration_sec", rec.durationSec)
+                        .put("size_bytes", rec.sizeBytes)
+                        .put("url", rec.url)
+                        .put("download_url", downloadUrl)
+                        .put("inlined_mcp_media", rec.base64 != null)
+                        .toString()
+                    ToolResult(
+                        toolCallId = call.id,
+                        toolName = call.name,
+                        text = meta,
+                        mediaBase64 = rec.base64,
+                        mediaMimeType = rec.mimeType,
+                        mediaFilename = rec.filename,
+                        mediaUri = "file:///shared_files/${rec.filename}",
+                        isError = false,
+                    )
+                }
+                "clipboard_get" -> {
+                    val res = mediaClipboardController.getClipboard()
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "clipboard_set" -> {
+                    val text = args.optString("text", "")
+                    val label = args.optString("label", "me.things")
+                    val res = mediaClipboardController.setClipboard(text, label)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "media_recent_list" -> {
+                    val limit = args.optInt("limit", 10)
+                    val kind = args.optString("kind", "all")
+                    val res = mediaClipboardController.listRecentMedia(limit, kind)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "media_recent_get" -> {
+                    val id = if (args.has("id") && !args.isNull("id")) args.optLong("id", 0L).takeIf { it > 0L } else null
+                    val idx = args.optInt("index", 0)
+                    val kind = args.optString("kind", "all")
+                    val img = mediaClipboardController.getRecentMediaImage(id = id, index = idx, kind = kind)
+                    val meta = JSONObject()
+                        .put("ok", true)
+                        .put("id", img.id)
+                        .put("name", img.displayName)
+                        .put("relative_path", img.relativePath)
+                        .put("width", img.width)
+                        .put("height", img.height)
+                        .put("date_added_sec", img.dateAddedSec)
+                        .toString()
+                    ToolResult(
+                        toolCallId = call.id,
+                        toolName = call.name,
+                        text = meta,
+                        imageBase64Jpeg = img.base64Jpeg,
+                        isError = false,
+                    )
+                }
+                "ble_scan" -> {
+                    val dur = args.optInt("duration_sec", 5)
+                    val filter = args.optString("name_filter", "")
+                    val res = bleController.scan(dur, filter)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "ble_connect" -> {
+                    val addr = args.optString("address", "")
+                    val res = bleController.connect(addr)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "ble_services" -> {
+                    val addr = args.optString("address", "")
+                    val res = bleController.getServices(addr)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "ble_read" -> {
+                    val addr = args.optString("address", "")
+                    val svc = args.optString("service_uuid", "")
+                    val ch = args.optString("characteristic_uuid", "")
+                    val res = bleController.readCharacteristic(addr, svc, ch)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "ble_write" -> {
+                    val addr = args.optString("address", "")
+                    val svc = args.optString("service_uuid", "")
+                    val ch = args.optString("characteristic_uuid", "")
+                    val hex = args.optString("hex", "").takeIf { it.isNotBlank() }
+                    val utf8 = if (args.has("utf8") && !args.isNull("utf8")) args.optString("utf8") else null
+                    val withResp = args.optBoolean("with_response", true)
+                    val res = bleController.writeCharacteristic(addr, svc, ch, hex, utf8, withResp)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "ble_disconnect" -> {
+                    val addr = args.optString("address", "")
+                    val res = bleController.disconnect(addr)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "trigger_list" -> {
+                    val te = triggerEngine ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"TriggerEngine unavailable"}""", isError = true)
+                    ok(call, te.listJson().toString())
+                }
+                "trigger_add" -> {
+                    val te = triggerEngine ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"TriggerEngine unavailable"}""", isError = true)
+                    val res = te.addRule(args)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "trigger_remove" -> {
+                    val te = triggerEngine ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"TriggerEngine unavailable"}""", isError = true)
+                    val res = te.removeRule(args.optString("id", ""))
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+                "trigger_toggle" -> {
+                    val te = triggerEngine ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"TriggerEngine unavailable"}""", isError = true)
+                    val res = te.setEnabled(args.optString("id", ""), args.optBoolean("enabled", true))
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
+                }
+
                 "request_user_action" -> {
                     val validTargets = setOf(
-                        "accessibility", "notifications", "camera", "location",
+                        "accessibility", "notifications", "camera", "microphone", "bluetooth", "media_images", "location",
                         "battery", "post_notifications", "overlay", "install_packages",
                         "remote_lan", "remote_relay",
                         "wireless_adb", "aicore", "auto_blocker", "easy_setup",

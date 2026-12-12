@@ -24,6 +24,9 @@ class AgentNotificationListener : NotificationListenerService() {
 
         private val _recent = MutableStateFlow<List<NotificationItem>>(emptyList())
         val recent: StateFlow<List<NotificationItem>> = _recent.asStateFlow()
+
+        @Volatile
+        var onNotificationCallback: ((NotificationItem) -> Unit)? = null
     }
 
     override fun onListenerConnected() {
@@ -44,6 +47,9 @@ class AgentNotificationListener : NotificationListenerService() {
         val item = toItem(sbn)
         val updated = (listOf(item) + _recent.value.filterNot { it.key == item.key }).take(MAX_HISTORY)
         _recent.value = updated
+        if (item.packageName != packageName) {
+            runCatching { onNotificationCallback?.invoke(item) }
+        }
     }
 
     fun getCurrentNotifications(): List<NotificationItem> {

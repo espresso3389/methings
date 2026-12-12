@@ -201,6 +201,31 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun requestMicrophonePermission() = runOnUiThread {
+            requestRuntimePermissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        }
+
+        @JavascriptInterface
+        fun requestBluetoothPermission() = runOnUiThread {
+            val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            requestRuntimePermissions.launch(perms)
+        }
+
+        @JavascriptInterface
+        fun requestMediaImagesPermission() = runOnUiThread {
+            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_IMAGES
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            requestRuntimePermissions.launch(arrayOf(perm))
+        }
+
+        @JavascriptInterface
         fun requestLocationPermission() = runOnUiThread {
             requestRuntimePermissions.launch(
                 arrayOf(

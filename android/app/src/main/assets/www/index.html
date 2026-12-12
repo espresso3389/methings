@@ -3774,6 +3774,12 @@
         return { icon: '🔔', label: tr('perm_notif'), enabled: !!p.notifications, btn: tr('act_open_perm'), bridgeFn: 'openNotificationListenerSettings' };
       case 'camera':
         return { icon: '📷', label: tr('perm_camera'), enabled: !!p.camera, btn: tr('act_open_perm'), bridgeFn: 'requestCameraPermission' };
+      case 'microphone':
+        return { icon: '🎙️', label: currentLang() === 'ja' ? 'マイク（音声録音）' : 'Microphone (Audio)', enabled: !!p.microphone, btn: tr('act_open_perm'), bridgeFn: 'requestMicrophonePermission' };
+      case 'bluetooth':
+        return { icon: '📡', label: currentLang() === 'ja' ? 'Bluetooth / BLE' : 'Bluetooth / BLE', enabled: !!p.bluetooth, btn: tr('act_open_perm'), bridgeFn: 'requestBluetoothPermission' };
+      case 'media_images':
+        return { icon: '🖼️', label: currentLang() === 'ja' ? '写真・スクリーンショット' : 'Photos & Screenshots', enabled: !!p.media_images, btn: tr('act_open_perm'), bridgeFn: 'requestMediaImagesPermission' };
       case 'location':
         return { icon: '📍', label: tr('perm_loc'), enabled: !!p.location, btn: tr('act_open_perm'), bridgeFn: 'requestLocationPermission' };
       case 'battery':
@@ -4776,6 +4782,9 @@
       { key: 'accessibility', label: tr('perm_a11y'), ok: p.accessibility, fn: 'openAccessibilitySettings' },
       { key: 'notifications', label: tr('perm_notif'), ok: p.notifications, fn: 'openNotificationListenerSettings' },
       { key: 'camera', label: tr('perm_camera'), ok: p.camera, fn: 'requestCameraPermission' },
+      { key: 'microphone', label: currentLang() === 'ja' ? 'マイク（音声録音）' : 'Microphone (Audio)', ok: p.microphone, fn: 'requestMicrophonePermission' },
+      { key: 'bluetooth', label: currentLang() === 'ja' ? 'Bluetooth / BLE' : 'Bluetooth / BLE', ok: p.bluetooth, fn: 'requestBluetoothPermission' },
+      { key: 'media_images', label: currentLang() === 'ja' ? '写真・スクリーンショット' : 'Photos & Screenshots', ok: p.media_images, fn: 'requestMediaImagesPermission' },
       { key: 'location', label: tr('perm_loc'), ok: p.location, fn: 'requestLocationPermission' },
       { key: 'battery', label: tr('perm_battery'), ok: p.battery, fn: 'requestIgnoreBatteryOptimizations' },
       { key: 'post_notifications', label: tr('perm_post_notif'), ok: p.post_notifications, fn: 'requestPostNotificationsPermission' },

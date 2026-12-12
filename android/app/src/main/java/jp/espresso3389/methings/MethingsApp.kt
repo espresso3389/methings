@@ -12,6 +12,7 @@ import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.program.ProgramEngine
 import jp.espresso3389.methings.service.TermuxBootstrapManager
+import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
@@ -46,6 +47,8 @@ class MethingsApp : Application() {
         private set
     lateinit var remoteRelayController: RemoteRelayController
         private set
+    lateinit var triggerEngine: TriggerEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -75,5 +78,20 @@ class MethingsApp : Application() {
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
         programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore, termuxBootstrap)
         appUpdater = AppUpdater(this)
+        triggerEngine = TriggerEngine(
+            context = this,
+            onFirePrompt = { prompt, ruleName ->
+                agentRunner.sendUserMessage(prompt = prompt, sender = "@trigger:$ruleName")
+            },
+            onFireProgram = { programId ->
+                programEngine.runOnce(programId)
+            },
+            onFireNotify = { title, body ->
+                toolRegistry.deviceControlController.notifyUser(title = title, body = body, silent = true)
+            },
+        ).also {
+            toolRegistry.triggerEngine = it
+            it.start()
+        }
     }
 }
