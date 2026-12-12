@@ -1,4 +1,23 @@
-  /* Native phone speech and browser dictation */
+  /* Unified Voice Chat, STT & TTS (Web Browser + Android Native) */
+  const VOICE_PREFS_KEY = 'methings_voice_prefs';
+  const defaultVoicePrefs = () => ({
+    on_device: true,
+    voice: '',
+    rate: 1.0,
+    pitch: 1.0,
+    duration: 3,
+    wake_phrase: '',
+  });
+  let voicePrefs = defaultVoicePrefs();
+  try {
+    const saved = JSON.parse(localStorage.getItem(VOICE_PREFS_KEY) || '{}');
+    if (saved && typeof saved === 'object') voicePrefs = { ...voicePrefs, ...saved };
+  } catch (_) {}
+  function saveVoicePrefs(patch) {
+    voicePrefs = { ...voicePrefs, ...patch };
+    try { localStorage.setItem(VOICE_PREFS_KEY, JSON.stringify(voicePrefs)); } catch (_) {}
+  }
+
   async function speechTool(name, args = {}) {
     const result = await api('/tool', { method: 'POST', body: JSON.stringify({ name, arguments: args }) });
     const data = JSON.parse(result.text);
@@ -9,43 +28,435 @@
   function speechError(error) {
     const code = String(error?.message || '').split(': ').pop();
     const key = {
-      microphone_permission_required: 'voice_missing', on_device_unavailable: 'voice_unavailable',
-      foreground_required: 'voice_remote', agent_unavailable: 'agent_unavailable', session_changed: 'session_changed',
+      microphone_permission_required: 'voice_missing',
+      on_device_unavailable: 'voice_unavailable',
+      foreground_required: 'voice_remote',
+      agent_unavailable: 'agent_unavailable',
+      session_changed: 'session_changed',
     }[code];
     return key ? tr(key) : `${tr('voice_failed')} (${code})`;
   }
 
   const speechLanguage = () => currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+  const getWebSpeechRecog = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+
+  let autoTtsEnabled = false;
+  let spokenEntry = null;
+  let speechQueue = Promise.resolve();
+  let speechGeneration = 0;
+  let voiceRecog = null;
+  let voiceListening = false;
+  let webVoiceChatActive = false;
+  let webVoicePhase = 'idle'; // 'idle' | 'listening' | 'thinking' | 'speaking'
+  let webVoiceSession = '';
+  let pendingWebUtterances = 0;
+  let webResumeTimer = null;
+  let nativeVoiceSession = '';
+  let voiceBannerHideTimer = null;
+
+  try { autoTtsEnabled = localStorage.getItem('methings_auto_tts') === '1'; } catch (_) {}
+  function syncAutoTtsBtn() {
+    $('btnAutoTts')?.classList.toggle('tts-on', autoTtsEnabled || webVoiceChatActive);
+  }
+  syncAutoTtsBtn();
+
+  function getBrowserVoices() {
+    if (!window.speechSynthesis || typeof window.speechSynthesis.getVoices !== 'function') return [];
+    const list = window.speechSynthesis.getVoices() || [];
+    const langPrefix = speechLanguage().slice(0, 2).toLowerCase();
+    const matching = list.filter(v => String(v.lang || '').toLowerCase().startsWith(langPrefix));
+    return matching.length ? matching : list;
+  }
+
+  function buildWebUtterance(text, opts = {}) {
+    const Utter = window.SpeechSynthesisUtterance;
+    const u = new Utter(text);
+    u.lang = speechLanguage();
+    const rate = Number(opts.rate ?? voicePrefs.rate);
+    const pitch = Number(opts.pitch ?? voicePrefs.pitch);
+    if (Number.isFinite(rate) && rate >= 0.5 && rate <= 2.0) u.rate = rate;
+    if (Number.isFinite(pitch) && pitch >= 0.5 && pitch <= 2.0) u.pitch = pitch;
+    const wantedName = opts.voice ?? voicePrefs.voice;
+    if (wantedName) {
+      const found = (window.speechSynthesis?.getVoices?.() || []).find(v => v.name === wantedName);
+      if (found) u.voice = found;
+    }
+    return u;
+  }
+
+  function showVoiceBanner(msg, mode = 'listening', autoHideMs = 0) {
+    const b = $('voiceBanner');
+    const t = $('voiceBannerText');
+    const dot = $('voiceBannerDot');
+    const stopBtn = $('btnVoiceStop');
+    const intrBtn = $('btnVoiceInterrupt');
+    if (!b || !t) return;
+    if (voiceBannerHideTimer) { clearTimeout(voiceBannerHideTimer); voiceBannerHideTimer = null; }
+    // Back-compat: allow boolean second arg (true -> 'listening', false -> 'info')
+    const kind = mode === true ? 'listening' : mode === false ? 'info' : mode;
+    t.textContent = msg;
+    b.classList.remove('info', 'thinking', 'speaking');
+    if (kind === 'info' || kind === 'thinking' || kind === 'speaking') b.classList.add(kind);
+    b.classList.add('visible');
+    if (dot) dot.style.display = (kind === 'info') ? 'none' : '';
+    if (stopBtn) stopBtn.style.display = (kind === 'info') ? 'none' : '';
+    if (intrBtn) intrBtn.style.display = (kind === 'speaking' && webVoiceChatActive) ? '' : 'none';
+    if (autoHideMs > 0) {
+      voiceBannerHideTimer = setTimeout(() => b.classList.remove('visible'), autoHideMs);
+    }
+  }
+
+  function hideVoiceBanner() {
+    if (voiceBannerHideTimer) { clearTimeout(voiceBannerHideTimer); voiceBannerHideTimer = null; }
+    $('voiceBanner')?.classList.remove('visible', 'info', 'thinking', 'speaking');
+  }
+
+  function syncVoiceUi(st) {
+    const nativeLive = !!(st && st.status && st.status.voice_chat_active);
+    const live = nativeLive || webVoiceChatActive;
+    const btn = $('btnVoiceChat');
+    const lbl = $('btnVoiceChatLabel');
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.toggle('live', live);
+    }
+    if (lbl) lbl.textContent = live ? tr('voice_end') : tr('voice_chat');
+    if ($('btnVoiceMic')) $('btnVoiceMic').disabled = live;
+    syncAutoTtsBtn();
+    if (webVoiceChatActive) {
+      if (webVoiceSession && draftId && webVoiceSession !== draftId) {
+        stopWebVoiceChat();
+        return;
+      }
+      const running = !!(st && st.status && st.status.running);
+      if (webVoicePhase === 'thinking' && !running && pendingWebUtterances === 0) {
+        scheduleWebListenResume(450);
+      }
+    }
+  }
+
+  function scheduleWebListenResume(delayMs = 400) {
+    if (webResumeTimer) clearTimeout(webResumeTimer);
+    webResumeTimer = setTimeout(() => {
+      webResumeTimer = null;
+      if (!webVoiceChatActive) return;
+      if (uiState?.status?.running || pendingWebUtterances > 0) return;
+      listenWebTurn();
+    }, delayMs);
+  }
+
+  function stopWebVoiceChat(silent = false) {
+    webVoiceChatActive = false;
+    webVoicePhase = 'idle';
+    pendingWebUtterances = 0;
+    if (webResumeTimer) { clearTimeout(webResumeTimer); webResumeTimer = null; }
+    if (voiceRecog) {
+      const r = voiceRecog;
+      voiceRecog = null;
+      try { r.abort ? r.abort() : r.stop(); } catch (_) {}
+    }
+    voiceListening = false;
+    $('btnVoiceMic')?.classList.remove('voice-active');
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    if (!silent) hideVoiceBanner();
+    syncVoiceUi(uiState);
+  }
+
+  function interruptWebSpeech() {
+    if (!webVoiceChatActive) return;
+    pendingWebUtterances = 0;
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    if (!uiState?.status?.running) {
+      listenWebTurn();
+    } else {
+      webVoicePhase = 'thinking';
+      showVoiceBanner(`⏳ ${tr('voice_thinking')}`, 'thinking');
+    }
+  }
+
+  function listenWebTurn() {
+    if (!webVoiceChatActive) return;
+    const SR = getWebSpeechRecog();
+    if (!SR) {
+      stopWebVoiceChat(true);
+      showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
+      return;
+    }
+    if (voiceRecog) {
+      try { voiceRecog.abort ? voiceRecog.abort() : voiceRecog.stop(); } catch (_) {}
+      voiceRecog = null;
+    }
+    const recog = new SR();
+    voiceRecog = recog;
+    recog.lang = speechLanguage();
+    recog.interimResults = true;
+    recog.continuous = false;
+    const turnSession = draftId;
+    let finalTranscript = '';
+    let hadError = false;
+
+    recog.onstart = () => {
+      if (!webVoiceChatActive || voiceRecog !== recog) return;
+      voiceListening = true;
+      webVoicePhase = 'listening';
+      showVoiceBanner(`🎙 ${tr('voice_listening')}`, 'listening');
+    };
+    recog.onresult = (ev) => {
+      if (!webVoiceChatActive || voiceRecog !== recog) return;
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const txt = ev.results[i][0]?.transcript || '';
+        if (ev.results[i].isFinal) finalTranscript += txt;
+        else interim += txt;
+      }
+      const preview = (finalTranscript + interim).trim();
+      if (preview) showVoiceBanner(`🎙 ${preview}`, 'listening');
+    };
+    recog.onerror = (ev) => {
+      if (voiceRecog !== recog) return;
+      voiceListening = false;
+      const code = ev?.error || 'error';
+      if (code === 'aborted') return;
+      if (code === 'no-speech') {
+        if (webVoiceChatActive) scheduleWebListenResume(350);
+        return;
+      }
+      hadError = true;
+      const msg = (code === 'not-allowed' || code === 'service-not-allowed')
+        ? (currentLang() === 'ja' ? 'マイク権限が拒否されています（ブラウザ設定で許可してください）' : 'Microphone permission denied.')
+        : `${tr('voice_failed')} (${code})`;
+      stopWebVoiceChat(true);
+      showVoiceBanner(`🎤 ${msg}`, 'info', 4500);
+    };
+    recog.onend = () => {
+      if (voiceRecog === recog) voiceRecog = null;
+      voiceListening = false;
+      if (!webVoiceChatActive || hadError) return;
+      const spoken = finalTranscript.trim();
+      if (spoken && turnSession === draftId) {
+        webVoicePhase = 'thinking';
+        showVoiceBanner(`⏳ ${tr('voice_thinking')}`, 'thinking');
+        chatInput.value = spoken;
+        chatInput.dispatchEvent(new Event('input'));
+        sendPrompt();
+      } else if (webVoicePhase === 'listening') {
+        scheduleWebListenResume(350);
+      }
+    };
+    try {
+      recog.start();
+    } catch (e) {
+      stopWebVoiceChat(true);
+      showVoiceBanner(`🎤 ${e?.message || tr('voice_failed')}`, 'info', 4000);
+    }
+  }
+
+  function startWebVoiceChat() {
+    const SR = getWebSpeechRecog();
+    if (!SR) {
+      showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
+      return;
+    }
+    stopWebVoiceChat(true);
+    // Unlock browser TTS inside user gesture so subsequent streaming replies play without autoplay blocks
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    webVoiceSession = draftId;
+    webVoiceChatActive = true;
+    webVoicePhase = 'listening';
+    // Skip speaking historical entries before this session starts
+    const entries = uiState?.entries || [];
+    const lastAssistant = entries.findLast?.(e => e.role === 'ASSISTANT');
+    spokenEntry = lastAssistant ? { id: lastAssistant.id, offset: (lastAssistant.text || '').length } : null;
+    syncVoiceUi(uiState);
+    listenWebTurn();
+  }
+
   async function dictate(options) {
     if (voiceListening) return;
     nativeVoiceSession = draftId;
     voiceListening = true;
-    $('btnVoiceMic').classList.add('voice-active');
-    showVoiceBanner(tr('voice_wait'), false);
+    $('btnVoiceMic')?.classList.add('voice-active');
+    showVoiceBanner(tr('voice_wait'), 'info');
     try {
       const result = await speechTool('stt_listen', { ...options, chat_id: nativeVoiceSession });
       onDictation(result.text, '');
     } catch (err) { onDictation('', speechError(err)); }
   }
 
+  function startBrowserDictationOnce() {
+    const SR = getWebSpeechRecog();
+    if (!SR) {
+      showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
+      return;
+    }
+    if (voiceListening && voiceRecog) {
+      try { voiceRecog.stop(); } catch (_) {}
+      return;
+    }
+    voiceRecog = new SR();
+    voiceRecog.lang = speechLanguage();
+    voiceRecog.interimResults = true;
+    voiceRecog.continuous = false;
+    const voiceSession = draftId;
+    const baseText = chatInput.value ? chatInput.value + ' ' : '';
+    let finalTranscript = '';
+    voiceRecog.onstart = () => {
+      voiceListening = true;
+      $('btnVoiceMic')?.classList.add('voice-active');
+      showVoiceBanner(`🎤 ${tr('voice_listening')}`, 'listening');
+    };
+    voiceRecog.onresult = (ev) => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0]?.transcript || '';
+        if (ev.results[i].isFinal) finalTranscript += t;
+        else interim += t;
+      }
+      if (voiceSession !== draftId) return;
+      chatInput.value = (baseText + finalTranscript + interim).trimStart();
+      chatInput.dispatchEvent(new Event('input'));
+      chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    };
+    voiceRecog.onerror = (ev) => {
+      voiceListening = false;
+      $('btnVoiceMic')?.classList.remove('voice-active');
+      const code = ev?.error || 'error';
+      const msg = code === 'not-allowed'
+        ? (currentLang() === 'ja' ? '🎤 マイク権限が拒否されています（ブラウザ設定で許可してください）' : '🎤 Microphone permission denied.')
+        : code === 'no-speech'
+        ? (currentLang() === 'ja' ? '🎤 音声が検出されませんでした' : '🎤 No speech detected.')
+        : `🎤 Voice error: ${code}`;
+      showVoiceBanner(msg, 'info', 4000);
+    };
+    voiceRecog.onend = () => {
+      voiceListening = false;
+      $('btnVoiceMic')?.classList.remove('voice-active');
+      if (finalTranscript.trim()) {
+        hideVoiceBanner();
+        if (autoTtsEnabled && voiceSession === draftId) sendPrompt();
+      } else if ($('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
+        hideVoiceBanner();
+      }
+    };
+    try {
+      voiceRecog.start();
+    } catch (e) {
+      showVoiceBanner(`🎤 ${e?.message || tr('voice_failed')}`, 'info', 3500);
+    }
+  }
+
+  /* Voice Chat Button: 1-tap stop when active, sleek modal when idle */
   $('btnVoiceChat').onclick = async () => {
+    if (webVoiceChatActive) {
+      stopWebVoiceChat();
+      return;
+    }
+    if (uiState?.status?.voice_chat_active) {
+      await speechTool('voice_chat', { action: 'stop' }).catch(() => {});
+      pollOnce();
+      return;
+    }
     const sid = draftId;
+    const useWebVoice = !bridge() && !!getWebSpeechRecog();
+
+    if (useWebVoice) {
+      const hasSR = true;
+      openModal(`
+        <h3>🎙 ${esc(tr('voice_chat'))}</h3>
+        <p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('voice_web_info'))}</p>
+        ${!hasSR ? `<div class="muted" style="color:var(--amber);font-size:12px">⚠ ${esc(tr('voice_browser_unsupported'))}</div>` : ''}
+        <details class="voice-details">
+          <summary>⚙ ${esc(tr('voice_settings'))}</summary>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;gap:6px;align-items:end">
+              <label class="grow">${esc(tr('voice_name'))}<select id="speechVoice" class="field"></select></label>
+              <button class="btn outline" id="speechTest" style="padding:7px 10px;font-size:12px;flex-shrink:0" type="button">🔊 ${esc(tr('voice_test'))}</button>
+            </div>
+            <div class="btn-row">
+              <label class="grow">${esc(tr('voice_rate'))}
+                <input class="field" type="number" id="speech-rate" min="0.5" max="2" step="0.1" value="${esc(voicePrefs.rate)}"></label>
+              <label class="grow">${esc(tr('voice_pitch'))}
+                <input class="field" type="number" id="speech-pitch" min="0.5" max="2" step="0.1" value="${esc(voicePrefs.pitch)}"></label>
+            </div>
+          </div>
+        </details>
+        <div class="btn-row">
+          <button class="btn outline" id="speechClose">${esc(tr('close'))}</button>
+          <button class="btn outline" id="speechOnce" ${hasSR ? '' : 'disabled'}>${esc(tr('voice_once'))}</button>
+          <button class="btn primary grow" id="speechStart" ${hasSR ? '' : 'disabled'}>${esc(tr('voice_start'))}</button>
+        </div>
+      `);
+      const select = $('speechVoice');
+      const fillWebVoices = () => {
+        if (!select || !select.isConnected) return;
+        const voices = getBrowserVoices();
+        select.replaceChildren(new Option(tr('voice_default'), ''));
+        voices.forEach(v => select.add(new Option(`${v.name} (${v.lang})`, v.name)));
+        if (voicePrefs.voice && voices.some(v => v.name === voicePrefs.voice)) {
+          select.value = voicePrefs.voice;
+        }
+      };
+      fillWebVoices();
+      if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
+        const onVoices = () => fillWebVoices();
+        window.speechSynthesis.addEventListener('voiceschanged', onVoices, { once: true });
+      }
+      const readPrefs = () => ({
+        voice: select.value,
+        rate: Number($('speech-rate').value) || 1.0,
+        pitch: Number($('speech-pitch').value) || 1.0,
+      });
+      $('speechClose').onclick = closeModal;
+      $('speechTest').onclick = () => {
+        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+        const p = readPrefs();
+        saveVoicePrefs(p);
+        try {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(buildWebUtterance(tr('voice_test_sample'), p));
+        } catch (_) {}
+      };
+      $('speechOnce').onclick = () => {
+        saveVoicePrefs(readPrefs());
+        closeModal();
+        startBrowserDictationOnce();
+      };
+      $('speechStart').onclick = () => {
+        saveVoicePrefs(readPrefs());
+        closeModal();
+        startWebVoiceChat();
+      };
+      return;
+    }
+
+    /* Android Native WebView Voice Chat Modal */
     openModal(`
-      <h3>${esc(tr('voice_chat'))}</h3>
-      <p class="muted">${esc(tr('voice_info'))}</p>
-      <label><input id="speechLocal" type="checkbox" checked> ${esc(tr('voice_local'))}</label>
-      <div id="speechHint" class="muted" role="status"></div>
-      <label>${esc(tr('voice_name'))}<select id="speechVoice" class="field"></select></label>
-      <div class="btn-row">
-        ${['rate','pitch'].map(k => `<label class="grow">${esc(tr('voice_' + k))}
-          <input class="field" type="number" id="speech-${k}" min="0.5" max="2" step="0.1" value="1"></label>`).join('')}
-        <label class="grow">${esc(tr('voice_duration'))}<input class="field" type="number" id="speechMinutes" min="1" max="10" value="3"></label>
-      </div>
-      <input id="speechPhrase" class="field" placeholder="${esc(tr('voice_phrase'))}">
+      <h3>🎙 ${esc(tr('voice_chat'))}</h3>
+      <p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('voice_info'))}</p>
       <div id="speechStatus" role="status" class="muted">${esc(tr('loading'))}</div>
+      <details class="voice-details">
+        <summary>⚙ ${esc(tr('voice_settings'))}</summary>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <label><input id="speechLocal" type="checkbox" ${voicePrefs.on_device ? 'checked' : ''}> ${esc(tr('voice_local'))}</label>
+          <div id="speechHint" class="muted" role="status" style="font-size:11.5px"></div>
+          <label>${esc(tr('voice_name'))}<select id="speechVoice" class="field"></select></label>
+          <div class="btn-row">
+            ${['rate', 'pitch'].map(k => `<label class="grow">${esc(tr('voice_' + k))}
+              <input class="field" type="number" id="speech-${k}" min="0.5" max="2" step="0.1" value="${esc(voicePrefs[k])}"></label>`).join('')}
+            <label class="grow">${esc(tr('voice_duration'))}<input class="field" type="number" id="speechMinutes" min="1" max="10" value="${esc(voicePrefs.duration)}"></label>
+          </div>
+          <input id="speechPhrase" class="field" value="${esc(voicePrefs.wake_phrase)}" placeholder="${esc(tr('voice_phrase'))}">
+        </div>
+      </details>
       <div class="btn-row">
-        <button class="btn outline grow" id="speechClose">${esc(tr('close'))}</button>
-        <button class="btn outline grow" id="speechOnce" disabled>${esc(tr('voice_once'))}</button>
+        <button class="btn outline" id="speechClose">${esc(tr('close'))}</button>
+        <button class="btn outline" id="speechOnce" disabled>${esc(tr('voice_once'))}</button>
         <button class="btn primary grow" id="speechStart" disabled>${esc(tr('voice_start'))}</button>
       </div>`);
     const local = $('speechLocal'), select = $('speechVoice'), start = $('speechStart');
@@ -75,14 +486,24 @@
         select.replaceChildren(new Option(tr('voice_default'), ''));
         voices.filter(v => v.installed && (!local.checked || !v.network_required))
           .forEach(v => select.add(new Option(v.name, v.name)));
+        if (voicePrefs.voice && [...select.options].some(o => o.value === voicePrefs.voice)) {
+          select.value = voicePrefs.voice;
+        }
       };
       local.onchange = update;
       update();
-      const options = () => ({
-        language: speechLanguage(), on_device: local.checked, voice: select.value,
-        rate: Number($('speech-rate').value), pitch: Number($('speech-pitch').value),
-        wake_phrase: $('speechPhrase').value.trim(),
-      });
+      const options = () => {
+        const opts = {
+          language: speechLanguage(),
+          on_device: local.checked,
+          voice: select.value,
+          rate: Number($('speech-rate').value) || 1.0,
+          pitch: Number($('speech-pitch').value) || 1.0,
+          wake_phrase: $('speechPhrase').value.trim(),
+        };
+        saveVoicePrefs({ ...opts, duration: Number($('speechMinutes').value) || 3 });
+        return opts;
+      };
       once.onclick = () => {
         if (!current()) return closeModal();
         const args = options();
@@ -105,26 +526,15 @@
     } catch (err) { status.textContent = speechError(err); }
   };
 
-  let autoTtsEnabled = false;
-  let spokenEntry = null;
-  let speechQueue = Promise.resolve();
-  let speechGeneration = 0;
-  let voiceRecog = null;
-  let voiceListening = false;
-  try { autoTtsEnabled = localStorage.getItem('methings_auto_tts') === '1'; } catch (_) {}
-  function syncAutoTtsBtn() {
-    $('btnAutoTts')?.classList.toggle('tts-on', autoTtsEnabled);
-  }
-  syncAutoTtsBtn();
   function streamAutoSpeech(entries, initial) {
     const last = entries.at(-1);
-    const enabled = autoTtsEnabled && !initial && !uiState.status.voice_chat_active;
+    const shouldSpeak = (autoTtsEnabled || webVoiceChatActive) && !initial && !uiState.status.voice_chat_active;
     const assistant = entries.findLast(e => e.role === 'ASSISTANT');
     if (!assistant) { spokenEntry = null; return; }
     const clean = (assistant.text || '')
       .replace(/```[\s\S]*?(?:```|$)|\[\[(?:MEDIA_ATTACHMENT|SETTINGS_CARD):[\s\S]*?(?:\]\]|$)/g, ' ')
       .replace(/[#*_`>|~]/g, ' ').slice(0, 600);
-    if (!enabled) {
+    if (!shouldSpeak) {
       spokenEntry = { id: assistant.id, offset: clean.length };
       return;
     }
@@ -139,58 +549,69 @@
     const chunk = clean.slice(spokenEntry.offset, end).trim();
     spokenEntry.offset = end;
     if (!chunk) return;
-    if (!bridge() && window.speechSynthesis) {
-      const utterance = new SpeechSynthesisUtterance(chunk);
-      utterance.lang = speechLanguage();
+
+    if (!bridge() && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      const utterance = buildWebUtterance(chunk);
+      if (webVoiceChatActive) {
+        pendingWebUtterances++;
+        webVoicePhase = 'speaking';
+        showVoiceBanner(`🔊 ${tr('voice_speaking')}`, 'speaking');
+        const onDone = () => {
+          pendingWebUtterances = Math.max(0, pendingWebUtterances - 1);
+          if (webVoiceChatActive && pendingWebUtterances === 0 && !uiState?.status?.running) {
+            scheduleWebListenResume(400);
+          }
+        };
+        utterance.onend = onDone;
+        utterance.onerror = onDone;
+      }
       window.speechSynthesis.speak(utterance);
       return;
     }
     const generation = speechGeneration;
     speechQueue = speechQueue.then(() => {
       if (generation !== speechGeneration || !autoTtsEnabled || uiState.status.voice_chat_active) return;
-      return speechTool('tts_speak', { text: chunk, language: speechLanguage(), enqueue: true });
-    }).catch(err => showVoiceBanner(speechError(err), false, 4000));
+      return speechTool('tts_speak', {
+        text: chunk,
+        language: speechLanguage(),
+        voice: voicePrefs.voice || undefined,
+        rate: voicePrefs.rate,
+        pitch: voicePrefs.pitch,
+        enqueue: true,
+      });
+    }).catch(err => showVoiceBanner(speechError(err), 'info', 4000));
   }
+
   $('btnAutoTts')?.addEventListener('click', () => {
     speechGeneration++;
     autoTtsEnabled = !autoTtsEnabled;
     try { localStorage.setItem('methings_auto_tts', autoTtsEnabled ? '1' : '0'); } catch (_) {}
     syncAutoTtsBtn();
     if (!autoTtsEnabled && !uiState?.status?.voice_chat_active && bridge()) speechTool('tts_stop').catch(() => {});
-    if (!autoTtsEnabled && window.speechSynthesis) {
+    if (!autoTtsEnabled && !webVoiceChatActive && window.speechSynthesis) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
   });
-  let voiceBannerHideTimer = null;
-  function showVoiceBanner(msg, isListening = false, autoHideMs = 0) {
-    const b = $('voiceBanner');
-    const t = $('voiceBannerText');
-    const s = $('btnVoiceStop');
-    if (!b || !t) return;
-    if (voiceBannerHideTimer) { clearTimeout(voiceBannerHideTimer); voiceBannerHideTimer = null; }
-    t.textContent = msg;
-    b.classList.toggle('info', !isListening);
-    b.classList.add('visible');
-    if (s) s.style.display = isListening ? '' : 'none';
-    if (autoHideMs > 0) {
-      voiceBannerHideTimer = setTimeout(() => b.classList.remove('visible'), autoHideMs);
-    }
-  }
-  function hideVoiceBanner() {
-    $('voiceBanner')?.classList.remove('visible');
-  }
+
+  $('btnVoiceInterrupt')?.addEventListener('click', () => {
+    interruptWebSpeech();
+  });
+
   $('btnVoiceStop')?.addEventListener('click', () => {
+    if (webVoiceChatActive) {
+      stopWebVoiceChat();
+      return;
+    }
     if (voiceRecog) { try { voiceRecog.stop(); } catch (_) {} }
     hideVoiceBanner();
   });
 
-  let nativeVoiceSession = '';
   function onDictation(text, err) {
     voiceListening = false;
     $('btnVoiceMic')?.classList.remove('voice-active');
     if (nativeVoiceSession !== draftId) { hideVoiceBanner(); return; }
     if (err) {
-      showVoiceBanner(`🎤 ${err}`, false, 3500);
+      showVoiceBanner(`🎤 ${err}`, 'info', 3500);
       return;
     }
     hideVoiceBanner();
@@ -201,7 +622,7 @@
     chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
     if (autoTtsEnabled) sendPrompt();
     else chatInput.focus();
-  };
+  }
 
   $('btnVoiceMic')?.addEventListener('click', () => {
     const langTag = speechLanguage();
@@ -210,70 +631,8 @@
         bridge().requestMicrophonePermission();
         return;
       }
-      dictate({ language: langTag, on_device: true });
+      dictate({ language: langTag, on_device: voicePrefs.on_device });
       return;
     }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      showVoiceBanner(currentLang() === 'ja'
-        ? '🎤 このブラウザでは音声認識を利用できません（Chrome 推奨）'
-        : '🎤 Speech recognition is not supported in this browser (use Chrome).', false, 4500);
-      return;
-    }
-    if (voiceListening && voiceRecog) {
-      try { voiceRecog.stop(); } catch (_) {}
-      return;
-    }
-    voiceRecog = new SR();
-    voiceRecog.lang = langTag;
-    voiceRecog.interimResults = true;
-    voiceRecog.continuous = false;
-    const voiceSession = draftId;
-    const baseText = chatInput.value ? chatInput.value + ' ' : '';
-    let finalTranscript = '';
-    voiceRecog.onstart = () => {
-      voiceListening = true;
-      $('btnVoiceMic')?.classList.add('voice-active');
-      showVoiceBanner(currentLang() === 'ja'
-        ? '🎤 聞いています… 話し終わると入力されます'
-        : '🎤 Listening… Speak now (tap Stop to finish)', true);
-    };
-    voiceRecog.onresult = (ev) => {
-      let interim = '';
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const t = ev.results[i][0]?.transcript || '';
-        if (ev.results[i].isFinal) finalTranscript += t;
-        else interim += t;
-      }
-      if (voiceSession !== draftId) return;
-      chatInput.value = (baseText + finalTranscript + interim).trimStart();
-      chatInput.dispatchEvent(new Event('input'));
-      chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
-    };
-    voiceRecog.onerror = (ev) => {
-      voiceListening = false;
-      $('btnVoiceMic')?.classList.remove('voice-active');
-      const code = ev?.error || 'error';
-      const msg = code === 'not-allowed'
-        ? (currentLang() === 'ja' ? '🎤 マイク権限が拒否されています（ブラウザ設定で許可してください）' : '🎤 Microphone permission denied.')
-        : code === 'no-speech'
-        ? (currentLang() === 'ja' ? '🎤 音声が検出されませんでした' : '🎤 No speech detected.')
-        : `🎤 Voice error: ${code}`;
-      showVoiceBanner(msg, false, 4000);
-    };
-    voiceRecog.onend = () => {
-      voiceListening = false;
-      $('btnVoiceMic')?.classList.remove('voice-active');
-      if (finalTranscript.trim()) {
-        hideVoiceBanner();
-        if (autoTtsEnabled && voiceSession === draftId) sendPrompt();
-      } else if ($('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
-        hideVoiceBanner();
-      }
-    };
-    try {
-      voiceRecog.start();
-    } catch (e) {
-      showVoiceBanner(`🎤 ${e?.message || 'Could not start voice input'}`, false, 3500);
-    }
+    startBrowserDictationOnce();
   });

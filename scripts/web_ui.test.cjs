@@ -213,5 +213,43 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   entries[3].duration_ms = 1250;
   await poll();
   assert.equal(list.querySelector('.tool-group.open .tool-group-body .tool-duration').textContent, '1.25 s');
+
+  // Web browser voice chat mode (no Android bridge): must NOT call Android stt_status and must drive browser STT/TTS
+  state.status.voice_chat_active = false;
+  await poll();
+  const savedBridge = w.MethingsBridge;
+  w.MethingsBridge = undefined;
+  const spokenWeb = [];
+  let recogInstance = null;
+  w.SpeechRecognition = class {
+    start() { recogInstance = this; this.onstart?.(); }
+    stop() { this.onend?.(); }
+    abort() {}
+  };
+  w.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+  w.speechSynthesis = {
+    getVoices: () => [{ name: 'Browser JA', lang: 'ja-JP' }, { name: 'Browser EN', lang: 'en-US' }],
+    speak: (u) => { spokenWeb.push(u); u.onend?.(); },
+    cancel: () => {},
+  };
+  const speechCountBeforeWeb = speech.length;
+  await click('btnVoiceChat');
+  assert.equal(speech.length, speechCountBeforeWeb);
+  assert.equal(get('speechStart').disabled, false);
+  await click('speechStart');
+  assert.ok(recogInstance);
+  assert.equal(get('btnVoiceChat').classList.contains('live'), true);
+  recogInstance.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'web hello' } }] });
+  recogInstance.onend?.();
+  await tick();
+  assert.equal(sent.at(-1).prompt, 'web hello');
+  state.status.running = false;
+  entries = [...entries, { role: 'ASSISTANT', id: 28, text: 'Web reply works.' }];
+  await poll();
+  assert.equal(spokenWeb.at(-1)?.text, 'Web reply works.');
+  await click('btnVoiceChat');
+  assert.equal(get('btnVoiceChat').classList.contains('live'), false);
+  w.MethingsBridge = savedBridge;
+
   assert.deepEqual(errors, []);
 });

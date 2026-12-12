@@ -1267,6 +1267,12 @@ function renderE2eeLoaderHtml(sid) {
       '  window.SpeechRecognition=window.parent.SpeechRecognition||window.parent.webkitSpeechRecognition;' +
       '  window.webkitSpeechRecognition=window.SpeechRecognition;' +
       '}' +
+      'if(window.parent&&window.parent.speechSynthesis){' +
+      '  try{Object.defineProperty(window,"speechSynthesis",{get:function(){return window.parent.speechSynthesis;},configurable:true});}catch(_){}' +
+      '}' +
+      'if(window.parent&&window.parent.SpeechSynthesisUtterance){' +
+      '  window.SpeechSynthesisUtterance=window.parent.SpeechSynthesisUtterance;' +
+      '}' +
       'var origFetch=window.fetch;' +
       'window.fetch=function(i,init){' +
       '  var s=typeof i==="string"?i:(i&&i.url?i.url:"");' +

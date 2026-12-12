@@ -621,21 +621,72 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 6px 11px;
+      padding: 7px 11px;
       margin-bottom: 6px;
       border-radius: 10px;
       font-size: 12px;
       font-weight: 600;
-      background: rgba(239, 68, 68, 0.14);
-      border: 1px solid rgba(248, 113, 113, 0.4);
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.42);
       color: #fca5a5;
     }
     .voice-banner.visible { display: flex; }
-    .voice-banner.info {
+    .voice-banner.info, .voice-banner.thinking {
       background: var(--cyan-soft);
       border-color: rgba(34, 211, 238, 0.4);
       color: var(--cyan);
     }
+    .voice-banner.speaking {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.42);
+      color: var(--green);
+    }
+    .voice-banner-main {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+    .voice-banner-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .voice-banner-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .voice-chat-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .voice-chat-btn.live {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(248, 113, 113, 0.55);
+      color: #f87171;
+    }
+    .voice-details {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: var(--bg-soft);
+    }
+    .voice-details summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      user-select: none;
+    }
+    .voice-details[open] summary { margin-bottom: 8px; }
     .ws-live-stage {
       flex: 1;
       min-height: 0;
@@ -2215,8 +2266,14 @@
       <div class="composer-wrap">
         <div class="mention-popup" id="mentionPopup"></div>
         <div class="voice-banner" id="voiceBanner">
-          <span id="voiceBannerText">🎤 Listening...</span>
-          <button class="btn outline" style="padding:2px 8px;font-size:11px" id="btnVoiceStop" data-i18n="stop">Stop</button>
+          <div class="voice-banner-main">
+            <span class="dot running" id="voiceBannerDot" style="flex-shrink:0"></span>
+            <span class="voice-banner-text" id="voiceBannerText">🎤 Listening...</span>
+          </div>
+          <div class="voice-banner-actions">
+            <button class="btn outline" style="padding:2px 8px;font-size:11px;display:none" id="btnVoiceInterrupt" data-i18n="voice_interrupt">Interrupt</button>
+            <button class="btn outline" style="padding:2px 8px;font-size:11px" id="btnVoiceStop" data-i18n="stop">Stop</button>
+          </div>
         </div>
         <div class="md-draft-preview md" id="mdDraftPreview"></div>
         <div class="attach-preview" id="attachPreview">
@@ -2226,7 +2283,10 @@
         <div id="chatNotice" role="status"></div>
         <div style="display:flex;gap:8px;align-items:center">
           <button class="model-line" id="composerModel" style="flex:1;min-width:0" hidden></button>
-          <button class="btn outline" id="btnVoiceChat" style="padding:5px 10px;font-size:12px" data-i18n="voice_chat">Voice chat</button>
+          <button class="btn outline voice-chat-btn" id="btnVoiceChat">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+            <span id="btnVoiceChatLabel" data-i18n="voice_chat">Voice chat</span>
+          </button>
         </div>
         <div class="composer-box">
           <div class="composer-left">
