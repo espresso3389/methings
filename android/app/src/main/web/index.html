@@ -1737,8 +1737,9 @@
     .sess-main, .model-line { background:none; color:inherit; border:0; padding:0; cursor:pointer; }
     .sess-info { display:grid; min-width:0; gap:4px; }
     .sess-info small, .model-line { font-size:12px; color:var(--ink-muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-    .model-line { max-width:100%; display:block; padding:4px 8px; text-align:left; }
+    .model-line { max-width:100%; display:inline-block; padding:0; text-align:left; line-height:1.2; }
     .model-line:hover, .sess-main:hover { color:var(--accent); }
+    #btnAutoTts { display:none !important; }
     .sess-item { flex-shrink:0; }
     .sess-more { font-size:20px; }
     #chatNotice { font-size:12px; color:var(--amber); padding:4px 8px; }
@@ -1748,7 +1749,6 @@
         min-width:44px; min-height:44px;
       }
       .sess-item { padding:5px 6px 5px 12px; }
-      .model-line { min-height:34px; }
     }
 
     @media (max-width:600px) {
