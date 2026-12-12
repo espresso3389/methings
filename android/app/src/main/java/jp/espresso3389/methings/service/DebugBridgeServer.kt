@@ -160,6 +160,7 @@ class DebugBridgeServer(
         if (!running.compareAndSet(false, true)) return
         startAcceptLoop()
         app.remoteRelayController.restoreIfActive()
+        app.toolRegistry.localAdbController.startAutoReconnect()
     }
 
     private fun startAcceptLoop() {

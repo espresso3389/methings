@@ -6,6 +6,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -16,8 +20,11 @@ import io.github.muntashirakon.adb.android.AdbMdns
 import jp.espresso3389.methings.service.CliHarness
 import jp.espresso3389.methings.service.LinuxBackend
 import jp.espresso3389.methings.service.TermuxBootstrapManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -86,6 +93,52 @@ class LocalAdbController(private val context: Context) {
     @Volatile private var autoSetupError: String? = null
     private val setupLogLock = Any()
     private val autoSetupLogs = ArrayDeque<String>()
+    private val autoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var autoReconnectStarted: Boolean = false
+    @Volatile private var autoReconnectInFlight: Boolean = false
+
+    fun startAutoReconnect() {
+        if (autoReconnectStarted) return
+        autoReconnectStarted = true
+
+        // 1) Startup auto-reconnect (e.g. right after OTA restart)
+        autoScope.launch {
+            delay(1_500L)
+            tryQuietReconnect()
+        }
+
+        // 2) Wi-Fi return auto-reconnect
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    autoScope.launch {
+                        delay(2_500L)
+                        tryQuietReconnect()
+                    }
+                }
+            })
+        }
+    }
+
+    private suspend fun tryQuietReconnect() {
+        if (autoReconnectInFlight) return
+        if (!isEnabled() || !isPaired() || isConnected() || !isWifiConnected()) return
+        autoReconnectInFlight = true
+        val prevErr = lastError
+        try {
+            val res = connect(null)
+            if (res.isFailure) {
+                // Keep quiet on background auto-reconnect so we don't spam lastError when Wireless Debugging is OFF
+                lastError = prevErr
+            }
+        } finally {
+            autoReconnectInFlight = false
+        }
+    }
 
     private fun appendSetupLog(line: String) {
         val clean = line.trim()
@@ -912,10 +965,11 @@ class LocalAdbController(private val context: Context) {
         val autoBlockerOn = runCatching {
             Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
         }.getOrDefault(false)
-        val adbWifiOn = runCatching {
+        val adbWifiOn = connected || runCatching {
             Settings.Global.getInt(cr, "adb_wifi_enabled", 1) == 1
         }.getOrDefault(true)
         val unavailableReason = when {
+            connected -> null
             !enabled -> "Built-in Wireless ADB is disabled in me.things Settings."
             autoBlockerOn -> "Samsung Auto Blocker is ON (blocks Wireless Debugging)."
             !wifiOk -> "Wi-Fi is not connected (Android Wireless Debugging requires Wi-Fi)."
