@@ -49,11 +49,21 @@ class ToolRegistry(
     val scriptEngine: ScriptEngine = ScriptEngine(),
 ) {
     private var tts: TextToSpeech? = null
+    data class MediaAttachment(
+        val file: File,
+        val filename: String,
+        val mimeType: String,
+        val url: String,
+        val kind: String,
+    )
+
     @Volatile private var lastCaptureYawDeg: Double? = null
     @Volatile private var referenceImageBase64: String? = null
     @Volatile private var referenceImageName: String? = null
     @Volatile private var latestAttachmentText: String? = null
     @Volatile private var latestAttachmentName: String? = null
+    @Volatile private var latestAttachmentFile: MediaAttachment? = null
+    @Volatile var localBaseUrlProvider: (() -> String)? = null
     @Volatile var fastVisionFallback: (suspend (prompt: String, imageBase64Jpeg: String?) -> String)? = null
     private val jsLibDir: File = File(context.filesDir, "js_lib").apply { mkdirs() }
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
@@ -75,6 +85,7 @@ class ToolRegistry(
             referenceImageName = name
             latestAttachmentName = name
             latestAttachmentText = null
+            latestAttachmentFile = null
         }
     }
 
@@ -82,7 +93,48 @@ class ToolRegistry(
         if (!text.isNullOrBlank()) {
             latestAttachmentText = text
             latestAttachmentName = name
+            referenceImageBase64 = null
+            latestAttachmentFile = null
         }
+    }
+
+    fun setLatestAttachmentFile(file: File, filename: String, mimeType: String, url: String, kind: String) {
+        latestAttachmentFile = MediaAttachment(file, filename, mimeType, url, kind)
+        latestAttachmentName = filename
+        referenceImageBase64 = null
+        latestAttachmentText = null
+    }
+
+    private fun guessAttachmentMime(name: String): String {
+        return when (name.substringAfterLast('.', "").lowercase()) {
+            "mp3" -> "audio/mpeg"
+            "m4a", "aac" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "ogg", "oga" -> "audio/ogg"
+            "opus" -> "audio/opus"
+            "flac" -> "audio/flac"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "mkv" -> "video/x-matroska"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
+            "json" -> "application/json"
+            "txt", "md", "csv", "log" -> "text/plain"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun mediaKindFromMime(mime: String): String = when {
+        mime.startsWith("audio/", true) -> "audio"
+        mime.startsWith("video/", true) -> "video"
+        mime.startsWith("image/", true) -> "image"
+        else -> "file"
     }
 
     data class InstantSnapshot(
@@ -925,8 +977,11 @@ class ToolRegistry(
 
         tool(
             "attachment_get",
-            "Retrieve the latest image or text file attached by the user in chat directly via MCP (returns the image as an MCP image content block or text content — no local filesystem path needed).",
-            obj(),
+            "Retrieve the latest file, audio, video, image, or text attached by the user in chat directly via MCP (returns MCP image/audio/resource content block for files <= 8 MB plus a local download_url reachable via curl from Termux or Linux Terminal).",
+            obj(
+                "url" to prop("string", "Optional /files/... URL from a [[MEDIA_ATTACHMENT:...]] tag to retrieve a specific uploaded file"),
+                "filename" to prop("string", "Optional filename to retrieve a specific uploaded file"),
+            ),
         ),
 
         // --- Persistent Long-Term Memory ---
@@ -2289,10 +2344,84 @@ class ToolRegistry(
                 }
 
                 "attachment_get" -> {
+                    val reqUrl = args.optString("url", "").trim()
+                    val reqFilename = args.optString("filename", "").trim()
+                    val sharedDir = File(context.cacheDir, "shared_files")
+                    var targetMedia: MediaAttachment? = null
+                    if (reqUrl.startsWith("/files/")) {
+                        val safeName = reqUrl.removePrefix("/files/").substringAfterLast('/')
+                        val f = File(sharedDir, safeName)
+                        if (f.exists() && f.isFile) {
+                            val dispName = reqFilename.ifBlank { safeName.substringAfter('_', safeName) }
+                            val mime = guessAttachmentMime(dispName)
+                            val kind = mediaKindFromMime(mime)
+                            targetMedia = MediaAttachment(f, dispName, mime, "/files/$safeName", kind)
+                        }
+                    } else if (reqFilename.isNotBlank() && sharedDir.isDirectory) {
+                        val hit = sharedDir.listFiles()
+                            ?.filter { it.isFile && (it.name == reqFilename || it.name.endsWith("_$reqFilename")) }
+                            ?.maxByOrNull { it.lastModified() }
+                        if (hit != null) {
+                            val mime = guessAttachmentMime(reqFilename)
+                            val kind = mediaKindFromMime(mime)
+                            targetMedia = MediaAttachment(hit, reqFilename, mime, "/files/${hit.name}", kind)
+                        }
+                    } else {
+                        targetMedia = latestAttachmentFile?.takeIf { it.file.exists() }
+                    }
+
                     val img = referenceImageBase64
                     val txt = latestAttachmentText
                     val name = latestAttachmentName ?: referenceImageName ?: "attachment"
                     when {
+                        targetMedia != null -> {
+                            val size = targetMedia.file.length()
+                            val baseUrl = (localBaseUrlProvider?.invoke() ?: "http://127.0.0.1:33390").trimEnd('/')
+                            val downloadUrl = "$baseUrl${targetMedia.url}"
+                            val maxInlineBytes = 8L * 1024L * 1024L
+                            val b64 = if (size in 1..maxInlineBytes) {
+                                android.util.Base64.encodeToString(targetMedia.file.readBytes(), android.util.Base64.NO_WRAP)
+                            } else null
+                            val meta = JSONObject()
+                                .put("ok", true)
+                                .put("type", targetMedia.kind)
+                                .put("name", targetMedia.filename)
+                                .put("mime_type", targetMedia.mimeType)
+                                .put("size_bytes", size)
+                                .put("url", targetMedia.url)
+                                .put("download_url", downloadUrl)
+                                .put("inlined_mcp_media", b64 != null)
+                                .put(
+                                    "hint",
+                                    if (b64 != null) {
+                                        "Delivered via MCP content block. You can also download the raw file with: curl -fsSL \"$downloadUrl\" -o \"/tmp/${targetMedia.filename}\""
+                                    } else {
+                                        "File exceeds 8 MB MCP inline limit. Download it directly with: curl -fsSL \"$downloadUrl\" -o \"/tmp/${targetMedia.filename}\""
+                                    }
+                                )
+                                .toString()
+                            if (targetMedia.mimeType.startsWith("image/", true) && b64 != null) {
+                                ToolResult(
+                                    toolCallId = call.id,
+                                    toolName = call.name,
+                                    text = meta,
+                                    imageBase64Jpeg = b64,
+                                    mediaMimeType = targetMedia.mimeType,
+                                    isError = false,
+                                )
+                            } else {
+                                ToolResult(
+                                    toolCallId = call.id,
+                                    toolName = call.name,
+                                    text = meta,
+                                    mediaBase64 = b64,
+                                    mediaMimeType = targetMedia.mimeType,
+                                    mediaFilename = targetMedia.filename,
+                                    mediaUri = "file:///shared_files/${targetMedia.file.name}",
+                                    isError = false,
+                                )
+                            }
+                        }
                         !img.isNullOrBlank() -> ToolResult(
                             toolCallId = call.id,
                             toolName = call.name,

@@ -1096,14 +1096,15 @@ function renderE2eeLoaderHtml(sid) {
   };
 
   const blobCache = new Map();
-  window.__mtE2eeLoadImg = async function (img, origSrc) {
+  window.__mtE2eeLoadMedia = async function (el, origSrc) {
     if (!origSrc || !origSrc.startsWith('/') || origSrc.startsWith('//')) return;
-    if (img.dataset.e2eeLoaded === origSrc) return;
-    img.dataset.e2eeLoaded = origSrc;
+    if (el.dataset.e2eeLoaded === origSrc && (el.src || '').startsWith('blob:')) return;
+    el.dataset.e2eeLoaded = origSrc;
     try {
-      const isStatic = origSrc.startsWith('/icons/');
+      const isStatic = origSrc.startsWith('/icons/') || origSrc.startsWith('/files/') || origSrc.startsWith('/attachments/');
       if (isStatic && blobCache.has(origSrc)) {
-        img.src = blobCache.get(origSrc);
+        el.src = blobCache.get(origSrc);
+        if (el.tagName === 'AUDIO' || el.tagName === 'VIDEO') { try { el.load(); } catch (_) {} }
         return;
       }
       const r = await window.__mtE2eeFetch(origSrc);
@@ -1111,7 +1112,31 @@ function renderE2eeLoaderHtml(sid) {
       const blob = await r.blob();
       const objUrl = URL.createObjectURL(blob);
       if (isStatic) blobCache.set(origSrc, objUrl);
-      img.src = objUrl;
+      el.src = objUrl;
+      if (el.tagName === 'AUDIO' || el.tagName === 'VIDEO') { try { el.load(); } catch (_) {} }
+    } catch (_) {}
+  };
+  window.__mtE2eeLoadImg = window.__mtE2eeLoadMedia;
+  window.__mtE2eeOpenFile = async function (href, filename, isDownload) {
+    try {
+      let objUrl = blobCache.get(href);
+      if (!objUrl) {
+        const r = await window.__mtE2eeFetch(href);
+        if (!r.ok) return;
+        const blob = await r.blob();
+        objUrl = URL.createObjectURL(blob);
+        blobCache.set(href, objUrl);
+      }
+      if (isDownload) {
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename || href.split('/').pop() || 'download';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } else {
+        window.open(objUrl, '_blank', 'noopener');
+      }
     } catch (_) {}
   };
 
@@ -1125,13 +1150,24 @@ function renderE2eeLoaderHtml(sid) {
       '  if(s.startsWith("/")&&!s.startsWith("//"))return window.parent.__mtE2eeFetch(s,init);' +
       '  return origFetch.call(this,i,init);' +
       '};' +
-      'function patchImg(im){var s=im.getAttribute("src");if(s&&s.startsWith("/")&&!s.startsWith("//")){window.parent.__mtE2eeLoadImg(im,s);}}' +
+      'function patchMedia(el){var s=el.getAttribute("src");if(s&&s.startsWith("/")&&!s.startsWith("//")){window.parent.__mtE2eeLoadMedia(el,s);}}' +
+      'var SEL="img[src^=\\"/\\"],audio[src^=\\"/\\"],video[src^=\\"/\\"]";' +
+      'var TAGS={IMG:1,AUDIO:1,VIDEO:1};' +
       'var mo=new MutationObserver(function(ms){ms.forEach(function(m){' +
-      '  if(m.type==="attributes"&&m.target.tagName==="IMG")patchImg(m.target);' +
-      '  m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType!==1)return;if(n.tagName==="IMG")patchImg(n);n.querySelectorAll&&n.querySelectorAll("img[src^=\\"/\\"]").forEach(patchImg);});' +
+      '  if(m.type==="attributes"&&TAGS[m.target.tagName])patchMedia(m.target);' +
+      '  m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType!==1)return;if(TAGS[n.tagName])patchMedia(n);n.querySelectorAll&&n.querySelectorAll(SEL).forEach(patchMedia);});' +
       '});});' +
       'mo.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["src"]});' +
-      'document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll("img[src^=\\"/\\"]").forEach(patchImg);});' +
+      'document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll(SEL).forEach(patchMedia);});' +
+      'document.addEventListener("click",function(e){' +
+      '  var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;' +
+      '  if(!a)return;' +
+      '  var h=a.getAttribute("href")||"";' +
+      '  if(h.startsWith("/files/")||h.startsWith("/attachments/")){' +
+      '    e.preventDefault();' +
+      '    window.parent.__mtE2eeOpenFile(h,a.getAttribute("download")||"",a.hasAttribute("download"));' +
+      '  }' +
+      '},true);' +
       '})();<\\/script>';
     const headIdx = html.indexOf('<head>');
     html = headIdx !== -1 ? (html.slice(0, headIdx + 6) + hookScript + html.slice(headIdx + 6)) : (hookScript + html);

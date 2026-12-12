@@ -29,6 +29,10 @@ data class ToolResult(
     val text: String,
     val imageBase64Jpeg: String? = null,
     val isError: Boolean = false,
+    val mediaBase64: String? = null,
+    val mediaMimeType: String? = null,
+    val mediaFilename: String? = null,
+    val mediaUri: String? = null,
 )
 
 sealed class ConversationMessage {

@@ -80,6 +80,14 @@ class DebugBridgeServer(
     init {
         app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
         app.toolRegistry.appActionHandler = { action, args -> handleAppAction(action, args) }
+        app.toolRegistry.localBaseUrlProvider = {
+            val p = if (app.termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL) {
+                app.termuxBootstrap.getActiveAvfProxyPort()
+            } else {
+                port
+            }
+            "http://127.0.0.1:$p"
+        }
     }
 
     private fun generateToken(): String {
@@ -329,11 +337,13 @@ class DebugBridgeServer(
             mime.startsWith("image/", true) -> "image"
             else -> "file"
         }
+        val urlPath = "/files/$storedName"
+        app.toolRegistry.setLatestAttachmentFile(outFile, rawName, mime, urlPath, kind)
         return jsonResp(
             200,
             JSONObject().apply {
                 put("ok", true)
-                put("url", "/files/$storedName")
+                put("url", urlPath)
                 put("filename", rawName)
                 put("mime_type", mime)
                 put("size_bytes", outFile.length())
@@ -610,6 +620,27 @@ class DebugBridgeServer(
                             mimeType = "image/jpeg",
                             imageBase64Jpeg = it,
                         )
+                    }
+                    if (attachment == null && prompt.contains("[[MEDIA_ATTACHMENT:")) {
+                        runCatching {
+                            val marker = "[[MEDIA_ATTACHMENT:"
+                            val idx = prompt.lastIndexOf(marker)
+                            val end = if (idx >= 0) prompt.indexOf("]]", idx + marker.length) else -1
+                            if (idx >= 0 && end > idx) {
+                                val meta = JSONObject(prompt.substring(idx + marker.length, end))
+                                val u = meta.optString("url", "")
+                                if (u.startsWith("/files/")) {
+                                    val safeName = u.removePrefix("/files/").substringAfterLast('/')
+                                    val f = File(File(app.cacheDir, "shared_files"), safeName)
+                                    if (f.exists() && f.isFile) {
+                                        val fn = meta.optString("filename", safeName)
+                                        val mt = meta.optString("mime_type", guessMimeType(fn))
+                                        val kd = meta.optString("kind", "file")
+                                        app.toolRegistry.setLatestAttachmentFile(f, fn, mt, "/files/$safeName", kd)
+                                    }
+                                }
+                            }
+                        }
                     }
                     app.agentRunner.sendUserMessage(
                         prompt = prompt,
@@ -1375,7 +1406,29 @@ class DebugBridgeServer(
                         val content = JSONArray().apply {
                             put(JSONObject().put("type", "text").put("text", res.text))
                             if (res.imageBase64Jpeg != null) {
-                                put(JSONObject().put("type", "image").put("data", res.imageBase64Jpeg).put("mimeType", "image/jpeg"))
+                                put(JSONObject().put("type", "image").put("data", res.imageBase64Jpeg).put("mimeType", res.mediaMimeType ?: "image/jpeg"))
+                            } else if (res.mediaBase64 != null && res.mediaMimeType != null) {
+                                when {
+                                    res.mediaMimeType.startsWith("audio/", true) -> {
+                                        put(JSONObject().put("type", "audio").put("data", res.mediaBase64).put("mimeType", res.mediaMimeType))
+                                    }
+                                    res.mediaMimeType.startsWith("image/", true) -> {
+                                        put(JSONObject().put("type", "image").put("data", res.mediaBase64).put("mimeType", res.mediaMimeType))
+                                    }
+                                    else -> {
+                                        put(
+                                            JSONObject()
+                                                .put("type", "resource")
+                                                .put(
+                                                    "resource",
+                                                    JSONObject()
+                                                        .put("uri", res.mediaUri ?: "file:///attachment")
+                                                        .put("mimeType", res.mediaMimeType)
+                                                        .put("blob", res.mediaBase64)
+                                                )
+                                        )
+                                    }
+                                }
                             }
                         }
                         okRpc(JSONObject().put("content", content).put("isError", res.isError))
