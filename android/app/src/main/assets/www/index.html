@@ -194,6 +194,17 @@
       gap: 10px;
       margin: 4px 0;
     }
+    .inline-settings-card {
+      margin: 6px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .inline-settings-note {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding: 0 2px;
+    }
     .file-card-icon { font-size: 20px; flex-shrink: 0; }
     .file-card-info { flex: 1; min-width: 0; }
     .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3661,6 +3672,16 @@
     return null;
   }
 
+  function parseSettingsCard(e) {
+    if (!e || e.role !== 'TOOL' || !e.text) return null;
+    if (!e.text.includes('"settings_card"')) return null;
+    try {
+      const j = JSON.parse(e.text);
+      if (j && j.settings_card && j.card) return j;
+    } catch (_) {}
+    return null;
+  }
+
   function getActionBadgeMeta(target, st) {
     const p = st?.permissions || {};
     const r = st?.remote || {};
@@ -3709,13 +3730,20 @@
     const sid = uiState?.status?.active_session_id || '';
     const ready = isAgentReady(uiState);
     const hasActionBadges = entries.some((e) => !!parseActionBadge(e));
-    const capSig = hasActionBadges && uiState ? JSON.stringify([
+    const hasSettingsCards = entries.some((e) => !!parseSettingsCard(e));
+    const capSig = (hasActionBadges || hasSettingsCards) && uiState ? JSON.stringify([
       uiState.permissions,
       uiState.remote?.enabled, uiState.remote?.url,
-      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error,
+      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error, uiState.relay?.remaining_sec,
       uiState.adb?.ready, uiState.adb?.paired, uiState.adb?.last_error,
       uiState.aicore?.available, uiState.aicore?.downloading, uiState.aicore?.error,
       uiState.auto_blocker?.enabled,
+      hasSettingsCards ? uiState.termux : null,
+      hasSettingsCards ? uiState.app_update : null,
+      hasSettingsCards ? uiState.ui_prefs : null,
+      hasSettingsCards ? appUpdateInfo : null,
+      hasSettingsCards ? adbTestOutput : null,
+      hasSettingsCards ? aiCoreTestOutput : null,
       actionBadgeErrors,
     ]) : '';
     const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
@@ -3763,7 +3791,7 @@
     // (keep interactive action badges standalone so they are immediately clickable!)
     const blocks = [];
     for (const e of entries) {
-      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e)) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
           last.items.push(e);
@@ -3824,6 +3852,18 @@
     const renderSingleTool = (e) => {
       const act = parseActionBadge(e);
       if (act) return renderActionBadge(e, act);
+      const sc = parseSettingsCard(e);
+      if (sc && uiState) {
+        const cardHtml = renderSettingsCardComponent(sc.card, uiState);
+        if (cardHtml) {
+          return `
+            <div class="inline-settings-card" data-inline-card="${esc(sc.card)}">
+              ${sc.reason ? `<div class="inline-settings-note">${esc(sc.reason)}</div>` : ''}
+              ${cardHtml}
+            </div>
+          `;
+        }
+      }
       const fc = parseFileCard(e);
       if (fc) {
         const kb = fc.size_bytes >= 1048576
@@ -3970,6 +4010,11 @@
         pollOnce();
       };
     });
+    if (uiState) {
+      list.querySelectorAll('[data-inline-card]').forEach((cardEl) => {
+        bindSettingsContainer(cardEl, uiState);
+      });
+    }
     if (nearBottom) {
       list.scrollTop = list.scrollHeight;
     }
@@ -4278,12 +4323,22 @@
     };
   }
 
-  /* Settings & Setup Tab */
+  /* Settings & Setup Tab (modular independent card components) */
   let adbTestOutput = '';
   let adbShowPairForm = false;
   let aiCoreTestOutput = '';
   let appUpdateInfo = null;
   let appUpdateAutoChecked = false;
+
+  function renderSettingsCardComponent(cardId, st) {
+    if (!st) return '';
+    const cards = buildSettingsCards(st);
+    const raw = cards[cardId] || '';
+    if (!raw) return '';
+    // Scope all element IDs to data-sc so the same card can render in both Settings and Chat without ID collisions
+    return raw.replace(/\bid="([^"]+)"/g, 'data-sc="$1"');
+  }
+
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
@@ -4294,9 +4349,31 @@
     const up = st.ui_prefs || uiPrefsState;
     const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
-    if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
+    if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
     lastSettingsSig = sig;
 
+    const wrap = $('settingsContent');
+    const cards = buildSettingsCards(st);
+    wrap.innerHTML = [
+      cards.appearance,
+      cards.remote,
+      cards.adb,
+      cards.cli,
+      cards.aicore,
+      cards.permissions,
+      cards.ota,
+    ].join('\n');
+    bindSettingsContainer(wrap, st);
+  }
+
+  function buildSettingsCards(st) {
+    const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
+    const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
+    const ab = st.auto_blocker || { present: false, enabled: false };
+    const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
+    const up = st.ui_prefs || uiPrefsState;
     const t = st.termux;
     const p = st.permissions;
     const inst = new Set(t.installed_clis || []);
@@ -4722,14 +4799,7 @@
       </div>
     `;
 
-    const wrap = $('settingsContent');
-    wrap.innerHTML = `
-      ${langCardHtml}
-
-      ${remoteCardHtml}
-
-      ${adbCardHtml}
-
+    const cliCardHtml = `
       <div class="card">
         <div class="card-header">
           <div class="section-label">External CLI Harness</div>
@@ -4738,9 +4808,9 @@
         ${backendSwitcherHtml}
         ${harnessHtml}
       </div>
+    `;
 
-      ${aiCoreCardHtml}
-
+    const permsCardHtml = `
       <div class="card">
         <div class="section-label">Android Permissions</div>
         ${permItems.map((it) => `
@@ -4752,8 +4822,9 @@
           </div>
         `).join('')}
       </div>
+    `;
 
-      ${(() => {
+    const otaCardHtml = (() => {
         const curVer = st.status.app_version || '2.0';
         const phase = ota.phase || 'idle';
         const otaBusy = !!ota.busy;
@@ -4903,8 +4974,28 @@
             `}
           </div>
         `;
-      })()}
-    `;
+    })();
+
+    return {
+      appearance: langCardHtml,
+      remote: remoteCardHtml,
+      adb: adbCardHtml,
+      cli: cliCardHtml,
+      aicore: aiCoreCardHtml,
+      permissions: permsCardHtml,
+      ota: otaCardHtml,
+    };
+  }
+
+  function bindSettingsContainer(wrap, st) {
+    if (!wrap || !st) return;
+    const q = (id) => wrap.querySelector(`[data-sc="${id}"]`) || wrap.querySelector(`#${id}`);
+    const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
+    const t = st.termux || {};
+    const auth = new Set(t.authenticated_clis || []);
+    const refreshViews = () => { lastSettingsSig = ''; lastEntriesSig = null; pollOnce(); };
 
     wrap.querySelectorAll('[data-set-lang]').forEach((b) => {
       b.onclick = () => setLangPref(b.dataset.setLang);
@@ -4918,7 +5009,7 @@
     wrap.querySelectorAll('[data-set-fscale]').forEach((b) => {
       b.onclick = () => saveUiPrefs({ font_scale: parseFloat(b.dataset.setFscale) });
     });
-    if ($('btnClearCustomCss')) $('btnClearCustomCss').onclick = () => saveUiPrefs({ custom_css: '' });
+    if (q('btnClearCustomCss')) q('btnClearCustomCss').onclick = () => saveUiPrefs({ custom_css: '' });
 
     const showQrModal = (title, url, qrSrc) => {
       openModal(`
@@ -4941,8 +5032,8 @@
 
     // Bind App OTA Update actions
     const runAppUpdateCheck = async (showSpinner = true) => {
-      const btn = $('btnAppUpdCheck');
-      const box = $('appUpdStatus');
+      const btn = q('btnAppUpdCheck');
+      const box = q('appUpdStatus');
       if (showSpinner && btn) { btn.disabled = true; btn.textContent = tr('checking'); }
       try {
         const res = await api('/ui/app_update/check', { method: 'POST' });
@@ -4950,15 +5041,15 @@
         if (!res.ok) {
           if (box) box.textContent = tr('upd_check_err', { err: res.error || 'unknown' });
         } else {
-          lastSettingsSig = '';
+          lastSettingsSig = ''; lastEntriesSig = null;
           if (uiState) renderSettings(uiState, true);
         }
       } catch (e) {
         if (box) box.textContent = tr('upd_check_fail', { err: e.message });
       } finally {
-        if (showSpinner && $('btnAppUpdCheck')) {
-          $('btnAppUpdCheck').disabled = false;
-          $('btnAppUpdCheck').textContent = tr('check_updates');
+        if (showSpinner && q('btnAppUpdCheck')) {
+          q('btnAppUpdCheck').disabled = false;
+          q('btnAppUpdCheck').textContent = tr('check_updates');
         }
       }
     };
@@ -4966,70 +5057,70 @@
       appUpdateAutoChecked = true;
       runAppUpdateCheck(false);
     }
-    if ($('btnAppUpdCheck')) $('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
-    if ($('btnAppUpdReset')) $('btnAppUpdReset').onclick = async () => {
-      $('btnAppUpdReset').disabled = true;
+    if (q('btnAppUpdCheck')) q('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
+    if (q('btnAppUpdReset')) q('btnAppUpdReset').onclick = async () => {
+      q('btnAppUpdReset').disabled = true;
       await api('/ui/app_update/reset', { method: 'POST' }).catch(() => {});
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAppUpdReopen')) $('btnAppUpdReopen').onclick = async () => {
-      $('btnAppUpdReopen').disabled = true;
+    if (q('btnAppUpdReopen')) q('btnAppUpdReopen').onclick = async () => {
+      q('btnAppUpdReopen').disabled = true;
       await api('/ui/app_update/reopen_installer', { method: 'POST' }).catch(() => {});
-      setTimeout(() => { if ($('btnAppUpdReopen')) $('btnAppUpdReopen').disabled = false; }, 1000);
-      lastSettingsSig = '';
+      setTimeout(() => { if (q('btnAppUpdReopen')) q('btnAppUpdReopen').disabled = false; }, 1000);
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAppUpdInstall')) $('btnAppUpdInstall').onclick = async () => {
-      const btn = $('btnAppUpdInstall');
+    if (q('btnAppUpdInstall')) q('btnAppUpdInstall').onclick = async () => {
+      const btn = q('btnAppUpdInstall');
       if (btn) { btn.disabled = true; btn.textContent = tr('checking'); }
       try {
         await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
       } catch (e) {
-        if ($('appUpdStatus')) {
-          $('appUpdStatus').style.display = 'block';
-          $('appUpdStatus').className = 'ota-err-box';
-          $('appUpdStatus').textContent = tr('upd_fail', { err: e.message });
+        if (q('appUpdStatus')) {
+          q('appUpdStatus').style.display = 'block';
+          q('appUpdStatus').className = 'ota-err-box';
+          q('appUpdStatus').textContent = tr('upd_fail', { err: e.message });
         }
       }
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
 
     // Bind Remote Access actions
-    if ($('btnShowLanQr')) $('btnShowLanQr').onclick = () => {
+    if (q('btnShowLanQr')) q('btnShowLanQr').onclick = () => {
       showQrModal(tr('lan_qr_title'), r.url, `/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}`);
     };
-    if ($('btnShowRelayQr')) $('btnShowRelayQr').onclick = () => {
+    if (q('btnShowRelayQr')) q('btnShowRelayQr').onclick = () => {
       showQrModal(tr('relay_qr_title'), rl.url, `/ui/remote_qr.svg?target=relay&t=${encodeURIComponent(rl.session_id || '')}`);
     };
-    if ($('btnCopyRelayUrl')) $('btnCopyRelayUrl').onclick = () => {
+    if (q('btnCopyRelayUrl')) q('btnCopyRelayUrl').onclick = () => {
       if (rl.url) {
         navigator.clipboard?.writeText(rl.url).catch(() => {});
-        const btn = $('btnCopyRelayUrl');
+        const btn = q('btnCopyRelayUrl');
         btn.textContent = tr('copied_url');
-        setTimeout(() => { if ($('btnCopyRelayUrl')) $('btnCopyRelayUrl').textContent = tr('copy_url'); }, 1500);
+        setTimeout(() => { if (q('btnCopyRelayUrl')) q('btnCopyRelayUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
-    if ($('btnRelayStart')) $('btnRelayStart').onclick = async () => {
-      $('btnRelayStart').disabled = true;
+    if (q('btnRelayStart')) q('btnRelayStart').onclick = async () => {
+      q('btnRelayStart').disabled = true;
       await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnRelayStop')) $('btnRelayStop').onclick = async () => {
-      $('btnRelayStop').disabled = true;
+    if (q('btnRelayStop')) q('btnRelayStop').onclick = async () => {
+      q('btnRelayStop').disabled = true;
       await api('/ui/relay/stop', { method: 'POST' });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnToggleRemote')) $('btnToggleRemote').onclick = async () => {
-      $('btnToggleRemote').disabled = true;
+    if (q('btnToggleRemote')) q('btnToggleRemote').onclick = async () => {
+      q('btnToggleRemote').disabled = true;
       await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: !r.enabled }) });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnRotateToken')) $('btnRotateToken').onclick = () => {
+    if (q('btnRotateToken')) q('btnRotateToken').onclick = () => {
       openModal(`
         <h3>${esc(tr('rot_tok_h3'))}</h3>
         <p class="muted">${esc(tr('rot_tok_desc'))}</p>
@@ -5041,102 +5132,94 @@
       $('cfRotTok').onclick = async () => {
         closeModal();
         await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ rotate_token: true }) });
-        lastSettingsSig = '';
+        lastSettingsSig = ''; lastEntriesSig = null;
         pollOnce();
       };
     };
-    if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').onclick = () => {
+    if (q('btnCopyRemoteUrl')) q('btnCopyRemoteUrl').onclick = () => {
       if (r.url) {
         navigator.clipboard?.writeText(r.url).catch(() => {});
-        const btn = $('btnCopyRemoteUrl');
+        const btn = q('btnCopyRemoteUrl');
         btn.textContent = tr('copied_url');
-        setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = tr('copy_url'); }, 1500);
-      }
-    };
-    if ($('btnCopyTsUrl')) $('btnCopyTsUrl').onclick = () => {
-      if (ts.url) {
-        navigator.clipboard?.writeText(ts.url).catch(() => {});
-        const btn = $('btnCopyTsUrl');
-        btn.textContent = tr('copied_url');
-        setTimeout(() => { if ($('btnCopyTsUrl')) $('btnCopyTsUrl').textContent = tr('copy_url'); }, 1500);
+        setTimeout(() => { if (q('btnCopyRemoteUrl')) q('btnCopyRemoteUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
 
     // Bind Built-in Wireless ADB actions
-    if ($('btnOpenAutoBlocker')) $('btnOpenAutoBlocker').onclick = () => openAutoBlockerUi();
-    if ($('btnAdbAutoSetup')) $('btnAdbAutoSetup').onclick = () => openSetupWizard();
-    if ($('btnAdbOpenDev')) $('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
-    if ($('btnAdbShowPair')) $('btnAdbShowPair').onclick = async () => {
+    if (q('btnOpenAutoBlocker')) q('btnOpenAutoBlocker').onclick = () => openAutoBlockerUi();
+    if (q('btnAdbAutoSetup')) q('btnAdbAutoSetup').onclick = () => openSetupWizard();
+    if (q('btnAdbOpenDev')) q('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
+    if (q('btnAdbShowPair')) q('btnAdbShowPair').onclick = async () => {
       adbShowPairForm = true;
       await api('/ui/adb/discovery', { method: 'POST', body: JSON.stringify({ start: true }) });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAdbCancelPair')) $('btnAdbCancelPair').onclick = () => {
+    if (q('btnAdbCancelPair')) q('btnAdbCancelPair').onclick = () => {
       adbShowPairForm = false;
       api('/ui/adb/discovery', { method: 'POST', body: JSON.stringify({ start: false }) });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAdbPair')) $('btnAdbPair').onclick = async () => {
-      const port = parseInt(($('adbPairPort')?.value || '').trim(), 10) || 0;
-      const code = ($('adbPairCode')?.value || '').trim();
-      $('adbPairPort')?.blur();
-      $('adbPairCode')?.blur();
-      $('btnAdbPair').disabled = true;
-      $('btnAdbPair').textContent = tr('running_dots');
+    if (q('btnAdbPair')) q('btnAdbPair').onclick = async () => {
+      const port = parseInt((q('adbPairPort')?.value || '').trim(), 10) || 0;
+      const code = (q('adbPairCode')?.value || '').trim();
+      q('adbPairPort')?.blur();
+      q('adbPairCode')?.blur();
+      q('btnAdbPair').disabled = true;
+      q('btnAdbPair').textContent = tr('running_dots');
       const r = await api('/ui/adb/pair', { method: 'POST', body: JSON.stringify({ port, code }) });
       adbTestOutput = r.ok ? (r.message || 'Paired!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
       if (r.ok) adbShowPairForm = false;
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAdbConnect')) $('btnAdbConnect').onclick = async () => {
-      $('btnAdbConnect').disabled = true;
-      $('btnAdbConnect').textContent = tr('running_dots');
+    if (q('btnAdbConnect')) q('btnAdbConnect').onclick = async () => {
+      q('btnAdbConnect').disabled = true;
+      q('btnAdbConnect').textContent = tr('running_dots');
       const r = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
       adbTestOutput = r.ok ? (r.message || 'Connected!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAdbDisconnect')) $('btnAdbDisconnect').onclick = async () => {
+    if (q('btnAdbDisconnect')) q('btnAdbDisconnect').onclick = async () => {
       await api('/ui/adb/disconnect', { method: 'POST' });
       adbTestOutput = '';
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAdbToggle')) $('btnAdbToggle').onclick = async () => {
+    if (q('btnAdbToggle')) q('btnAdbToggle').onclick = async () => {
       await api('/ui/adb/config', { method: 'POST', body: JSON.stringify({ enabled: !adb.enabled }) });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAdbTest')) $('btnAdbTest').onclick = async () => {
-      $('btnAdbTest').disabled = true;
-      $('btnAdbTest').textContent = tr('running_dots');
+    if (q('btnAdbTest')) q('btnAdbTest').onclick = async () => {
+      q('btnAdbTest').disabled = true;
+      q('btnAdbTest').textContent = tr('running_dots');
       const r = await api('/ui/adb/test', { method: 'POST' });
       adbTestOutput = r.ok ? (r.stdout || 'OK').trim() : (`ERROR: ${r.error || r.stderr || JSON.stringify(r)}`);
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
 
-    if ($('btnAcRefresh')) $('btnAcRefresh').onclick = async () => {
-      $('btnAcRefresh').disabled = true;
+    if (q('btnAcRefresh')) q('btnAcRefresh').onclick = async () => {
+      q('btnAcRefresh').disabled = true;
       await api('/ui/aicore/status', { method: 'POST' });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAcDownload')) $('btnAcDownload').onclick = async () => {
-      $('btnAcDownload').disabled = true;
+    if (q('btnAcDownload')) q('btnAcDownload').onclick = async () => {
+      q('btnAcDownload').disabled = true;
       await api('/ui/aicore/download', { method: 'POST' });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnAcTest')) $('btnAcTest').onclick = async () => {
-      $('btnAcTest').disabled = true;
-      $('btnAcTest').textContent = tr('running_dots');
+    if (q('btnAcTest')) q('btnAcTest').onclick = async () => {
+      q('btnAcTest').disabled = true;
+      q('btnAcTest').textContent = tr('running_dots');
       const res = await api('/ui/aicore/test', { method: 'POST', body: JSON.stringify({}) });
       aiCoreTestOutput = res.ok ? `[${res.duration_ms}ms] ${res.text}` : (`ERROR: ${res.error || JSON.stringify(res)}`);
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
 
@@ -5144,60 +5227,60 @@
     wrap.querySelectorAll('[data-set-backend]').forEach((b) => {
       b.onclick = async () => {
         await api('/ui/linux/backend', { method: 'POST', body: JSON.stringify({ backend: b.dataset.setBackend }) });
-        lastSettingsSig = '';
+        lastSettingsSig = ''; lastEntriesSig = null;
         pollOnce();
       };
     });
-    if ($('btnAvfCopyOpen')) $('btnAvfCopyOpen').onclick = async () => {
+    if (q('btnAvfCopyOpen')) q('btnAvfCopyOpen').onclick = async () => {
       navigator.clipboard?.writeText(t.avf_setup_cmd || '').catch(() => {});
       await api('/ui/linux/avf_open_terminal', { method: 'POST' });
     };
-    if ($('btnAvfProbe')) $('btnAvfProbe').onclick = async () => {
-      $('btnAvfProbe').disabled = true;
-      $('btnAvfProbe').textContent = tr('checking');
+    if (q('btnAvfProbe')) q('btnAvfProbe').onclick = async () => {
+      q('btnAvfProbe').disabled = true;
+      q('btnAvfProbe').textContent = tr('checking');
       await api('/ui/linux/avf_probe', { method: 'POST' });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnSubmitAuthCode')) $('btnSubmitAuthCode').onclick = async () => {
-      const inp = $('authCodeInput');
+    if (q('btnSubmitAuthCode')) q('btnSubmitAuthCode').onclick = async () => {
+      const inp = q('authCodeInput');
       const code = inp ? inp.value.trim() : '';
       if (!code) return;
-      const cid = $('btnSubmitAuthCode').dataset.authCli;
+      const cid = q('btnSubmitAuthCode').dataset.authCli;
       if (inp) inp.blur();
-      $('btnSubmitAuthCode').disabled = true;
-      $('btnSubmitAuthCode').textContent = tr('auth_verifying_title');
+      q('btnSubmitAuthCode').disabled = true;
+      q('btnSubmitAuthCode').textContent = tr('auth_verifying_title');
       if (uiState && uiState.termux) {
         uiState.termux.auth_code_submitted = true;
         renderSettings(uiState, true);
       }
       await api('/ui/cli/submit_code', { method: 'POST', body: JSON.stringify({ cli: cid, code }) });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnCancelAuth')) $('btnCancelAuth').onclick = async () => {
+    if (q('btnCancelAuth')) q('btnCancelAuth').onclick = async () => {
       await api('/ui/cli/cancel_auth', { method: 'POST' });
-      lastSettingsSig = '';
+      lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };
-    if ($('btnReopenAuthUrl')) $('btnReopenAuthUrl').onclick = () => {
+    if (q('btnReopenAuthUrl')) q('btnReopenAuthUrl').onclick = () => {
       if (t.pending_auth_url) {
         if (bridge()?.openUrl) bridge().openUrl(t.pending_auth_url);
         else window.open(t.pending_auth_url, '_blank');
       }
     };
-    if ($('tDlApk')) $('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
-    if ($('tGrantRun')) $('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
-    if ($('tCopyOpen')) $('tCopyOpen').onclick = () => {
+    if (q('tDlApk')) q('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
+    if (q('tGrantRun')) q('tGrantRun').onclick = () => bridge()?.requestRunCommandPermission();
+    if (q('tCopyOpen')) q('tCopyOpen').onclick = () => {
       navigator.clipboard?.writeText(t.enable_cmd).catch(() => {});
       bridge()?.copyAndOpenTermux(t.enable_cmd);
     };
-    if ($('tMarkExt')) $('tMarkExt').onclick = () => api('/ui/termux/mark_external_apps', { method: 'POST' });
-    if ($('tInstallBase')) $('tInstallBase').onclick = () => api('/ui/termux/install_base', { method: 'POST' });
-    if ($('tCancelJob')) $('tCancelJob').onclick = () => api('/ui/cli/cancel_job', { method: 'POST' });
-    if ($('tCheckUpd')) $('tCheckUpd').onclick = () => api('/ui/cli/check_updates', { method: 'POST' });
-    if ($('tUpdAll')) $('tUpdAll').onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) });
-    if ($('btnWebGuide')) $('btnWebGuide').onclick = () => bridge()?.openUrl('https://methings.org/');
+    if (q('tMarkExt')) q('tMarkExt').onclick = () => api('/ui/termux/mark_external_apps', { method: 'POST' });
+    if (q('tInstallBase')) q('tInstallBase').onclick = () => api('/ui/termux/install_base', { method: 'POST' });
+    if (q('tCancelJob')) q('tCancelJob').onclick = () => api('/ui/cli/cancel_job', { method: 'POST' });
+    if (q('tCheckUpd')) q('tCheckUpd').onclick = () => api('/ui/cli/check_updates', { method: 'POST' });
+    if (q('tUpdAll')) q('tUpdAll').onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) });
+    if (q('btnWebGuide')) q('btnWebGuide').onclick = () => bridge()?.openUrl('https://methings.org/');
 
     wrap.querySelectorAll('[data-bridge]').forEach((b) => {
       b.onclick = () => bridge()?.[b.dataset.bridge]?.();

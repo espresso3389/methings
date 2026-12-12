@@ -1893,6 +1893,21 @@ class DebugBridgeServer(
                     }
                 }
 
+                "show_settings_card" -> {
+                    val validCards = setOf("appearance", "remote", "adb", "cli", "aicore", "permissions", "ota")
+                    val card = args.optString("card", "").trim().lowercase()
+                    if (card !in validCards) {
+                        return JSONObject().put("ok", false).put("error", "Unknown card '$card'. Valid: ${validCards.joinToString(",")}")
+                    }
+                    val reason = args.optString("reason", "").trim()
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("settings_card", true)
+                        put("card", card)
+                        put("reason", reason)
+                    }
+                }
+
                 else -> JSONObject().put("ok", false).put("error", "Unknown app action: $action")
             }
         } catch (e: Exception) {

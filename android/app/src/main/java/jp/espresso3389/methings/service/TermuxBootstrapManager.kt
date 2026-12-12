@@ -137,8 +137,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-15"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-15 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-16"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-16 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -150,7 +150,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
 ## Core Rules (Speed & Efficiency First!)
 - **Zero-Friction Permissions & Features**: Call `device_capabilities_status` to check all Android permissions (`camera`, `accessibility`, `notifications`, `location`, `battery`, `post_notifications`, `overlay`, `install_packages`), Settings features (`remote_lan`, `remote_relay`, `wireless_adb`, `aicore`), and Samsung `auto_blocker`. If any required permission/feature is OFF (or `auto_blocker.enabled` is true on Galaxy), **call `request_user_action(target, reason)`** instead of telling the user to open Settings manually — it displays an inline 1-tap button directly in the chat!
-- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and send downloadable files directly into chat (`chat_send_file`).
+- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `adb`, `cli`, `aicore`, `permissions`, `ota`), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and send downloadable files directly into chat (`chat_send_file`).
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
 - **NEVER call `read_file` on images already returned by MCP tools!** Tools like `camera_capture`, `camera_stitch`, `robot_drive_leg`, `slam_map`, and `attachment_get` ALREADY deliver the JPEG image directly inside the MCP response. Calling `read_file` on `saved_path` wastes 20–45 seconds per turn!
 - **Skip intermediate `update_steps` calls** during active robot search/driving — keep driving continuously and report once finished.

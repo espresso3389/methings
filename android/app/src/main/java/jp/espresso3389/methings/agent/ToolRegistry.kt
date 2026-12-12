@@ -436,6 +436,15 @@ class ToolRegistry(
             ),
             listOf("filename"),
         ),
+        tool(
+            "show_settings_card",
+            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'remote' (E2EE relay & LAN), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
+            obj(
+                "card" to prop("string", "Card id: 'appearance', 'remote', 'adb', 'cli', 'aicore', 'permissions', or 'ota'."),
+                "reason" to prop("string", "Optional short note shown above the inline card."),
+            ),
+            listOf("card"),
+        ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
             "serial_list",
@@ -1156,7 +1165,7 @@ class ToolRegistry(
                 "ui_prefs_get", "ui_customize",
                 "program_list", "program_save", "program_run", "program_stop", "program_delete",
                 "session_list", "session_read", "session_create", "session_rename", "session_delete",
-                "cli_status", "cli_manage", "app_update_check", "chat_send_file" -> {
+                "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card" -> {
                     val handler = appActionHandler
                         ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"app action handler unavailable"}""", isError = true)
                     val res = handler(call.name, args)
