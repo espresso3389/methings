@@ -660,18 +660,27 @@
       flex-shrink: 0;
     }
     .voice-chat-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: none;
+      padding: 0;
+      background: var(--ink);
+      color: var(--bg);
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 5px 10px;
-      font-size: 12px;
-      border-radius: 999px;
-      white-space: nowrap;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.12s ease, background 0.15s ease;
     }
+    .voice-chat-btn:hover { opacity: 0.88; }
+    .voice-chat-btn:active { transform: scale(0.94); }
+    .voice-chat-btn svg { width: 18px; height: 18px; pointer-events: none; }
     .voice-chat-btn.live {
-      background: rgba(239, 68, 68, 0.14);
-      border-color: rgba(248, 113, 113, 0.55);
-      color: #f87171;
+      background: #ef4444;
+      color: #fff;
+      animation: pulseVoice 1.2s ease-in-out infinite;
     }
     .voice-details {
       border: 1px solid var(--line);
@@ -1325,52 +1334,109 @@
     .attach-preview.visible { display: flex; }
     .composer-box {
       display: flex;
-      align-items: flex-end;
-      gap: 4px;
+      flex-direction: column;
+      gap: 6px;
       background: var(--bg-raised);
       border: 1px solid var(--border-strong);
-      border-radius: 16px;
-      padding: 5px 6px 5px 5px;
+      border-radius: 22px;
+      padding: 11px 12px 9px 14px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.1);
+    }
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
     }
     .composer-left {
       display: flex;
       align-items: center;
-      gap: 1px;
+      gap: 2px;
       flex-shrink: 0;
     }
-    .composer-left .icon-btn {
-      width: 28px;
+    .composer-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      margin-left: auto;
+    }
+    .composer-left .icon-btn, .composer-right .icon-btn {
+      width: 32px;
       height: 32px;
       padding: 0;
-      border-radius: 8px;
+      border-radius: 999px;
     }
-    .composer-left .icon-btn svg {
-      width: 17px;
-      height: 17px;
+    .composer-left .icon-btn svg, .composer-right .icon-btn svg {
+      width: 18px;
+      height: 18px;
     }
-    .composer-box:focus-within { border-color: var(--accent); }
-    .composer-input {
+    .composer-agent-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 210px;
       min-width: 0;
-      flex: 1;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .composer-agent-btn:hover {
+      background: var(--bg-soft);
+      border-color: var(--border);
+      color: var(--ink);
+    }
+    .composer-agent-btn img {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .composer-agent-btn .model-line {
+      padding: 0;
+      font-size: 12.5px;
+      color: inherit;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .composer-box.has-draft #btnVoiceChat:not(.live) { display: none; }
+    .composer-box:not(.has-draft) #btnSend { display: none; }
+    .composer-input {
+      width: 100%;
+      min-width: 0;
       background: transparent;
       border: none;
       outline: none;
       color: var(--ink);
       font: inherit;
-      font-size: 14.5px;
+      font-size: 15px;
       line-height: 1.45;
       resize: none;
-      max-height: 120px;
-      padding: 6px 0;
+      max-height: 140px;
+      padding: 2px 2px 4px;
     }
     .composer-input::placeholder { color: var(--ink-muted); }
     .send-btn {
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
       border: none;
-      background: var(--accent);
-      color: #fff;
+      background: var(--ink);
+      color: var(--bg);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1675,10 +1741,11 @@
     }
 
     @media (max-width:600px) {
-      .composer-box { flex-wrap:wrap; }
-      .composer-left { flex-basis:100%; gap:4px; }
-      .composer-left .icon-btn, .send-btn, .stop-btn { width:44px; height:44px; }
-      .composer-input { padding:10px 6px; font-size:16px; }
+      .composer-box { border-radius: 20px; padding: 10px 10px 8px 12px; }
+      .composer-left .icon-btn, .composer-right .icon-btn { width: 38px; height: 38px; }
+      .send-btn, .stop-btn, .voice-chat-btn { width: 38px; height: 38px; }
+      .composer-agent-btn { max-width: 145px; padding: 5px 8px; font-size: 12px; }
+      .composer-input { padding: 4px 2px 6px; font-size: 16px; }
     }
     .model-line[hidden] { display:none; }
     .modal-wrap {
@@ -2104,9 +2171,6 @@
       <button class="icon-btn" id="btnToolsMenu" title="Tools (Terminal, Files, Web Preview, Camera, Screen, Map)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       </button>
-      <button class="icon-btn agent-btn" id="btnAgentPicker" data-i18n-title="agent_picker_title" title="Switch Agent / Model">
-        <img id="activeAgentIcon" src="/icons/agy.png" alt="agent" />
-      </button>
       <button class="icon-btn" id="btnNewChat" data-i18n-title="new_chat_title" title="New Chat">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
@@ -2281,39 +2345,43 @@
           <button class="icon-btn ghost" style="width:26px;height:26px" id="btnClearAttach">✕</button>
         </div>
         <div id="chatNotice" role="status"></div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button class="model-line" id="composerModel" style="flex:1;min-width:0" hidden></button>
-          <button class="btn outline voice-chat-btn" id="btnVoiceChat">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-            <span id="btnVoiceChatLabel" data-i18n="voice_chat">Voice chat</span>
-          </button>
-        </div>
-        <div class="composer-box">
-          <div class="composer-left">
-            <button class="icon-btn ghost" id="btnAttach" data-i18n-title="attach_title" title="Attach image or file">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-            </button>
-            <button class="icon-btn ghost" id="btnMentionAt" data-i18n-title="mention_title" title="Mention (@)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
-            </button>
-            <button class="icon-btn ghost" id="btnVoiceMic" data-i18n-title="voice_input" title="Voice input (STT)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-            </button>
-            <button class="icon-btn ghost" id="btnAutoTts" data-i18n-title="voice_auto" title="Auto-speak replies (TTS)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-            </button>
-            <button class="icon-btn ghost" style="color:var(--cyan);display:none" id="btnSnapNow" data-i18n-title="snap_now_title" title="Capture live camera view and send (visible while SLAM is running)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
-          </div>
+        <div class="composer-box" id="composerBox">
           <input type="file" id="fileInput" style="display:none" />
           <textarea class="composer-input" id="chatInput" rows="1" data-i18n-placeholder="chat_placeholder" placeholder="Type a message..."></textarea>
-          <button class="stop-btn" id="btnStop" data-i18n-title="stop_title" title="Emergency Stop (AI, SLAM &amp; Motors)">
-            <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
-          </button>
-          <button class="send-btn" id="btnSend" data-i18n-title="send_title" title="Send (interrupts while running)">
-            <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-          </button>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <button class="icon-btn ghost" id="btnAttach" data-i18n-title="attach_title" title="Attach image or file">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <button class="icon-btn ghost" id="btnMentionAt" data-i18n-title="mention_title" title="Mention (@)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
+              </button>
+              <button class="icon-btn ghost" id="btnAutoTts" data-i18n-title="voice_auto" title="Auto-speak replies (TTS)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+              <button class="icon-btn ghost" style="color:var(--cyan);display:none" id="btnSnapNow" data-i18n-title="snap_now_title" title="Capture live camera view and send (visible while SLAM is running)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+            <div class="composer-right">
+              <button class="composer-agent-btn" id="btnAgentPicker" data-i18n-title="agent_picker_title" title="Switch Agent / Model">
+                <img id="activeAgentIcon" src="/icons/agy.png" alt="agent" />
+                <span class="model-line" id="composerModel" hidden></span>
+              </button>
+              <button class="icon-btn ghost" id="btnVoiceMic" data-i18n-title="voice_input" title="Voice input (STT)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              </button>
+              <button class="stop-btn" id="btnStop" data-i18n-title="stop_title" title="Emergency Stop (AI, SLAM &amp; Motors)">
+                <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
+              </button>
+              <button class="voice-chat-btn" id="btnVoiceChat" data-i18n-title="voice_chat" title="Voice chat">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="7" x2="8" y2="17"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>
+              </button>
+              <button class="send-btn" id="btnSend" data-i18n-title="send_title" title="Send (interrupts while running)">
+                <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </section>

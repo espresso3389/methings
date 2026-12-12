@@ -125,12 +125,11 @@
     const nativeLive = !!(st && st.status && st.status.voice_chat_active);
     const live = nativeLive || webVoiceChatActive;
     const btn = $('btnVoiceChat');
-    const lbl = $('btnVoiceChatLabel');
     if (btn) {
       btn.disabled = false;
       btn.classList.toggle('live', live);
+      btn.title = live ? tr('voice_end') : tr('voice_chat');
     }
-    if (lbl) lbl.textContent = live ? tr('voice_end') : tr('voice_chat');
     if ($('btnVoiceMic')) $('btnVoiceMic').disabled = live;
     syncAutoTtsBtn();
     if (nativeLive) {

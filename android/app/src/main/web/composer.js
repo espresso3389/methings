@@ -113,10 +113,16 @@
     chatInput.dispatchEvent(new Event('input'));
   }
 
+  function syncComposerHasDraft() {
+    const hasText = !!(chatInput.value && chatInput.value.trim().length > 0);
+    const hasAttach = !!$('attachPreview')?.classList.contains('visible');
+    $('composerBox')?.classList.toggle('has-draft', hasText || hasAttach);
+  }
   chatInput.addEventListener('input', () => {
     writeDraft(draftId, chatInput.value);
+    syncComposerHasDraft();
     chatInput.style.height = 'auto';
-    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + 'px';
     updateMdDraftPreview();
     const pos = chatInput.selectionStart ?? chatInput.value.length;
     const before = chatInput.value.slice(0, pos);
@@ -200,7 +206,7 @@
           const jpgName = fname.replace(/\.[^.]+$/, '') + '.jpg';
           pendingAttachment = { name: jpgName, image_base64: b64 };
           $('attachName').textContent = `🖼 ${jpgName} (${canvas.width}×${canvas.height})`;
-          $('attachPreview').classList.add('visible');
+          $('attachPreview').classList.add('visible'); syncComposerHasDraft();
         };
         img.src = String(reader.result || '');
       };
@@ -211,7 +217,7 @@
         if (id !== draftId) return;
         pendingAttachment = { name: fname, text: String(reader.result || '').slice(0, 12000) };
         $('attachName').textContent = `📄 ${fname}`;
-        $('attachPreview').classList.add('visible');
+        $('attachPreview').classList.add('visible'); syncComposerHasDraft();
       };
       reader.readAsText(file);
     } else {
@@ -220,13 +226,13 @@
       const sz = file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
       pendingAttachment = { name: fname, file, mime: mime || 'application/octet-stream', kind, size: file.size };
       $('attachName').textContent = `${icon} ${fname} (${sz})`;
-      $('attachPreview').classList.add('visible');
+      $('attachPreview').classList.add('visible'); syncComposerHasDraft();
     }
     e.target.value = '';
   });
   $('btnClearAttach').addEventListener('click', () => {
     pendingAttachment = null;
-    $('attachPreview').classList.remove('visible');
+    $('attachPreview').classList.remove('visible'); syncComposerHasDraft();
   });
 
   async function sendPrompt(overrideText, opts = {}) {

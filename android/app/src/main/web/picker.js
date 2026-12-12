@@ -165,5 +165,4 @@
     renderPicker();
     loadMissing();
   }
-  $('composerModel').addEventListener('click', openAgentPicker);
   $('btnAgentPicker').addEventListener('click', openAgentPicker);
