@@ -159,6 +159,7 @@ class DebugBridgeServer(
     fun start() {
         if (!running.compareAndSet(false, true)) return
         startAcceptLoop()
+        app.remoteRelayController.restoreIfActive()
     }
 
     private fun startAcceptLoop() {

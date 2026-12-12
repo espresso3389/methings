@@ -1101,7 +1101,7 @@ function renderE2eeLoaderHtml(sid) {
     if (el.dataset.e2eeLoaded === origSrc && (el.src || '').startsWith('blob:')) return;
     el.dataset.e2eeLoaded = origSrc;
     try {
-      const isStatic = origSrc.startsWith('/icons/') || origSrc.startsWith('/files/') || origSrc.startsWith('/attachments/');
+      const isStatic = origSrc.startsWith('/icons/') || origSrc.startsWith('/files/') || origSrc.startsWith('/attachments/') || origSrc.startsWith('/entry/image');
       if (isStatic && blobCache.has(origSrc)) {
         el.src = blobCache.get(origSrc);
         if (el.tagName === 'AUDIO' || el.tagName === 'VIDEO') { try { el.load(); } catch (_) {} }
@@ -1151,7 +1151,7 @@ function renderE2eeLoaderHtml(sid) {
       '  return origFetch.call(this,i,init);' +
       '};' +
       'function patchMedia(el){var s=el.getAttribute("src");if(s&&s.startsWith("/")&&!s.startsWith("//")){window.parent.__mtE2eeLoadMedia(el,s);}}' +
-      'var SEL="img[src^=\\"/\\"],audio[src^=\\"/\\"],video[src^=\\"/\\"]";' +
+      'var SEL="img[src],audio[src],video[src]";' +
       'var TAGS={IMG:1,AUDIO:1,VIDEO:1};' +
       'var mo=new MutationObserver(function(ms){ms.forEach(function(m){' +
       '  if(m.type==="attributes"&&TAGS[m.target.tagName])patchMedia(m.target);' +

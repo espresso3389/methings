@@ -58,6 +58,7 @@ class RemoteRelayController(private val context: Context) {
         .followRedirects(false)
         .build()
 
+    private val prefs = context.getSharedPreferences("remote_relay_prefs", Context.MODE_PRIVATE)
     private val exec = Executors.newScheduledThreadPool(3) { r ->
         Thread(r, "methings-e2ee-relay").apply { isDaemon = true }
     }
@@ -139,11 +140,65 @@ class RemoteRelayController(private val context: Context) {
             errorText = ""
             statusText = "methings.org (E2EE) へ接続中..."
             connectLocked()
+            saveStateLocked()
             heartbeatTask = exec.scheduleWithFixedDelay({
                 runCatching { tickHeartbeat() }
             }, 20L, 20L, TimeUnit.SECONDS)
         }
         return getStatusJson()
+    }
+
+    fun restoreIfActive() {
+        synchronized(lock) {
+            if (enabled) return
+            if (!prefs.getBoolean("enabled", false)) return
+            val savedSid = prefs.getString("session_id", "")?.trim().orEmpty()
+            val savedDk = prefs.getString("device_key", "")?.trim().orEmpty()
+            val savedKeyB64 = prefs.getString("e2ee_key", "")?.trim().orEmpty()
+            val savedExp = prefs.getLong("expires_at_ms", 0L)
+            if (savedSid.isEmpty() || savedDk.isEmpty() || savedKeyB64.isEmpty()) {
+                clearSavedStateLocked()
+                return
+            }
+            if (savedExp > 0L && System.currentTimeMillis() >= savedExp) {
+                clearSavedStateLocked()
+                return
+            }
+            val rawKey = runCatching {
+                Base64.decode(savedKeyB64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            }.getOrNull()
+            if (rawKey == null || rawKey.size != 32) {
+                clearSavedStateLocked()
+                return
+            }
+            sessionId = savedSid
+            deviceKey = savedDk
+            e2eeKeyBytes = rawKey
+            e2eeKeyB64Url = savedKeyB64
+            expiresAtMs = savedExp
+            enabled = true
+            connected = false
+            errorText = ""
+            statusText = "methings.org (E2EE) へ再接続中..."
+            connectLocked()
+            heartbeatTask = exec.scheduleWithFixedDelay({
+                runCatching { tickHeartbeat() }
+            }, 20L, 20L, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun saveStateLocked() {
+        prefs.edit()
+            .putBoolean("enabled", enabled)
+            .putString("session_id", sessionId)
+            .putString("device_key", deviceKey)
+            .putString("e2ee_key", e2eeKeyB64Url)
+            .putLong("expires_at_ms", expiresAtMs)
+            .commit()
+    }
+
+    private fun clearSavedStateLocked() {
+        prefs.edit().clear().commit()
     }
 
     fun extend(addMinutes: Int = 60, setUnlimited: Boolean = false): JSONObject {
@@ -155,6 +210,7 @@ class RemoteRelayController(private val context: Context) {
                 val base = maxOf(System.currentTimeMillis(), expiresAtMs)
                 expiresAtMs = base + addMinutes.coerceIn(5, 1440) * 60_000L
             }
+            saveStateLocked()
         }
         return getStatusJson()
     }
@@ -183,6 +239,7 @@ class RemoteRelayController(private val context: Context) {
             e2eeKeyBytes = null
             e2eeKeyB64Url = ""
             expiresAtMs = 0L
+            clearSavedStateLocked()
         }
     }
 
