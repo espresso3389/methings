@@ -359,10 +359,11 @@ class RemoteRelayController(private val context: Context) {
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val v = hdrObj.optString(k, "")
-                    if (k.equals("host", true) || k.equals("content-length", true) || k.equals("connection", true)) continue
+                    if (k.equals("host", true) || k.equals("content-length", true) || k.equals("connection", true) || k.equals("x-methings-remote-relay", true)) continue
                     if (v.isNotEmpty()) reqBuilder.header(k, v)
                 }
             }
+            reqBuilder.header("X-Methings-Remote-Relay", "1")
             val bodyB64 = plainReq.optString("body_b64", "")
             val ct = hdrObj?.optString("content-type", "")?.takeIf { it.isNotBlank() }
             if (method == "GET" || method == "HEAD") {

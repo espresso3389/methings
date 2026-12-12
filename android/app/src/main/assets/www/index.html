@@ -4835,6 +4835,15 @@
       </div>
     `;
 
+    const isRemote = !bridge();
+    const devOnlyLbl = currentLang() === 'ja' ? '端末側で操作' : 'Device only';
+    const remotePermNote = currentLang() === 'ja'
+      ? '※ Android の設定画面や確認ダイアログを開く操作は、リモートからは実行できません（端末側で操作してください）。'
+      : 'Actions that open Android Settings or system dialogs can only be performed directly on the device.';
+    const remoteOtaNote = currentLang() === 'ja'
+      ? '※ Wireless ADB が未接続のため、更新には Android 端末側でのインストール確認が必要です（リモートからは実行不可）。'
+      : 'Wireless ADB is not connected; installing updates requires on-device confirmation and is disabled from remote.';
+
     const rlPillClass = rl.connected ? 'ok' : (rl.enabled ? 'info' : 'warn');
     const rlUnlimited = !!rl.unlimited;
     const rlRemMin = Math.max(1, Math.ceil((rl.remaining_sec || 0) / 60));
@@ -4881,7 +4890,7 @@
               </div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px">
                 <span class="muted" style="font-size:11px;margin:0">${esc(rlRemLabel)} · ${esc(tr('relay_reqs', { n: rl.req_count || 0 }))}</span>
-                ${rlUnlimited ? '' : `
+                ${(rlUnlimited || isRemote) ? '' : `
                   <div style="display:flex;gap:5px">
                     <button class="btn outline" style="padding:3px 8px;font-size:11px" id="btnRelayExtend">+1h</button>
                     <button class="btn outline" style="padding:3px 8px;font-size:11px" id="btnRelayUnlimited">${currentLang() === 'ja' ? '無制限にする' : 'No limit'}</button>
@@ -4897,9 +4906,9 @@
             <p class="muted" style="margin:0 0 8px 0;font-size:12px">${esc(tr('relay_desc'))}</p>
             <div class="btn-row" style="align-items:center;gap:6px;flex-wrap:wrap">
               <div style="display:flex;gap:4px;flex:1;min-width:170px">
-                ${ttlChoices.map(c => `<button type="button" class="btn ${relayTtlPref === c.v ? 'cyan' : 'outline'}" data-relay-ttl="${c.v}" style="padding:5px 8px;font-size:11.5px;flex:1">${esc(c.label)}</button>`).join('')}
+                ${ttlChoices.map(c => `<button type="button" class="btn ${relayTtlPref === c.v ? 'cyan' : 'outline'}" data-relay-ttl="${c.v}" style="padding:5px 8px;font-size:11.5px;flex:1" ${isRemote ? 'disabled' : ''}>${esc(c.label)}</button>`).join('')}
               </div>
-              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnRelayStart">${esc(tr('relay_start_btn'))}</button>
+              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnRelayStart" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('relay_start_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
             </div>
           `}
         </div>
@@ -4933,15 +4942,6 @@
         </div>
       </div>
     `;
-
-    const isRemote = !bridge();
-    const devOnlyLbl = currentLang() === 'ja' ? '端末側で操作' : 'Device only';
-    const remotePermNote = currentLang() === 'ja'
-      ? '※ Android の設定画面や確認ダイアログを開く操作は、リモートからは実行できません（端末側で操作してください）。'
-      : 'Actions that open Android Settings or system dialogs can only be performed directly on the device.';
-    const remoteOtaNote = currentLang() === 'ja'
-      ? '※ Wireless ADB が未接続のため、更新には Android 端末側でのインストール確認が必要です（リモートからは実行不可）。'
-      : 'Wireless ADB is not connected; installing updates requires on-device confirmation and is disabled from remote.';
 
     const adbPillClass = adb.ready ? 'ok' : (adb.paired ? 'info' : 'warn');
     const adbPillText = adb.ready

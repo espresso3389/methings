@@ -226,7 +226,7 @@ class DebugBridgeServer(
                         "authorization" -> authHeader = v
                         "range" -> rangeHeader = v
                         "content-type" -> contentTypeHeader = v
-                        "x-forwarded-for", "tailscale-user-login" -> proxiedRemote = true
+                        "x-forwarded-for", "tailscale-user-login", "x-methings-remote-relay" -> proxiedRemote = true
                     }
                 }
             }
@@ -247,6 +247,8 @@ class DebugBridgeServer(
                 } else {
                     jsonResp(401, JSONObject().put("error", "unauthorized").toString())
                 }
+            } else if (!isLocal && method == "POST" && (path == "/ui/relay/extend" || path == "/ui/relay/start")) {
+                jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Remote Relay can only be started or extended directly on the device.").toString())
             } else if (method == "POST" && path == "/ui/upload") {
                 handleBinaryUpload(input, contentLength, query, contentTypeHeader)
             } else {
