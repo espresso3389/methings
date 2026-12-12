@@ -1856,6 +1856,15 @@
   <img id="lightboxImg" alt="preview" />
 </div>
 
+<!-- Fullscreen Interactive HTML App Overlay (Robot Face / Dashboards / Demos) -->
+<div id="appOverlay" style="display:none;position:fixed;inset:0;z-index:950;background:#000">
+  <iframe id="appOverlayFrame" style="width:100%;height:100%;border:none;display:block;background:#000" allow="autoplay; microphone; camera"></iframe>
+  <button id="appOverlayClose" type="button" style="position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;z-index:960;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.28);background:rgba(15,23,42,0.58);color:#fff;font-size:12px;font-weight:700;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);cursor:pointer">✕</button>
+</div>
+
+<!-- Auto-Reload Banner (for Remote Web UI on App Update) -->
+<div id="otaReloadToast" style="display:none;position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:990;padding:8px 16px;border-radius:999px;background:rgba(6,182,212,0.95);color:#041016;font-size:12.5px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,0.4)"></div>
+
 <script>
 (() => {
   const CLIS = [
@@ -3816,6 +3825,15 @@
     } catch (_) {}
     return null;
   }
+  function parseAppCard(e) {
+    if (!e || e.role !== 'TOOL' || !e.text) return null;
+    if (!e.text.includes('"app_card"')) return null;
+    try {
+      const j = JSON.parse(e.text);
+      if (j && j.app_card && j.id) return j;
+    } catch (_) {}
+    return null;
+  }
 
   function parseSettingsCard(e) {
     if (!e || e.role !== 'TOOL' || !e.text) return null;
@@ -3942,7 +3960,7 @@
     // (keep interactive action badges standalone so they are immediately clickable!)
     const blocks = [];
     for (const e of entries) {
-      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e)) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
           last.items.push(e);
@@ -4092,6 +4110,21 @@
       if (fc) {
         return renderMediaAttachmentCard(fc);
       }
+      const ac = parseAppCard(e);
+      if (ac) {
+        const openLbl = currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen';
+        const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
+        return `
+          <div class="file-card">
+            <span class="file-card-icon">🖥️</span>
+            <div class="file-card-info">
+              <div class="file-card-name">${esc(ac.title || ac.id)}</div>
+              <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
+            </div>
+            <button class="btn cyan" style="padding:6px 12px;font-size:12px" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
+          </div>
+        `;
+      }
       const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
       return `
         <div class="tool-card">
@@ -4186,6 +4219,18 @@
         const kfLabel = kf ? ` (#${kf})` : '';
         const yawLabel = yaw ? `, yaw=${yaw}°` : '';
         sendPrompt(tr('return_photo_prompt', { kf: kfLabel, x, y, yaw: yawLabel }), { interrupt: true });
+      };
+    });
+    list.querySelectorAll('[data-launch-app]').forEach((btn) => {
+      btn.onclick = async () => {
+        const appId = btn.dataset.launchApp;
+        if (!appId) return;
+        btn.disabled = true;
+        try {
+          const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true }) });
+          if (r && r.active_app) openHtmlAppOverlay(r.active_app);
+        } catch (_) {}
+        btn.disabled = false;
       };
     });
     list.querySelectorAll('[data-act-copy]').forEach((btn) => {
@@ -5760,8 +5805,65 @@
     } catch (_) {}
   }
 
+  /* Fullscreen Interactive HTML App Overlay + window.methings SDK */
+  let activeAppSig = '';
+  async function openHtmlAppOverlay(appInfo) {
+    if (!appInfo || !appInfo.id || !appInfo.url) return;
+    const sig = `${appInfo.id}:${appInfo.updated_at_ms || 0}:${appInfo.show_seq || 0}`;
+    const ov = $('appOverlay');
+    const fr = $('appOverlayFrame');
+    if (!ov || !fr) return;
+    if (sig === activeAppSig && ov.style.display === 'block') return;
+    activeAppSig = sig;
+    try {
+      const resp = await fetch(appInfo.url + '?v=' + encodeURIComponent(String(appInfo.updated_at_ms || Date.now())));
+      if (!resp.ok) return;
+      let html = await resp.text();
+      const sdkScript = '<script>(function(){' +
+        'var pf=window.parent&&window.parent.fetch?window.parent.fetch.bind(window.parent):window.fetch.bind(window);' +
+        'window.fetch=function(i,init){var s=typeof i==="string"?i:(i&&i.url?i.url:"");return pf(s||i,init);};' +
+        'window.methings={' +
+        '  tool:async function(name,args){' +
+        '    var r=await pf("/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,arguments:args||{}})});' +
+        '    var j=await r.json();' +
+        '    if(j&&typeof j.text==="string"){try{j.data=JSON.parse(j.text);}catch(_){}}' +
+        '    return j;' +
+        '  },' +
+        '  state:async function(){var r=await pf("/ui/state");return r.json();},' +
+        '  chat:async function(prompt,opts){var p=Object.assign({prompt:String(prompt||"")},opts||{});var r=await pf("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});return r.json();},' +
+        '  close:function(){try{window.parent.__closeHtmlAppOverlay&&window.parent.__closeHtmlAppOverlay(true);}catch(_){}}' +
+        '};' +
+        '})();<' + '/script>';
+      const headIdx = html.toLowerCase().indexOf('<head>');
+      html = headIdx !== -1
+        ? (html.slice(0, headIdx + 6) + sdkScript + html.slice(headIdx + 6))
+        : (sdkScript + html);
+      fr.srcdoc = html;
+      ov.style.display = 'block';
+    } catch (_) {}
+  }
+  function closeHtmlAppOverlay(notifyServer = true) {
+    const ov = $('appOverlay');
+    const fr = $('appOverlayFrame');
+    if (ov) ov.style.display = 'none';
+    if (fr) fr.srcdoc = '';
+    activeAppSig = '';
+    if (notifyServer) {
+      api('/ui/apps/hide', { method: 'POST', body: '{}' }).catch(() => {});
+    }
+  }
+  window.__closeHtmlAppOverlay = closeHtmlAppOverlay;
+  if ($('appOverlayClose')) {
+    $('appOverlayClose').onclick = () => closeHtmlAppOverlay(true);
+  }
+
   /* Android hardware/gesture Back handler (called by MainActivity onBackPressedDispatcher) */
   window.__handleAndroidBack = function () {
+    const ov = $('appOverlay');
+    if (ov && ov.style.display === 'block') {
+      closeHtmlAppOverlay(true);
+      return true;
+    }
     const lb = $('lightbox');
     if (lb && lb.classList.contains('open')) {
       lb.classList.remove('open');
@@ -5808,6 +5910,42 @@
       ]);
       uiState = st;
       if (st.ui_prefs) applyUiPrefs(st.ui_prefs, true);
+
+      // Auto-reload remote web UI when the Android app updates to a new version
+      const curVerCode = Number(st.status?.app_version_code || 0);
+      if (curVerCode > 0) {
+        if (!window.__mtInitialVerCode) {
+          window.__mtInitialVerCode = curVerCode;
+        } else if (!bridge() && curVerCode !== window.__mtInitialVerCode && !window.__mtReloading) {
+          window.__mtReloading = true;
+          const toast = $('otaReloadToast');
+          if (toast) {
+            toast.textContent = currentLang() === 'ja'
+              ? `🔄 v${st.status.app_version || curVerCode} に更新されました — 再読み込み中...`
+              : `🔄 Updated to v${st.status.app_version || curVerCode} — Reloading...`;
+            toast.style.display = 'block';
+          }
+          setTimeout(() => {
+            try {
+              if (window.parent && window.parent !== window && window.parent.__mtE2eeFetch) {
+                window.parent.location.reload();
+              } else {
+                window.location.reload();
+              }
+            } catch (_) {
+              window.location.reload();
+            }
+          }, 700);
+          return;
+        }
+      }
+
+      // Sync fullscreen interactive HTML app overlay with server state
+      if (st.active_app && st.active_app.id && st.active_app.url) {
+        openHtmlAppOverlay(st.active_app);
+      } else if (activeAppSig) {
+        closeHtmlAppOverlay(false);
+      }
 
       // TopBar status + active agent icon + prominent Thinking bar + Setup Gate
       const running = !!st.status.running;

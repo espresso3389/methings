@@ -507,6 +507,46 @@ class ToolRegistry(
             ),
             listOf("card"),
         ),
+        // --- Interactive Fullscreen HTML Apps (Robot Face, Dashboards, Demos) ---
+        tool(
+            "ui_app_create",
+            "Create or update an interactive HTML/CSS/JS app (e.g. animated robot face, live sensor dashboard, controller UI) and optionally display it fullscreen inside me.things (both on the phone and remote browsers). The HTML automatically receives `window.methings`: `await methings.tool(name, args)` calls any MCP tool, `await methings.state()` reads `/ui/state`, `await methings.chat(prompt)` sends a chat prompt, and `methings.close()` exits fullscreen.",
+            obj(
+                "id" to prop("string", "Short alphanumeric app id (e.g. 'robot_face', 'sensor_dash')."),
+                "title" to prop("string", "Display title of the app."),
+                "html" to prop("string", "Complete self-contained HTML document (HTML + CSS + JS)."),
+                "show" to prop("boolean", "Immediately display the app fullscreen after saving (default true)."),
+                "fullscreen" to prop("boolean", "Display maximized fullscreen (default true)."),
+            ),
+            listOf("id", "html"),
+        ),
+        tool(
+            "ui_app_show",
+            "Display a previously saved HTML app fullscreen inside me.things.",
+            obj(
+                "id" to prop("string", "Saved app id."),
+                "fullscreen" to prop("boolean", "Display maximized fullscreen (default true)."),
+            ),
+            listOf("id"),
+        ),
+        tool(
+            "ui_app_hide",
+            "Close the currently displayed fullscreen HTML app overlay and return to chat.",
+            obj(),
+        ),
+        tool(
+            "ui_app_list",
+            "List all saved interactive HTML apps and check which app (if any) is currently displayed.",
+            obj(),
+        ),
+        tool(
+            "ui_app_delete",
+            "Delete a saved interactive HTML app by id.",
+            obj(
+                "id" to prop("string", "App id to delete."),
+            ),
+            listOf("id"),
+        ),
         // --- Device State, Media/Volume Control & Quiet Notifications ---
         tool(
             "device_state",
@@ -1406,7 +1446,8 @@ class ToolRegistry(
                 "ui_prefs_get", "ui_customize",
                 "program_list", "program_save", "program_run", "program_stop", "program_delete",
                 "session_list", "session_read", "session_create", "session_rename", "session_delete",
-                "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card" -> {
+                "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card",
+                "ui_app_create", "ui_app_show", "ui_app_hide", "ui_app_list", "ui_app_delete" -> {
                     val handler = appActionHandler
                         ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"app action handler unavailable"}""", isError = true)
                     val res = handler(call.name, args)

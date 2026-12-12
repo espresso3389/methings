@@ -76,6 +76,10 @@ class DebugBridgeServer(
     @Volatile private var accessToken: String = prefs.getString("access_token", null)?.takeIf { it.length >= 6 }
         ?: generateToken().also { prefs.edit().putString("access_token", it).apply() }
     @Volatile private var autoBlockerWatchJob: kotlinx.coroutines.Job? = null
+    @Volatile private var activeWebApp: JSONObject? = null
+    private fun webAppsDir(): File = File(app.filesDir, "web_apps").apply { mkdirs() }
+    private fun sanitizeAppId(raw: String): String =
+        raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").take(48).ifBlank { "app_${System.currentTimeMillis() % 100000}" }
 
     init {
         app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
@@ -486,6 +490,15 @@ class DebugBridgeServer(
                     val f = File(File(app.cacheDir, "attachments"), name)
                     if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
                     serveFileWithRange(f, guessMimeType(name), rangeHeader)
+                }
+
+                method == "GET" && path.startsWith("/apps/") -> {
+                    val safeId = sanitizeAppId(path.removePrefix("/apps/").substringBefore('/'))
+                    val f = File(webAppsDir(), "$safeId.html")
+                    if (!f.exists() || !f.isFile) {
+                        return HttpResp(404, "text/plain; charset=utf-8", "Web app not found: $safeId".toByteArray(StandardCharsets.UTF_8))
+                    }
+                    return HttpResp(200, "text/html; charset=utf-8", f.readBytes(), mapOf("Cache-Control" to "no-store"))
                 }
 
                 method == "GET" && path.startsWith("/files/") -> {
@@ -1128,6 +1141,36 @@ class DebugBridgeServer(
                     200 to app.remoteRelayController.getStatusJson(accessToken).toString()
                 }
 
+                method == "GET" && path == "/ui/apps" -> {
+                    200 to listWebAppsJson().toString()
+                }
+
+                method == "POST" && path == "/ui/apps/show" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val safeId = sanitizeAppId(req.optString("id", ""))
+                    val f = File(webAppsDir(), "$safeId.html")
+                    if (!f.exists()) {
+                        404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
+                    } else {
+                        val meta = readWebAppMeta(safeId, f)
+                        val active = JSONObject().apply {
+                            put("id", safeId)
+                            put("title", meta.optString("title", safeId))
+                            put("url", "/apps/$safeId")
+                            put("fullscreen", req.optBoolean("fullscreen", true))
+                            put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
+                            put("show_seq", System.currentTimeMillis())
+                        }
+                        activeWebApp = active
+                        200 to JSONObject().put("ok", true).put("active_app", active).toString()
+                    }
+                }
+
+                method == "POST" && path == "/ui/apps/hide" -> {
+                    activeWebApp = null
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 method == "POST" && path == "/ui/prefs" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val updated = updateUiPrefs(req)
@@ -1584,6 +1627,7 @@ class DebugBridgeServer(
             put("network", buildNetworkJson())
             put("app_update", app.appUpdater.getStatusJson())
             put("ui_prefs", buildUiPrefsJson())
+            put("active_app", activeWebApp ?: JSONObject.NULL)
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
         }
     }
@@ -2082,11 +2126,128 @@ class DebugBridgeServer(
                     }
                 }
 
+                "ui_app_create" -> {
+                    val rawId = args.optString("id", "").ifBlank { args.optString("title", "app") }
+                    val safeId = sanitizeAppId(rawId)
+                    val title = args.optString("title", safeId).trim().ifBlank { safeId }
+                    val html = args.optString("html", "")
+                    if (html.isBlank()) {
+                        return JSONObject().put("ok", false).put("error", "html is required")
+                    }
+                    val dir = webAppsDir()
+                    val htmlFile = File(dir, "$safeId.html")
+                    val now = System.currentTimeMillis()
+                    htmlFile.writeText(html, StandardCharsets.UTF_8)
+                    val metaObj = JSONObject().apply {
+                        put("id", safeId)
+                        put("title", title)
+                        put("updated_at_ms", now)
+                        put("size_bytes", htmlFile.length())
+                    }
+                    File(dir, "$safeId.meta.json").writeText(metaObj.toString(), StandardCharsets.UTF_8)
+                    val show = args.optBoolean("show", true)
+                    val fullscreen = args.optBoolean("fullscreen", true)
+                    if (show) {
+                        activeWebApp = JSONObject().apply {
+                            put("id", safeId)
+                            put("title", title)
+                            put("url", "/apps/$safeId")
+                            put("fullscreen", fullscreen)
+                            put("updated_at_ms", now)
+                            put("show_seq", now)
+                        }
+                    }
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("app_card", true)
+                        put("id", safeId)
+                        put("title", title)
+                        put("url", "/apps/$safeId")
+                        put("shown", show)
+                        put("fullscreen", fullscreen)
+                        put("size_bytes", htmlFile.length())
+                    }
+                }
+
+                "ui_app_show" -> {
+                    val safeId = sanitizeAppId(args.optString("id", ""))
+                    val f = File(webAppsDir(), "$safeId.html")
+                    if (!f.exists()) {
+                        return JSONObject().put("ok", false).put("error", "Web app not found: $safeId")
+                    }
+                    val meta = readWebAppMeta(safeId, f)
+                    val title = meta.optString("title", safeId)
+                    val fullscreen = args.optBoolean("fullscreen", true)
+                    val now = System.currentTimeMillis()
+                    activeWebApp = JSONObject().apply {
+                        put("id", safeId)
+                        put("title", title)
+                        put("url", "/apps/$safeId")
+                        put("fullscreen", fullscreen)
+                        put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
+                        put("show_seq", now)
+                    }
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("app_card", true)
+                        put("id", safeId)
+                        put("title", title)
+                        put("url", "/apps/$safeId")
+                        put("shown", true)
+                        put("fullscreen", fullscreen)
+                    }
+                }
+
+                "ui_app_hide" -> {
+                    activeWebApp = null
+                    JSONObject().put("ok", true).put("hidden", true)
+                }
+
+                "ui_app_list" -> listWebAppsJson()
+
+                "ui_app_delete" -> {
+                    val safeId = sanitizeAppId(args.optString("id", ""))
+                    val dir = webAppsDir()
+                    val deleted = File(dir, "$safeId.html").delete()
+                    File(dir, "$safeId.meta.json").delete()
+                    if (activeWebApp?.optString("id") == safeId) activeWebApp = null
+                    JSONObject().put("ok", deleted).put("id", safeId)
+                }
+
                 else -> JSONObject().put("ok", false).put("error", "Unknown app action: $action")
             }
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    private fun readWebAppMeta(safeId: String, htmlFile: File): JSONObject {
+        val mf = File(webAppsDir(), "$safeId.meta.json")
+        return runCatching { if (mf.exists()) JSONObject(mf.readText()) else JSONObject() }
+            .getOrDefault(JSONObject())
+            .apply {
+                if (!has("id")) put("id", safeId)
+                if (!has("title")) put("title", safeId)
+                if (!has("updated_at_ms")) put("updated_at_ms", htmlFile.lastModified())
+                put("size_bytes", htmlFile.length())
+                put("url", "/apps/$safeId")
+            }
+    }
+
+    private fun listWebAppsJson(): JSONObject {
+        val dir = webAppsDir()
+        val arr = JSONArray()
+        dir.listFiles { f -> f.isFile && f.name.endsWith(".html") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.forEach { f ->
+                val id = f.name.removeSuffix(".html")
+                arr.put(readWebAppMeta(id, f))
+            }
+        return JSONObject()
+            .put("ok", true)
+            .put("count", arr.length())
+            .put("active_app", activeWebApp ?: JSONObject.NULL)
+            .put("apps", arr)
     }
 
     private fun renderQrSvg(content: String): String {
