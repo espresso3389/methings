@@ -2462,18 +2462,31 @@ EOF
     fun submitAuthCode(cli: CliHarness, code: String): Result<Unit> {
         val clean = code.trim()
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty code"))
-        val eol = if (cli == CliHarness.ANTIGRAVITY) "\n" else "\r"
-        val b64 = android.util.Base64.encodeToString(
-            (clean + eol).toByteArray(Charsets.UTF_8),
-            android.util.Base64.NO_WRAP,
-        )
-        val fifo = "/tmp/methings_auth_in_${cli.id}"
-        val eofTail = if (cli == CliHarness.ANTIGRAVITY) "" else "\n  sleep 4\n  printf '\\004\\004' > $fifo 2>/dev/null || true"
-        val inner = """
-            if [ -p $fifo ]; then
-              printf '%s' '$b64' | base64 -d > $fifo$eofTail
-            fi
-        """.trimIndent()
+        val isLocalhostCallback = cli != CliHarness.ANTIGRAVITY &&
+            (clean.startsWith("http://localhost:") || clean.startsWith("http://127.0.0.1:"))
+        val inner = if (isLocalhostCallback) {
+            val urlB64 = android.util.Base64.encodeToString(
+                clean.toByteArray(Charsets.UTF_8),
+                android.util.Base64.NO_WRAP,
+            )
+            """
+                CB_URL=${'$'}(printf '%s' '$urlB64' | base64 -d)
+                curl -sS --max-time 15 "${'$'}CB_URL" >/dev/null 2>&1 || true
+            """.trimIndent()
+        } else {
+            val eol = if (cli == CliHarness.ANTIGRAVITY) "\n" else "\r"
+            val b64 = android.util.Base64.encodeToString(
+                (clean + eol).toByteArray(Charsets.UTF_8),
+                android.util.Base64.NO_WRAP,
+            )
+            val fifo = "/tmp/methings_auth_in_${cli.id}"
+            val eofTail = if (cli == CliHarness.ANTIGRAVITY) "" else "\n  sleep 4\n  printf '\\004\\004' > $fifo 2>/dev/null || true"
+            """
+                if [ -p $fifo ]; then
+                  printf '%s' '$b64' | base64 -d > $fifo$eofTail
+                fi
+            """.trimIndent()
+        }
         _status.value = _status.value.copy(
             authCodeSubmitted = true,
             statusText = "サインインコードを送信しました。完了を確認中...",

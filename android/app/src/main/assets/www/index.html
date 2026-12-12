@@ -6163,9 +6163,11 @@
                     ` : ''}
                     <div class="muted" style="font-size:12px">${t.pending_device_code
                       ? (currentLang() === 'ja' ? '下のボタンからブラウザを開き、上の Device Code を入力してサインインしてください。' : 'Open the sign-in page below and enter the Device Code above.')
+                      : !bridge()
+                      ? (currentLang() === 'ja' ? 'サインインページで認証後、表示されたコードまたはリダイレクト先の http://localhost:... URL を下に貼り付けて送信してください（接続拒否画面で OK です）。' : 'After signing in, paste the auth code OR the redirected http://localhost:... URL below (the connection-refused page is expected).')
                       : esc(tr('auth_waiting_desc'))}</div>
                     ${!t.pending_device_code ? `
-                      <input class="field" id="authCodeInput" placeholder="${esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                      <input class="field" id="authCodeInput" placeholder="${!bridge() ? (currentLang() === 'ja' ? '認証コード または http://localhost:... URL' : 'Auth code or http://localhost:... URL') : esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                       <div class="btn-row">
                         <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
                         <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
