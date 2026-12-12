@@ -10,7 +10,7 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
-import android.speech.tts.TextToSpeech
+import jp.espresso3389.methings.device.VoiceController
 import java.io.File
 import kotlin.math.sqrt
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
@@ -53,7 +53,7 @@ class ToolRegistry(
     private val llmClient: LlmClient,
     val scriptEngine: ScriptEngine = ScriptEngine(),
 ) {
-    private var tts: TextToSpeech? = null
+    internal val voice = VoiceController(context)
     data class MediaAttachment(
         val file: File,
         val filename: String,
@@ -253,6 +253,29 @@ class ToolRegistry(
             poseSummary = summary,
         )
     }
+
+    private fun speechOptions(input: Boolean, output: Boolean) = obj(
+        "language" to prop("string", "BCP 47 language tag such as ja-JP or en-US. Defaults to device locale."),
+        "on_device" to prop("boolean", "Default true. False explicitly allows network speech services."),
+    ).apply {
+        if (input) {
+            put("chat_id", prop("string", "Optional current chat ID to reject a stale request."))
+            put("duration_sec", prop("integer", "Maximum duration, 1-600 seconds (one-shot max 60)."))
+            put("timeout_ms", prop("integer", "One recognition attempt, 1000-60000 ms, default 20000."))
+            put("wake_phrase", prop("string", "Optional required prefix on each utterance. Filtered after recognition."))
+        }
+        if (output) {
+            put("rate", prop("number", "Speech rate 0.5-2, default 1."))
+            put("pitch", prop("number", "Pitch 0.5-2, default 1."))
+            put("voice", prop("string", "Android voice name from tts_voices."))
+        }
+    }
+
+    private fun voiceSessionOptions() = obj(
+        "session_id" to prop("string", "Opaque session_id returned when starting voice input."),
+        "after_revision" to prop("integer", "Last observed revision for long polling."),
+        "wait_ms" to prop("integer", "Wait up to 10000 ms for a change, default 0."),
+    )
 
     val specs: List<ToolSpec> = listOf(
         tool(
@@ -489,7 +512,7 @@ class ToolRegistry(
         ),
         tool(
             "chat_send_file",
-            "Share a generated file (CSV, JSON, Markdown, HTML, log, ZIP, image, etc.) directly into the chat as a downloadable file card.",
+            "Share a generated file in chat. Source and text files (including Arduino .ino) open in a read-only preview. Use the original filename and extension.",
             obj(
                 "filename" to prop("string", "Filename with extension, e.g. 'sensor_report.csv' or 'summary.md'."),
                 "content_text" to prop("string", "UTF-8 text file content (use either content_text or content_base64)."),
@@ -1251,14 +1274,29 @@ class ToolRegistry(
             "Return basic Android device info and status of Accessibility, Notifications, and USB-Serial.",
             obj(),
         ),
-        tool(
-            "tts_speak",
-            "Speak text aloud through the Android device speaker using Text-To-Speech.",
-            obj(
-                "text" to prop("string", "Text to speak."),
-            ),
-            required = listOf("text"),
-        ),
+        tool("stt_status", "Check foreground Android speech capabilities and microphone permission.", obj()),
+        tool("stt_listen", "Ask for on-phone consent and return one final transcript.", speechOptions(true, false)),
+        tool("stt_start", "Start continuous foreground recognition with on-phone consent. Use stt_read and stt_stop with the returned session_id.", speechOptions(true, false)),
+        tool("stt_read", "Read final text and replaceable partial transcript. Supports long polling by revision.",
+            voiceSessionOptions(), listOf("session_id")),
+        tool("stt_stop", "Stop recognition and return the final transcript so far.",
+            obj("session_id" to prop("string", "Session ID from stt_start.")), listOf("session_id")),
+        tool("tts_speak", "Speak through Android TTS, replacing current speech. Optionally wait for actual playback completion.",
+            speechOptions(false, true).apply {
+                put("text", prop("string", "Text to speak."))
+                put("enqueue", prop("boolean", "Append this speech chunk to the Android queue instead of replacing it. Default false."))
+                put("wait", prop("boolean", "Wait for playback completion, default false."))
+                put("timeout_ms", prop("integer", "Playback timeout, 1000-120000 ms, default 60000."))
+            }, listOf("text")),
+        tool("tts_voices", "List Android TTS voices, installation and network requirements.",
+            obj("language" to prop("string", "Optional language or locale filter."))),
+        tool("tts_stop", "Immediately stop Android text-to-speech.", obj()),
+        tool("voice_chat", "Hands-free conversation with the selected CLI. Start requires foreground consent. Replies stream to Android TTS. Return from the current turn after starting.",
+            speechOptions(true, true).apply {
+                put("action", prop("string", "start (default), status or stop. Supply session_id for status and stop."))
+                val session = voiceSessionOptions()
+                session.keys().forEach { put(it, session.get(it)) }
+            }),
         tool(
             "sleep",
             "Pause execution for a given number of milliseconds (e.g. while waiting for an app or microcontroller to settle).",
@@ -1270,6 +1308,12 @@ class ToolRegistry(
     )
 
     suspend fun execute(call: ToolCall): ToolResult {
+        val start = android.os.SystemClock.elapsedRealtime()
+        val result = dispatch(call)
+        return result.copy(durationMs = android.os.SystemClock.elapsedRealtime() - start)
+    }
+
+    private suspend fun dispatch(call: ToolCall): ToolResult {
         val args = call.arguments
         return try {
             when (call.name) {
@@ -1494,7 +1538,7 @@ class ToolRegistry(
                 }
                 "audio_record" -> {
                     val dur = args.optInt("duration_sec", 5)
-                    val rec = audioRecorderController.record(dur)
+                    val rec = voice.record { audioRecorderController.record(dur) }
                     val baseUrl = (localBaseUrlProvider?.invoke() ?: "http://127.0.0.1:33390").trimEnd('/')
                     val downloadUrl = "$baseUrl${rec.url}"
                     setLatestAttachmentFile(rec.file, rec.filename, rec.mimeType, rec.url, "audio")
@@ -2902,11 +2946,8 @@ class ToolRegistry(
                     ok(call, info.toString())
                 }
 
-                "tts_speak" -> {
-                    val text = args.getString("text")
-                    speakText(text)
-                    ok(call, JSONObject().put("spoken", text).toString())
-                }
+                "tts_speak", "tts_stop", "tts_voices", "stt_listen", "stt_start", "stt_status",
+                "stt_read", "stt_stop", "voice_chat" -> ok(call, voice.execute(call.name, args).toString())
 
                 "sleep" -> {
                     val ms = args.getLong("ms").coerceIn(0L, 30_000L)
@@ -2918,19 +2959,6 @@ class ToolRegistry(
             }
         } catch (e: Exception) {
             err(call, "${e.javaClass.simpleName}: ${e.message}")
-        }
-    }
-
-    private fun speakText(text: String) {
-        val engine = tts
-        if (engine != null) {
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "methings_tts")
-        } else {
-            tts = TextToSpeech(context) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "methings_tts")
-                }
-            }
         }
     }
 

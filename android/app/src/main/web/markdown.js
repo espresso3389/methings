@@ -1,7 +1,12 @@
   /* Offline single-pass syntax highlighter (C/C++/Arduino .ino, JS/TS/JSON, Python, Kotlin, Shell) */
+  function isSourceFile(filename, mime) {
+    return /\.(ino|pde|arduino|c|cc|cpp|cxx|h|hh|hpp|hxx|s|asm|py|pyw|js|mjs|cjs|ts|tsx|jsx|kt|kts|java|dart|swift|rs|go|rb|php|lua|sh|bash|zsh|ps1|sql|html?|css|xml|svg|jsonl?|ya?ml|toml|ini|conf|txt|md|csv|tsv|log)$/i.test(filename)
+      || /^(text\/|application\/(javascript|json|xml)(;|$))/.test(mime);
+  }
+
   function guessCodeLang(filename) {
     const ext = String(filename || '').split('.').pop().toLowerCase();
-    if (/^(ino|c|cpp|cc|cxx|h|hpp|hh|arduino)$/.test(ext)) return 'cpp';
+    if (/^(ino|pde|c|cpp|cc|cxx|h|hpp|hh|hxx|arduino)$/.test(ext)) return 'cpp';
     if (/^(py|pyw)$/.test(ext)) return 'python';
     if (/^(sh|bash|zsh|yaml|yml|toml|conf|env)$/.test(ext)) return 'sh';
     return ext || 'js';

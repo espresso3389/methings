@@ -547,6 +547,11 @@ class DebugBridgeServer(
         }
     }
 
+    private fun JSONObject.putChatTime(entry: jp.espresso3389.methings.agent.ChatEntry) {
+        put("created_at_ms", entry.createdAtMs)
+        put("duration_ms", entry.durationMs)
+    }
+
     private fun conflict(reason: String = "session_busy") =
         409 to JSONObject().put("ok", false).put("error", reason).toString()
 
@@ -633,6 +638,7 @@ class DebugBridgeServer(
                         arr.put(JSONObject().apply {
                             put("id", e.id)
                             put("role", e.role.name)
+                            putChatTime(e)
                             if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
                             put("text", e.text)
@@ -720,6 +726,7 @@ class DebugBridgeServer(
                         val entryObj = JSONObject().apply {
                             put("id", hit.id)
                             put("role", hit.role.name)
+                            putChatTime(hit)
                             if (hit.sender != null) put("sender", hit.sender)
                             put("text", hit.text)
                             put("has_image", hit.imageBase64Jpeg != null)
@@ -1597,8 +1604,11 @@ class DebugBridgeServer(
                     else -> {
                         val call = ToolCall("mcp_${UUID.randomUUID().toString().take(8)}", name, args)
                         val res = runBlocking { app.toolRegistry.execute(call) }
-                        app.agentRunner.onMcpToolExecuted(name, res)
-                        app.programEngine.onMcpToolExecuted(name, res)
+                        // Keep transcript fragments and voice session handles out of chat/tool previews.
+                        if (!name.startsWith("stt_") && name != "voice_chat") {
+                            app.agentRunner.onMcpToolExecuted(name, res)
+                            app.programEngine.onMcpToolExecuted(name, res)
+                        }
                         val content = JSONArray().apply {
                             put(JSONObject().put("type", "text").put("text", res.text))
                             if (res.imageBase64Jpeg != null) {
@@ -1658,6 +1668,7 @@ class DebugBridgeServer(
             arr.put(JSONObject().apply {
                 put("id", e.id)
                 put("role", e.role.name)
+                putChatTime(e)
                 if (e.title != null) put("title", e.title)
                 put("text", e.text.take(1500))
                 put("has_image", e.imageBase64Jpeg != null)
@@ -2157,6 +2168,7 @@ class DebugBridgeServer(
                         arr.put(JSONObject().apply {
                             put("id", e.id)
                             put("role", e.role.name)
+                            putChatTime(e)
                             if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
                             put("text", e.text.take(2000))
@@ -2437,6 +2449,7 @@ class DebugBridgeServer(
         val settings = app.settingsStore.settings.value
         return JSONObject().apply {
             put("running", app.agentRunner.isRunning.value)
+            put("voice_chat_active", app.toolRegistry.voice.chatActive)
             put("status_text", app.agentRunner.statusText.value)
             put("active_session_id", app.agentRunner.activeSessionId.value)
             put("active_session_title", app.agentRunner.activeSessionTitle.value)

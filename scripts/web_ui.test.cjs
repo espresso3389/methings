@@ -6,7 +6,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const page = readFileSync('android/app/build/generated/assets/bundleDebugWebUi/www/index.html', 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) keeps drafts separate and waits for model completion`, async t => {
+for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions, speech, source previews and timeline metadata`, async t => {
   const state = {
     status: { active_session_id: 'one' }, permissions: {},
     termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {},
@@ -20,6 +20,10 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) keeps drafts se
   vc.on('jsdomError', e => errors.push(e.message));
   let poll, confirmAction = false, reject = true;
   const sent = [];
+  const speech = [];
+  const fileRequests = [];
+  const sketch = '#include <Wire.h>\nvoid setup() { Serial.begin(9600); }\nvoid loop() {} // <img src=x>';
+  let copied = '';
   let entries = [];
   const dom = new JSDOM(page, {
     url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: vc,
@@ -27,11 +31,24 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) keeps drafts se
       w.localStorage.setItem('methings_lang', lang);
       w.setInterval = (fn, ms) => { if (ms === 750) poll = fn; };
       w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.navigator.clipboard = { writeText: async text => { copied = text; } };
       w.confirm = () => confirmAction;
       w.alert = message => errors.push(message);
       w.fetch = async (url, opts = {}) => {
+        if (url.startsWith('/files/')) {
+          fileRequests.push(url);
+          if (url.endsWith('.cpp') && fileRequests.length === 2) return new Response('', { status: 404 });
+          return new Response(sketch, { headers: { 'Content-Type': 'application/octet-stream' } });
+        }
         const body = JSON.parse(opts.body || '{}');
         let result = { ok: true };
+        if (url === '/tool') {
+          speech.push(body);
+          const status = { foreground: true, microphone_granted: true, on_device_available: true, system_available: true };
+          result.text = JSON.stringify(body.name === 'stt_status' ? status : body.name === 'tts_voices'
+            ? { voices: [{ name: 'local', installed: true }, { name: 'online', installed: true, network_required: true }] }
+            : { session_id: 'voice-one' });
+        }
         if (url === '/ui/state') result = structuredClone(state);
         if (url.startsWith('/entries?')) result = { session_id: state.status.active_session_id, entries };
         if (url === '/sessions') result = { sessions };
@@ -116,5 +133,85 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) keeps drafts se
   confirmAction = true;
   await click('sessionDelete');
   assert.equal(sessions.length, 1);
+  await click('btnVoiceChat');
+  assert.equal(get('speechLocal').checked, true);
+  assert.equal(get('speechVoice').options.length, 2);
+  get('speechLocal').click();
+  assert.equal(get('speechVoice').options.length, 3);
+  get('speechLocal').click();
+  await click('speechStart');
+  assert.equal(speech.at(-1).name, 'voice_chat');
+  assert.equal(speech.at(-1).arguments.on_device, true);
+  await click('btnAutoTts');
+  state.status.running = true;
+  entries = [{ role: 'ASSISTANT', id: 3, text: 'First. Sec' }];
+  await poll();
+  await tick();
+  assert.equal(speech.at(-1).arguments.text, 'First.');
+  entries[0].text += 'ond';
+  await poll();
+  state.status.running = false;
+  await poll();
+  await tick();
+  assert.deepEqual(speech.filter(c => c.name === 'tts_speak').map(c => c.arguments.text), ['First.', 'Second']);
+  state.status.voice_chat_active = true;
+  entries.push({ role: 'ASSISTANT', id: 4, text: 'No duplicate playback.' });
+  await poll();
+  await tick();
+  assert.equal(speech.filter(c => c.name === 'tts_speak').length, 2);
+
+  entries = ['Blink.INO', 'helper.cpp', 'archive.zip'].map((filename, i) => ({
+    role: 'TOOL', id: 10 + i,
+    text: JSON.stringify({ file_card: true, filename, url: '/files/' + i + '_' + filename,
+      mime_type: 'application/octet-stream', size_bytes: 512 }),
+  }));
+  await poll();
+  const cards = get('chatList').querySelectorAll('.source-card');
+  assert.equal(cards.length, 2);
+  assert.equal(get('chatList').querySelectorAll('[download]').length, 1);
+  assert.equal(get('chatList').querySelector('[download]').download, 'archive.zip');
+  assert.equal(fileRequests.length, 0);
+  cards[0].querySelector('.file-card-name').click();
+  await tick();
+  assert.deepEqual(fileRequests, ['/files/0_Blink.INO']);
+  assert.equal(get('wsCodeBox').querySelectorAll('.ws-ln').length, 3);
+  assert.equal(get('wsCodeBox').querySelector('.hl-bi').textContent, 'setup');
+  assert.equal(get('wsCodeBox').querySelector('img'), null);
+  assert.equal(get('wsBodyPreview').querySelector('[download]').download, 'Blink.INO');
+  await click('btnWsCopyCode');
+  assert.equal(copied, sketch);
+  cards[1].click();
+  await tick();
+  await click('retrySource');
+  assert.equal(get('wsBodyPreview').querySelector('[download]').download, 'helper.cpp');
+  cards[0].click();
+  assert.equal(fileRequests.length, 3);
+  assert.equal(get('wsBodyPreview').querySelector('[download]').download, 'Blink.INO');
+  await click('btnSlamClose');
+  const before = new Date(2026, 11, 31, 23, 59).getTime();
+  const after = before + 60000;
+  entries = [
+    { role: 'USER', id: 21, text: 'legacy' },
+    { role: 'USER', id: 22, text: 'hello', created_at_ms: before },
+    { role: 'TOOL', id: 23, text: 'first', created_at_ms: before, duration_ms: 75 },
+    { role: 'TOOL', id: 24, text: 'second', created_at_ms: after },
+    { role: 'TOOL', id: 25, text: 'third', created_at_ms: after, duration_ms: 65000 },
+    { role: 'ASSISTANT', id: 26, text: 'done', created_at_ms: after },
+    { ...entries[0], created_at_ms: after, duration_ms: 42 },
+    { role: 'ERROR', id: 27, text: 'error', created_at_ms: after },
+  ];
+  await poll();
+  const list = get('chatList');
+  assert.equal(list.querySelectorAll('.chat-day').length, 2);
+  assert.equal(list.querySelectorAll('.msg-row time').length, 3);
+  assert.equal(list.querySelector('.msg-row time').dateTime, new Date(before).toISOString());
+  assert.equal(list.querySelector('.timed-card .tool-duration').textContent, '42 ms');
+  assert.equal(list.querySelector('.tool-card .tool-duration').textContent, '75 ms');
+  assert.equal(list.querySelectorAll('.tool-group-body .tool-card').length, 2);
+  assert.equal(list.querySelector('.tool-group .tool-duration').textContent, '1 min 5 s');
+  list.querySelector('.tool-group > .tool-head').click();
+  entries[3].duration_ms = 1250;
+  await poll();
+  assert.equal(list.querySelector('.tool-group.open .tool-group-body .tool-duration').textContent, '1.25 s');
   assert.deepEqual(errors, []);
 });

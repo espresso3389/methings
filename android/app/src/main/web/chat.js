@@ -1,5 +1,12 @@
   /* Chat rendering */
   const actionBadgeErrors = {};
+  function toolDuration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return '';
+    if (ms < 1000) return ms + ' ms';
+    if (ms < 60000) return (Math.floor(ms / 10) / 100) + ' s';
+    return Math.floor(ms / 60000) + ' min ' + Math.floor((ms % 60000) / 1000) + ' s';
+  }
+
   function renderChatEntries(entries) {
     const sid = uiState?.status?.active_session_id || '';
     const ready = isAgentReady(uiState);
@@ -20,20 +27,11 @@
       hasSettingsCards ? aiCoreTestOutput : null,
       actionBadgeErrors,
     ]) : '';
-    const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + (document.body.dataset.theme || 'dark') + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
+    const sig = String(uiState.status.running) + sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + (document.body.dataset.theme || 'dark') + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}:${e.created_at_ms}:${e.duration_ms}`).join('|');
     if (sig === lastEntriesSig) return;
     const isInitialLoad = lastEntriesSig === null;
     lastEntriesSig = sig;
-    if (!isInitialLoad && autoTtsEnabled && entries.length) {
-      const lastE = entries[entries.length - 1];
-      if (lastE.role === 'ASSISTANT' && lastE.id !== lastSpokenEntryId && (lastE.text || '').trim()) {
-        lastSpokenEntryId = lastE.id;
-        speakReplyText(lastE.text);
-      }
-    } else if (entries.length) {
-      const lastA = [...entries].reverse().find((e) => e.role === 'ASSISTANT');
-      if (lastA) lastSpokenEntryId = lastA.id;
-    }
+    streamAutoSpeech(entries, isInitialLoad);
 
     const list = $('chatList');
     const lastUser = entries.findLast(e => e.role === 'USER');
@@ -75,12 +73,35 @@
       return;
     }
 
+    const locale = currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+    const dayLabel = new Intl.DateTimeFormat(locale, { dateStyle: 'full' });
+    const shortStamp = new Intl.DateTimeFormat(locale, {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    const fullStamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' });
+    const dateOf = e => Number.isFinite(e.created_at_ms) && e.created_at_ms > 0 && e.created_at_ms <= 8.64e15
+      ? new Date(e.created_at_ms) : null;
+    function entryMeta(e, latest = false) {
+      const date = dateOf(e);
+      const duration = toolDuration(e.duration_ms);
+      if (!date && !duration) return '';
+      const time = date ? `<time datetime="${date.toISOString()}" title="${esc(fullStamp.format(date))}">${esc(shortStamp.format(date))}</time>` : '';
+      const elapsed = duration ? `<span class="tool-duration" title="${esc(tr('tool_duration'))}">${duration}</span>` : '';
+      return `<span class="entry-meta">${latest ? esc(tr('latest_tool')) : ''}${time}${elapsed}</span>`;
+    }
+
     // Group consecutive non-image TOOL entries into one clean collapsible group,
     // and consecutive image/file/app TOOL cards into a horizontal flow container!
     const isFlowCardTool = (e) =>
       e.role === 'TOOL' && (!!e.has_image || !!parseFileCard(e) || !!parseAppCard(e));
     const blocks = [];
+    let previousDay = '';
     for (const e of entries) {
+      const date = dateOf(e);
+      if (date && date.toDateString() !== previousDay) {
+        previousDay = date.toDateString();
+        blocks.push({ type: 'day', label: dayLabel.format(date) });
+      }
       if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
@@ -193,6 +214,19 @@
           </div>
         `;
       }
+      if (/^\/files\/[a-zA-Z0-9_.-]+$/.test(fc.url) && isSourceFile(fname, mime)) {
+        const type = /\.ino$/i.test(fname) ? 'Arduino' : fname.split('.').pop().toUpperCase();
+        return `
+          <button type="button" class="file-card source-card" data-source-url="${esc(fc.url)}" data-source-name="${esc(fname)}">
+            <span class="source-symbol" aria-hidden="true">&lt;/&gt;</span>
+            <span class="file-card-info">
+              <span class="file-card-name">${esc(fname)}</span>
+              <span class="file-card-meta">${esc(type)} · ${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</span>
+            </span>
+            <span class="source-action">${esc(tr('preview_file'))} ›</span>
+          </button>
+        `;
+      }
       const icon = /\.pdf$/i.test(fname) ? '📕' : /\.(zip|tar|gz|7z|rar)$/i.test(fname) ? '🗜️' : /\.apk$/i.test(fname) ? '📦' : '📎';
       return `
         <div class="file-card">
@@ -220,29 +254,30 @@
     }
 
     const renderSingleTool = (e) => {
+      const card = html => `<div class="timed-card">${html}${entryMeta(e)}</div>`;
       const act = parseActionBadge(e);
-      if (act) return renderActionBadge(e, act);
+      if (act) return card(renderActionBadge(e, act));
       const sc = parseSettingsCard(e);
       if (sc && uiState) {
         const cardHtml = renderSettingsCardComponent(sc.card, uiState);
         if (cardHtml) {
-          return `
+          return card(`
             <div class="inline-settings-card" data-inline-card="${esc(sc.card)}">
               ${sc.reason ? `<div class="inline-settings-note">${esc(sc.reason)}</div>` : ''}
               ${cardHtml}
             </div>
-          `;
+          `);
         }
       }
       const fc = parseFileCard(e);
       if (fc) {
-        return renderMediaAttachmentCard(fc);
+        return card(renderMediaAttachmentCard(fc));
       }
       const ac = parseAppCard(e);
       if (ac) {
         const openLbl = currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen';
         const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
-        return `
+        return card(`
           <div class="file-card">
             <span class="file-card-icon">🖥️</span>
             <div class="file-card-info">
@@ -251,16 +286,16 @@
             </div>
             <button class="btn cyan" style="padding:6px 12px;font-size:12px" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
           </div>
-        `;
+        `);
       }
       const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
       return `
-        <div class="tool-card ${e.has_image ? 'has-img' : ''}">
+        <div class="tool-card ${e.has_image ? 'has-img' : ''}" data-tool-id="${esc(e.id)}">
           <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
             <div class="tool-head-left">
               <span class="tool-name">${esc(e.title || 'Tool')}</span>
             </div>
-            <span style="font-size:11px;color:var(--ink-muted)">${esc(tr('details'))}</span>
+            ${entryMeta(e)}<span class="tool-more" title="${esc(tr('details'))}">⌄</span>
           </div>
           <div class="tool-body">${esc(e.text || '')}</div>
           ${imgHtml}
@@ -274,7 +309,9 @@
       if (k && !preservedMedia.has(k)) preservedMedia.set(k, mc);
     });
 
+    const expanded = new Set(Array.from(list.querySelectorAll('[data-tool-id].open'), el => el.dataset.toolId));
     list.innerHTML = blocks.map((b) => {
+      if (b.type === 'day') return `<div class="chat-day" role="separator">${esc(b.label)}</div>`;
       if (b.type === 'card_flow') {
         return `<div class="card-flow">${b.items.map(renderSingleTool).join('')}</div>`;
       }
@@ -282,12 +319,12 @@
         if (b.items.length === 1) return renderSingleTool(b.items[0]);
         const latestTitle = b.items[b.items.length - 1].title || 'Tool';
         return `
-          <div class="tool-group">
+          <div class="tool-group" data-tool-id="group-${esc(b.items[0].id)}">
             <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
               <div class="tool-head-left">
                 <span class="tool-name">${esc(tr('tool_exec_group', { n: b.items.length, title: latestTitle }))}</span>
               </div>
-              <span style="font-size:11px;color:var(--ink-muted)">${esc(tr('expand'))}</span>
+              ${entryMeta(b.items.at(-1), true)}<span class="tool-more" title="${esc(tr('expand'))}">⌄</span>
             </div>
             <div class="tool-group-body">
               ${b.items.map(renderSingleTool).join('')}
@@ -303,21 +340,28 @@
         const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
-          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}</div>`;
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${entryMeta(e)}</div>`;
         }
-        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}</div>`;
+        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${entryMeta(e)}</div>`;
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
-        return `<div class="msg-row assistant">${tag}<div class="bubble-assistant md">${renderMd(e.text)}</div></div>`;
+        return `<div class="msg-row assistant">${tag}<div class="bubble-assistant md">${renderMd(e.text)}</div>${entryMeta(e)}</div>`;
       }
       if (e.role === 'ERROR') {
         return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}
           ${retryable && e === entries.at(-1) && !/^(Cancelled|停止しました)/.test(e.text)
-            ? `<button class="btn outline" id="retryTurn">${esc(tr('retry_send'))}</button>` : ''}</div></div>`;
+            ? `<button class="btn outline" id="retryTurn">${esc(tr('retry_send'))}</button>` : ''}</div>${entryMeta(e)}</div>`;
       }
       return renderSingleTool(e);
     }).join('');
+
+    list.querySelectorAll('[data-tool-id]').forEach(el => {
+      if (expanded.has(el.dataset.toolId)) el.classList.add('open');
+    });
+    list.querySelectorAll('[data-source-url]').forEach(card => {
+      card.onclick = () => openSharedSource(card.dataset.sourceUrl, card.dataset.sourceName);
+    });
 
     if ($('retryTurn')) $('retryTurn').onclick = () => {
       if (sid !== draftId) return;

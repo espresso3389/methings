@@ -5,3 +5,7 @@ Use `POST /chat` with a JSON `prompt`. Optional `session_id` and `selected_cli` 
 HTTP 409 returns `ok: false` and an error code. On `agent_unavailable`, ask the user to sign in or choose another agent. On `session_changed`, recheck the destination before sending. On `session_busy`, wait for the turn to finish. Do not automatically interrupt, change providers or replay a potentially completed action.
 
 `GET /sessions` returns optional `cli` and `model` fields alongside the summary. An empty model means the CLI default. `GET /entries` returns the corresponding `session_id`. Chat creation, switching, clearing and active-session deletion can return `session_busy`. Use `POST /sessions/switch` with an `id` only when the intended chat is known.
+
+## Entry timing
+
+Chat entries from `GET /entries`, `session_read`, mention matches and completed chat replies can include `created_at_ms` (Unix epoch milliseconds) and `duration_ms` (elapsed milliseconds for a tool). Missing timing is unknown, including for legacy entries. Zero is a valid duration. CLI timing uses a reported duration or the observed interval between matching events. A CLI wrapper and an underlying MCP call can overlap. Do not add their durations together.

@@ -42,6 +42,7 @@ class AgentForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        (application as MethingsApp).toolRegistry.voice.shutdown()
         debugBridge?.stop()
         debugBridge = null
         super.onDestroy()

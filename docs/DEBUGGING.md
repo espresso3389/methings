@@ -30,3 +30,10 @@ The local page and the remote relay use the same bundle. The default local URL i
 2. Request models from Codex and Antigravity. Test delayed completion, empty lists, closing the dialog and switching agents during refresh. A late reply must never reopen a dialog or overwrite custom input.
 3. With an unavailable CLI, verify that the draft stays visible and no other provider receives the message. Choose a signed-in CLI explicitly before retrying.
 4. While a turn runs, check that a switch is rejected and does not stop the turn. After completion, test rename, cancelled deletion, confirmed deletion and clearing history.
+
+## Speech checks
+
+- Check `stt_status` before testing. On a device without local recognition, verify that local mode remains unavailable until the user chooses system speech. Test permission denial and leaving the activity during the confirmation dialog, recognition and playback.
+- With consent, test a multi-sentence response with each CLI. Antigravity emits text deltas. Voice turns enable Claude partial messages. Codex exec supplies completed agent messages. Ensure final message events never repeat text already read. Verify that the microphone reopens only after the last utterance completes.
+- Confirm that cancelling speech releases waiting tools and that changing chats ends recognition. Test `stt_read` with a revision timeout and verify incomplete transcripts never trigger agent actions.
+- The private `voice_audit.log` contains timestamps, chat IDs, tool calls and lifecycle events. Keep transcripts and voice session IDs out of logs. `status.voice_chat_active` suppresses WebView auto-read during native voice conversations.

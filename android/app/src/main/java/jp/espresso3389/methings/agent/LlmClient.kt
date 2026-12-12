@@ -33,6 +33,7 @@ data class ToolResult(
     val mediaMimeType: String? = null,
     val mediaFilename: String? = null,
     val mediaUri: String? = null,
+    val durationMs: Long? = null,
 )
 
 sealed class ConversationMessage {

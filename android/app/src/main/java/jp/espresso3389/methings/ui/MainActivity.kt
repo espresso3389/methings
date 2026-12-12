@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
-import android.speech.RecognizerIntent
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -64,20 +63,6 @@ class MainActivity : ComponentActivity() {
             } else {
                 cb?.onReceiveValue(null)
             }
-        }
-
-    private val voiceInputLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val spoken = if (result.resultCode == RESULT_OK) {
-                result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            } else ""
-            val err = if (result.resultCode == RESULT_OK && spoken.isEmpty()) "no_speech" else ""
-            val jsText = org.json.JSONObject.quote(spoken)
-            val jsErr = org.json.JSONObject.quote(err)
-            webViewRef?.evaluateJavascript(
-                "window.__onNativeVoiceResult && window.__onNativeVoiceResult($jsText, $jsErr);",
-                null
-            )
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -186,10 +171,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        (application as MethingsApp).toolRegistry.voice.attach(this)
         (application as? MethingsApp)?.termuxBootstrap?.let {
             it.refreshStatus()
             it.syncRealCliStates(force = false)
         }
+    }
+
+    override fun onPause() {
+        (application as MethingsApp).toolRegistry.voice.detach(this)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -295,26 +286,6 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        }
-
-        @JavascriptInterface
-        fun startVoiceInput(langTag: String) = runOnUiThread {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                if (langTag.isNotBlank()) {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-                }
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            }
-            runCatching {
-                voiceInputLauncher.launch(intent)
-            }.onFailure { e ->
-                val jsErr = org.json.JSONObject.quote(e.message ?: "Voice input unavailable")
-                webViewRef?.evaluateJavascript(
-                    "window.__onNativeVoiceResult && window.__onNativeVoiceResult(\"\", $jsErr);",
-                    null
-                )
-            }
         }
 
         @JavascriptInterface

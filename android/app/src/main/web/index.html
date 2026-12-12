@@ -257,6 +257,13 @@
       color: var(--ink-secondary);
       padding: 0 2px;
     }
+    .source-card { cursor:pointer; text-align:left; font:inherit; color:var(--ink); width:min(320px, 100%); }
+    .source-card:hover, .source-card:focus-visible { border-color:var(--accent); background:var(--accent-soft); }
+    .source-card .file-card-name, .source-card .file-card-meta { display:block; overflow-wrap:anywhere; }
+    .source-symbol { font:700 16px var(--font-mono); color:var(--accent); }
+    .source-action { font-size:12px; color:var(--accent); white-space:nowrap; }
+    .source-download { color:var(--ink-muted); display:inline-flex; padding:8px; }
+    .source-download:hover, .source-download:focus-visible { color:var(--accent); }
     .file-card-icon { font-size: 20px; flex-shrink: 0; }
     .file-card-info { flex: 1; min-width: 0; }
     .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -857,6 +864,26 @@
     .chip:active { background: var(--surface-hover); }
 
     /* Messages */
+    .chat-day {
+      display:flex; align-items:center; gap:12px; margin:5px 0;
+      font-size:11px; line-height:1.5; color:var(--ink-muted); flex-shrink:0;
+    }
+    .chat-day::before, .chat-day::after {
+      content:""; flex:1; height:1px; background:var(--border);
+    }
+    .entry-meta {
+      display:inline-flex; align-items:center; gap:5px; white-space:nowrap;
+      color:var(--ink-muted); font-size:10.5px; font-weight:400; line-height:1.35;
+      font-variant-numeric:tabular-nums;
+    }
+    .entry-meta time + .tool-duration::before { content:"·"; margin-right:5px; }
+    .msg-row > .entry-meta { margin:-3px 3px 0; }
+    .timed-card > .entry-meta { margin:4px 3px 0; }
+    .card-flow > .timed-card { width:min(260px,100%); min-width:0; }
+    .card-flow > .timed-card:has(.source-card, .media-card) { width:min(320px,100%); }
+    .tool-head .entry-meta { margin-left:auto; }
+    .tool-more { color:var(--ink-muted); flex-shrink:0; }
+    .tool-card.open > .tool-head .tool-more, .tool-group.open > .tool-head .tool-more { transform:rotate(180deg); }
     .msg-row { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
     .msg-row.user { align-items: flex-end; }
     .msg-row.assistant { align-items: flex-start; }
@@ -2197,7 +2224,10 @@
           <button class="icon-btn ghost" style="width:26px;height:26px" id="btnClearAttach">✕</button>
         </div>
         <div id="chatNotice" role="status"></div>
-        <button class="model-line" id="composerModel" hidden></button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="model-line" id="composerModel" style="flex:1;min-width:0" hidden></button>
+          <button class="btn outline" id="btnVoiceChat" style="padding:5px 10px;font-size:12px" data-i18n="voice_chat">Voice chat</button>
+        </div>
         <div class="composer-box">
           <div class="composer-left">
             <button class="icon-btn ghost" id="btnAttach" data-i18n-title="attach_title" title="Attach image or file">
@@ -2206,10 +2236,10 @@
             <button class="icon-btn ghost" id="btnMentionAt" data-i18n-title="mention_title" title="Mention (@)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
             </button>
-            <button class="icon-btn ghost" id="btnVoiceMic" title="Voice input (STT)">
+            <button class="icon-btn ghost" id="btnVoiceMic" data-i18n-title="voice_input" title="Voice input (STT)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
             </button>
-            <button class="icon-btn ghost" id="btnAutoTts" title="Auto-speak replies (TTS)">
+            <button class="icon-btn ghost" id="btnAutoTts" data-i18n-title="voice_auto" title="Auto-speak replies (TTS)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             </button>
             <button class="icon-btn ghost" style="color:var(--cyan);display:none" id="btnSnapNow" data-i18n-title="snap_now_title" title="Capture live camera view and send (visible while SLAM is running)">

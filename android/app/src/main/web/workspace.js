@@ -215,18 +215,58 @@
       $('btnWsPortReload').onclick = reloadPort;
       $('wsPortPathInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') reloadPort(); });
     } else {
+      const content = tab.content || '';
+      const ready = !tab.loading && !tab.loadError;
+      // Avoid building thousands of highlighted DOM nodes for large generated files.
+      const plain = content.length > 256 * 1024 || (content.match(/\n/g) || []).length > 4000;
       prev.innerHTML = `
-        <div class="card-header">
-          <span class="muted" style="font-family:var(--font-mono);font-size:12px">${esc(tab.subtitle || tab.title)}</span>
-          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">${esc(tr('copy'))}</button>
+        <div class="card-header" style="gap:6px">
+          <span class="file-card-name" title="${esc(tab.subtitle || tab.title)}" style="flex:1;min-width:0">${esc(tab.subtitle || tab.title)}</span>
+          ${ready ? `<button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">${esc(tr('copy'))}</button>` : ''}
+          ${tab.sourceUrl ? `<a class="source-download" href="${esc(tab.sourceUrl)}" download="${esc(tab.title)}" title="${esc(tr('file_download'))}" aria-label="${esc(tr('file_download'))}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+          </a>` : ''}
         </div>
-        <div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', tab.lang || 'js')}</div>
+        ${tab.loading ? `<p role="status" class="muted">${esc(tr('loading'))}</p>`
+          : tab.loadError ? `<p role="alert" class="muted">${esc(tr('file_read_failed'))}</p>
+            <button class="btn outline" id="retrySource">${esc(tr('retry_file'))}</button>`
+          : plain ? '<pre class="ws-code" id="wsCodeBox"></pre>'
+          : `<div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(content, tab.lang || 'js')}</div>`}
       `;
-      if ($('btnWsCopyCode')) $('btnWsCopyCode').onclick = () => {
-        navigator.clipboard?.writeText(tab.content || '').catch(() => {});
-        $('btnWsCopyCode').textContent = tr('copied');
-        setTimeout(() => { if ($('btnWsCopyCode')) $('btnWsCopyCode').textContent = tr('copy'); }, 1400);
+      if (ready && plain) $('wsCodeBox').textContent = content;
+      if ($('retrySource')) $('retrySource').onclick = () => openSharedSource(tab.sourceUrl, tab.title);
+      const copy = $('btnWsCopyCode');
+      if (copy) copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(content);
+          copy.textContent = tr('copied');
+        } catch (_) { copy.textContent = tr('copy_failed'); }
+        setTimeout(() => { copy.textContent = tr('copy'); }, 1400);
       };
+    }
+  }
+
+  async function openSharedSource(url, filename) {
+    const id = `source:${url}`;
+    const existing = wsTabs.find(tab => tab.id === id);
+    if (existing && !existing.loadError) {
+      openWorkspaceTab(existing);
+      return;
+    }
+    openWorkspaceTab({ id, title: filename, kind: 'code', sourceUrl: url,
+      lang: guessCodeLang(filename), loading: true, loadError: false });
+    const tab = wsTabs.find(t => t.id === id);
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('file_unavailable');
+      const text = await response.text();
+      if (text.includes('\0')) throw new Error('binary_file');
+      tab.content = text;
+    } catch (_) {
+      tab.loadError = true;
+    } finally {
+      tab.loading = false;
+      if (mapOpen && activeWsTab === id && wsTabs.includes(tab)) renderWsActiveBody();
     }
   }
 

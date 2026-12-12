@@ -76,6 +76,7 @@ class MethingsApp : Application() {
             termuxBootstrap.runFastVisionCheck(prompt, imgB64) ?: ""
         }
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
+        toolRegistry.voice.runner = agentRunner
         programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore, termuxBootstrap)
         appUpdater = AppUpdater(this)
         triggerEngine = TriggerEngine(

@@ -13,6 +13,39 @@ class SessionStoreTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test
+    fun chatTimestampsSurviveExportAndLegacyEntriesKeepUnknownTimes() {
+        val tool = ChatEntry(role = ChatRole.TOOL, text = "done", createdAtMs = 1700000000123L, durationMs = 0)
+        val chat = ChatSessionData(entries = listOf(tool, tool.copy(durationMs = 1456)))
+        val json = SessionStore.serializeSession(chat)
+        assertEquals(chat.entries, SessionStore.deserializeSession(json).entries)
+        val legacy = JSONObject(json)
+        val old = legacy.getJSONArray("entries").getJSONObject(0)
+        old.remove("createdAtMs")
+        old.remove("durationMs")
+        val entry = SessionStore.deserializeSession(legacy.toString()).entries.first()
+        assertEquals(null, entry.createdAtMs)
+        assertEquals(null, entry.durationMs)
+    }
+
+    @Test
+    fun cliTimersMatchParallelCallsAndIgnoreMissingStarts() {
+        var clock = 10L
+        val times = CliToolTimes { clock }
+        times.start("a", 1L)
+        clock += 100
+        times.start("b", 2L)
+        times.start("a", 3L)
+        clock += 10
+        assertEquals(CliToolTimes.Timing(10, 2), times.finish("b", JSONObject()))
+        assertEquals(CliToolTimes.Timing(110, 1), times.finish("a", JSONObject()))
+        assertEquals(null, times.finish("b", JSONObject()))
+        assertEquals(42L, times.finish("", JSONObject().put("duration_ms", 42))?.elapsedMs)
+        times.start("a")
+        times.clear()
+        assertEquals(null, times.finish("a", JSONObject()))
+    }
+
+    @Test
     fun switchingAndReopeningRetainIndependentSelections() {
         var active: String? = null
         fun open() = SessionStore(temp.root, { active }, { active = it })

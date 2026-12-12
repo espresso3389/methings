@@ -97,6 +97,8 @@
       // TopBar status + active agent icon + prominent Thinking bar + Setup Gate
       const running = !!st.status.running;
       const agentReady = isAgentReady(st);
+      $('btnVoiceChat').disabled = !!st.status.voice_chat_active;
+      $('btnVoiceMic').disabled = !!st.status.voice_chat_active;
       const dot = $('statusDot');
       dot.classList.toggle('busy', running);
       dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';

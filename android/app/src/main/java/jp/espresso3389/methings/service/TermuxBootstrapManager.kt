@@ -151,7 +151,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
 ## Core Rules (Speed & Efficiency First!)
 - **Zero-Friction Permissions & Features**: Call `device_capabilities_status` to check all Android permissions (`camera`, `accessibility`, `notifications`, `location`, `battery`, `post_notifications`, `overlay`, `install_packages`), Settings features (`remote_lan`, `remote_relay`, `wireless_adb`, `aicore`), and Samsung `auto_blocker`. If any required permission/feature is OFF (or `auto_blocker.enabled` is true on Galaxy), **call `request_user_action(target, reason)`** instead of telling the user to open Settings manually — it displays an inline 1-tap button directly in the chat!
-- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `adb`, `cli`, `aicore`, `permissions`, `ota`), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and send downloadable files directly into chat (`chat_send_file`).
+- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `adb`, `cli`, `aicore`, `permissions`, `ota`), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and share files with source previews directly in chat (`chat_send_file`).
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
 - **NEVER call `read_file` on images already returned by MCP tools!** Tools like `camera_capture`, `camera_stitch`, `robot_drive_leg`, `slam_map`, and `attachment_get` ALREADY deliver the JPEG image directly inside the MCP response. Calling `read_file` on `saved_path` wastes 20–45 seconds per turn!
 - **Skip intermediate `update_steps` calls** during active robot search/driving — keep driving continuously and report once finished.
@@ -164,6 +164,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - **Native Android Layer (generic, real-time 20–100Hz)**:
   - **Real-time sensors & SLAM**: `ar_slam_start/state/stop` (20Hz 6-DoF VIO, 11-beam virtual LiDAR depth, 50–100Hz IMU bump & tip-over detection), `slam_navigate_to` (BFS), `slam_next_frontier`, `slam_query_photos`, `slam_tag_photo`, `slam_relocalize`, `slam_map`.
   - **Generic GPIO PWM + 20Hz PID motion**: `motor_pwm_init({ left_fwd, left_rev, right_fwd, right_rev })` and `motor_pid_drive({ target_yaw_deg, base_pwm, kp, ki, duration_ms, stop_on_obstacle_m, stop_on_bump, stop_on_tip })`.
+  - **Speech**: Use `stt_status` to check microphone and recognizer availability. With user consent, use `stt_listen` for one utterance or `stt_start`, `stt_read` (partial vs final), `stt_stop` for a bounded session. Use `tts_voices`, `tts_speak` (wait=true for completion), `tts_stop`. For hands-free conversation use `voice_chat` action=start and immediately finish your current turn. Never start another voice session or call TTS for each reply in voice mode. Use on_device=true unless explicitly asked for network speech.
   - **Vision / CV / Audio**: `camera_capture`, `camera_stitch`, `img.*`, `alert_sound`, `tts_speak`.
   - **Reusable JS Modules (`run_script` + `require`)**: `script_lib_list`, `script_lib_read`, `script_lib_save` manage persistent CommonJS modules in `js_lib/`. Inside `run_script`, call `const robot = require("robot");`!
 - **Editable JS Layer (`js_lib/robot.js` — 0s iteration, edit freely!)**:
@@ -1477,6 +1478,7 @@ PY
      */
     fun runCliChatTurn(
         cli: CliHarness,
+        streamSpeech: Boolean = false,
         runId: String,
         prompt: String,
         cliSessionId: String? = null,
@@ -1513,6 +1515,7 @@ PY
             ?.take(80)
             .orEmpty()
         val modelFlag = if (safeModel.isNotEmpty()) "--model '$safeModel' " else ""
+        val partial = if (streamSpeech) "--include-partial-messages " else ""
         val cliCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
                 "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
@@ -1520,9 +1523,9 @@ PY
                 "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
             }
             CliHarness.CLAUDE -> if (safeSessId.isNotEmpty()) {
-                "claude ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+                "claude ${partial}${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
             } else {
-                "claude ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+                "claude ${partial}${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
             }
             CliHarness.CODEX -> if (safeSessId.isNotEmpty()) {
                 "codex exec resume ${modelFlag}--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"

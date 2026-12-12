@@ -1,0 +1,29 @@
+# Android speech tools
+
+Antigravity, Claude Code and Codex share these MCP tools. The Android app must be in the foreground for recognition. Ask the user to grant microphone permission in the app and approve the native dialog for each listening session. The dialog shows the destination, duration and whether system network speech services are allowed. Leaving the app or pressing Stop ends listening. A voice stop does not undo an action or cancel an agent turn already submitted.
+
+## Input
+
+- `stt_status({})` returns `foreground`, `microphone_granted`, `active`, `on_device_available` and `system_available`. Availability does not guarantee installation of the requested language.
+- `stt_listen({"language":"ja-JP","timeout_ms":15000})` waits for one final utterance. Read `text` on success. The total listening limit defaults to 20 seconds and can be set with `duration_sec` up to 60.
+- `stt_start({"language":"ja-JP","duration_sec":120})` starts bounded continuous recognition after approval. Save the returned `session_id` and `revision`. Use one session per conversation.
+- `stt_read({"session_id":"<id>","after_revision":3,"wait_ms":8000})` returns a snapshot immediately when the revision differs, or waits for a change up to 10000 ms. Pass the last observed revision on the next call. Replace the displayed `partial` on each update. It can change or be empty, depending on the engine. Never treat it as a command. `text` holds the latest 16000 characters of finalized speech. Do not append the entire snapshot to previous results. `turns` counts accepted utterances.
+- `stt_stop({"session_id":"<id>"})` stops capture and returns finalized speech. It discards unconfirmed partials.
+
+A session is scoped to its chat. Only the latest finished session is available for up to 60 seconds, or until another session starts. Keep the opaque session ID private. The microphone is exclusive with `audio_record`.
+
+Common options include `language` (BCP 47, defaults to the device locale), `on_device` (default true), `chat_id` (optional expected chat), `wake_phrase` (optional required prefix for every utterance) and `timeout_ms` (1000-60000 per attempt). Continuous modes default to 180 seconds with a maximum of 600 seconds including agent processing and playback. A wake phrase filters recognized speech inside an approved session. It does not listen while the app is closed.
+
+## Output
+
+- `tts_voices({"language":"ja"})` lists voices with `name`, `language`, `installed` and `network_required`. Omit the language to list all voices.
+- `tts_speak({"text":"Hello.","language":"en-US","rate":1.1,"pitch":1.0,"wait":true})` waits for Android's playback completion callback. Without `wait`, `queued` only means Android accepted the request. Set `voice` to a listed name to select it explicitly. Rate and pitch range from 0.5 to 2.0. Playback timeout defaults to 60000 ms and accepts 1000-120000.
+- For streaming output, submit complete clauses in order. The first call replaces current audio. Use `enqueue:true` for each following chunk, then `enqueue:true, wait:true` for the final chunk. Keep at most 32 pending utterances. `tts_stop({})` stops playback and releases pending waiters. During a spoken voice-chat reply this also ends voice mode.
+
+## Hands-free chat
+
+Call `voice_chat({"action":"start","language":"ja-JP","duration_sec":180,"on_device":true})`. Save the session ID and finish the current agent turn immediately. The phone waits for that turn to finish before listening. The selected CLI receives finalized utterances in the current chat. Responses are spoken as sentences become available. Do not invoke TTS separately for these turns. The microphone reopens after response generation and playback finish.
+
+Use `voice_chat({"action":"status","session_id":"<id>"})` to check progress or `voice_chat({"action":"stop","session_id":"<id>"})` to end the session. Status includes `turns`, `revision`, `status` and `reason`. Status also accepts `after_revision` and `wait_ms`.
+
+The default requires an Android on-device recognizer and local TTS voices. If unavailable, tell the user which capability is missing. Never retry with `on_device:false` without explicit permission. System speech services may send audio or text online in this mode. Local speech processing still sends finalized voice-chat messages to the selected agent, which may use a cloud provider. The usual chat history applies.

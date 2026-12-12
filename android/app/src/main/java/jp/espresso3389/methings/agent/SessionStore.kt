@@ -62,6 +62,8 @@ class SessionStore internal constructor(
                         put(JSONObject().apply {
                             put("id", e.id)
                             put("role", e.role.name)
+                            put("createdAtMs", e.createdAtMs)
+                            put("durationMs", e.durationMs)
                             if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
                             put("text", e.text)
@@ -134,6 +136,8 @@ class SessionStore internal constructor(
                         ChatEntry(
                             id = o.optLong("id", System.nanoTime() + i),
                             role = role,
+                            createdAtMs = o.optLong("createdAtMs", 0).takeIf { it > 0 },
+                            durationMs = o.optLong("durationMs", -1).takeIf { it >= 0 },
                             sender = o.optString("sender").takeIf { it.isNotEmpty() },
                             title = o.optString("title").takeIf { it.isNotEmpty() },
                             text = o.optString("text", ""),
