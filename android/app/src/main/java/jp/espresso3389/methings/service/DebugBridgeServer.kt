@@ -916,6 +916,7 @@ class DebugBridgeServer(
                                     )
                                 }
                             } else if (app.appUpdater.canInstallPackages()) {
+                                app.appUpdater.setLastDownloadedApk(apkFile)
                                 app.appUpdater.setState(
                                     jp.espresso3389.methings.update.OtaProgressState(
                                         phase = "installing",
@@ -943,6 +944,22 @@ class DebugBridgeServer(
                             .put("installing", true)
                             .put("state", app.appUpdater.getStatusJson())
                             .toString()
+                    }
+                }
+
+                method == "POST" && path == "/ui/app_update/reset" -> {
+                    app.appUpdater.resetState()
+                    200 to JSONObject().put("ok", true).put("state", app.appUpdater.getStatusJson()).toString()
+                }
+
+                method == "POST" && path == "/ui/app_update/reopen_installer" -> {
+                    val apk = app.appUpdater.getLastDownloadedApk()
+                    if (apk != null && app.appUpdater.canInstallPackages()) {
+                        runCatching { app.startActivity(app.appUpdater.createInstallIntent(apk)) }
+                        200 to JSONObject().put("ok", true).put("reopened", true).toString()
+                    } else {
+                        app.appUpdater.resetState()
+                        200 to JSONObject().put("ok", false).put("error", "Downloaded APK not found; please try updating again.").toString()
                     }
                 }
 

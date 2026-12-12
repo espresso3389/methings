@@ -49,12 +49,25 @@ class AppUpdater(private val context: Context) {
     @Volatile
     private var otaState: OtaProgressState = OtaProgressState()
 
+    @Volatile
+    private var lastDownloadedApk: File? = null
+
     fun getState(): OtaProgressState = otaState
 
     fun isBusy(): Boolean = otaState.phase in setOf("checking", "downloading", "verifying", "installing", "restarting")
 
     fun setState(next: OtaProgressState) {
         otaState = next
+    }
+
+    fun setLastDownloadedApk(file: File?) {
+        lastDownloadedApk = file
+    }
+
+    fun getLastDownloadedApk(): File? = lastDownloadedApk?.takeIf { it.exists() && it.length() > 0L }
+
+    fun resetState() {
+        otaState = OtaProgressState()
     }
 
     fun resetErrorIfNeeded() {

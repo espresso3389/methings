@@ -1895,6 +1895,8 @@
       ota_btn_verify: 'Verifying...',
       ota_btn_install: 'Installing...',
       ota_btn_restart: 'Restarting...',
+      ota_btn_reopen_installer: 'Reopen Installer',
+      ota_btn_reset: 'Cancel',
       remote_relay_sub: 'E2EE Remote Relay (methings.org)',
       relay_desc: 'OFF by default. Zero-knowledge AES-256-GCM E2EE relay via methings.org — key stays in URL #fragment and is never sent to the server. Auto-stops in 30 min.',
       relay_start_btn: 'Turn ON E2EE Relay (30 min)',
@@ -2246,6 +2248,8 @@
       ota_btn_verify: '検証中...',
       ota_btn_install: 'インストール中...',
       ota_btn_restart: '再起動中...',
+      ota_btn_reopen_installer: 'インストーラを再表示',
+      ota_btn_reset: 'キャンセル',
       remote_relay_sub: 'E2EE リモートリレー (methings.org)',
       relay_desc: '普段は OFF。AES-256-GCM のゼロ知識 E2EE リレー（鍵は URL の # 以降に置かれ、サーバーへ一切送信されません）。PC ブラウザや外部診断にそのまま使えます（30分で自動切断）。',
       relay_start_btn: 'E2EE リレーを ON (30分)',
@@ -4496,11 +4500,13 @@
           ? ota.error
           : (appUpdateInfo && appUpdateInfo.ok === false ? (appUpdateInfo.error || 'Update check failed') : '');
 
+        const isUiInstaller = phase === 'installing' && ota.method === 'android_installer_ui';
         let installBtnCls = hasUpd ? (adb.ready ? 'cyan' : 'emerald') : 'outline';
         let installBtnTxt = hasUpd
           ? (adb.ready ? tr('ota_btn_update_adb', { ver: shortTarget }) : tr('ota_btn_update_ui', { ver: shortTarget }))
           : (appUpdateInfo && appUpdateInfo.ok ? tr('upd_up_to_date_btn') : (adb.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn')));
-        if (phase === 'checking') { installBtnCls = 'outline'; installBtnTxt = tr('checking'); }
+        if (isUiInstaller) { installBtnCls = 'cyan'; installBtnTxt = tr('ota_btn_reopen_installer'); }
+        else if (phase === 'checking') { installBtnCls = 'outline'; installBtnTxt = tr('checking'); }
         else if (phase === 'downloading') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_dl', { pct }); }
         else if (phase === 'verifying') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_verify'); }
         else if (phase === 'installing') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_install'); }
@@ -4550,8 +4556,12 @@
             ${progHtml}
             ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
             <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
-              <button class="btn outline grow" id="btnAppUpdCheck" ${otaBusy ? 'disabled' : ''}>${esc(tr('check_updates'))}</button>
-              <button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy) ? 'disabled' : ''}>${esc(installBtnTxt)}</button>
+              ${otaBusy
+                ? `<button class="btn outline grow" id="btnAppUpdReset">${esc(tr('ota_btn_reset'))}</button>`
+                : `<button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>`}
+              ${isUiInstaller
+                ? `<button class="btn cyan grow" id="btnAppUpdReopen">${esc(installBtnTxt)}</button>`
+                : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy) ? 'disabled' : ''}>${esc(installBtnTxt)}</button>`}
             </div>
             ${otaBusy ? '' : `
               <div class="btn-row">
@@ -4615,6 +4625,19 @@
       runAppUpdateCheck(false);
     }
     if ($('btnAppUpdCheck')) $('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
+    if ($('btnAppUpdReset')) $('btnAppUpdReset').onclick = async () => {
+      $('btnAppUpdReset').disabled = true;
+      await api('/ui/app_update/reset', { method: 'POST' }).catch(() => {});
+      lastSettingsSig = '';
+      pollOnce();
+    };
+    if ($('btnAppUpdReopen')) $('btnAppUpdReopen').onclick = async () => {
+      $('btnAppUpdReopen').disabled = true;
+      await api('/ui/app_update/reopen_installer', { method: 'POST' }).catch(() => {});
+      setTimeout(() => { if ($('btnAppUpdReopen')) $('btnAppUpdReopen').disabled = false; }, 1000);
+      lastSettingsSig = '';
+      pollOnce();
+    };
     if ($('btnAppUpdInstall')) $('btnAppUpdInstall').onclick = async () => {
       const btn = $('btnAppUpdInstall');
       if (btn) { btn.disabled = true; btn.textContent = tr('checking'); }
