@@ -461,6 +461,7 @@
 
     const allPermsOk = !!(p.accessibility && p.notifications && p.camera && p.location && p.battery && p.post_notifications && p.overlay);
     const needsAutoSetup = !allPermsOk || (isAvf ? false : (!t.termux_installed || !t.external_apps_ready || !t.base_ubuntu_ready));
+    const adbBlocker = autoBlockerControl(ab, 'adb', 'btnAdbAutoBlocker', isRemote ? devOnlyLbl : '');
     const adbCardHtml = `
       <div class="card">
         <div class="card-header">
@@ -472,18 +473,12 @@
         </div>
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${adb.auto_setup_error ? `<p class="muted" style="color:var(--red)">${esc(adb.auto_setup_error)}</p>` : ''}
-        ${ab.present && (ab.enabled || !adb.ready) ? `
-          <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);margin-bottom:8px;display:flex;flex-direction:column;gap:8px">
-            <div style="font-size:12.5px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))}${ab.enabled ? ' ON' : ''}</div>
-            <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
-            <button class="btn amber full" style="padding:7px 12px;font-size:12px" id="btnOpenAutoBlocker" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('ab_open_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
-          </div>
-        ` : ''}
         ${adb.auto_setup_running ? `
           <div class="card-header"><span class="muted" style="color:var(--cyan)">${esc(adb.auto_setup_label || tr('processing'))}</span><strong style="color:var(--green)">${adb.auto_setup_progress || 0}%</strong></div>
           <div class="progress-bar"><div class="progress-fill" style="width:${adb.auto_setup_progress || 10}%"></div></div>
         ` : !adb.enabled ? `
           <p class="muted">${esc(tr('adb_disabled_desc'))}</p>
+          ${adbBlocker}
           <button class="btn emerald full" id="btnAdbToggle">${esc(tr('adb_turn_on'))}</button>
         ` : adb.ready ? `
           <p class="muted">${esc(tr('adb_ready_desc'))}</p>
@@ -497,9 +492,11 @@
           </div>
         ` : !adb.paired ? `
           <p class="muted">${esc(tr('adb_pair_desc'))}</p>
+          ${adbBlocker}
           <button class="btn cyan full" id="btnAdbOpenDev" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('adb_open_dev_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
         ` : `
           <p class="muted">${esc(tr('adb_connect_desc'))}</p>
+          ${adbBlocker}
           <div class="btn-row">
             <button class="btn emerald grow" id="btnAdbConnect">${esc(tr('adb_connect_btn'))}</button>
             <button class="btn outline" id="btnAdbOpenDev" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('adb_open_dev_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
@@ -667,7 +664,7 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <div class="section-label">App OTA Update &amp; Guide</div>
+                <div class="section-label">App OTA Update</div>
                 <div class="card-title">${esc(tr('ota_card_title'))}</div>
               </div>
               <span class="pill ${pillCls}">${esc(pillText)}</span>
@@ -705,6 +702,7 @@
               `}
             </div>
             ${progHtml}
+            ${autoBlockerControl(ab, 'update', 'btnUpdateAutoBlocker', isRemote ? devOnlyLbl : '')}
             ${isRemote && !adb.ready ? `<p class="muted" style="font-size:11.5px;color:var(--amber);margin:0 0 8px 0">${esc(remoteOtaNote)}</p>` : ''}
             ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
             <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
@@ -716,8 +714,13 @@
                 : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy || (isRemote && !adb.ready)) ? 'disabled' : ''}>${esc(installBtnTxt)}${(isRemote && !adb.ready && hasUpd) ? ` (${esc(devOnlyLbl)})` : ''}</button>`}
             </div>
             ${otaBusy ? '' : `
-              <div class="btn-row">
-                <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
+              <div class="btn-row" style="flex-wrap:wrap">
+                <button class="icon-btn" id="btnWebsite" title="${esc(tr('website_btn'))}" aria-label="${esc(tr('website_btn'))}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>
+                </button>
+                <button class="icon-btn" id="btnGitHub" title="GitHub" aria-label="GitHub">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.05c-3.06.66-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.61-1.22-1.61-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.57 1.2 3.2.92.1-.71.38-1.2.7-1.48-2.44-.28-5.01-1.22-5.01-5.44 0-1.2.43-2.18 1.13-2.95-.11-.28-.49-1.4.11-2.91 0 0 .92-.3 3.03 1.13a10.5 10.5 0 0 1 5.51 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.51.22 2.63.11 2.91.71.77 1.13 1.75 1.13 2.95 0 4.23-2.57 5.16-5.02 5.43.4.35.75 1.02.75 2.06v3.01c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg>
+                </button>
                 <button class="btn outline" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : 'data-bridge="openInstallPermission"'}>${esc(tr('unknown_apps_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
               </div>
             `}
@@ -927,7 +930,9 @@
     };
 
     // Bind Built-in Wireless ADB actions
-    if (q('btnOpenAutoBlocker')) q('btnOpenAutoBlocker').onclick = () => openAutoBlockerUi();
+    for (const id of ['btnAdbAutoBlocker', 'btnUpdateAutoBlocker']) {
+      if (q(id)) q(id).onclick = openAutoBlockerUi;
+    }
     if (q('btnAdbAutoSetup')) q('btnAdbAutoSetup').onclick = () => openSetupWizard();
     if (q('btnAdbOpenDev')) q('btnAdbOpenDev').onclick = () => api('/ui/adb/open_settings', { method: 'POST' });
     if (q('btnAdbShowPair')) q('btnAdbShowPair').onclick = async () => {
@@ -1067,7 +1072,12 @@
     if (q('tCancelJob')) q('tCancelJob').onclick = () => api('/ui/cli/cancel_job', { method: 'POST' });
     if (q('tCheckUpd')) q('tCheckUpd').onclick = () => api('/ui/cli/check_updates', { method: 'POST' });
     if (q('tUpdAll')) q('tUpdAll').onclick = () => api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) });
-    if (q('btnWebGuide')) q('btnWebGuide').onclick = () => bridge()?.openUrl('https://methings.org/');
+    for (const [id, url] of [['btnWebsite', 'https://methings.org/'], ['btnGitHub', 'https://github.com/espresso3389/methings']]) {
+      if (q(id)) q(id).onclick = () => {
+        if (bridge()?.openUrl) bridge().openUrl(url);
+        else window.open(url, '_blank', 'noopener,noreferrer');
+      };
+    }
 
     wrap.querySelectorAll('[data-bridge]').forEach((b) => {
       b.onclick = () => bridge()?.[b.dataset.bridge]?.();

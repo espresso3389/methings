@@ -251,5 +251,40 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   assert.equal(get('btnVoiceChat').classList.contains('live'), false);
   w.MethingsBridge = savedBridge;
 
+  const links = [];
+  let blockerOpens = 0;
+  w.MethingsBridge = {
+    openAutoBlockerSettings() { blockerOpens++; },
+    openUrl(url) { links.push(url); },
+  };
+  state.adb = { enabled: false, ready: false };
+  state.auto_blocker = { present: true, enabled: true };
+  await poll();
+  w.document.querySelector('[data-tab="settings"]').click();
+  await tick();
+  assert.equal(get('btnAdbToggle').previousElementSibling.querySelector('button'), get('btnAdbAutoBlocker'));
+  await click('btnAdbAutoBlocker');
+  await click('btnUpdateAutoBlocker');
+  assert.equal(blockerOpens, 2);
+  await click('btnWebsite');
+  await click('btnGitHub');
+  const urls = ['https://methings.org/', 'https://github.com/espresso3389/methings'];
+  assert.deepEqual(links, urls);
+
+  w.MethingsBridge = undefined;
+  w.open = url => links.push(url);
+  state.adb = { enabled: true, ready: true, paired: true };
+  state.auto_blocker = { present: true, enabled: false, read_error: 'restricted' };
+  await poll();
+  assert.equal(get('btnAdbAutoBlocker'), null);
+  assert.equal(get('btnUpdateAutoBlocker').disabled, true);
+  assert.match(get('btnUpdateAutoBlocker').previousElementSibling.textContent, /If the update is blocked|更新がブロックされる場合/);
+  await click('btnWebsite');
+  await click('btnGitHub');
+  assert.deepEqual(links, [...urls, ...urls]);
+  state.auto_blocker = { present: false, enabled: false };
+  await poll();
+  assert.equal(get('btnUpdateAutoBlocker'), null);
+
   assert.deepEqual(errors, []);
 });

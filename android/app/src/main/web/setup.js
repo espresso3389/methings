@@ -15,6 +15,19 @@
     }
   });
 
+  function autoBlockerControl(ab, action, id, deviceOnly = '') {
+    if (!ab.present) return '';
+    const adb = action === 'adb';
+    const blocked = ab.enabled || (adb ? ab.blocking_adb : ab.blocking_unknown_apps);
+    const hint = blocked ? tr(adb ? 'ab_adb_warn' : 'ab_update_warn')
+      : ab.read_error ? tr(adb ? 'ab_adb_hint' : 'ab_update_hint') : '';
+    return `
+      <div style="margin-bottom:8px">
+        ${hint ? `<p class="muted" style="font-size:12px;${blocked ? 'color:var(--amber)' : ''}">${esc(hint)}</p>` : ''}
+        <button class="btn ${blocked ? 'amber' : 'outline'} full" style="padding:7px 12px;font-size:12px" id="${id}" ${deviceOnly ? 'disabled' : ''}>${esc(tr('ab_open_btn'))}${deviceOnly ? ` (${esc(deviceOnly)})` : ''}</button>
+      </div>`;
+  }
+
   function openAutoBlockerUi() {
     const b = bridge();
     if (b && typeof b.openAutoBlockerSettings === 'function') {
@@ -124,6 +137,8 @@
       t.status_text,
       ab.present,
       ab.enabled,
+      ab.blocking_adb,
+      !!ab.read_error,
       currentLang(),
     ]);
     if (!force && sig === lastWizSig) return;
@@ -142,13 +157,7 @@
     if (wizStep === 1) {
       bodyHtml = `
         <div class="card-title" style="font-size:16px">${esc(tr('wiz_adb_title'))}</div>
-        ${ab.present && (ab.enabled || !adb.ready) ? `
-          <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);display:flex;flex-direction:column;gap:8px">
-            <div style="font-size:13px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))}${ab.enabled ? ' ON' : ''}</div>
-            <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
-            <button class="btn amber full" id="wizBtnAutoBlocker">${esc(tr('ab_open_btn'))}</button>
-          </div>
-        ` : ''}
+        ${autoBlockerControl(ab, 'adb', 'wizBtnAutoBlocker')}
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${!adb.paired ? `
           <p class="muted">${esc(tr('wiz_adb_desc'))}</p>
