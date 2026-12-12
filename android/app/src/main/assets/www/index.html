@@ -6052,6 +6052,11 @@
       `;
     } else {
       const avfBanner = isAvf ? `<p class="muted" style="color:var(--green);margin-bottom:6px">${esc(tr('avf_connected', { info: t.linux_terminal_info || 'debian' }))}</p>` : '';
+      const errBanner = t.error_text ? `
+        <div class="cli-item" style="border-color:rgba(239,68,68,0.5);background:rgba(239,68,68,0.08);margin-bottom:8px">
+          <div style="font-size:12px;color:var(--red);line-height:1.45;word-break:break-word">⚠ ${esc(t.error_text)}</div>
+        </div>
+      ` : '';
       const updateBanner = updates.length ? `
         <div class="cli-item" style="border-color:rgba(245,158,11,0.5);background:var(--amber-soft)">
           <div class="card-header">
@@ -6069,6 +6074,7 @@
 
       harnessHtml = `
         ${avfBanner}
+        ${errBanner}
         ${updateBanner}
         ${CLIS.map((c) => {
           const isInst = inst.has(c.id);

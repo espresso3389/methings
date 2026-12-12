@@ -1764,6 +1764,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                 pendingAuthUrl = null,
                 pendingDeviceCode = null,
                 authCodeSubmitted = false,
+                errorText = msg,
                 statusText = msg,
             )
             return
@@ -2051,7 +2052,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                   exit 0
                 fi
                 report 50 "OpenAI Codex (v${'$'}CUR → v${'$'}LAT) を更新中..." false
-                ${'$'}SUDO npm install -g @openai/codex@latest
+                ${'$'}SUDO npm install -g --include=optional @openai/codex@latest
             """.trimIndent()
         }
         val inner = """
@@ -2309,7 +2310,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
             CliHarness.CODEX -> """
                 $ensureNode
                 report 60 "OpenAI Codex CLI をインストール中..." false
-                ${'$'}SUDO npm install -g @openai/codex
+                ${'$'}SUDO npm install -g --include=optional @openai/codex@latest
                 report 88 "me.things MCP を Codex に登録中..." false
                 mkdir -p ~/.codex
                 grep -q 'methings' ~/.codex/config.toml 2>/dev/null || cat <<'EOF' >> ~/.codex/config.toml
@@ -2389,6 +2390,16 @@ EOF
             CliHarness.CLAUDE -> "[ -s \"${'$'}HOME/.claude/.credentials.json\" ]"
             CliHarness.CODEX -> "[ -s \"${'$'}HOME/.codex/auth.json\" ]"
         }
+        val preAuthRepair = if (cli == CliHarness.CODEX) {
+            """
+            if ! codex --version >/dev/null 2>&1; then
+              SUDO=""; [ "${'$'}(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
+              ${'$'}SUDO npm install -g --include=optional @openai/codex@latest >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true
+            fi
+            """.trimIndent()
+        } else {
+            ""
+        }
         val inner = """
             set -e
             mkdir -p "${'$'}HOME/.local/bin"
@@ -2409,6 +2420,7 @@ EOF
             export TERM=xterm-256color
             rm -f $fifo $openedFlag /tmp/methings_auth_tty_${cli.id}.log
             touch /tmp/methings_auth_tty_${cli.id}.log
+            $preAuthRepair
             mkfifo $fifo
             exec 3<> $fifo
             (
@@ -2441,8 +2453,14 @@ EOF
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
                 -d '{"event":"auth_done","cli":"${cli.id}"}' >/dev/null 2>&1 || true
             else
+              ERR_HINT=${'$'}(tr '\r' '\n' < /tmp/methings_auth_tty_${cli.id}.log 2>/dev/null | sed -E 's/\x1B\[[0-9;?]*[A-Za-z]//g' | grep -E 'Error:|error:|ERR_|failed|Missing' | head -n 1 | tr -d '"\\' | cut -c1-180 || true)
+              if [ -n "${'$'}ERR_HINT" ]; then
+                ERR_MSG="サインインに失敗しました: ${'$'}ERR_HINT"
+              else
+                ERR_MSG="サインインが完了しませんでした"
+              fi
               curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-                -d '{"event":"auth_failed","cli":"${cli.id}","message":"サインインが完了しませんでした"}' >/dev/null 2>&1 || true
+                -d "{\"event\":\"auth_failed\",\"cli\":\"${cli.id}\",\"message\":\"${'$'}ERR_MSG\"}" >/dev/null 2>&1 || true
             fi
         """.trimIndent()
 
