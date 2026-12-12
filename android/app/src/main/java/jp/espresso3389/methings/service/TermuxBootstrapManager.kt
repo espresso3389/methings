@@ -442,39 +442,76 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         }
     }
 
-    fun buildAvfBootstrapScript(accessToken: String): String {
-        val safeTok = accessToken.replace("'", "")
-        return """
-#!/usr/bin/env bash
-set -euo pipefail
+    fun avfTermRequest(method: String, pathAndQuery: String, jsonBody: String? = null): Pair<Int, String> {
+        val (code, body) = rawAvfRequest(method, pathAndQuery, jsonBody)
+        if (code == 404 && pathAndQuery.startsWith("/pty/open")) {
+            if (upgradeAvfRunnerForPty()) {
+                return rawAvfRequest(method, pathAndQuery, jsonBody)
+            }
+        }
+        return code to body
+    }
 
-echo "=== me.things Android Linux Terminal (AVF) Setup ==="
-SUDO=""
-if [ "${'$'}(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then
-  SUDO="sudo"
-fi
+    private fun rawAvfRequest(method: String, pathAndQuery: String, jsonBody: String?): Pair<Int, String> {
+        val tok = getSharedAccessToken()
+        val url = "$AVF_RUNNER_BASE$pathAndQuery"
+        val rb = Request.Builder()
+            .url(url)
+            .apply { if (tok.isNotEmpty()) header("X-Methings-Token", tok) }
+        if (method.equals("POST", true)) {
+            rb.post((jsonBody ?: "{}").toRequestBody("application/json; charset=utf-8".toMediaType()))
+        } else {
+            rb.get()
+        }
+        return try {
+            avfClient.newCall(rb.build()).execute().use { resp ->
+                resp.code to (resp.body?.string() ?: "{}")
+            }
+        } catch (e: Exception) {
+            503 to JSONObject().put("ok", false).put("error", "Linux VM unreachable: ${e.message ?: e.javaClass.simpleName}").toString()
+        }
+    }
 
-NEED_PKGS=""
-for cmd in curl git python3; do
-  command -v "${'$'}cmd" >/dev/null 2>&1 || NEED_PKGS="${'$'}NEED_PKGS ${'$'}cmd"
-done
-if [ -n "${'$'}NEED_PKGS" ]; then
-  echo "Installing prerequisites:${'$'}NEED_PKGS ..."
-  ${'$'}SUDO apt-get update -y
-  ${'$'}SUDO apt-get install -y -o Dpkg::Options::="--force-confold" curl git ca-certificates gnupg python3
-fi
+    private fun upgradeAvfRunnerForPty(): Boolean {
+        return try {
+            val pySrc = buildAvfRunnerPythonSource()
+            val pyB64 = android.util.Base64.encodeToString(pySrc.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            val script = """
+                python3 -c 'import base64,os; p=os.path.expanduser("~/.methings/runner.py"); open(p,"wb").write(base64.b64decode("$pyB64")); os.chmod(p,0o700)'
+                (sleep 0.3; sudo -n systemctl restart methings-runner 2>/dev/null || (pkill -f '.methings/runner.py' 2>/dev/null; sleep 0.3; set -a; . ~/.methings/runner.env; set +a; nohup python3 ~/.methings/runner.py >/tmp/methings_runner.log 2>&1 &)) </dev/null >/dev/null 2>&1 &
+            """.trimIndent()
+            val payload = JSONObject().put("script", script).put("log_name", "pty_upgrade.log").toString()
+            rawAvfRequest("POST", "/exec", payload)
+            for (i in 1..16) {
+                Thread.sleep(400L)
+                val (hc, hb) = rawAvfRequest("GET", "/health", null)
+                if (hc == 200 && hb.contains("\"pty_support\": true")) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
 
-mkdir -p "${'$'}HOME/.methings" "${'$'}HOME/.local/bin" "${'$'}HOME/workspace"
-chmod 700 "${'$'}HOME/.methings"
-
-cat <<'PYEOF' > "${'$'}HOME/.methings/runner.py"
+    private fun buildAvfRunnerPythonSource(): String = """
 #!/usr/bin/env python3
+import base64
+import fcntl
 import json
 import os
+import pty
+import select
+import signal
 import socket
+import struct
 import subprocess
+import termios
 import threading
 import time
+import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("METHINGS_TOKEN", "")
@@ -568,6 +605,118 @@ def start_local_proxy():
         except Exception:
             time.sleep(0.1)
 
+_pty_lock = threading.Lock()
+_pty_sessions = {}
+
+class PtySession:
+    MAX_BUF = 512 * 1024
+    def __init__(self, sid, cols=80, rows=24):
+        self.id = sid
+        self.master_fd, slave_fd = pty.openpty()
+        self._set_winsize(cols, rows)
+        env = os.environ.copy()
+        home = os.path.expanduser("~")
+        env["HOME"] = home
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        env["PATH"] = f"{home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        env["METHINGS_BACKEND"] = "linux_terminal"
+        self.proc = subprocess.Popen(
+            ["/bin/bash", "-l"],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            cwd=home,
+            env=env,
+            preexec_fn=os.setsid,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+        self.cond = threading.Condition()
+        self.buf = bytearray()
+        self.base_seq = 0
+        self.end_seq = 0
+        self.alive = True
+        self.last_used = time.time()
+        threading.Thread(target=self._reader_loop, daemon=True).start()
+
+    def _set_winsize(self, cols, rows):
+        try:
+            ws = struct.pack("HHHH", max(4, int(rows)), max(10, int(cols)), 0, 0)
+            fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ, ws)
+        except Exception:
+            pass
+
+    def resize(self, cols, rows):
+        self.last_used = time.time()
+        self._set_winsize(cols, rows)
+        try:
+            os.killpg(os.getpgid(self.proc.pid), signal.SIGWINCH)
+        except Exception:
+            pass
+
+    def write(self, data):
+        self.last_used = time.time()
+        if self.alive and data:
+            os.write(self.master_fd, data)
+
+    def _reader_loop(self):
+        try:
+            while True:
+                r, _, _ = select.select([self.master_fd], [], [], 0.5)
+                if r:
+                    try:
+                        chunk = os.read(self.master_fd, 8192)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    with self.cond:
+                        self.buf.extend(chunk)
+                        self.end_seq += len(chunk)
+                        if len(self.buf) > self.MAX_BUF:
+                            drop = len(self.buf) - self.MAX_BUF
+                            del self.buf[:drop]
+                            self.base_seq += drop
+                        self.cond.notify_all()
+                elif self.proc.poll() is not None:
+                    break
+        finally:
+            with self.cond:
+                self.alive = False
+                self.cond.notify_all()
+            try:
+                os.close(self.master_fd)
+            except Exception:
+                pass
+
+    def poll(self, cursor, wait_ms=400):
+        self.last_used = time.time()
+        deadline = time.time() + min(2.0, max(0.0, wait_ms / 1000.0))
+        with self.cond:
+            while self.end_seq <= cursor and self.alive:
+                rem = deadline - time.time()
+                if rem <= 0:
+                    break
+                self.cond.wait(timeout=rem)
+            start = max(cursor, self.base_seq)
+            off = start - self.base_seq
+            out = bytes(self.buf[off:]) if off < len(self.buf) else b""
+            return self.alive, self.end_seq, out
+
+    def close(self):
+        with self.cond:
+            self.alive = False
+            self.cond.notify_all()
+        try:
+            os.killpg(os.getpgid(self.proc.pid), signal.SIGHUP)
+        except Exception:
+            pass
+        try:
+            self.proc.terminate()
+        except Exception:
+            pass
+
 class RunnerHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -585,28 +734,91 @@ class RunnerHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _read_json(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(n) if n > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
     def do_GET(self):
         if not self._auth_ok():
             return self._send_json(401, {"error": "unauthorized"})
-        if self.path == "/health":
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/health":
             return self._send_json(200, {
                 "ok": True,
                 "user": os.environ.get("USER", "droid"),
                 "home": os.path.expanduser("~"),
                 "host_gw": get_host_gw(),
                 "proxy_port": PROXY_PORT,
+                "pty_support": True,
+            })
+        if parsed.path == "/pty/poll":
+            qs = urllib.parse.parse_qs(parsed.query)
+            sid = (qs.get("id") or [""])[0]
+            cursor = int((qs.get("cursor") or ["0"])[0] or 0)
+            wait_ms = int((qs.get("wait_ms") or ["400"])[0] or 400)
+            with _pty_lock:
+                sess = _pty_sessions.get(sid)
+            if not sess:
+                return self._send_json(404, {"ok": False, "error": "session_not_found"})
+            alive, new_cursor, data = sess.poll(cursor, wait_ms)
+            return self._send_json(200, {
+                "ok": True,
+                "alive": alive,
+                "cursor": new_cursor,
+                "data_b64": base64.b64encode(data).decode("ascii") if data else "",
             })
         return self._send_json(404, {"error": "not_found"})
 
     def do_POST(self):
         if not self._auth_ok():
             return self._send_json(401, {"error": "unauthorized"})
-        if self.path != "/exec":
-            return self._send_json(404, {"error": "not_found"})
+        parsed = urllib.parse.urlparse(self.path)
         try:
-            n = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(n) if n > 0 else b"{}"
-            req = json.loads(raw.decode("utf-8"))
+            if parsed.path == "/pty/open":
+                req = self._read_json()
+                cols = int(req.get("cols") or 80)
+                rows = int(req.get("rows") or 24)
+                with _pty_lock:
+                    if len(_pty_sessions) >= 4:
+                        oldest_id = min(_pty_sessions, key=lambda k: _pty_sessions[k].last_used)
+                        _pty_sessions.pop(oldest_id).close()
+                    sid = uuid.uuid4().hex[:12]
+                    sess = PtySession(sid, cols=cols, rows=rows)
+                    _pty_sessions[sid] = sess
+                return self._send_json(200, {"ok": True, "id": sid, "cursor": 0})
+            if parsed.path == "/pty/input":
+                req = self._read_json()
+                sid = req.get("id", "")
+                b64 = req.get("data_b64", "")
+                with _pty_lock:
+                    sess = _pty_sessions.get(sid)
+                if not sess:
+                    return self._send_json(404, {"ok": False, "error": "session_not_found"})
+                sess.write(base64.b64decode(b64) if b64 else b"")
+                return self._send_json(200, {"ok": True})
+            if parsed.path == "/pty/resize":
+                req = self._read_json()
+                sid = req.get("id", "")
+                cols = int(req.get("cols") or 80)
+                rows = int(req.get("rows") or 24)
+                with _pty_lock:
+                    sess = _pty_sessions.get(sid)
+                if not sess:
+                    return self._send_json(404, {"ok": False, "error": "session_not_found"})
+                sess.resize(cols, rows)
+                return self._send_json(200, {"ok": True})
+            if parsed.path == "/pty/close":
+                req = self._read_json()
+                sid = req.get("id", "")
+                with _pty_lock:
+                    sess = _pty_sessions.pop(sid, None)
+                if sess:
+                    sess.close()
+                return self._send_json(200, {"ok": True})
+            if parsed.path != "/exec":
+                return self._send_json(404, {"error": "not_found"})
+            req = self._read_json()
             script = req.get("script", "")
             log_name = req.get("log_name") or "methings_exec.log"
             safe_log = os.path.basename(log_name)
@@ -634,6 +846,35 @@ if __name__ == "__main__":
     threading.Thread(target=start_local_proxy, daemon=True).start()
     httpd = ThreadingHTTPServer(("0.0.0.0", RUNNER_PORT), RunnerHandler)
     httpd.serve_forever()
+    """.trimIndent()
+
+    fun buildAvfBootstrapScript(accessToken: String): String {
+        val safeTok = accessToken.replace("'", "")
+        return """
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== me.things Android Linux Terminal (AVF) Setup ==="
+SUDO=""
+if [ "${'$'}(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then
+  SUDO="sudo"
+fi
+
+NEED_PKGS=""
+for cmd in curl git python3; do
+  command -v "${'$'}cmd" >/dev/null 2>&1 || NEED_PKGS="${'$'}NEED_PKGS ${'$'}cmd"
+done
+if [ -n "${'$'}NEED_PKGS" ]; then
+  echo "Installing prerequisites:${'$'}NEED_PKGS ..."
+  ${'$'}SUDO apt-get update -y
+  ${'$'}SUDO apt-get install -y -o Dpkg::Options::="--force-confold" curl git ca-certificates gnupg python3
+fi
+
+mkdir -p "${'$'}HOME/.methings" "${'$'}HOME/.local/bin" "${'$'}HOME/workspace"
+chmod 700 "${'$'}HOME/.methings"
+
+cat <<'PYEOF' > "${'$'}HOME/.methings/runner.py"
+${buildAvfRunnerPythonSource()}
 PYEOF
 chmod 700 "${'$'}HOME/.methings/runner.py"
 

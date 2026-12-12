@@ -412,6 +412,21 @@ class DebugBridgeServer(
                     HttpResp(200, "application/javascript; charset=utf-8", bytes)
                 }
 
+                method == "GET" && path == "/xterm.min.js" -> {
+                    val bytes = app.assets.open("www/xterm.min.js").use { it.readBytes() }
+                    HttpResp(200, "application/javascript; charset=utf-8", bytes)
+                }
+
+                method == "GET" && path == "/xterm-addon-fit.min.js" -> {
+                    val bytes = app.assets.open("www/xterm-addon-fit.min.js").use { it.readBytes() }
+                    HttpResp(200, "application/javascript; charset=utf-8", bytes)
+                }
+
+                method == "GET" && path == "/xterm.css" -> {
+                    val bytes = app.assets.open("www/xterm.css").use { it.readBytes() }
+                    HttpResp(200, "text/css; charset=utf-8", bytes)
+                }
+
                 method == "GET" && path.startsWith("/icons/") -> {
                     val name = path.removePrefix("/icons/")
                     if (name.contains("/") || name.contains("..")) {
@@ -1139,6 +1154,29 @@ class DebugBridgeServer(
                 method == "POST" && path == "/ui/relay/stop" -> {
                     app.remoteRelayController.stop()
                     200 to app.remoteRelayController.getStatusJson(accessToken).toString()
+                }
+
+                method == "POST" && path == "/ui/term/open" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/pty/open", body.ifBlank { "{}" })
+                }
+
+                method == "GET" && path == "/ui/term/poll" -> {
+                    val sid = java.net.URLEncoder.encode(query["id"] ?: "", "UTF-8")
+                    val cur = query["cursor"]?.toLongOrNull() ?: 0L
+                    val waitMs = (query["wait_ms"]?.toIntOrNull() ?: 400).coerceIn(50, 1500)
+                    app.termuxBootstrap.avfTermRequest("GET", "/pty/poll?id=$sid&cursor=$cur&wait_ms=$waitMs", null)
+                }
+
+                method == "POST" && path == "/ui/term/input" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/pty/input", body.ifBlank { "{}" })
+                }
+
+                method == "POST" && path == "/ui/term/resize" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/pty/resize", body.ifBlank { "{}" })
+                }
+
+                method == "POST" && path == "/ui/term/close" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/pty/close", body.ifBlank { "{}" })
                 }
 
                 method == "GET" && path == "/ui/apps" -> {
