@@ -6242,7 +6242,7 @@
         </div>
         <div class="muted" style="font-size:11.5px;margin-bottom:4px">${currentLang() === 'ja' ? 'デバイス名（ブラウザタイトル・ヘッダーに表示）' : 'Device Name (shown in browser title & header)'}</div>
         <div class="btn-row">
-          <input class="field" id="inpDeviceName" value="${esc(up.device_name || s.device_name || '')}" placeholder="${esc(up.default_device_name || 'Android')}" style="flex:1;padding:6px 10px;font-size:12.5px" />
+          <input class="field" id="inpDeviceName" value="${esc(st.ui_prefs?.device_name || st.status?.device_name || '')}" placeholder="${esc(st.ui_prefs?.default_device_name || 'Android')}" style="flex:1;padding:6px 10px;font-size:12.5px" />
           <button class="btn cyan" style="padding:6px 12px;font-size:12px" id="btnSaveDeviceName">${esc(tr('save'))}</button>
         </div>
         ${up.custom_css ? `
