@@ -1072,7 +1072,7 @@ function renderE2eeLoaderHtml(sid) {
   <span class="badge">Zero-Knowledge E2EE · AES-256-GCM</span>
   <div id="bootMsg" class="msg">Connecting encrypted channel to device...</div>
 </div>
-<iframe id="appFrame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"></iframe>
+<iframe id="appFrame" allow="microphone; camera; autoplay; clipboard-read; clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"></iframe>
 <script>
 (async function () {
   const SID = ${JSON.stringify(sid)};
@@ -1263,6 +1263,10 @@ function renderE2eeLoaderHtml(sid) {
     const rootRes = await e2eeRawRequest('/', { method: 'GET' });
     let html = new TextDecoder().decode(b64ToBytes(rootRes.body_b64 || ''));
     const hookScript = '<script>(function(){' +
+      'if(window.parent&&(window.parent.SpeechRecognition||window.parent.webkitSpeechRecognition)){' +
+      '  window.SpeechRecognition=window.parent.SpeechRecognition||window.parent.webkitSpeechRecognition;' +
+      '  window.webkitSpeechRecognition=window.SpeechRecognition;' +
+      '}' +
       'var origFetch=window.fetch;' +
       'window.fetch=function(i,init){' +
       '  var s=typeof i==="string"?i:(i&&i.url?i.url:"");' +
@@ -1282,7 +1286,7 @@ function renderE2eeLoaderHtml(sid) {
       '  var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;' +
       '  if(!a)return;' +
       '  var h=a.getAttribute("href")||"";' +
-      '  if(h.startsWith("/files/")||h.startsWith("/attachments/")){' +
+      '  if(h.startsWith("/files/")||h.startsWith("/attachments/")||h.startsWith("/ui/linux/fs/download")){' +
       '    e.preventDefault();' +
       '    window.parent.__mtE2eeOpenFile(h,a.getAttribute("download")||"",a.hasAttribute("download"));' +
       '  }' +
