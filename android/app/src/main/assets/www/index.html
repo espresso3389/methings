@@ -222,6 +222,35 @@
     .file-card-info { flex: 1; min-width: 0; }
     .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+    .media-card {
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 4px 0;
+      width: 100%;
+      max-width: 420px;
+    }
+    .media-card-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .media-card audio {
+      width: 100%;
+      height: 40px;
+      display: block;
+    }
+    .media-card video {
+      width: 100%;
+      max-height: 280px;
+      border-radius: 8px;
+      background: #000;
+      display: block;
+    }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -1751,7 +1780,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <input type="file" id="fileInput" accept="image/*,.txt,.md,.json,.py,.js,.kt" style="display:none" />
+          <input type="file" id="fileInput" style="display:none" />
           <textarea class="composer-input" id="chatInput" rows="1" data-i18n-placeholder="chat_placeholder" placeholder="Type a message..."></textarea>
           <button class="stop-btn" id="btnStop" data-i18n-title="stop_title" title="Emergency Stop (AI, SLAM &amp; Motors)">
             <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
@@ -3898,6 +3927,74 @@
       `;
     };
 
+    function renderMediaAttachmentCard(fc) {
+      const sizeBytes = Number(fc.size_bytes || 0);
+      const sz = sizeBytes >= 1048576
+        ? `${(sizeBytes / 1048576).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
+      const mime = String(fc.mime_type || '').toLowerCase();
+      const fname = String(fc.filename || 'file');
+      const kind = fc.kind || (
+        mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname) ? 'audio'
+        : mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname) ? 'video'
+        : 'file'
+      );
+      if (kind === 'audio') {
+        return `
+          <div class="media-card">
+            <div class="media-card-head">
+              <span class="file-card-icon">🎵</span>
+              <div class="file-card-info">
+                <div class="file-card-name">${esc(fname)}</div>
+                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+              </div>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+            </div>
+            <audio controls preload="metadata" src="${esc(fc.url)}"></audio>
+          </div>
+        `;
+      }
+      if (kind === 'video') {
+        return `
+          <div class="media-card">
+            <div class="media-card-head">
+              <span class="file-card-icon">🎬</span>
+              <div class="file-card-info">
+                <div class="file-card-name">${esc(fname)}</div>
+                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+              </div>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+            </div>
+            <video controls playsinline preload="metadata" src="${esc(fc.url)}"></video>
+          </div>
+        `;
+      }
+      const icon = /\.pdf$/i.test(fname) ? '📕' : /\.(zip|tar|gz|7z|rar)$/i.test(fname) ? '🗜️' : /\.apk$/i.test(fname) ? '📦' : '📎';
+      return `
+        <div class="file-card">
+          <span class="file-card-icon">${icon}</span>
+          <div class="file-card-info">
+            <div class="file-card-name">${esc(fname)}</div>
+            <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+          </div>
+          <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+        </div>
+      `;
+    }
+
+    function splitMediaMarkers(rawText) {
+      let clean = String(rawText || '');
+      const cards = [];
+      clean = clean.replace(/\[\[MEDIA_ATTACHMENT:(\{[^\n]+\})\]\]/g, (_, jStr) => {
+        try {
+          const obj = JSON.parse(jStr);
+          if (obj && obj.url && obj.filename) cards.push(obj);
+        } catch (_) {}
+        return '';
+      }).trim();
+      return { clean, cards };
+    }
+
     const renderSingleTool = (e) => {
       const act = parseActionBadge(e);
       if (act) return renderActionBadge(e, act);
@@ -3915,19 +4012,7 @@
       }
       const fc = parseFileCard(e);
       if (fc) {
-        const kb = fc.size_bytes >= 1048576
-          ? `${(fc.size_bytes / 1048576).toFixed(1)} MB`
-          : `${Math.max(1, Math.round((fc.size_bytes || 0) / 1024))} KB`;
-        return `
-          <div class="file-card">
-            <span class="file-card-icon">📄</span>
-            <div class="file-card-info">
-              <div class="file-card-name">${esc(fc.filename)}</div>
-              <div class="file-card-meta">${esc(kb)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
-            </div>
-            <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fc.filename)}" target="_blank">${esc(tr('file_download'))}</a>
-          </div>
-        `;
+        return renderMediaAttachmentCard(fc);
       }
       const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
       return `
@@ -3965,11 +4050,13 @@
       const e = b.entry;
       if (e.role === 'USER') {
         const imgHtml = e.has_image ? `<img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
+        const { clean, cards } = splitMediaMarkers(e.text);
+        const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
-          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${imgHtml}${e.text ? `<div class="bubble-ext md">${renderMd(e.text)}</div>` : ''}</div>`;
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${imgHtml}${mediaHtml}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}</div>`;
         }
-        return `<div class="msg-row user">${imgHtml}${e.text ? `<div class="bubble-user">${esc(e.text)}</div>` : ''}</div>`;
+        return `<div class="msg-row user">${imgHtml}${mediaHtml}${clean ? `<div class="bubble-user">${esc(clean)}</div>` : ''}</div>`;
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
@@ -4165,8 +4252,21 @@
   $('fileInput').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    if (file.type.startsWith('image/')) {
+    const MAX_BYTES = 25 * 1024 * 1024;
+    if (file.size > MAX_BYTES) {
+      alert(currentLang() === 'ja'
+        ? `ファイルサイズが大きすぎます（上限 25 MB / 選択: ${(file.size / 1048576).toFixed(1)} MB）`
+        : `File is too large (max 25 MB / selected: ${(file.size / 1048576).toFixed(1)} MB)`);
+      e.target.value = '';
+      return;
+    }
+    const mime = (file.type || '').toLowerCase();
+    const fname = file.name || 'file';
+    const isTextExt = /\.(txt|md|json|csv|py|js|ts|tsx|jsx|kt|java|html|htm|css|xml|yaml|yml|toml|sh|log|c|cpp|h|hpp|rs|go|sql)$/i.test(fname);
+    const isAudio = mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname);
+    const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname);
+    if (mime.startsWith('image/')) {
+      const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
         img.onload = () => {
@@ -4178,7 +4278,7 @@
           canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
           const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
           const b64 = dataUrl.split(',')[1] || '';
-          const jpgName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+          const jpgName = fname.replace(/\.[^.]+$/, '') + '.jpg';
           pendingAttachment = { name: jpgName, image_base64: b64 };
           $('attachName').textContent = `🖼 ${jpgName} (${canvas.width}×${canvas.height})`;
           $('attachPreview').classList.add('visible');
@@ -4186,13 +4286,21 @@
         img.src = String(reader.result || '');
       };
       reader.readAsDataURL(file);
-    } else {
+    } else if ((mime.startsWith('text/') || isTextExt) && file.size <= 128 * 1024) {
+      const reader = new FileReader();
       reader.onload = () => {
-        pendingAttachment = { name: file.name, text: String(reader.result || '').slice(0, 12000) };
-        $('attachName').textContent = `📄 ${file.name}`;
+        pendingAttachment = { name: fname, text: String(reader.result || '').slice(0, 12000) };
+        $('attachName').textContent = `📄 ${fname}`;
         $('attachPreview').classList.add('visible');
       };
       reader.readAsText(file);
+    } else {
+      const kind = isAudio ? 'audio' : (isVideo ? 'video' : 'file');
+      const icon = isAudio ? '🎵' : (isVideo ? '🎬' : '📎');
+      const sz = file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      pendingAttachment = { name: fname, file, mime: mime || 'application/octet-stream', kind, size: file.size };
+      $('attachName').textContent = `${icon} ${fname} (${sz})`;
+      $('attachPreview').classList.add('visible');
     }
     e.target.value = '';
   });
@@ -4228,6 +4336,35 @@
       payload.image_name = pendingAttachment.name;
     } else if (pendingAttachment?.text) {
       payload.prompt = `${text}\n\nAttached file \`${pendingAttachment.name}\`:\n\`\`\`\n${pendingAttachment.text}\n\`\`\``;
+    } else if (pendingAttachment?.file) {
+      const att = pendingAttachment;
+      $('attachName').textContent = `⏳ Uploading ${att.name}...`;
+      try {
+        const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(att.mime || 'application/octet-stream')}`;
+        const upRes = await fetch(upUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': att.mime || 'application/octet-stream' },
+          body: att.file,
+        });
+        const upJson = await upRes.json();
+        if (!upJson.ok) {
+          alert(upJson.error || 'Upload failed');
+          return;
+        }
+        const meta = {
+          url: upJson.url,
+          filename: upJson.filename,
+          mime_type: upJson.mime_type,
+          size_bytes: upJson.size_bytes,
+          kind: upJson.kind,
+          local_path: upJson.local_path,
+        };
+        const marker = `[[MEDIA_ATTACHMENT:${JSON.stringify(meta)}]]`;
+        payload.prompt = text ? `${text}\n\n${marker}` : marker;
+      } catch (err) {
+        alert('Upload failed: ' + (err?.message || err));
+        return;
+      }
     }
     pendingAttachment = null;
     $('attachPreview').classList.remove('visible');

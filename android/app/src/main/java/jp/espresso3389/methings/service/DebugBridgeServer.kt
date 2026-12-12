@@ -203,6 +203,8 @@ class DebugBridgeServer(
             var contentLength = 0
             var cookieHeader = ""
             var authHeader = ""
+            var rangeHeader = ""
+            var contentTypeHeader = ""
             var proxiedRemote = false
             for (line in lines.drop(1)) {
                 val idx = line.indexOf(':')
@@ -213,21 +215,12 @@ class DebugBridgeServer(
                         "content-length" -> contentLength = v.toIntOrNull() ?: 0
                         "cookie" -> cookieHeader = v
                         "authorization" -> authHeader = v
+                        "range" -> rangeHeader = v
+                        "content-type" -> contentTypeHeader = v
                         "x-forwarded-for", "tailscale-user-login" -> proxiedRemote = true
                     }
                 }
             }
-
-            val bodyStr = if (contentLength > 0 && contentLength <= 8 * 1024 * 1024) {
-                val buf = ByteArray(contentLength)
-                var read = 0
-                while (read < contentLength) {
-                    val n = input.read(buf, read, contentLength - read)
-                    if (n <= 0) break
-                    read += n
-                }
-                String(buf, 0, read, StandardCharsets.UTF_8)
-            } else ""
 
             val isLocal = (sock.inetAddress?.isLoopbackAddress == true) && !proxiedRemote
             val tok = accessToken
@@ -245,20 +238,38 @@ class DebugBridgeServer(
                 } else {
                     jsonResp(401, JSONObject().put("error", "unauthorized").toString())
                 }
+            } else if (method == "POST" && path == "/ui/upload") {
+                handleBinaryUpload(input, contentLength, query, contentTypeHeader)
             } else {
-                route(method, path, query, bodyStr)
+                val bodyStr = if (contentLength > 0 && contentLength <= 8 * 1024 * 1024) {
+                    val buf = ByteArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = input.read(buf, read, contentLength - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    String(buf, 0, read, StandardCharsets.UTF_8)
+                } else ""
+                route(method, path, query, bodyStr, rangeHeader)
             }
             val statusText = when (resp.status) {
                 200 -> "OK"
+                206 -> "Partial Content"
                 400 -> "Bad Request"
                 401 -> "Unauthorized"
                 404 -> "Not Found"
+                413 -> "Payload Too Large"
+                416 -> "Range Not Satisfiable"
                 else -> "Error"
             }
             val httpResp = buildString {
                 append("HTTP/1.1 ${resp.status} $statusText\r\n")
                 append("Content-Type: ${resp.contentType}\r\n")
                 append("Content-Length: ${resp.body.size}\r\n")
+                for ((hk, hv) in resp.extraHeaders) {
+                    append("$hk: $hv\r\n")
+                }
                 if (shouldSetCookie) {
                     append("Set-Cookie: methings_tok=$tok; Path=/; HttpOnly; SameSite=Lax\r\n")
                 }
@@ -276,12 +287,101 @@ class DebugBridgeServer(
         val status: Int,
         val contentType: String,
         val body: ByteArray,
+        val extraHeaders: Map<String, String> = emptyMap(),
     )
+
+    private fun handleBinaryUpload(
+        input: BufferedInputStream,
+        contentLength: Int,
+        query: Map<String, String>,
+        contentTypeHeader: String,
+    ): HttpResp {
+        val maxBytes = 25 * 1024 * 1024
+        if (contentLength <= 0) {
+            return jsonResp(400, JSONObject().put("ok", false).put("error", "Empty upload").toString())
+        }
+        if (contentLength > maxBytes) {
+            return jsonResp(413, JSONObject().put("ok", false).put("error", "File too large (max 25 MB)").toString())
+        }
+        val rawName = (query["filename"] ?: "file.bin").trim()
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "file.bin" }
+        val dir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+        val id = java.util.UUID.randomUUID().toString().take(8)
+        val storedName = "${id}_$rawName"
+        val outFile = File(dir, storedName)
+        var remaining = contentLength
+        val buf = ByteArray(16 * 1024)
+        outFile.outputStream().use { fos ->
+            while (remaining > 0) {
+                val n = input.read(buf, 0, minOf(buf.size, remaining))
+                if (n <= 0) break
+                fos.write(buf, 0, n)
+                remaining -= n
+            }
+        }
+        val mime = (query["mime"]?.takeIf { it.isNotBlank() }
+            ?: contentTypeHeader.substringBefore(';').trim().takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: guessMimeType(rawName))
+        val kind = when {
+            mime.startsWith("audio/", true) -> "audio"
+            mime.startsWith("video/", true) -> "video"
+            mime.startsWith("image/", true) -> "image"
+            else -> "file"
+        }
+        return jsonResp(
+            200,
+            JSONObject().apply {
+                put("ok", true)
+                put("url", "/files/$storedName")
+                put("filename", rawName)
+                put("mime_type", mime)
+                put("size_bytes", outFile.length())
+                put("kind", kind)
+                put("local_path", outFile.absolutePath)
+            }.toString()
+        )
+    }
+
+    private fun serveFileWithRange(file: File, mime: String, rangeHeader: String): HttpResp {
+        val total = file.length()
+        val baseHeaders = mutableMapOf("Accept-Ranges" to "bytes")
+        if (rangeHeader.startsWith("bytes=", ignoreCase = true) && total > 0L) {
+            val spec = rangeHeader.substring(6).substringBefore(',').trim()
+            val dash = spec.indexOf('-')
+            if (dash >= 0) {
+                val startStr = spec.substring(0, dash).trim()
+                val endStr = spec.substring(dash + 1).trim()
+                val start = if (startStr.isEmpty()) {
+                    val suffix = endStr.toLongOrNull() ?: 0L
+                    (total - suffix).coerceAtLeast(0L)
+                } else {
+                    startStr.toLongOrNull() ?: 0L
+                }
+                val maxChunk = 4L * 1024L * 1024L
+                val requestedEnd = if (endStr.isEmpty()) (total - 1L) else (endStr.toLongOrNull() ?: (total - 1L))
+                val end = minOf(requestedEnd, total - 1L, start + maxChunk - 1L)
+                if (start in 0 until total && end >= start) {
+                    val len = (end - start + 1L).toInt()
+                    val chunk = ByteArray(len)
+                    java.io.RandomAccessFile(file, "r").use { raf ->
+                        raf.seek(start)
+                        raf.readFully(chunk)
+                    }
+                    baseHeaders["Content-Range"] = "bytes $start-$end/$total"
+                    return HttpResp(206, mime, chunk, baseHeaders)
+                }
+                baseHeaders["Content-Range"] = "bytes */$total"
+                return HttpResp(416, "text/plain", ByteArray(0), baseHeaders)
+            }
+        }
+        return HttpResp(200, mime, file.readBytes(), baseHeaders)
+    }
 
     private fun jsonResp(status: Int, json: String) =
         HttpResp(status, "application/json; charset=utf-8", json.toByteArray(StandardCharsets.UTF_8))
 
-    private fun route(method: String, path: String, query: Map<String, String>, body: String): HttpResp {
+    private fun route(method: String, path: String, query: Map<String, String>, body: String, rangeHeader: String = ""): HttpResp {
         return try {
             when {
                 method == "GET" && (path == "/" || path == "/index.html") -> {
@@ -371,14 +471,7 @@ class DebugBridgeServer(
                     }
                     val f = File(File(app.cacheDir, "attachments"), name)
                     if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
-                    val mime = when {
-                        name.endsWith(".jpg", true) || name.endsWith(".jpeg", true) -> "image/jpeg"
-                        name.endsWith(".png", true) -> "image/png"
-                        name.endsWith(".txt", true) || name.endsWith(".md", true) -> "text/plain; charset=utf-8"
-                        name.endsWith(".json", true) -> "application/json; charset=utf-8"
-                        else -> "application/octet-stream"
-                    }
-                    HttpResp(200, mime, f.readBytes())
+                    serveFileWithRange(f, guessMimeType(name), rangeHeader)
                 }
 
                 method == "GET" && path.startsWith("/files/") -> {
@@ -388,8 +481,7 @@ class DebugBridgeServer(
                     }
                     val f = File(File(app.cacheDir, "shared_files"), safeName)
                     if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
-                    val mime = guessMimeType(safeName)
-                    HttpResp(200, mime, f.readBytes())
+                    serveFileWithRange(f, guessMimeType(safeName), rangeHeader)
                 }
 
                 else -> {
@@ -1662,6 +1754,15 @@ class DebugBridgeServer(
         name.endsWith(".gif", true) -> "image/gif"
         name.endsWith(".webp", true) -> "image/webp"
         name.endsWith(".svg", true) -> "image/svg+xml; charset=utf-8"
+        name.endsWith(".mp3", true) -> "audio/mpeg"
+        name.endsWith(".m4a", true) || name.endsWith(".aac", true) -> "audio/mp4"
+        name.endsWith(".wav", true) -> "audio/wav"
+        name.endsWith(".ogg", true) || name.endsWith(".opus", true) -> "audio/ogg"
+        name.endsWith(".flac", true) -> "audio/flac"
+        name.endsWith(".mp4", true) || name.endsWith(".m4v", true) -> "video/mp4"
+        name.endsWith(".webm", true) -> "video/webm"
+        name.endsWith(".mov", true) -> "video/quicktime"
+        name.endsWith(".mkv", true) -> "video/x-matroska"
         name.endsWith(".csv", true) -> "text/csv; charset=utf-8"
         name.endsWith(".md", true) -> "text/markdown; charset=utf-8"
         name.endsWith(".txt", true) || name.endsWith(".log", true) -> "text/plain; charset=utf-8"
