@@ -126,9 +126,11 @@ class TermuxBootstrapManager(private val context: Context) {
         const val TERMUX_PACKAGE = "com.termux"
         const val LINUX_TERMINAL_PACKAGE = "com.android.virtualization.terminal"
         const val AVF_RUNNER_PORT = 33395
+        const val TERMUX_RUNNER_PORT = 33392
         const val AVF_PROXY_PORT = 33394
         const val AVF_HOST_PORT = 33390
         const val AVF_RUNNER_BASE = "http://127.0.0.1:$AVF_RUNNER_PORT"
+        const val TERMUX_RUNNER_BASE = "http://127.0.0.1:$TERMUX_RUNNER_PORT"
         const val PERM_RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
         const val ACTION_RUN_COMMAND = "com.termux.RUN_COMMAND"
         const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
@@ -362,6 +364,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             }.start()
         } else {
             syncRealCliStates(force = true)
+            Thread { ensureTermuxRunnerStarted(waitForReady = false) }.start()
         }
         return _status.value
     }
@@ -462,19 +465,71 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         }
     }
 
+    @Volatile private var termuxRunnerLaunchMs: Long = 0L
+
+    private fun activeRunnerBase(): String =
+        if (_status.value.backend == LinuxBackend.TERMUX) TERMUX_RUNNER_BASE else AVF_RUNNER_BASE
+
+    fun ensureTermuxRunnerStarted(waitForReady: Boolean = false): Boolean {
+        val st = _status.value
+        if (st.backend != LinuxBackend.TERMUX || !st.termuxInstalled || !st.runCommandGranted || !st.externalAppsReady) {
+            return false
+        }
+        val (hc0, hb0) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
+        if (hc0 == 200 && hb0.contains("\"fs_proxy_support\": true")) return true
+
+        val now = System.currentTimeMillis()
+        if (now - termuxRunnerLaunchMs > 6_000L) {
+            termuxRunnerLaunchMs = now
+            val pySrc = buildAvfRunnerPythonSource()
+            val pyB64 = android.util.Base64.encodeToString(pySrc.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            val tok = getSharedAccessToken().replace("'", "")
+            val inner = """
+                mkdir -p "${'$'}HOME/.methings"
+                printf '%s' '$pyB64' | base64 -d > "${'$'}HOME/.methings/runner.py"
+                chmod 700 "${'$'}HOME/.methings/runner.py"
+                pkill -f 'METHINGS_TERMUX_RUNNER|\.methings/runner\.py' 2>/dev/null || true
+                sleep 0.2
+                export METHINGS_TOKEN='$tok'
+                export METHINGS_RUNNER_PORT='$TERMUX_RUNNER_PORT'
+                export METHINGS_RUNNER_BIND='127.0.0.1'
+                export METHINGS_DISABLE_PROXIES='1'
+                export METHINGS_TERMUX_RUNNER='1'
+                (setsid python3 "${'$'}HOME/.methings/runner.py" >/tmp/methings_termux_runner.log 2>&1 </dev/null &)
+            """.trimIndent()
+            runLinuxBash(inner, _status.value.statusText, logName = "methings_termux_runner_boot.log", background = true)
+        }
+        if (!waitForReady) return false
+        for (i in 1..20) {
+            Thread.sleep(250L)
+            val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
+            if (hc == 200 && hb.contains("\"pty_support\": true")) return true
+        }
+        return false
+    }
+
     fun avfTermRequest(method: String, pathAndQuery: String, jsonBody: String? = null): Pair<Int, String> {
-        val (code, body) = rawAvfRequest(method, pathAndQuery, jsonBody)
-        if (code == 404 && pathAndQuery.startsWith("/pty/open")) {
+        val base = activeRunnerBase()
+        val (code, body) = rawRunnerRequest(base, method, pathAndQuery, jsonBody)
+        if (code == 503 && _status.value.backend == LinuxBackend.TERMUX) {
+            if (ensureTermuxRunnerStarted(waitForReady = true)) {
+                return rawRunnerRequest(TERMUX_RUNNER_BASE, method, pathAndQuery, jsonBody)
+            }
+        }
+        if (code == 404 && _status.value.backend == LinuxBackend.LINUX_TERMINAL && pathAndQuery.startsWith("/pty/open")) {
             if (upgradeAvfRunnerForPty()) {
-                return rawAvfRequest(method, pathAndQuery, jsonBody)
+                return rawRunnerRequest(AVF_RUNNER_BASE, method, pathAndQuery, jsonBody)
             }
         }
         return code to body
     }
 
-    private fun rawAvfRequest(method: String, pathAndQuery: String, jsonBody: String?): Pair<Int, String> {
+    private fun rawAvfRequest(method: String, pathAndQuery: String, jsonBody: String?): Pair<Int, String> =
+        rawRunnerRequest(AVF_RUNNER_BASE, method, pathAndQuery, jsonBody)
+
+    private fun rawRunnerRequest(baseUrl: String, method: String, pathAndQuery: String, jsonBody: String?): Pair<Int, String> {
         val tok = getSharedAccessToken()
-        val url = "$AVF_RUNNER_BASE$pathAndQuery"
+        val url = "$baseUrl$pathAndQuery"
         val rb = Request.Builder()
             .url(url)
             .apply { if (tok.isNotEmpty()) header("X-Methings-Token", tok) }
@@ -488,7 +543,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 resp.code to (resp.body?.string() ?: "{}")
             }
         } catch (e: Exception) {
-            503 to JSONObject().put("ok", false).put("error", "Linux VM unreachable: ${e.message ?: e.javaClass.simpleName}").toString()
+            val envLabel = if (_status.value.backend == LinuxBackend.TERMUX) "Termux Ubuntu" else "Linux VM"
+            503 to JSONObject().put("ok", false).put("error", "$envLabel unreachable: ${e.message ?: e.javaClass.simpleName}").toString()
         }
     }
 
@@ -1112,9 +1168,11 @@ class RunnerHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     install_me_cli()
-    threading.Thread(target=start_local_proxy, daemon=True).start()
-    threading.Thread(target=start_rfc2217_proxy, daemon=True).start()
-    httpd = ThreadingHTTPServer(("0.0.0.0", RUNNER_PORT), RunnerHandler)
+    if os.environ.get("METHINGS_DISABLE_PROXIES", "0") != "1":
+        threading.Thread(target=start_local_proxy, daemon=True).start()
+        threading.Thread(target=start_rfc2217_proxy, daemon=True).start()
+    bind_host = os.environ.get("METHINGS_RUNNER_BIND", "0.0.0.0")
+    httpd = ThreadingHTTPServer((bind_host, RUNNER_PORT), RunnerHandler)
     httpd.serve_forever()
     """.trimIndent()
     }
