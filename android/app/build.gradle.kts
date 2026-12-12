@@ -11,8 +11,8 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 177
-        versionName = "2.0.0-alpha177"
+        versionCode = 178
+        versionName = "2.0.0-alpha178"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

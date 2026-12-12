@@ -3898,6 +3898,9 @@
 
     const renderActionBadge = (e, act) => {
       const m = getActionBadgeMeta(act.target, uiState);
+      const isRemote = !bridge();
+      const needsDeviceUi = isRemote && (!!m.bridgeFn || (act.target === 'wireless_adb' && !uiState?.adb?.paired));
+      const devOnlyLbl = currentLang() === 'ja' ? '端末側で操作' : 'Device only';
       const pillClass = m.enabled ? 'ok' : (m.busy ? 'info' : 'warn');
       const pillText = m.enabled ? `✓ ${tr('act_enabled')}` : (m.busy ? tr('processing') : tr('act_off'));
       const errText = !m.enabled ? (
@@ -3921,6 +3924,8 @@
             </div>
           ` : '') : m.busy ? `
             <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+          ` : needsDeviceUi ? `
+            <button class="btn outline full" style="padding:8px 12px;font-size:12.5px" disabled title="${esc(devOnlyLbl)}">${esc(m.btn)} (${esc(devOnlyLbl)})</button>
           ` : `
             <button class="btn cyan full" style="padding:8px 12px;font-size:12.5px" data-act-target="${esc(act.target)}">${esc(m.btn)}</button>
           `}
@@ -4929,6 +4934,15 @@
       </div>
     `;
 
+    const isRemote = !bridge();
+    const devOnlyLbl = currentLang() === 'ja' ? '端末側で操作' : 'Device only';
+    const remotePermNote = currentLang() === 'ja'
+      ? '※ Android の設定画面や確認ダイアログを開く操作は、リモートからは実行できません（端末側で操作してください）。'
+      : 'Actions that open Android Settings or system dialogs can only be performed directly on the device.';
+    const remoteOtaNote = currentLang() === 'ja'
+      ? '※ Wireless ADB が未接続のため、更新には Android 端末側でのインストール確認が必要です（リモートからは実行不可）。'
+      : 'Wireless ADB is not connected; installing updates requires on-device confirmation and is disabled from remote.';
+
     const adbPillClass = adb.ready ? 'ok' : (adb.paired ? 'info' : 'warn');
     const adbPillText = adb.ready
       ? tr('adb_connected')
@@ -4956,7 +4970,7 @@
           <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);margin-bottom:8px;display:flex;flex-direction:column;gap:8px">
             <div style="font-size:12.5px;font-weight:700;color:var(--amber)">🛡️ ${esc(tr('ab_title'))}${ab.enabled ? ' ON' : ''}</div>
             <div class="muted" style="margin:0;font-size:12px">${esc(tr('ab_warn_desc'))}</div>
-            <button class="btn amber full" style="padding:7px 12px;font-size:12px" id="btnOpenAutoBlocker">${esc(tr('ab_open_btn'))}</button>
+            <button class="btn amber full" style="padding:7px 12px;font-size:12px" id="btnOpenAutoBlocker" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('ab_open_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
           </div>
         ` : ''}
         ${adb.auto_setup_running ? `
@@ -4978,12 +4992,12 @@
           </div>
         ` : !adb.paired ? `
           <p class="muted">${esc(tr('adb_pair_desc'))}</p>
-          <button class="btn cyan full" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
+          <button class="btn cyan full" id="btnAdbOpenDev" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('adb_open_dev_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
         ` : `
           <p class="muted">${esc(tr('adb_connect_desc'))}</p>
           <div class="btn-row">
             <button class="btn emerald grow" id="btnAdbConnect">${esc(tr('adb_connect_btn'))}</button>
-            <button class="btn outline" id="btnAdbOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
+            <button class="btn outline" id="btnAdbOpenDev" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('adb_open_dev_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
           </div>
         `}
         ${adbTestOutput ? `<div class="terminal" id="adbTestTerm">${esc(adbTestOutput)}</div>` : ''}
@@ -5039,11 +5053,14 @@
     const permsCardHtml = `
       <div class="card">
         <div class="section-label">Android Permissions</div>
+        ${isRemote ? `<p class="muted" style="font-size:11.5px;margin:0 0 8px 0">${esc(remotePermNote)}</p>` : ''}
         ${permItems.map((it) => `
           <div class="perm-row ${it.ok ? 'ok' : ''}">
             <span style="font-size:13px">${esc(it.label)}</span>
             ${it.ok
               ? '<span class="pill ok">OK</span>'
+              : isRemote
+              ? `<button class="btn outline" style="padding:5px 10px;font-size:11.5px" disabled title="${esc(devOnlyLbl)}">${esc(devOnlyLbl)}</button>`
               : `<button class="btn outline" style="padding:5px 10px;font-size:12px" data-bridge="${it.fn}">${esc(tr('grant'))}</button>`}
           </div>
         `).join('')}
@@ -5183,19 +5200,20 @@
               `}
             </div>
             ${progHtml}
+            ${isRemote && !adb.ready ? `<p class="muted" style="font-size:11.5px;color:var(--amber);margin:0 0 8px 0">${esc(remoteOtaNote)}</p>` : ''}
             ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
             <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
               ${otaBusy
                 ? `<button class="btn outline grow" id="btnAppUpdReset">${esc(tr('ota_btn_reset'))}</button>`
                 : `<button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>`}
               ${isUiInstaller
-                ? `<button class="btn cyan grow" id="btnAppUpdReopen">${esc(installBtnTxt)}</button>`
-                : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy) ? 'disabled' : ''}>${esc(installBtnTxt)}</button>`}
+                ? `<button class="btn cyan grow" id="btnAppUpdReopen" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(installBtnTxt)}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>`
+                : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy || (isRemote && !adb.ready)) ? 'disabled' : ''}>${esc(installBtnTxt)}${(isRemote && !adb.ready && hasUpd) ? ` (${esc(devOnlyLbl)})` : ''}</button>`}
             </div>
             ${otaBusy ? '' : `
               <div class="btn-row">
                 <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
-                <button class="btn outline" data-bridge="openInstallPermission">${esc(tr('unknown_apps_btn'))}</button>
+                <button class="btn outline" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : 'data-bridge="openInstallPermission"'}>${esc(tr('unknown_apps_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
               </div>
             `}
           </div>
