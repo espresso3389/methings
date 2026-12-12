@@ -62,6 +62,7 @@ class ToolRegistry(
     val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
     val aiCoreController = AiCoreController()
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
+    @Volatile var appActionHandler: ((action: String, args: JSONObject) -> JSONObject)? = null
     private val appUpdater = AppUpdater(context)
 
     init {
@@ -313,6 +314,127 @@ class ToolRegistry(
                 "max_output_tokens" to prop("integer", "Optional max output tokens [16..1024]."),
             ),
             required = listOf("prompt"),
+        ),
+        // --- UI Customization, Programs, Sessions, CLI, OTA Check & File Sharing ---
+        tool(
+            "ui_prefs_get",
+            "Get current me.things UI customization preferences (theme: dark/light/auto, lang: auto/en/ja, accent: cyan/emerald/violet/amber/rose, font_scale, custom_css).",
+            obj(),
+        ),
+        tool(
+            "ui_customize",
+            "Customize the me.things app UI live (theme light/dark/auto, language en/ja/auto, accent color, font_scale 0.85..1.3, or custom_css). Changes apply immediately in the WebView.",
+            obj(
+                "theme" to prop("string", "UI theme: 'dark', 'light', or 'auto' (follow OS)."),
+                "lang" to prop("string", "Display language: 'auto', 'en', or 'ja'."),
+                "accent" to prop("string", "Accent color: 'cyan', 'emerald', 'violet', 'amber', or 'rose'."),
+                "font_scale" to prop("number", "Font size multiplier between 0.85 and 1.3 (default 1.0)."),
+                "custom_css" to prop("string", "Optional custom CSS injected into the UI (pass empty string '' to clear)."),
+            ),
+        ),
+        tool(
+            "program_list",
+            "List all autonomous/scheduled Programs configured in the Programs tab (id, name, prompt, trigger, interval_sec, enabled, is_running, last_run_at, last_output).",
+            obj(),
+        ),
+        tool(
+            "program_save",
+            "Create or update an autonomous Program in the Programs tab.",
+            obj(
+                "id" to prop("string", "Optional existing program id to update; omit to create a new program."),
+                "name" to prop("string", "Program display name."),
+                "prompt" to prop("string", "Prompt/instruction executed by the program."),
+                "trigger" to prop("string", "'manual' (run on demand) or 'periodic' (recurring loop). Default 'manual'."),
+                "interval_sec" to prop("integer", "Loop interval in seconds for periodic trigger (10..86400, default 60)."),
+                "enabled" to prop("boolean", "Whether periodic loop is enabled (default false)."),
+            ),
+            listOf("name", "prompt"),
+        ),
+        tool(
+            "program_run",
+            "Run a Program once immediately by id.",
+            obj("id" to prop("string", "Program id from program_list.")),
+            listOf("id"),
+        ),
+        tool(
+            "program_stop",
+            "Stop a currently running or periodic Program by id.",
+            obj("id" to prop("string", "Program id from program_list.")),
+            listOf("id"),
+        ),
+        tool(
+            "program_delete",
+            "Delete a Program by id.",
+            obj("id" to prop("string", "Program id from program_list.")),
+            listOf("id"),
+        ),
+        tool(
+            "session_list",
+            "List all saved chat sessions (id, title, updated_at_ms, message_count) and the active_session_id.",
+            obj(),
+        ),
+        tool(
+            "session_read",
+            "Read recent messages from a chat session (defaults to the active session).",
+            obj(
+                "session_id" to prop("string", "Optional session id from session_list; omit for active session."),
+                "limit" to prop("integer", "Max recent entries to return (1..100, default 30)."),
+            ),
+        ),
+        tool(
+            "session_create",
+            "Create a new chat session.",
+            obj(
+                "title" to prop("string", "Optional title for the new session."),
+                "switch_to" to prop("boolean", "If true, switch the UI to the new session (default false)."),
+            ),
+        ),
+        tool(
+            "session_rename",
+            "Rename a chat session by id.",
+            obj(
+                "session_id" to prop("string", "Session id from session_list."),
+                "title" to prop("string", "New session title."),
+            ),
+            listOf("session_id", "title"),
+        ),
+        tool(
+            "session_delete",
+            "Delete a saved chat session by id.",
+            obj("session_id" to prop("string", "Session id from session_list.")),
+            listOf("session_id"),
+        ),
+        tool(
+            "cli_status",
+            "Inspect external CLI harnesses (backend, installed_clis, authenticated_clis, versions, selected_cli, selected_models, available_agy_models, cli_updates, health_results).",
+            obj(),
+        ),
+        tool(
+            "cli_manage",
+            "Manage external CLI harnesses: check for updates, run a health check, or select the active CLI/model.",
+            obj(
+                "action" to prop("string", "Action: 'check_updates', 'select', or 'health'."),
+                "cli" to prop("string", "Optional CLI id: 'agy', 'claude', or 'codex'."),
+                "model" to prop("string", "Optional model id when action='select'."),
+            ),
+            listOf("action"),
+        ),
+        tool(
+            "app_update_check",
+            "Check methings.org for a newer me.things app release without installing it (returns current_version, latest_version, has_update, size_bytes, notes).",
+            obj(),
+        ),
+        tool(
+            "chat_send_file",
+            "Share a generated file (CSV, JSON, Markdown, HTML, log, ZIP, image, etc.) directly into the chat as a downloadable file card.",
+            obj(
+                "filename" to prop("string", "Filename with extension, e.g. 'sensor_report.csv' or 'summary.md'."),
+                "content_text" to prop("string", "UTF-8 text file content (use either content_text or content_base64)."),
+                "content_base64" to prop("string", "Base64-encoded binary file content."),
+                "mime_type" to prop("string", "Optional MIME type (auto-detected from extension if omitted)."),
+                "caption" to prop("string", "Optional short description shown on the file card."),
+            ),
+            listOf("filename"),
         ),
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
@@ -1029,6 +1151,16 @@ class ToolRegistry(
                 "device_capabilities_status" -> {
                     val cap = capabilitiesProvider?.invoke() ?: JSONObject().put("error", "capabilities provider unavailable")
                     ok(call, cap.toString())
+                }
+
+                "ui_prefs_get", "ui_customize",
+                "program_list", "program_save", "program_run", "program_stop", "program_delete",
+                "session_list", "session_read", "session_create", "session_rename", "session_delete",
+                "cli_status", "cli_manage", "app_update_check", "chat_send_file" -> {
+                    val handler = appActionHandler
+                        ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"app action handler unavailable"}""", isError = true)
+                    val res = handler(call.name, args)
+                    ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
                 }
 
                 "request_user_action" -> {

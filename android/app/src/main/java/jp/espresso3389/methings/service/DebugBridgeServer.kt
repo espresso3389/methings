@@ -69,6 +69,7 @@ class DebugBridgeServer(
     private val executor = Executors.newCachedThreadPool()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = app.getSharedPreferences("remote_access_prefs", Context.MODE_PRIVATE)
+    private val uiPrefs = app.getSharedPreferences("methings_ui_prefs", Context.MODE_PRIVATE)
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var lanEnabled: Boolean = prefs.getBoolean("lan_enabled", false)
     @Volatile private var boundAllInterfaces: Boolean = false
@@ -78,6 +79,7 @@ class DebugBridgeServer(
 
     init {
         app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
+        app.toolRegistry.appActionHandler = { action, args -> handleAppAction(action, args) }
     }
 
     private fun generateToken(): String {
@@ -371,6 +373,17 @@ class DebugBridgeServer(
                         name.endsWith(".json", true) -> "application/json; charset=utf-8"
                         else -> "application/octet-stream"
                     }
+                    HttpResp(200, mime, f.readBytes())
+                }
+
+                method == "GET" && path.startsWith("/files/") -> {
+                    val safeName = path.removePrefix("/files/")
+                    if (safeName.isBlank() || safeName.contains("/") || safeName.contains("..")) {
+                        return jsonResp(400, JSONObject().put("error", "invalid_filename").toString())
+                    }
+                    val f = File(File(app.cacheDir, "shared_files"), safeName)
+                    if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
+                    val mime = guessMimeType(safeName)
                     HttpResp(200, mime, f.readBytes())
                 }
 
@@ -975,6 +988,12 @@ class DebugBridgeServer(
                     200 to app.remoteRelayController.getStatusJson(accessToken).toString()
                 }
 
+                method == "POST" && path == "/ui/prefs" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val updated = updateUiPrefs(req)
+                    200 to JSONObject().put("ok", true).put("ui_prefs", updated).toString()
+                }
+
                 method == "POST" && path == "/ui/device/open_auto_blocker" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
                     val watchOnly = req?.optBoolean("watch_only", false) == true
@@ -1397,6 +1416,7 @@ class DebugBridgeServer(
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("auto_blocker", buildAutoBlockerJson())
             put("app_update", app.appUpdater.getStatusJson())
+            put("ui_prefs", buildUiPrefsJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
         }
     }
@@ -1531,6 +1551,289 @@ class DebugBridgeServer(
         put("lan_ip", getLanIpAddress() ?: JSONObject.NULL)
         put("token", accessToken)
         put("url", getRemoteUrl() ?: JSONObject.NULL)
+    }
+
+    private fun buildUiPrefsJson(): JSONObject = JSONObject().apply {
+        put("theme", uiPrefs.getString("theme", "dark").orEmpty().ifBlank { "dark" })
+        put("lang", uiPrefs.getString("lang", "auto").orEmpty().ifBlank { "auto" })
+        put("accent", uiPrefs.getString("accent", "cyan").orEmpty().ifBlank { "cyan" })
+        put("font_scale", uiPrefs.getFloat("font_scale", 1.0f).toDouble())
+        put("custom_css", uiPrefs.getString("custom_css", "").orEmpty())
+    }
+
+    private fun updateUiPrefs(req: JSONObject): JSONObject {
+        val ed = uiPrefs.edit()
+        if (req.has("theme") && !req.isNull("theme")) {
+            val v = req.optString("theme", "").trim().lowercase()
+            if (v in setOf("dark", "light", "auto")) ed.putString("theme", v)
+        }
+        if (req.has("lang") && !req.isNull("lang")) {
+            val v = req.optString("lang", "").trim().lowercase()
+            if (v in setOf("auto", "en", "ja")) ed.putString("lang", v)
+        }
+        if (req.has("accent") && !req.isNull("accent")) {
+            val v = req.optString("accent", "").trim().lowercase()
+            if (v in setOf("cyan", "emerald", "violet", "amber", "rose")) ed.putString("accent", v)
+        }
+        if (req.has("font_scale") && !req.isNull("font_scale")) {
+            val v = req.optDouble("font_scale", 1.0).toFloat().coerceIn(0.85f, 1.30f)
+            ed.putFloat("font_scale", v)
+        }
+        if (req.has("custom_css") && !req.isNull("custom_css")) {
+            val css = req.optString("custom_css", "").take(8192)
+            ed.putString("custom_css", css)
+        }
+        ed.commit()
+        return buildUiPrefsJson()
+    }
+
+    private fun guessMimeType(name: String): String = when {
+        name.endsWith(".jpg", true) || name.endsWith(".jpeg", true) -> "image/jpeg"
+        name.endsWith(".png", true) -> "image/png"
+        name.endsWith(".gif", true) -> "image/gif"
+        name.endsWith(".webp", true) -> "image/webp"
+        name.endsWith(".svg", true) -> "image/svg+xml; charset=utf-8"
+        name.endsWith(".csv", true) -> "text/csv; charset=utf-8"
+        name.endsWith(".md", true) -> "text/markdown; charset=utf-8"
+        name.endsWith(".txt", true) || name.endsWith(".log", true) -> "text/plain; charset=utf-8"
+        name.endsWith(".html", true) || name.endsWith(".htm", true) -> "text/html; charset=utf-8"
+        name.endsWith(".json", true) -> "application/json; charset=utf-8"
+        name.endsWith(".pdf", true) -> "application/pdf"
+        name.endsWith(".zip", true) -> "application/zip"
+        else -> "application/octet-stream"
+    }
+
+    private fun handleAppAction(action: String, args: JSONObject): JSONObject {
+        return try {
+            when (action) {
+                "ui_prefs_get" -> JSONObject().put("ok", true).put("ui_prefs", buildUiPrefsJson())
+
+                "ui_customize" -> {
+                    val updated = updateUiPrefs(args)
+                    JSONObject().put("ok", true).put("ui_prefs", updated)
+                }
+
+                "program_list" -> {
+                    val arr = JSONArray()
+                    for (p in app.programEngine.programs.value) {
+                        arr.put(JSONObject().apply {
+                            put("id", p.id)
+                            put("name", p.name)
+                            put("prompt", p.prompt)
+                            put("trigger", p.trigger.id)
+                            put("interval_sec", p.intervalSec)
+                            put("enabled", p.enabled)
+                            put("is_running", p.isRunning)
+                            put("last_run_at", p.lastRunAt)
+                            put("last_output", p.lastOutput.take(500))
+                        })
+                    }
+                    JSONObject().put("ok", true).put("programs", arr)
+                }
+
+                "program_save" -> {
+                    val id = args.optString("id", "").trim()
+                    val name = args.optString("name", "").trim()
+                    val prompt = args.optString("prompt", "").trim()
+                    if (name.isEmpty() || prompt.isEmpty()) {
+                        return JSONObject().put("ok", false).put("error", "name and prompt are required")
+                    }
+                    val existing = if (id.isNotEmpty()) app.programEngine.programs.value.firstOrNull { it.id == id } else null
+                    val trig = jp.espresso3389.methings.program.ProgramTrigger.fromId(
+                        args.optString("trigger", existing?.trigger?.id ?: "manual")
+                    )
+                    val interval = args.optInt("interval_sec", existing?.intervalSec ?: 60)
+                    val enabled = if (args.has("enabled")) args.optBoolean("enabled", false) else (existing?.enabled ?: false)
+                    val saved = app.programEngine.upsert(
+                        jp.espresso3389.methings.program.AgentProgram(
+                            id = existing?.id ?: (if (id.isNotEmpty()) id else java.util.UUID.randomUUID().toString().take(8)),
+                            name = name,
+                            prompt = prompt,
+                            trigger = trig,
+                            intervalSec = interval,
+                            enabled = enabled,
+                            lastRunAt = existing?.lastRunAt ?: "",
+                            lastOutput = existing?.lastOutput ?: "",
+                            isRunning = existing?.isRunning ?: false,
+                        )
+                    )
+                    JSONObject().put("ok", true).put("id", saved.id).put("name", saved.name).put("trigger", saved.trigger.id).put("enabled", saved.enabled)
+                }
+
+                "program_run" -> {
+                    val id = args.optString("id", "").trim()
+                    if (app.programEngine.programs.value.none { it.id == id }) {
+                        return JSONObject().put("ok", false).put("error", "program not found: $id")
+                    }
+                    app.programEngine.runOnce(id)
+                    JSONObject().put("ok", true).put("id", id).put("started", true)
+                }
+
+                "program_stop" -> {
+                    val id = args.optString("id", "").trim()
+                    app.programEngine.stopProgram(id)
+                    app.programEngine.setEnabled(id, false)
+                    JSONObject().put("ok", true).put("id", id).put("stopped", true)
+                }
+
+                "program_delete" -> {
+                    val id = args.optString("id", "").trim()
+                    app.programEngine.delete(id)
+                    JSONObject().put("ok", true).put("id", id).put("deleted", true)
+                }
+
+                "session_list" -> {
+                    val activeId = app.agentRunner.activeSessionId.value
+                    val arr = JSONArray()
+                    for (s in app.sessionStore.listSummaries()) {
+                        arr.put(JSONObject().apply {
+                            put("id", s.id)
+                            put("title", s.title)
+                            put("updated_at_ms", s.updatedAtMs)
+                            put("message_count", s.messageCount)
+                            put("active", s.id == activeId)
+                        })
+                    }
+                    JSONObject().put("ok", true).put("active_session_id", activeId).put("sessions", arr)
+                }
+
+                "session_read" -> {
+                    val sid = args.optString("session_id", "").trim().ifEmpty { app.agentRunner.activeSessionId.value }
+                    val limit = args.optInt("limit", 30).coerceIn(1, 100)
+                    val data = app.sessionStore.loadSession(sid)
+                        ?: return JSONObject().put("ok", false).put("error", "session not found: $sid")
+                    val arr = JSONArray()
+                    for (e in data.entries.takeLast(limit)) {
+                        arr.put(JSONObject().apply {
+                            put("id", e.id)
+                            put("role", e.role.name)
+                            if (e.sender != null) put("sender", e.sender)
+                            if (e.title != null) put("title", e.title)
+                            put("text", e.text.take(2000))
+                            put("has_image", !e.imageBase64Jpeg.isNullOrBlank())
+                        })
+                    }
+                    JSONObject().put("ok", true).put("session_id", data.id).put("title", data.title).put("entries", arr)
+                }
+
+                "session_create" -> {
+                    val title = args.optString("title", "").trim().ifEmpty { "New Chat" }
+                    val switchTo = args.optBoolean("switch_to", false)
+                    val created = jp.espresso3389.methings.agent.ChatSessionData(title = title)
+                    app.sessionStore.saveSession(created)
+                    if (switchTo) {
+                        app.agentRunner.switchSession(created.id)
+                    }
+                    JSONObject().put("ok", true).put("session_id", created.id).put("title", created.title).put("switched", switchTo)
+                }
+
+                "session_rename" -> {
+                    val sid = args.optString("session_id", "").trim()
+                    val title = args.optString("title", "").trim()
+                    if (sid.isEmpty() || title.isEmpty()) {
+                        return JSONObject().put("ok", false).put("error", "session_id and title are required")
+                    }
+                    val data = app.sessionStore.loadSession(sid)
+                        ?: return JSONObject().put("ok", false).put("error", "session not found: $sid")
+                    app.sessionStore.saveSession(data.copy(title = title, updatedAtMs = System.currentTimeMillis()))
+                    JSONObject().put("ok", true).put("session_id", sid).put("title", title)
+                }
+
+                "session_delete" -> {
+                    val sid = args.optString("session_id", "").trim()
+                    if (sid.isEmpty()) return JSONObject().put("ok", false).put("error", "session_id is required")
+                    app.agentRunner.deleteSession(sid)
+                    JSONObject().put("ok", true).put("session_id", sid).put("deleted", true)
+                }
+
+                "cli_status" -> {
+                    val state = buildUiStateJson()
+                    JSONObject().put("ok", true).put("cli", state.optJSONObject("termux") ?: JSONObject())
+                }
+
+                "cli_manage" -> {
+                    val sub = args.optString("action", "").trim().lowercase()
+                    val cliId = args.optString("cli", "").trim().lowercase()
+                    val cli = jp.espresso3389.methings.service.CliHarness.entries.firstOrNull { it.id == cliId }
+                    when (sub) {
+                        "check_updates" -> {
+                            app.termuxBootstrap.checkCliUpdatesIfDue(force = true)
+                            JSONObject().put("ok", true).put("action", "check_updates").put("started", true)
+                        }
+                        "select" -> {
+                            if (cli != null) app.termuxBootstrap.selectActiveCli(cli)
+                            val model = args.optString("model", "").trim()
+                            if (model.isNotEmpty()) {
+                                val targetCli = cli ?: app.termuxBootstrap.status.value.selectedCli
+                                app.termuxBootstrap.selectModelForCli(targetCli, model)
+                            }
+                            JSONObject().put("ok", true).put("action", "select")
+                                .put("selected_cli", app.termuxBootstrap.status.value.selectedCli.id)
+                        }
+                        "health" -> {
+                            val targetCli = cli ?: app.termuxBootstrap.status.value.selectedCli
+                            app.termuxBootstrap.healthCheckCli(targetCli)
+                            JSONObject().put("ok", true).put("action", "health").put("cli", targetCli.id).put("started", true)
+                        }
+                        else -> JSONObject().put("ok", false).put("error", "Unknown cli_manage action '$sub'. Use check_updates, select, or health.")
+                    }
+                }
+
+                "app_update_check" -> {
+                    val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
+                    val res = runBlocking { app.appUpdater.checkForUpdate(baseUrl) }
+                    res.fold(
+                        onSuccess = { r ->
+                            JSONObject()
+                                .put("ok", true)
+                                .put("has_update", r.hasUpdate)
+                                .put("current_version", r.currentVersionName)
+                                .put("latest_version", r.manifest.versionName)
+                                .put("size_bytes", r.manifest.sizeBytes)
+                                .put("notes", r.manifest.notes)
+                        },
+                        onFailure = { ex ->
+                            JSONObject().put("ok", false).put("error", ex.message ?: "Update check failed")
+                        }
+                    )
+                }
+
+                "chat_send_file" -> {
+                    val rawName = args.optString("filename", "").trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    if (rawName.isBlank()) return JSONObject().put("ok", false).put("error", "filename is required")
+                    val bytes = when {
+                        args.has("content_base64") && !args.optString("content_base64").isBlank() ->
+                            Base64.decode(args.optString("content_base64"), Base64.DEFAULT)
+                        args.has("content_text") ->
+                            args.optString("content_text").toByteArray(StandardCharsets.UTF_8)
+                        else -> return JSONObject().put("ok", false).put("error", "Either content_text or content_base64 is required")
+                    }
+                    if (bytes.size > 8 * 1024 * 1024) {
+                        return JSONObject().put("ok", false).put("error", "file too large (max 8 MB)")
+                    }
+                    val dir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                    val id = java.util.UUID.randomUUID().toString().take(8)
+                    val storedName = "${id}_$rawName"
+                    val outFile = File(dir, storedName)
+                    outFile.writeBytes(bytes)
+                    val mime = args.optString("mime_type", "").trim().ifEmpty { guessMimeType(rawName) }
+                    val caption = args.optString("caption", "").trim()
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("file_card", true)
+                        put("filename", rawName)
+                        put("url", "/files/$storedName")
+                        put("size_bytes", bytes.size)
+                        put("mime_type", mime)
+                        put("caption", caption)
+                    }
+                }
+
+                else -> JSONObject().put("ok", false).put("error", "Unknown app action: $action")
+            }
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
+        }
     }
 
     private fun renderQrSvg(content: String): String {

@@ -32,7 +32,83 @@
       --radius-md: 12px;
       --radius-lg: 16px;
       --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --font-scale: 1;
     }
+
+    /* Light Mode Theme */
+    body[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f3f5f9;
+      --bg-raised: #ffffff;
+      --bg-overlay: #eef2f7;
+      --surface: #e6ebf3;
+      --surface-hover: #dce3ee;
+      --border: #d5dde9;
+      --border-strong: #bcc7d8;
+      --ink: #0f172a;
+      --ink-secondary: #475569;
+      --ink-muted: #64748b;
+      --cyan: #0891b2;
+      --cyan-soft: rgba(8, 145, 178, 0.12);
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.12);
+    }
+    body[data-theme="light"] .ota-ver-card,
+    body[data-theme="light"] .ota-prog-box {
+      background: #f8fafc;
+    }
+    body[data-theme="light"] .ota-step {
+      background: #e9eef6;
+      color: #475569;
+    }
+    body[data-theme="light"] .terminal,
+    body[data-theme="light"] .url-box,
+    body[data-theme="light"] pre {
+      background: #eef2f7;
+      color: #0f172a;
+      border-color: #d5dde9;
+    }
+    body[data-theme="light"] .btn.cyan,
+    body[data-theme="light"] .btn.emerald {
+      color: #ffffff;
+    }
+
+    /* Accent Color Presets */
+    body[data-accent="emerald"] { --cyan: #10b981; --cyan-soft: rgba(16, 185, 129, 0.14); --accent: #10b981; --accent-soft: rgba(16, 185, 129, 0.14); --accent-border: rgba(16, 185, 129, 0.45); }
+    body[data-accent="violet"] { --cyan: #8b5cf6; --cyan-soft: rgba(139, 92, 246, 0.14); --accent: #8b5cf6; --accent-soft: rgba(139, 92, 246, 0.14); --accent-border: rgba(139, 92, 246, 0.45); }
+    body[data-accent="amber"] { --cyan: #f59e0b; --cyan-soft: rgba(245, 158, 11, 0.14); --accent: #f59e0b; --accent-soft: rgba(245, 158, 11, 0.14); --accent-border: rgba(245, 158, 11, 0.45); }
+    body[data-accent="rose"] { --cyan: #f43f5e; --cyan-soft: rgba(244, 63, 94, 0.14); --accent: #f43f5e; --accent-soft: rgba(244, 63, 94, 0.14); --accent-border: rgba(244, 63, 94, 0.45); }
+    body[data-theme="light"][data-accent="emerald"] { --cyan: #059669; }
+    body[data-theme="light"][data-accent="violet"] { --cyan: #7c3aed; }
+    body[data-theme="light"][data-accent="amber"] { --cyan: #d97706; }
+    body[data-theme="light"][data-accent="rose"] { --cyan: #e11d48; }
+
+    .accent-row { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+    .accent-dot {
+      width: 26px; height: 26px; border-radius: 999px; border: 2px solid transparent;
+      cursor: pointer; transition: transform .12s ease, border-color .12s ease;
+    }
+    .accent-dot.active { border-color: var(--ink); transform: scale(1.12); }
+
+    /* Shared file card in chat */
+    .file-card {
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 4px 0;
+    }
+    .file-card-icon { font-size: 20px; flex-shrink: 0; }
+    .file-card-info { flex: 1; min-width: 0; }
+    .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -40,7 +116,7 @@
       background: var(--bg);
       color: var(--ink);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
-      font-size: 14.5px;
+      font-size: calc(14.5px * var(--font-scale, 1));
       line-height: 1.55;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
@@ -1897,6 +1973,20 @@
       ota_btn_restart: 'Restarting...',
       ota_btn_reopen_installer: 'Reopen Installer',
       ota_btn_reset: 'Cancel',
+      ui_appearance_sec: 'Appearance & Language',
+      ui_appearance_title: 'Theme, Accent & Language',
+      ui_theme_label: 'Theme',
+      ui_theme_dark: 'Dark',
+      ui_theme_light: 'Light',
+      ui_theme_auto: 'Auto',
+      ui_accent_label: 'Accent Color',
+      ui_font_label: 'Text Size',
+      ui_font_sm: 'Small',
+      ui_font_md: 'Default',
+      ui_font_lg: 'Large',
+      ui_custom_css_active: 'Custom CSS active (set by agent)',
+      ui_custom_css_clear: 'Reset Custom CSS',
+      file_download: 'Download',
       remote_relay_sub: 'E2EE Remote Relay (methings.org)',
       relay_desc: 'OFF by default. Zero-knowledge AES-256-GCM E2EE relay via methings.org — key stays in URL #fragment and is never sent to the server. Auto-stops in 30 min.',
       relay_start_btn: 'Turn ON E2EE Relay (30 min)',
@@ -2250,6 +2340,20 @@
       ota_btn_restart: '再起動中...',
       ota_btn_reopen_installer: 'インストーラを再表示',
       ota_btn_reset: 'キャンセル',
+      ui_appearance_sec: '外観・表示言語',
+      ui_appearance_title: 'テーマ・アクセント・言語',
+      ui_theme_label: 'テーマ',
+      ui_theme_dark: 'ダーク',
+      ui_theme_light: 'ライト',
+      ui_theme_auto: '自動',
+      ui_accent_label: 'アクセントカラー',
+      ui_font_label: '文字サイズ',
+      ui_font_sm: '小',
+      ui_font_md: '標準',
+      ui_font_lg: '大',
+      ui_custom_css_active: 'カスタム CSS 適用中（エージェント設定）',
+      ui_custom_css_clear: 'カスタム CSS をリセット',
+      file_download: '保存',
       remote_relay_sub: 'E2EE リモートリレー (methings.org)',
       relay_desc: '普段は OFF。AES-256-GCM のゼロ知識 E2EE リレー（鍵は URL の # 以降に置かれ、サーバーへ一切送信されません）。PC ブラウザや外部診断にそのまま使えます（30分で自動切断）。',
       relay_start_btn: 'E2EE リレーを ON (30分)',
@@ -2379,9 +2483,66 @@
     document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = tr(el.dataset.i18nTitle); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = tr(el.dataset.i18nPlaceholder); });
   }
-  function setLangPref(mode) {
+  let uiPrefsState = { theme: 'dark', lang: 'auto', accent: 'cyan', font_scale: 1.0, custom_css: '' };
+  let lastUiPrefsSig = '';
+  function resolveTheme(mode) {
+    if (mode === 'light') return 'light';
+    if (mode === 'auto') {
+      return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    }
+    return 'dark';
+  }
+  function applyUiPrefs(p, fromServer = false) {
+    if (!p) return;
+    const next = {
+      theme: p.theme || 'dark',
+      lang: p.lang || 'auto',
+      accent: p.accent || 'cyan',
+      font_scale: Number(p.font_scale || 1.0),
+      custom_css: p.custom_css || '',
+    };
+    const sig = JSON.stringify(next);
+    if (sig === lastUiPrefsSig) return;
+    lastUiPrefsSig = sig;
+    uiPrefsState = next;
+    document.body.dataset.theme = resolveTheme(next.theme);
+    document.body.dataset.accent = next.accent;
+    document.documentElement.style.setProperty('--font-scale', String(next.font_scale));
+    let styleEl = document.getElementById('mtCustomCss');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'mtCustomCss';
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = next.custom_css || '';
+    if (fromServer && next.lang && next.lang !== langPref) {
+      setLangPref(next.lang, false);
+    }
+  }
+  if (window.matchMedia) {
+    try {
+      window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+        if (uiPrefsState.theme === 'auto') {
+          document.body.dataset.theme = resolveTheme('auto');
+        }
+      });
+    } catch (_) {}
+  }
+  async function saveUiPrefs(patch) {
+    applyUiPrefs({ ...uiPrefsState, ...patch }, false);
+    try {
+      const res = await api('/ui/prefs', { method: 'POST', body: JSON.stringify(patch) });
+      if (res && res.ui_prefs) applyUiPrefs(res.ui_prefs, false);
+    } catch (_) {}
+    lastSettingsSig = '';
+    if (uiState && activeTab === 'settings') renderSettings(uiState, true);
+  }
+  function setLangPref(mode, persistToServer = true) {
     langPref = mode;
     try { localStorage.setItem('methings_lang', mode); } catch {}
+    if (persistToServer) {
+      api('/ui/prefs', { method: 'POST', body: JSON.stringify({ lang: mode }) }).catch(() => {});
+    }
     applyStaticI18n();
     if (typeof wsTabs !== 'undefined') {
       const mTab = wsTabs.find((x) => x.id === 'map');
@@ -3400,6 +3561,16 @@
     return null;
   }
 
+  function parseFileCard(e) {
+    if (!e || e.role !== 'TOOL' || !e.text) return null;
+    if (!e.text.includes('"file_card"')) return null;
+    try {
+      const j = JSON.parse(e.text);
+      if (j && j.file_card && j.url && j.filename) return j;
+    } catch (_) {}
+    return null;
+  }
+
   function getActionBadgeMeta(target, st) {
     const p = st?.permissions || {};
     const r = st?.remote || {};
@@ -3500,7 +3671,7 @@
     // (keep interactive action badges standalone so they are immediately clickable!)
     const blocks = [];
     for (const e of entries) {
-      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e)) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
           last.items.push(e);
@@ -3553,6 +3724,22 @@
     const renderSingleTool = (e) => {
       const act = parseActionBadge(e);
       if (act) return renderActionBadge(e, act);
+      const fc = parseFileCard(e);
+      if (fc) {
+        const kb = fc.size_bytes >= 1048576
+          ? `${(fc.size_bytes / 1048576).toFixed(1)} MB`
+          : `${Math.max(1, Math.round((fc.size_bytes || 0) / 1024))} KB`;
+        return `
+          <div class="file-card">
+            <span class="file-card-icon">📄</span>
+            <div class="file-card-info">
+              <div class="file-card-name">${esc(fc.filename)}</div>
+              <div class="file-card-meta">${esc(kb)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+            </div>
+            <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fc.filename)}" target="_blank">${esc(tr('file_download'))}</a>
+          </div>
+        `;
+      }
       const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
       return `
         <div class="tool-card">
@@ -3995,7 +4182,8 @@
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const up = st.ui_prefs || uiPrefsState;
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
     lastSettingsSig = sig;
@@ -4198,21 +4386,56 @@
       { key: 'overlay', label: tr('perm_overlay'), ok: p.overlay, fn: 'openOverlaySettings' },
     ];
 
+    const accents = [
+      { id: 'cyan', color: '#22d3ee' },
+      { id: 'emerald', color: '#10b981' },
+      { id: 'violet', color: '#8b5cf6' },
+      { id: 'amber', color: '#f59e0b' },
+      { id: 'rose', color: '#f43f5e' },
+    ];
     const langCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">${esc(tr('lang_section'))}</div>
-            <div class="card-title">${esc(tr('lang_title'))}</div>
+            <div class="section-label">${esc(tr('ui_appearance_sec'))}</div>
+            <div class="card-title">${esc(tr('ui_appearance_title'))}</div>
           </div>
-          <span class="pill info">${currentLang().toUpperCase()}</span>
+          <span class="pill info">${esc((up.theme || 'dark').toUpperCase())} · ${currentLang().toUpperCase()}</span>
         </div>
-        <div class="btn-row">
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('ui_theme_label'))}</div>
+        <div class="btn-row" style="margin-bottom:10px">
+          <button class="btn ${(up.theme || 'dark') === 'dark' ? 'cyan' : 'outline'} grow" data-set-theme="dark">🌙 ${esc(tr('ui_theme_dark'))}</button>
+          <button class="btn ${up.theme === 'light' ? 'cyan' : 'outline'} grow" data-set-theme="light">☀️ ${esc(tr('ui_theme_light'))}</button>
+          <button class="btn ${up.theme === 'auto' ? 'cyan' : 'outline'} grow" data-set-theme="auto">🌗 ${esc(tr('ui_theme_auto'))}</button>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('lang_title'))}</div>
+        <div class="btn-row" style="margin-bottom:10px">
           <button class="btn ${langPref === 'auto' ? 'cyan' : 'outline'} grow" data-set-lang="auto">${esc(tr('lang_auto'))}</button>
           <button class="btn ${langPref === 'en' ? 'cyan' : 'outline'} grow" data-set-lang="en">English</button>
           <button class="btn ${langPref === 'ja' ? 'cyan' : 'outline'} grow" data-set-lang="ja">日本語</button>
         </div>
-        <p class="muted">${esc(tr('lang_desc'))}</p>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <div class="muted" style="font-size:11.5px;margin-bottom:2px">${esc(tr('ui_accent_label'))}</div>
+            <div class="accent-row">
+              ${accents.map((a) => `<button class="accent-dot ${(up.accent || 'cyan') === a.id ? 'active' : ''}" style="background:${a.color}" data-set-accent="${a.id}" title="${a.id}"></button>`).join('')}
+            </div>
+          </div>
+          <div style="flex:1;min-width:160px">
+            <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('ui_font_label'))}</div>
+            <div class="btn-row">
+              <button class="btn ${Number(up.font_scale || 1) < 0.96 ? 'cyan' : 'outline'} grow" style="padding:5px 8px;font-size:11.5px" data-set-fscale="0.9">${esc(tr('ui_font_sm'))}</button>
+              <button class="btn ${Number(up.font_scale || 1) >= 0.96 && Number(up.font_scale || 1) <= 1.06 ? 'cyan' : 'outline'} grow" style="padding:5px 8px;font-size:11.5px" data-set-fscale="1.0">${esc(tr('ui_font_md'))}</button>
+              <button class="btn ${Number(up.font_scale || 1) > 1.06 ? 'cyan' : 'outline'} grow" style="padding:5px 8px;font-size:11.5px" data-set-fscale="1.12">${esc(tr('ui_font_lg'))}</button>
+            </div>
+          </div>
+        </div>
+        ${up.custom_css ? `
+          <div class="btn-row" style="margin-top:10px;align-items:center">
+            <span class="muted" style="flex:1;margin:0;font-size:11.5px;color:var(--amber)">✨ ${esc(tr('ui_custom_css_active'))}</span>
+            <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnClearCustomCss">${esc(tr('ui_custom_css_clear'))}</button>
+          </div>
+        ` : ''}
       </div>
     `;
 
@@ -4577,6 +4800,16 @@
     wrap.querySelectorAll('[data-set-lang]').forEach((b) => {
       b.onclick = () => setLangPref(b.dataset.setLang);
     });
+    wrap.querySelectorAll('[data-set-theme]').forEach((b) => {
+      b.onclick = () => saveUiPrefs({ theme: b.dataset.setTheme });
+    });
+    wrap.querySelectorAll('[data-set-accent]').forEach((b) => {
+      b.onclick = () => saveUiPrefs({ accent: b.dataset.setAccent });
+    });
+    wrap.querySelectorAll('[data-set-fscale]').forEach((b) => {
+      b.onclick = () => saveUiPrefs({ font_scale: parseFloat(b.dataset.setFscale) });
+    });
+    if ($('btnClearCustomCss')) $('btnClearCustomCss').onclick = () => saveUiPrefs({ custom_css: '' });
 
     const showQrModal = (title, url, qrSrc) => {
       openModal(`
@@ -4948,6 +5181,7 @@
         activeTab === 'agent' ? api('/entries?last=120') : Promise.resolve(null),
       ]);
       uiState = st;
+      if (st.ui_prefs) applyUiPrefs(st.ui_prefs, true);
 
       // TopBar status + active agent icon + prominent Thinking bar + Setup Gate
       const running = !!st.status.running;
