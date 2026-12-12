@@ -1895,6 +1895,13 @@
       ota_btn_verify: 'Verifying...',
       ota_btn_install: 'Installing...',
       ota_btn_restart: 'Restarting...',
+      remote_relay_sub: 'Remote Relay & Rescue (methings.org)',
+      relay_desc: 'OFF by default. 1-tap encrypted WebSocket bridge via methings.org (no Linux/VPN needed). Share the URL with your PC or external AI agent to control or diagnose this phone. Auto-stops in 30 min.',
+      relay_start_btn: 'Turn ON Relay (30 min)',
+      relay_qr_title: 'Remote Relay QR (methings.org)',
+      relay_connecting: 'Connecting to methings.org...',
+      relay_rem_min: '{min}m left',
+      relay_reqs: '{n} reqs',
       backend_termux: 'Termux',
       backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'Android Linux Terminal is not enabled on this device. Enable "Linux development environment" in Developer Options.',
@@ -2239,6 +2246,13 @@
       ota_btn_verify: '検証中...',
       ota_btn_install: 'インストール中...',
       ota_btn_restart: '再起動中...',
+      remote_relay_sub: 'リモートリレー & 外部診断 (methings.org)',
+      relay_desc: '普段は OFF。1タップで methings.org 経由の一時 URL を発行（Linux/VPN 不要・アプリ単体動作）。外出先からの操作や外部エージェントへの診断依頼に使えます（30分で自動切断）。',
+      relay_start_btn: 'リレーを ON (30分)',
+      relay_qr_title: 'リモートリレー QR (methings.org)',
+      relay_connecting: 'methings.org へ接続中...',
+      relay_rem_min: '残り {min}分',
+      relay_reqs: '{n}件',
       backend_termux: 'Termux',
       backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'この端末では Android 標準 Linux Terminal が有効になっていません。開発者オプションで「Linux 開発環境」を ON にしてください。',
@@ -2589,7 +2603,6 @@
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {
       api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
-      api('/ui/tailscale/refresh', { method: 'POST' }).catch(() => {});
       if (uiState) renderSettings(uiState, true);
     }
   }
@@ -3386,8 +3399,7 @@
   function getActionBadgeMeta(target, st) {
     const p = st?.permissions || {};
     const r = st?.remote || {};
-    const ts = st?.tailscale || {};
-    const cf = st?.cloudflare || {};
+    const rl = st?.relay || {};
     const adb = st?.adb || {};
     const ac = st?.aicore || {};
     switch (target) {
@@ -3409,10 +3421,8 @@
         return { icon: '📦', label: 'Install Unknown Apps', enabled: false, btn: tr('act_open_perm'), bridgeFn: 'openInstallPermissionSettings' };
       case 'remote_lan':
         return { icon: '🌐', label: tr('remote_lan_sub'), enabled: !!r.enabled, btn: tr('remote_turn_on'), url: r.enabled ? r.url : '' };
-      case 'tailscale':
-        return { icon: '🔒', label: tr('remote_ts_sub'), enabled: !!ts.online, busy: !!ts.busy, btn: !ts.installed ? tr('ts_install_btn') : (!ts.running ? tr('ts_start_btn') : tr('ts_login_btn')), url: ts.online ? ts.url : '' };
-      case 'cloudflare_tunnel':
-        return { icon: '☁️', label: tr('remote_cf_sub'), enabled: !!cf.online, busy: !!cf.busy, btn: tr('cf_start_btn'), url: cf.online ? cf.url : '' };
+      case 'remote_relay':
+        return { icon: '📡', label: tr('remote_relay_sub'), enabled: !!rl.connected, busy: !!rl.enabled && !rl.connected, btn: tr('relay_start_btn'), url: rl.connected ? rl.url : '' };
       case 'wireless_adb':
         return { icon: '⚡', label: tr('adb_title'), enabled: !!adb.ready, btn: adb.paired ? tr('adb_connect_btn') : tr('adb_open_dev_btn') };
       case 'aicore':
@@ -3436,8 +3446,7 @@
     const capSig = hasActionBadges && uiState ? JSON.stringify([
       uiState.permissions,
       uiState.remote?.enabled, uiState.remote?.url,
-      uiState.tailscale?.online, uiState.tailscale?.busy, uiState.tailscale?.running, uiState.tailscale?.url,
-      uiState.cloudflare?.online, uiState.cloudflare?.busy, uiState.cloudflare?.url,
+      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url,
       uiState.adb?.ready, uiState.adb?.paired,
       uiState.aicore?.available, uiState.aicore?.downloading,
       uiState.auto_blocker?.enabled,
@@ -3645,12 +3654,8 @@
         btn.textContent = tr('running_dots');
         if (target === 'remote_lan') {
           await api('/ui/remote/config', { method: 'POST', body: JSON.stringify({ enabled: true }) });
-        } else if (target === 'tailscale') {
-          const ts = uiState?.tailscale || {};
-          if (!ts.installed || !ts.running) await api('/ui/tailscale/install', { method: 'POST' });
-          else await api('/ui/tailscale/login', { method: 'POST' });
-        } else if (target === 'cloudflare_tunnel') {
-          await api('/ui/cloudflare/start', { method: 'POST' });
+        } else if (target === 'remote_relay') {
+          await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
         } else if (target === 'wireless_adb') {
           if (uiState?.adb?.paired) await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
           else await api('/ui/adb/open_settings', { method: 'POST' });
@@ -3981,13 +3986,12 @@
   let appUpdateAutoChecked = false;
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
+    const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
     const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
-    const ts = st.tailscale || { installed: false, running: false, busy: false, backend_state: 'NotInstalled', online: false, url: '' };
-    const cf = st.cloudflare || { installed: false, running: false, busy: false, online: false, url: '', status_text: '', error: '' };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, cf, ac, ab, ota, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
     lastSettingsSig = sig;
@@ -4208,32 +4212,52 @@
       </div>
     `;
 
-    const tsPillClass = ts.online ? 'ok' : (ts.busy || ts.running ? 'info' : 'warn');
-    const tsPillText = ts.busy
+    const rlPillClass = rl.connected ? 'ok' : (rl.enabled ? 'info' : 'warn');
+    const rlRemMin = Math.max(1, Math.ceil((rl.remaining_sec || 0) / 60));
+    const rlPillText = rl.connected
+      ? `ON · ${tr('relay_rem_min', { min: rlRemMin })}`
+      : rl.enabled
       ? tr('processing')
-      : ts.online
-      ? 'ONLINE'
-      : !ts.installed
-      ? tr('not_installed')
-      : ts.running
-      ? (ts.backend_state === 'NeedsLogin' ? tr('ts_wait_login') : ts.backend_state || tr('ts_starting'))
-      : tr('sz_stopped');
-
-    const cfPillClass = cf.online ? 'ok' : (cf.busy || cf.running ? 'info' : 'warn');
-    const cfPillText = cf.busy
-      ? tr('processing')
-      : cf.online
-      ? 'ONLINE'
-      : tr('sz_stopped');
+      : 'OFF';
 
     const remoteCardHtml = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">Remote Web UI (LAN · Tailscale · Cloudflare)</div>
+            <div class="section-label">Remote Web UI &amp; Rescue (Relay · LAN)</div>
             <div class="card-title">${esc(tr('remote_title'))}</div>
           </div>
-          <span class="pill ${(r.enabled || ts.online || cf.online) ? 'ok' : 'warn'}">${cf.online ? 'TUNNEL ON' : (ts.online ? 'VPN ON' : (r.enabled ? 'LAN ON' : esc(tr('local_only'))))}</span>
+          <span class="pill ${(r.enabled || rl.connected) ? 'ok' : (rl.enabled ? 'info' : 'warn')}">${rl.connected ? 'RELAY ON' : (r.enabled ? 'LAN ON' : esc(tr('local_only')))}</span>
+        </div>
+
+        <div class="remote-sub">
+          <div class="remote-sub-head">
+            <span class="remote-sub-title">${esc(tr('remote_relay_sub'))}</span>
+            <span class="pill ${rlPillClass}">${esc(rlPillText)}</span>
+          </div>
+          ${rl.error ? `<p class="muted" style="color:var(--red);margin-bottom:6px">${esc(rl.error)}</p>` : ''}
+          ${rl.enabled ? `
+            ${rl.connected && rl.url ? `
+              <div class="url-box" style="margin-bottom:6px">${esc(rl.url)}</div>
+              <div class="btn-row">
+                <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyRelayUrl">${esc(tr('copy_url'))}</button>
+                <button class="icon-btn" id="btnShowRelayQr" title="${esc(tr('show_qr'))}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+                </button>
+                <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnRelayStop">${esc(tr('stop'))}</button>
+              </div>
+              <div class="muted" style="font-size:11px;margin-top:6px;margin-bottom:0">${esc(tr('relay_rem_min', { min: rlRemMin }))} · ${esc(tr('relay_reqs', { n: rl.req_count || 0 }))}</div>
+            ` : `
+              <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(rl.status_text || tr('relay_connecting'))}</p>
+              <div class="progress-bar indeterminate" style="margin-bottom:8px"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+              <button class="btn outline full" style="padding:7px 10px;font-size:12px" id="btnRelayStop">${esc(tr('stop'))}</button>
+            `}
+          ` : `
+            <div class="btn-row" style="align-items:center">
+              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('relay_desc'))}</span>
+              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnRelayStart">${esc(tr('relay_start_btn'))}</button>
+            </div>
+          `}
         </div>
 
         <div class="remote-sub">
@@ -4260,71 +4284,6 @@
             <div class="btn-row" style="align-items:center">
               <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('remote_off_desc'))}</span>
               <button class="btn emerald" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnToggleRemote">${esc(tr('remote_turn_on'))}</button>
-            </div>
-          `}
-        </div>
-
-        <div class="remote-sub">
-          <div class="remote-sub-head">
-            <span class="remote-sub-title">${esc(tr('remote_ts_sub'))}</span>
-            <span class="pill ${tsPillClass}">${esc(tsPillText)}</span>
-          </div>
-          ${ts.error ? `<p class="muted" style="color:var(--red);margin-bottom:6px">${esc(ts.error)}</p>` : ''}
-          ${ts.busy ? `
-            <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(ts.status_text || tr('processing'))}</p>
-            ${ts.auth_url ? `<a class="btn cyan full" style="padding:7px 10px;font-size:12px" href="${esc(ts.auth_url)}" target="_blank">${esc(tr('ts_open_auth'))}</a>` : ''}
-          ` : ts.online ? `
-            <div class="url-box" style="margin-bottom:6px">${esc(ts.url)}</div>
-            <div class="btn-row">
-              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyTsUrl">${esc(tr('copy_url'))}</button>
-              <button class="icon-btn" id="btnShowTsQr" title="${esc(tr('show_qr'))}">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
-              </button>
-              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnTsStop">${esc(tr('stop'))}</button>
-              <button class="icon-btn amber" id="btnTsLogout" title="${esc(tr('ts_logout_title'))}">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-              </button>
-            </div>
-          ` : !ts.installed ? `
-            <div class="btn-row" style="align-items:center">
-              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('ts_not_inst_desc'))}</span>
-              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnTsInstall">${esc(tr('ts_install_btn'))}</button>
-            </div>
-          ` : !ts.running ? `
-            <div class="btn-row" style="align-items:center">
-              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('ts_stopped_desc'))}</span>
-              <button class="btn emerald" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnTsInstall">${esc(tr('ts_start_btn'))}</button>
-            </div>
-          ` : `
-            <div class="btn-row">
-              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnTsLogin">${esc(tr('ts_login_btn'))}</button>
-              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnTsStop">${esc(tr('stop'))}</button>
-            </div>
-          `}
-        </div>
-
-        <div class="remote-sub">
-          <div class="remote-sub-head">
-            <span class="remote-sub-title">${esc(tr('remote_cf_sub'))}</span>
-            <span class="pill ${cfPillClass}">${esc(cfPillText)}</span>
-          </div>
-          ${cf.error ? `<p class="muted" style="color:var(--red);margin-bottom:6px">${esc(cf.error)}</p>` : ''}
-          ${cf.busy ? `
-            <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(cf.status_text || tr('processing'))}</p>
-            <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
-          ` : cf.online ? `
-            <div class="url-box" style="margin-bottom:6px">${esc(cf.url)}</div>
-            <div class="btn-row">
-              <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnCopyCfUrl">${esc(tr('copy_url'))}</button>
-              <button class="icon-btn" id="btnShowCfQr" title="${esc(tr('show_qr'))}">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
-              </button>
-              <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnCfStop">${esc(tr('stop'))}</button>
-            </div>
-          ` : `
-            <div class="btn-row" style="align-items:center">
-              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('cf_desc'))}</span>
-              <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnCfStart">${esc(tr('cf_start_btn'))}</button>
             </div>
           `}
         </div>
@@ -4676,29 +4635,26 @@
     if ($('btnShowLanQr')) $('btnShowLanQr').onclick = () => {
       showQrModal(tr('lan_qr_title'), r.url, `/ui/remote_qr.svg?t=${encodeURIComponent(r.token || '')}`);
     };
-    if ($('btnShowTsQr')) $('btnShowTsQr').onclick = () => {
-      showQrModal(tr('ts_qr_title'), ts.url, `/ui/remote_qr.svg?target=tailscale&t=${encodeURIComponent((r.token || '') + '_' + (ts.dns_name || ''))}`);
+    if ($('btnShowRelayQr')) $('btnShowRelayQr').onclick = () => {
+      showQrModal(tr('relay_qr_title'), rl.url, `/ui/remote_qr.svg?target=relay&t=${encodeURIComponent(rl.session_id || '')}`);
     };
-    if ($('btnShowCfQr')) $('btnShowCfQr').onclick = () => {
-      showQrModal(tr('cf_qr_title'), cf.url, `/ui/remote_qr.svg?target=cloudflare&t=${encodeURIComponent((r.token || '') + '_' + (cf.tunnel_url || ''))}`);
-    };
-    if ($('btnCopyCfUrl')) $('btnCopyCfUrl').onclick = () => {
-      if (cf.url) {
-        navigator.clipboard?.writeText(cf.url).catch(() => {});
-        const btn = $('btnCopyCfUrl');
+    if ($('btnCopyRelayUrl')) $('btnCopyRelayUrl').onclick = () => {
+      if (rl.url) {
+        navigator.clipboard?.writeText(rl.url).catch(() => {});
+        const btn = $('btnCopyRelayUrl');
         btn.textContent = tr('copied_url');
-        setTimeout(() => { if ($('btnCopyCfUrl')) $('btnCopyCfUrl').textContent = tr('copy_url'); }, 1500);
+        setTimeout(() => { if ($('btnCopyRelayUrl')) $('btnCopyRelayUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
-    if ($('btnCfStart')) $('btnCfStart').onclick = async () => {
-      $('btnCfStart').disabled = true;
-      await api('/ui/cloudflare/start', { method: 'POST' });
+    if ($('btnRelayStart')) $('btnRelayStart').onclick = async () => {
+      $('btnRelayStart').disabled = true;
+      await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
       lastSettingsSig = '';
       pollOnce();
     };
-    if ($('btnCfStop')) $('btnCfStop').onclick = async () => {
-      $('btnCfStop').disabled = true;
-      await api('/ui/cloudflare/stop', { method: 'POST' });
+    if ($('btnRelayStop')) $('btnRelayStop').onclick = async () => {
+      $('btnRelayStop').disabled = true;
+      await api('/ui/relay/stop', { method: 'POST' });
       lastSettingsSig = '';
       pollOnce();
     };
@@ -4731,42 +4687,6 @@
         btn.textContent = tr('copied_url');
         setTimeout(() => { if ($('btnCopyRemoteUrl')) $('btnCopyRemoteUrl').textContent = tr('copy_url'); }, 1500);
       }
-    };
-
-    // Bind Tailscale actions
-    if ($('btnTsInstall')) $('btnTsInstall').onclick = async () => {
-      $('btnTsInstall').disabled = true;
-      await api('/ui/tailscale/install', { method: 'POST' });
-      lastSettingsSig = '';
-      pollOnce();
-    };
-    if ($('btnTsLogin')) $('btnTsLogin').onclick = async () => {
-      $('btnTsLogin').disabled = true;
-      await api('/ui/tailscale/login', { method: 'POST' });
-      lastSettingsSig = '';
-      pollOnce();
-    };
-    if ($('btnTsStop')) $('btnTsStop').onclick = async () => {
-      $('btnTsStop').disabled = true;
-      await api('/ui/tailscale/stop', { method: 'POST' });
-      lastSettingsSig = '';
-      pollOnce();
-    };
-    if ($('btnTsLogout')) $('btnTsLogout').onclick = () => {
-      openModal(`
-        <h3>${esc(tr('ts_logout_h3'))}</h3>
-        <p class="muted">${esc(tr('ts_logout_desc'))}</p>
-        <div class="btn-row">
-          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
-          <button class="btn amber grow" id="cfTsOut">${esc(tr('logout'))}</button>
-        </div>
-      `);
-      $('cfTsOut').onclick = async () => {
-        closeModal();
-        await api('/ui/tailscale/logout', { method: 'POST' });
-        lastSettingsSig = '';
-        pollOnce();
-      };
     };
     if ($('btnCopyTsUrl')) $('btnCopyTsUrl').onclick = () => {
       if (ts.url) {

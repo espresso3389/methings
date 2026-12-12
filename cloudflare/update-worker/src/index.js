@@ -132,6 +132,10 @@ export default {
       return handlePublishCommit(request, url, env);
     }
 
+    if (path.startsWith("/r/")) {
+      return handleRelayRoute(request, url, env);
+    }
+
     return jsonResponse({ error: "not_found" }, 404);
   },
 };
@@ -886,4 +890,237 @@ function renderLandingHtml(manifest, origin) {
   </script>
 </body>
 </html>`;
+}
+
+// ============================================================================
+// Android Native Remote Relay / Rescue Bridge (Cloudflare Durable Objects)
+// ============================================================================
+
+async function handleRelayRoute(request, url, env) {
+  if (!env.RELAY_DO) {
+    return jsonResponse({ error: "relay_not_configured" }, 503);
+  }
+  // /r/<sid> or /r/<sid>/...
+  const rest = url.pathname.slice(3); // after "/r/"
+  const slashIdx = rest.indexOf("/");
+  const sid = (slashIdx === -1 ? rest : rest.slice(0, slashIdx)).trim();
+  if (!sid || !/^[a-zA-Z0-9_-]{8,48}$/.test(sid)) {
+    return jsonResponse({ error: "invalid_session_id" }, 400);
+  }
+  const id = env.RELAY_DO.idFromName(sid);
+  const stub = env.RELAY_DO.get(id);
+  return stub.fetch(request);
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  if (!b64) return new Uint8Array(0);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function parseCookieValue(cookieHeader, name) {
+  if (!cookieHeader) return "";
+  const parts = cookieHeader.split(";");
+  for (const p of parts) {
+    const idx = p.indexOf("=");
+    if (idx === -1) continue;
+    if (p.slice(0, idx).trim() === name) {
+      return decodeURIComponent(p.slice(idx + 1).trim());
+    }
+  }
+  return "";
+}
+
+export class RelaySession {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.deviceWs = null;
+    this.deviceKey = "";
+    this.clientKey = "";
+    this.reqSeq = 0;
+    this.pending = new Map();
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const rest = url.pathname.slice(3); // after "/r/"
+    const slashIdx = rest.indexOf("/");
+    const sid = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+    const subPath = slashIdx === -1 ? "/" : (rest.slice(slashIdx) || "/");
+
+    // 1) Device WebSocket uplink: GET /r/<sid>/ws?dk=...&ck=...
+    if (subPath === "/ws" && (request.headers.get("upgrade") || "").toLowerCase() === "websocket") {
+      const dk = (url.searchParams.get("dk") || "").trim();
+      const ck = (url.searchParams.get("ck") || "").trim();
+      if (dk.length < 16 || ck.length < 16) {
+        return jsonResponse({ error: "missing_keys" }, 400);
+      }
+      if (this.deviceWs && this.deviceKey && this.deviceKey !== dk) {
+        return jsonResponse({ error: "session_in_use" }, 409);
+      }
+      if (this.deviceWs) {
+        try { this.deviceWs.close(1000, "replaced"); } catch (_) {}
+      }
+      const pair = new WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+      server.accept();
+      this.deviceWs = server;
+      this.deviceKey = dk;
+      this.clientKey = ck;
+
+      server.addEventListener("message", (ev) => {
+        try {
+          const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
+          if (msg.type === "ping") {
+            server.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+            return;
+          }
+          if (msg.type === "http_res" && msg.id && this.pending.has(msg.id)) {
+            const p = this.pending.get(msg.id);
+            this.pending.delete(msg.id);
+            clearTimeout(p.timer);
+            p.resolve(msg);
+          }
+        } catch (_) {}
+      });
+
+      const cleanup = () => {
+        if (this.deviceWs === server) {
+          this.deviceWs = null;
+        }
+        for (const [id, p] of this.pending.entries()) {
+          clearTimeout(p.timer);
+          p.reject(new Error("device_disconnected"));
+          this.pending.delete(id);
+        }
+      };
+      server.addEventListener("close", cleanup);
+      server.addEventListener("error", cleanup);
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // 2) Client HTTP request proxied over WebSocket to Android localhost:33390
+    if (!this.deviceWs || !this.clientKey) {
+      return jsonResponse({ error: "device_offline", message: "Device relay is not connected or has expired." }, 503);
+    }
+
+    const qKey = (url.searchParams.get("k") || "").trim();
+    const hKey = (request.headers.get("x-relay-key") || "").trim();
+    const cKey = parseCookieValue(request.headers.get("cookie") || "", "mt_relay_k");
+    const providedKey = qKey || hKey || cKey;
+    if (!providedKey || providedKey !== this.clientKey) {
+      return jsonResponse({ error: "unauthorized_relay_key" }, 401);
+    }
+
+    // Ensure /r/<sid> without trailing slash redirects to /r/<sid>/ so relative paths work cleanly
+    if (slashIdx === -1 && request.method === "GET") {
+      const redir = new URL(request.url);
+      redir.pathname = `/r/${sid}/`;
+      return Response.redirect(redir.toString(), 302);
+    }
+
+    // Strip relay's own `k` param before forwarding query to local server
+    const fwdParams = new URLSearchParams(url.searchParams);
+    fwdParams.delete("k");
+    const fwdQuery = fwdParams.toString();
+
+    const fwdHeaders = {};
+    for (const [k, v] of request.headers.entries()) {
+      const lk = k.toLowerCase();
+      if (["host", "cf-connecting-ip", "cf-ipcountry", "cf-ray", "cf-visitor", "x-forwarded-proto", "x-real-ip", "x-relay-key", "accept-encoding"].includes(lk)) {
+        continue;
+      }
+      fwdHeaders[lk] = v;
+    }
+
+    let bodyB64 = "";
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const buf = new Uint8Array(await request.arrayBuffer());
+      if (buf.length > 8 * 1024 * 1024) {
+        return jsonResponse({ error: "payload_too_large" }, 413);
+      }
+      if (buf.length > 0) bodyB64 = bytesToBase64(buf);
+    }
+
+    const reqId = `r${++this.reqSeq}_${Date.now()}`;
+    const resMsg = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        reject(new Error("relay_timeout"));
+      }, 60_000);
+      this.pending.set(reqId, { resolve, reject, timer });
+      try {
+        this.deviceWs.send(JSON.stringify({
+          type: "http_req",
+          id: reqId,
+          method: request.method,
+          path: subPath,
+          query: fwdQuery,
+          headers: fwdHeaders,
+          body_b64: bodyB64,
+        }));
+      } catch (e) {
+        clearTimeout(timer);
+        this.pending.delete(reqId);
+        reject(e);
+      }
+    }).catch((err) => ({
+      status: 502,
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body_b64: bytesToBase64(new TextEncoder().encode(JSON.stringify({ error: err.message || "relay_error" }))),
+    }));
+
+    const outHeaders = new Headers();
+    const rawHeaders = resMsg.headers || {};
+    for (const [k, v] of Object.entries(rawHeaders)) {
+      const lk = k.toLowerCase();
+      if (lk === "content-length" || lk === "transfer-encoding" || lk === "connection") continue;
+      if (lk === "set-cookie") {
+        const list = Array.isArray(v) ? v : [v];
+        for (const sc of list) {
+          outHeaders.append("set-cookie", String(sc).replace(/Path=\//i, `Path=/r/${sid}/`));
+        }
+      } else {
+        outHeaders.set(k, String(v));
+      }
+    }
+    if (qKey && qKey === this.clientKey) {
+      outHeaders.append("set-cookie", `mt_relay_k=${encodeURIComponent(this.clientKey)}; Path=/r/${sid}/; HttpOnly; Secure; SameSite=Lax`);
+    }
+    outHeaders.set("cache-control", "no-store");
+
+    let bodyBytes = base64ToBytes(resMsg.body_b64 || "");
+    const ct = (outHeaders.get("content-type") || "").toLowerCase();
+    if (ct.includes("text/html") && bodyBytes.length > 0) {
+      const prefix = `/r/${sid}`;
+      const patchScript = `<script>(function(){var P=${JSON.stringify(prefix)};function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith(P+'/')){return P+u;}return u;}var of=window.fetch;window.fetch=function(i,init){if(typeof i==='string')i=rw(i);else if(i&&i.url){try{var nu=new URL(i.url);if(nu.origin===location.origin&&nu.pathname.startsWith('/')&&!nu.pathname.startsWith(P+'/')){i=new Request(P+nu.pathname+nu.search,i);}}catch(_){}}return of.call(this,i,init);};if(window.EventSource){var OE=window.EventSource;window.EventSource=function(u,c){return new OE(rw(u),c);};window.EventSource.prototype=OE.prototype;}var mo=new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType!==1)return;if(n.tagName==='IMG'&&n.getAttribute('src'))n.setAttribute('src',rw(n.getAttribute('src')));n.querySelectorAll&&n.querySelectorAll('img[src^="/"]').forEach(function(im){im.setAttribute('src',rw(im.getAttribute('src')));});});});});mo.observe(document.documentElement,{childList:true,subtree:true});})();</script>`;
+      let html = new TextDecoder().decode(bodyBytes);
+      const headIdx = html.indexOf("<head>");
+      if (headIdx !== -1) {
+        html = html.slice(0, headIdx + 6) + patchScript + html.slice(headIdx + 6);
+      } else {
+        html = patchScript + html;
+      }
+      bodyBytes = new TextEncoder().encode(html);
+    }
+
+    return new Response(request.method === "HEAD" ? null : bodyBytes, {
+      status: Number(resMsg.status || 200),
+      headers: outHeaders,
+    });
+  }
 }

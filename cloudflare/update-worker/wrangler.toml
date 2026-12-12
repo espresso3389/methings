@@ -2,6 +2,7 @@ name = "methings-v2-updates"
 account_id = "219c752af930ea0b143720c036f0e32e"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
+workers_dev = false
 
 routes = [
   { pattern = "methings.org/*", zone_name = "methings.org" },
@@ -24,6 +25,14 @@ fallthrough = true
 [[kv_namespaces]]
 binding = "RELEASES_KV"
 id = "c3832ca988334e62a400f049abfa304d"
+
+[[durable_objects.bindings]]
+name = "RELAY_DO"
+class_name = "RelaySession"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelaySession"]
 
 # Set PUBLISH_TOKEN as a secret before publishing:
 #   wrangler secret put PUBLISH_TOKEN

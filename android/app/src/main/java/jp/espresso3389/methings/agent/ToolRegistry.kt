@@ -285,7 +285,7 @@ class ToolRegistry(
         ),
         tool(
             "device_capabilities_status",
-            "Inspect the current ON/OFF status of all Android permissions (accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages) and me.things Settings features (remote_lan, tailscale, cloudflare_tunnel, wireless_adb, aicore, linux_backend).",
+            "Inspect the current ON/OFF status of all Android permissions (accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages) and me.things Settings features (remote_lan, remote_relay, wireless_adb, aicore, linux_backend).",
             obj(),
         ),
         tool(
@@ -294,7 +294,7 @@ class ToolRegistry(
             obj(
                 "target" to prop(
                     "string",
-                    "Target capability key: accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages, remote_lan, tailscale, cloudflare_tunnel, wireless_adb, aicore, auto_blocker, or easy_setup.",
+                    "Target capability key: accessibility, notifications, camera, location, battery, post_notifications, overlay, install_packages, remote_lan, remote_relay, wireless_adb, aicore, auto_blocker, or easy_setup.",
                 ),
                 "reason" to prop(
                     "string",
@@ -1035,7 +1035,7 @@ class ToolRegistry(
                     val validTargets = setOf(
                         "accessibility", "notifications", "camera", "location",
                         "battery", "post_notifications", "overlay", "install_packages",
-                        "remote_lan", "tailscale", "cloudflare_tunnel",
+                        "remote_lan", "remote_relay",
                         "wireless_adb", "aicore", "auto_blocker", "easy_setup",
                     )
                     val target = args.optString("target", "").trim().lowercase()
@@ -1055,8 +1055,7 @@ class ToolRegistry(
                         "battery", "post_notifications", "overlay", "install_packages" ->
                             perms?.optBoolean(target, false) == true
                         "remote_lan" -> feats?.optJSONObject("remote_lan")?.optBoolean("enabled", false) == true
-                        "tailscale" -> feats?.optJSONObject("tailscale")?.optBoolean("online", false) == true
-                        "cloudflare_tunnel" -> feats?.optJSONObject("cloudflare_tunnel")?.optBoolean("online", false) == true
+                        "remote_relay" -> feats?.optJSONObject("remote_relay")?.optBoolean("connected", false) == true
                         "wireless_adb" -> feats?.optJSONObject("wireless_adb")?.optBoolean("ready", false) == true
                         "aicore" -> feats?.optJSONObject("aicore")?.optBoolean("available", false) == true
                         "auto_blocker" -> feats?.optJSONObject("auto_blocker")?.optBoolean("enabled", false) == false

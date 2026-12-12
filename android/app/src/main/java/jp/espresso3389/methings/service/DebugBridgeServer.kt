@@ -303,12 +303,8 @@ class DebugBridgeServer(
 
                 method == "GET" && path == "/ui/remote_qr.svg" -> {
                     val targetUrl = when (query["target"]) {
-                        "tailscale" -> app.tailscaleController.getServeUrlWithToken(accessToken)
-                            ?: getRemoteUrl()
-                            ?: "http://127.0.0.1:$port/"
-                        "cloudflare" -> app.cloudflareTunnelController.getTunnelUrlWithToken(accessToken)
-                            ?: getRemoteUrl()
-                            ?: "http://127.0.0.1:$port/"
+                        "relay" -> app.remoteRelayController.getStatusJson(accessToken).optString("url", "")
+                            .ifBlank { getRemoteUrl() ?: "http://127.0.0.1:$port/" }
                         else -> getRemoteUrl() ?: "http://127.0.0.1:$port/"
                     }
                     val svg = renderQrSvg(targetUrl)
@@ -950,56 +946,16 @@ class DebugBridgeServer(
                     }
                 }
 
-                method == "POST" && path == "/ui/tailscale/report" -> {
-                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
-                    app.tailscaleController.onReport(req)
-                    200 to JSONObject().put("ok", true).toString()
+                method == "POST" && path == "/ui/relay/start" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    val ttl = req?.optInt("ttl_minutes", 30) ?: 30
+                    app.remoteRelayController.start(ttl)
+                    200 to app.remoteRelayController.getStatusJson(accessToken).toString()
                 }
 
-                method == "POST" && path == "/ui/tailscale/refresh" -> {
-                    app.tailscaleController.refreshStatus()
-                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/tailscale/install" -> {
-                    app.tailscaleController.installAndStart()
-                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/tailscale/login" -> {
-                    app.tailscaleController.login()
-                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/tailscale/stop" -> {
-                    app.tailscaleController.stop(logout = false)
-                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/tailscale/logout" -> {
-                    app.tailscaleController.stop(logout = true)
-                    200 to app.tailscaleController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/cloudflare/report" -> {
-                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
-                    app.cloudflareTunnelController.onReport(req)
-                    200 to JSONObject().put("ok", true).toString()
-                }
-
-                method == "POST" && path == "/ui/cloudflare/refresh" -> {
-                    app.cloudflareTunnelController.refreshStatus()
-                    200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/cloudflare/start" -> {
-                    app.cloudflareTunnelController.startQuickTunnel()
-                    200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
-                }
-
-                method == "POST" && path == "/ui/cloudflare/stop" -> {
-                    app.cloudflareTunnelController.stop()
-                    200 to app.cloudflareTunnelController.getStatusJson(accessToken).toString()
+                method == "POST" && path == "/ui/relay/stop" -> {
+                    app.remoteRelayController.stop()
+                    200 to app.remoteRelayController.getStatusJson(accessToken).toString()
                 }
 
                 method == "POST" && path == "/ui/device/open_auto_blocker" -> {
@@ -1418,9 +1374,8 @@ class DebugBridgeServer(
             put("permissions", perms)
             put("slam", ar.toJson())
             put("remote", buildRemoteJson())
+            put("relay", app.remoteRelayController.getStatusJson(accessToken))
             put("adb", app.toolRegistry.localAdbController.getStatusJson())
-            put("tailscale", app.tailscaleController.getStatusJson(accessToken))
-            put("cloudflare", app.cloudflareTunnelController.getStatusJson(accessToken))
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("auto_blocker", buildAutoBlockerJson())
             put("app_update", app.appUpdater.getStatusJson())
@@ -1536,8 +1491,7 @@ class DebugBridgeServer(
         val t = state.optJSONObject("termux") ?: JSONObject()
         val features = JSONObject().apply {
             put("remote_lan", state.optJSONObject("remote") ?: JSONObject())
-            put("tailscale", state.optJSONObject("tailscale") ?: JSONObject())
-            put("cloudflare_tunnel", state.optJSONObject("cloudflare") ?: JSONObject())
+            put("remote_relay", state.optJSONObject("relay") ?: JSONObject())
             put("wireless_adb", state.optJSONObject("adb") ?: JSONObject())
             put("aicore", state.optJSONObject("aicore") ?: JSONObject())
             put("auto_blocker", state.optJSONObject("auto_blocker") ?: JSONObject())
