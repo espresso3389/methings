@@ -242,7 +242,10 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
     @Volatile private var avfProxyMigrationTriggered = false
+    @Volatile private var activeAvfProxyPort: Int = AVF_PROXY_PORT
     @Volatile private var avfConsecutiveFailures = 0
+
+    fun getActiveAvfProxyPort(): Int = activeAvfProxyPort
     @Volatile var onAvfReconnected: (() -> Unit)? = null
 
     private var lastOpenedUrl: String = ""
@@ -375,6 +378,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 val user = j?.optString("user", "droid").orEmpty().ifEmpty { "droid" }
                 val gw = j?.optString("host_gw", "").orEmpty()
                 val proxyPort = j?.optInt("proxy_port", 0) ?: 0
+                if (proxyPort in 1024..65535) {
+                    activeAvfProxyPort = proxyPort
+                }
                 val info = if (gw.isNotEmpty()) "$user@debian (gw $gw)" else "$user@debian"
                 avfConsecutiveFailures = 0
                 if (!prefs.getBoolean(KEY_AVF_CONFIGURED, false)) {
@@ -388,10 +394,10 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 )
                 if (proxyPort == AVF_HOST_PORT && !avfProxyMigrationTriggered && tok.isNotEmpty()) {
                     avfProxyMigrationTriggered = true
-                    val migrateCmd = buildAvfSetupCommand(tok)
+                    val migrateScript = buildAvfBootstrapScript(tok)
                     Thread {
                         runCatching {
-                            runAvfBash(migrateCmd, "Migrating Linux Terminal proxy port to $AVF_PROXY_PORT", "methings_avf_migrate.log")
+                            runAvfBash(migrateScript, _status.value.statusText, "methings_avf_migrate.log")
                         }
                     }.start()
                 }
@@ -647,7 +653,13 @@ done
 
 USER_NAME="${'$'}(whoami)"
 HOME_DIR="${'$'}HOME"
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+CAN_SUDO_NOPASS=0
+if [ "${'$'}(id -u)" = "0" ]; then
+  CAN_SUDO_NOPASS=1
+elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  CAN_SUDO_NOPASS=1
+fi
+if [ "${'$'}CAN_SUDO_NOPASS" = "1" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   ${'$'}SUDO tee /etc/systemd/system/methings-runner.service >/dev/null <<SVCEOF
 [Unit]
 Description=me.things AVF Linux Terminal Runner
@@ -666,12 +678,10 @@ RestartSec=2
 WantedBy=multi-user.target
 SVCEOF
   ${'$'}SUDO systemctl daemon-reload
-  ${'$'}SUDO systemctl enable --now methings-runner.service
-  ${'$'}SUDO systemctl restart methings-runner.service
+  ${'$'}SUDO systemctl enable methings-runner.service >/dev/null 2>&1 || true
+  nohup bash -lc "sleep 0.5; ${'$'}SUDO systemctl restart methings-runner.service" >/dev/null 2>&1 &
 else
-  pkill -f "${'$'}HOME/.methings/runner.py" 2>/dev/null || true
-  set -a; source "${'$'}HOME/.methings/runner.env"; set +a
-  nohup /usr/bin/python3 "${'$'}HOME/.methings/runner.py" > "${'$'}HOME/.methings/runner.log" 2>&1 &
+  nohup bash -lc "sleep 0.5; pkill -f '${'$'}HOME/.methings/runner.py' 2>/dev/null || true; sleep 0.3; set -a; source '${'$'}HOME/.methings/runner.env'; set +a; nohup /usr/bin/python3 '${'$'}HOME/.methings/runner.py' > '${'$'}HOME/.methings/runner.log' 2>&1 &" >/dev/null 2>&1 &
 fi
 
 for _i in 1 2 3 4 5 6; do
@@ -2079,12 +2089,17 @@ EOF
 
     private fun runAvfBash(innerScript: String, label: String, logName: String): Result<Unit> {
         val tok = getSharedAccessToken()
-        // Inside AVF, local proxy listens on AVF_PROXY_PORT (33394) instead of 33390
-        // so AVF's automatic host port-forwarder never hijacks Android's 127.0.0.1:33390.
-        val rewrittenScript = innerScript.replace(
-            "http://127.0.0.1:$AVF_HOST_PORT",
-            "http://127.0.0.1:$AVF_PROXY_PORT",
-        )
+        // Rewrite localhost:33390 to the actual proxy port currently served by runner.py
+        // (33394 on updated runners, or 33390 while an older runner is still active).
+        val targetPort = activeAvfProxyPort
+        val rewrittenScript = if (targetPort != AVF_HOST_PORT) {
+            innerScript.replace(
+                "http://127.0.0.1:$AVF_HOST_PORT",
+                "http://127.0.0.1:$targetPort",
+            )
+        } else {
+            innerScript
+        }
         val payload = JSONObject().apply {
             put("script", rewrittenScript)
             put("log_name", logName)

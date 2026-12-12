@@ -1314,6 +1314,7 @@ class DebugBridgeServer(
             put("linux_terminal_ready", t.linuxTerminalReady)
             put("linux_terminal_info", t.linuxTerminalInfo ?: JSONObject.NULL)
             put("avf_configured", t.avfConfigured)
+            put("avf_proxy_port", app.termuxBootstrap.getActiveAvfProxyPort())
             put("linux_ready", t.linuxReady)
             put("avf_setup_cmd", app.termuxBootstrap.buildAvfSetupCommand(accessToken))
             put("stage", t.stage.name)
