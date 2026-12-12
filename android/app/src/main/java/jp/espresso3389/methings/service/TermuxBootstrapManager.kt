@@ -495,8 +495,12 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                   DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
                   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null 2>&1 || true
                 fi
-                pkill -f '\.methings/runner\.py' 2>/dev/null || true
+                if [ -f "${'$'}HOME/.methings/runner.pid" ]; then
+                  OLD_PID=${'$'}(cat "${'$'}HOME/.methings/runner.pid" 2>/dev/null || true)
+                  [ -n "${'$'}OLD_PID" ] && [ "${'$'}OLD_PID" != "${'$'}${'$'}" ] && kill "${'$'}OLD_PID" 2>/dev/null || true
+                fi
                 sleep 0.2
+                echo "${'$'}${'$'}" > "${'$'}HOME/.methings/runner.pid"
                 export METHINGS_TOKEN='$tok'
                 export METHINGS_RUNNER_PORT='$TERMUX_RUNNER_PORT'
                 export METHINGS_RUNNER_BIND='127.0.0.1'
