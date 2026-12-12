@@ -405,7 +405,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 } else if (
                     !avfRunnerAutoUpgradeTriggered &&
                     j != null &&
-                    (!j.optBoolean("pty_support", false) || j.optInt("rfc2217_proxy_port", 0) <= 0)
+                    (!j.optBoolean("pty_support", false) ||
+                        j.optInt("rfc2217_proxy_port", 0) <= 0 ||
+                        j.optInt("me_cli_version", 0) < 1)
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -518,7 +520,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 1")) {
                     return true
                 }
             }
@@ -528,7 +530,18 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         }
     }
 
-    private fun buildAvfRunnerPythonSource(): String = """
+    private fun loadMeCliBase64(): String {
+        return try {
+            val bytes = context.assets.open("me_cli.py").use { it.readBytes() }
+            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun buildAvfRunnerPythonSource(): String {
+        val meCliB64 = loadMeCliBase64()
+        return """
 #!/usr/bin/env python3
 import base64
 import fcntl
@@ -553,6 +566,39 @@ PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "$AVF_PROXY_PORT"))
 HOST_PORT = int(os.environ.get("METHINGS_HOST_PORT", "$AVF_HOST_PORT"))
 RFC2217_PROXY_PORT = int(os.environ.get("METHINGS_RFC2217_PROXY_PORT", "33397"))
 RFC2217_HOST_PORT = int(os.environ.get("METHINGS_RFC2217_HOST_PORT", "33396"))
+ME_CLI_VERSION = 1
+ME_CLI_B64 = "$meCliB64"
+
+def install_me_cli():
+    if not ME_CLI_B64:
+        return
+    try:
+        home = os.path.expanduser("~")
+        bin_dir = os.path.join(home, ".local", "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        me_path = os.path.join(bin_dir, "me")
+        data = base64.b64decode(ME_CLI_B64)
+        cur = None
+        if os.path.isfile(me_path):
+            try:
+                cur = open(me_path, "rb").read()
+            except Exception:
+                cur = None
+        if cur != data:
+            with open(me_path, "wb") as f:
+                f.write(data)
+            os.chmod(me_path, 0o755)
+        bashrc = os.path.join(home, ".bashrc")
+        path_line = 'export PATH="${'$'}HOME/.local/bin:${'$'}PATH"'
+        try:
+            bc = open(bashrc, "r", encoding="utf-8").read() if os.path.isfile(bashrc) else ""
+            if ".local/bin" not in bc:
+                with open(bashrc, "a", encoding="utf-8") as f:
+                    f.write("\n" + path_line + "\n")
+        except Exception:
+            pass
+    except Exception:
+        pass
 
 _gw_cache = {"ip": None, "ts": 0.0}
 
@@ -822,6 +868,7 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "proxy_port": PROXY_PORT,
                 "rfc2217_proxy_port": RFC2217_PROXY_PORT,
                 "pty_support": True,
+                "me_cli_version": ME_CLI_VERSION,
             })
         if parsed.path == "/pty/poll":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -914,11 +961,13 @@ class RunnerHandler(BaseHTTPRequestHandler):
             return self._send_json(500, {"ok": False, "error": str(e)})
 
 if __name__ == "__main__":
+    install_me_cli()
     threading.Thread(target=start_local_proxy, daemon=True).start()
     threading.Thread(target=start_rfc2217_proxy, daemon=True).start()
     httpd = ThreadingHTTPServer(("0.0.0.0", RUNNER_PORT), RunnerHandler)
     httpd.serve_forever()
     """.trimIndent()
+    }
 
     fun buildAvfBootstrapScript(accessToken: String): String {
         val safeTok = accessToken.replace("'", "")
