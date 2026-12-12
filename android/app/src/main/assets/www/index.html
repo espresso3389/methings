@@ -3813,7 +3813,7 @@
     const capSig = (hasActionBadges || hasSettingsCards) && uiState ? JSON.stringify([
       uiState.permissions,
       uiState.remote?.enabled, uiState.remote?.url,
-      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error, uiState.relay?.remaining_sec, uiState.relay?.unlimited,
+      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error, uiState.relay?.unlimited,
       uiState.adb?.ready, uiState.adb?.paired, uiState.adb?.last_error,
       uiState.aicore?.available, uiState.aicore?.downloading, uiState.aicore?.error,
       uiState.auto_blocker?.enabled,
@@ -3942,7 +3942,7 @@
       );
       if (kind === 'audio') {
         return `
-          <div class="media-card">
+          <div class="media-card" data-media-url="${esc(fc.url)}">
             <div class="media-card-head">
               <span class="file-card-icon">🎵</span>
               <div class="file-card-info">
@@ -3957,7 +3957,7 @@
       }
       if (kind === 'video') {
         return `
-          <div class="media-card">
+          <div class="media-card" data-media-url="${esc(fc.url)}">
             <div class="media-card-head">
               <span class="file-card-icon">🎬</span>
               <div class="file-card-info">
@@ -4030,6 +4030,12 @@
       `;
     };
 
+    const preservedMedia = new Map();
+    list.querySelectorAll('.media-card[data-media-url]').forEach((mc) => {
+      const k = mc.dataset.mediaUrl;
+      if (k && !preservedMedia.has(k)) preservedMedia.set(k, mc);
+    });
+
     list.innerHTML = blocks.map((b) => {
       if (b.type === 'tool_group') {
         if (b.items.length === 1) return renderSingleTool(b.items[0]);
@@ -4068,6 +4074,16 @@
       }
       return renderSingleTool(e);
     }).join('');
+
+    if (preservedMedia.size) {
+      list.querySelectorAll('.media-card[data-media-url]').forEach((mc) => {
+        const old = preservedMedia.get(mc.dataset.mediaUrl);
+        if (old) {
+          preservedMedia.delete(mc.dataset.mediaUrl);
+          mc.replaceWith(old);
+        }
+      });
+    }
 
     list.querySelectorAll('[data-lb]').forEach((img) => {
       img.onclick = () => {
@@ -4535,7 +4551,8 @@
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
     const up = st.ui_prefs || uiPrefsState;
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
     lastSettingsSig = sig;
