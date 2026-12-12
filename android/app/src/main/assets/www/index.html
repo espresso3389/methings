@@ -1878,12 +1878,57 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const bridge = () => window.MethingsBridge || null;
 
+  function prefStorage() {
+    try {
+      if (window.parent && window.parent !== window && window.parent.localStorage) {
+        return window.parent.localStorage;
+      }
+    } catch (_) {}
+    try { return window.localStorage; } catch (_) { return null; }
+  }
+  function loadLocalUiPrefs() {
+    const def = { theme: 'dark', lang: 'auto', accent: 'cyan', font_scale: 1.0, custom_css: '' };
+    try {
+      const st = prefStorage();
+      const raw = st ? st.getItem('methings_ui_prefs_v1') : null;
+      const parsed = raw ? JSON.parse(raw) : {};
+      const savedLang = st ? st.getItem('methings_lang') : null;
+      return {
+        theme: parsed.theme || def.theme,
+        lang: parsed.lang || savedLang || def.lang,
+        accent: parsed.accent || def.accent,
+        font_scale: Number(parsed.font_scale || def.font_scale),
+        custom_css: parsed.custom_css || '',
+      };
+    } catch (_) {
+      return def;
+    }
+  }
+  function saveLocalUiPrefs(p) {
+    try {
+      const st = prefStorage();
+      if (!st) return;
+      st.setItem('methings_ui_prefs_v1', JSON.stringify({
+        theme: p.theme || 'dark',
+        lang: p.lang || 'auto',
+        accent: p.accent || 'cyan',
+        font_scale: Number(p.font_scale || 1.0),
+      }));
+      if (p.lang) st.setItem('methings_lang', p.lang);
+    } catch (_) {}
+  }
+
   /* i18n (English / Japanese with Auto locale detection) */
-  let langPref = (() => { try { return localStorage.getItem('methings_lang') || 'auto'; } catch { return 'auto'; } })();
-  let relayTtlPref = (() => { try { const v = localStorage.getItem('methings_relay_ttl'); return v !== null ? Number(v) : 30; } catch { return 30; } })();
+  let langPref = loadLocalUiPrefs().lang || 'auto';
+  let relayTtlPref = (() => { try { const st = prefStorage(); const v = st ? st.getItem('methings_relay_ttl') : null; return v !== null ? Number(v) : 30; } catch { return 30; } })();
   function currentLang() {
     if (langPref === 'en' || langPref === 'ja') return langPref;
-    const nav = (navigator.language || '').toLowerCase();
+    const nav = String(
+      (Array.isArray(navigator.languages) && navigator.languages[0])
+      || navigator.language
+      || (typeof Intl !== 'undefined' && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().locale : '')
+      || 'en'
+    ).toLowerCase();
     return nav.startsWith('ja') ? 'ja' : 'en';
   }
   const I18N = {
@@ -2636,7 +2681,7 @@
     document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = tr(el.dataset.i18nTitle); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = tr(el.dataset.i18nPlaceholder); });
   }
-  let uiPrefsState = { theme: 'dark', lang: 'auto', accent: 'cyan', font_scale: 1.0, custom_css: '' };
+  let uiPrefsState = loadLocalUiPrefs();
   let lastUiPrefsSig = '';
   function resolveTheme(mode) {
     if (mode === 'light') return 'light';
@@ -2647,13 +2692,22 @@
   }
   function applyUiPrefs(p, fromServer = false) {
     if (!p) return;
-    const next = {
-      theme: p.theme || 'dark',
-      lang: p.lang || 'auto',
-      accent: p.accent || 'cyan',
-      font_scale: Number(p.font_scale || 1.0),
-      custom_css: p.custom_css || '',
-    };
+    const isRemote = !bridge();
+    const next = (fromServer && isRemote)
+      ? {
+          theme: uiPrefsState.theme || 'dark',
+          lang: uiPrefsState.lang || 'auto',
+          accent: uiPrefsState.accent || 'cyan',
+          font_scale: Number(uiPrefsState.font_scale || 1.0),
+          custom_css: p.custom_css || '',
+        }
+      : {
+          theme: p.theme || 'dark',
+          lang: p.lang || 'auto',
+          accent: p.accent || 'cyan',
+          font_scale: Number(p.font_scale || 1.0),
+          custom_css: p.custom_css !== undefined ? (p.custom_css || '') : (uiPrefsState.custom_css || ''),
+        };
     const sig = JSON.stringify(next);
     if (sig === lastUiPrefsSig) return;
     lastUiPrefsSig = sig;
@@ -2669,10 +2723,11 @@
       document.head.appendChild(styleEl);
     }
     styleEl.textContent = next.custom_css || '';
-    if (fromServer && next.lang && next.lang !== langPref) {
+    if (!isRemote && fromServer && next.lang && next.lang !== langPref) {
       setLangPref(next.lang, false);
     }
   }
+  applyUiPrefs(uiPrefsState, false);
   if (window.matchMedia) {
     try {
       window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
@@ -2683,18 +2738,29 @@
     } catch (_) {}
   }
   async function saveUiPrefs(patch) {
-    applyUiPrefs({ ...uiPrefsState, ...patch }, false);
-    try {
-      const res = await api('/ui/prefs', { method: 'POST', body: JSON.stringify(patch) });
-      if (res && res.ui_prefs) applyUiPrefs(res.ui_prefs, false);
-    } catch (_) {}
+    const merged = { ...uiPrefsState, ...patch };
+    applyUiPrefs(merged, false);
+    saveLocalUiPrefs(merged);
+    const isRemote = !bridge();
+    // Device WebView syncs all prefs to server (so agent ui_customize works);
+    // Remote browsers keep theme/accent/font_scale/lang strictly per-browser.
+    const serverPatch = isRemote
+      ? (Object.prototype.hasOwnProperty.call(patch, 'custom_css') ? { custom_css: patch.custom_css } : null)
+      : patch;
+    if (serverPatch) {
+      try {
+        const res = await api('/ui/prefs', { method: 'POST', body: JSON.stringify(serverPatch) });
+        if (res && res.ui_prefs) applyUiPrefs(res.ui_prefs, true);
+      } catch (_) {}
+    }
     lastSettingsSig = '';
     if (uiState && activeTab === 'settings') renderSettings(uiState, true);
   }
   function setLangPref(mode, persistToServer = true) {
     langPref = mode;
-    try { localStorage.setItem('methings_lang', mode); } catch {}
-    if (persistToServer) {
+    uiPrefsState = { ...uiPrefsState, lang: mode };
+    saveLocalUiPrefs(uiPrefsState);
+    if (persistToServer && !!bridge()) {
       api('/ui/prefs', { method: 'POST', body: JSON.stringify({ lang: mode }) }).catch(() => {});
     }
     applyStaticI18n();
@@ -4561,7 +4627,7 @@
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
-    const up = st.ui_prefs || uiPrefsState;
+    const up = uiPrefsState;
     const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
     const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
@@ -4589,7 +4655,7 @@
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
-    const up = st.ui_prefs || uiPrefsState;
+    const up = uiPrefsState;
     const t = st.termux;
     const p = st.permissions;
     const inst = new Set(t.installed_clis || []);
