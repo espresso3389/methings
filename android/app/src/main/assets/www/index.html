@@ -1790,8 +1790,11 @@
       backend_termux: 'Termux',
       backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'Android Linux Terminal is not enabled on this device. Enable "Linux development environment" in Developer Options.',
-      avf_setup_desc: 'Experimental: Android Linux Terminal may suspend the VM in the background. Paste this 1-line command into Terminal to install the Debian runner (port 33395 + local MCP proxy).',
+      avf_setup_desc: 'Paste this 1-line command into Android Linux Terminal to install the Debian runner (port 33395 + local MCP proxy).',
       avf_copy_open: 'Copy Command & Open Terminal',
+      avf_sleeping_desc: 'Linux Terminal (AVF) appears to be sleeping in the background. Open Terminal once to wake the VM — me.things will reconnect automatically.',
+      avf_wake_open: 'Wake Linux Terminal',
+      avf_show_setup_cmd: 'Show 1-line setup command (re-install / repair)',
       avf_check_conn: 'Check Connection',
       avf_connected: 'Native Debian VM connected: {info}',
       auth_waiting_title: 'Waiting for browser sign-in...',
@@ -2094,8 +2097,11 @@
       backend_termux: 'Termux',
       backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'この端末では Android 標準 Linux Terminal が有効になっていません。開発者オプションで「Linux 開発環境」を ON にしてください。',
-      avf_setup_desc: '実験的機能：Android 標準 Linux Terminal はバックグラウンドで VM が一時停止することがあります。以下の 1 行を Terminal に貼り付けて実行すると、Debian ランナー（ポート 33395＋ローカル MCP プロキシ）を導入します。',
+      avf_setup_desc: '以下の 1 行を Android 標準 Linux Terminal に貼り付けて実行すると、Debian ランナー（ポート 33395＋ローカル MCP プロキシ）を導入します。',
       avf_copy_open: 'コマンドをコピーして Terminal を開く',
+      avf_sleeping_desc: 'Linux Terminal (AVF) がバックグラウンドでスリープしているようです。Terminal を一度開いて VM を起こすと、自動で再接続されます。',
+      avf_wake_open: 'Linux Terminal を起こす',
+      avf_show_setup_cmd: '初回セットアップコマンドを表示（再導入・修復用）',
       avf_check_conn: '接続を確認',
       avf_connected: 'ネイティブ Debian VM 接続中: {info}',
       auth_waiting_title: 'ブラウザでのサインイン待ち...',
@@ -3217,7 +3223,8 @@
   function isAgentReady(st) {
     if (!st) return false;
     const t = st.termux || {};
-    const hasCli = !!((t.linux_ready || t.base_ubuntu_ready) && (t.authenticated_clis || []).length > 0);
+    const envReady = t.backend === 'linux_terminal' ? !!t.linux_terminal_ready : !!t.base_ubuntu_ready;
+    const hasCli = !!(envReady && (t.authenticated_clis || []).length > 0);
     return hasCli || !!st.has_builtin_llm;
   }
 
@@ -3859,12 +3866,26 @@
     if (isAvf && !t.linux_terminal_installed) {
       harnessHtml = `<p class="muted">${esc(tr('avf_not_inst'))}</p>`;
     } else if (isAvf && !t.linux_terminal_ready) {
-      harnessHtml = `
-        <p class="muted">${esc(tr('avf_setup_desc'))}</p>
-        <div class="terminal" style="user-select:all">${esc(t.avf_setup_cmd || '')}</div>
-        <button class="btn cyan full" id="btnAvfCopyOpen">${esc(tr('avf_copy_open'))}</button>
-        <button class="btn outline full" id="btnAvfProbe">${esc(tr('avf_check_conn'))}</button>
-      `;
+      if (t.avf_configured) {
+        harnessHtml = `
+          <p class="muted" style="color:var(--amber)">${esc(tr('avf_sleeping_desc'))}</p>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnAvfCopyOpen">${esc(tr('avf_wake_open'))}</button>
+            <button class="btn outline" id="btnAvfProbe">${esc(tr('avf_check_conn'))}</button>
+          </div>
+          <details style="margin-top:8px">
+            <summary class="muted" style="cursor:pointer;font-size:12px">${esc(tr('avf_show_setup_cmd'))}</summary>
+            <div class="terminal" style="user-select:all;margin-top:6px">${esc(t.avf_setup_cmd || '')}</div>
+          </details>
+        `;
+      } else {
+        harnessHtml = `
+          <p class="muted">${esc(tr('avf_setup_desc'))}</p>
+          <div class="terminal" style="user-select:all">${esc(t.avf_setup_cmd || '')}</div>
+          <button class="btn cyan full" id="btnAvfCopyOpen">${esc(tr('avf_copy_open'))}</button>
+          <button class="btn outline full" id="btnAvfProbe">${esc(tr('avf_check_conn'))}</button>
+        `;
+      }
     } else if (!isAvf && t.stage === 'NEED_TERMUX') {
       harnessHtml = `
         <p class="muted">${esc(tr('termux_need_apk'))}</p>

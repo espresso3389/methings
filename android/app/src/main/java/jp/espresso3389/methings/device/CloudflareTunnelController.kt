@@ -25,29 +25,18 @@ class CloudflareTunnelController(
     private var tunnelUrl: String = ""
     private var statusText: String = ""
     private var errorText: String = ""
-    private val keepAliveExec = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "cf-avf-keepalive").apply { isDaemon = true }
+
+    init {
+        termux.onAvfReconnected = {
+            if (running || busy) {
+                refreshStatus()
+            }
+        }
     }
-    private var keepAliveTask: ScheduledFuture<*>? = null
 
     private fun updateKeepAliveLocked() {
-        val shouldRun = running || busy
-        if (shouldRun && keepAliveTask == null) {
-            keepAliveTask = keepAliveExec.scheduleWithFixedDelay({
-                runCatching {
-                    if (termux.status.value.backend == LinuxBackend.LINUX_TERMINAL) {
-                        val wasReady = termux.status.value.linuxTerminalReady
-                        val ok = termux.probeLinuxTerminal()
-                        if (ok && !wasReady) {
-                            refreshStatus()
-                        }
-                    }
-                }
-            }, 15L, 15L, TimeUnit.SECONDS)
-        } else if (!shouldRun && keepAliveTask != null) {
-            keepAliveTask?.cancel(false)
-            keepAliveTask = null
-        }
+        // AVF keep-alive is now handled continuously by TermuxBootstrapManager while LINUX_TERMINAL is selected.
+        termux.updateAvfKeepAlive()
     }
 
     fun getStatusJson(accessToken: String? = null): JSONObject = synchronized(lock) {

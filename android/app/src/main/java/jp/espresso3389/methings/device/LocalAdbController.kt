@@ -350,12 +350,34 @@ class LocalAdbController(private val context: Context) {
                 lastError = msg
                 Result.failure(e)
             }
+        }.also { res ->
+            if (res.isSuccess) {
+                runCatching { whitelistLinuxTerminalQuietly() }
+            }
         }
     }
 
     fun disconnect() {
         synchronized(connLock) {
             runCatching { manager.disconnect() }
+        }
+    }
+
+    /**
+     * Exempts Android Linux Terminal (AVF) from Doze, background appops restrictions,
+     * and standby bucket demotion so the Debian VM stays awake while me.things is active.
+     */
+    private suspend fun whitelistLinuxTerminalQuietly() {
+        runCatching {
+            val cmd = """
+                if pm path com.android.virtualization.terminal >/dev/null 2>&1; then
+                  dumpsys deviceidle whitelist +com.android.virtualization.terminal 2>/dev/null || true
+                  cmd appops set com.android.virtualization.terminal RUN_IN_BACKGROUND allow 2>/dev/null || true
+                  cmd appops set com.android.virtualization.terminal RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
+                  am set-standby-bucket com.android.virtualization.terminal active 2>/dev/null || true
+                fi
+            """.trimIndent()
+            execShell(cmd, timeoutMs = 8_000L)
         }
     }
 
@@ -622,7 +644,13 @@ class LocalAdbController(private val context: Context) {
                 autoSetupProgress = 35
                 autoSetupLabel = "Checking Android Linux Terminal..."
                 appendSetupLog("Backend = Linux Terminal (AVF). Whitelisting terminal app...")
-                execShell("dumpsys deviceidle whitelist +com.android.virtualization.terminal 2>/dev/null || true", timeoutMs = 8_000L)
+                execShell(
+                    "dumpsys deviceidle whitelist +com.android.virtualization.terminal 2>/dev/null || true; " +
+                        "cmd appops set com.android.virtualization.terminal RUN_IN_BACKGROUND allow 2>/dev/null || true; " +
+                        "cmd appops set com.android.virtualization.terminal RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true; " +
+                        "am set-standby-bucket com.android.virtualization.terminal active 2>/dev/null || true",
+                    timeoutMs = 8_000L,
+                )
                 val avfOk = termuxBootstrap.probeLinuxTerminal()
                 termuxBootstrap.refreshStatus()
                 if (!avfOk) {

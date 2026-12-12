@@ -25,6 +25,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 enum class LinuxBackend(val id: String) {
@@ -59,6 +61,7 @@ data class TermuxStatus(
     val linuxTerminalInstalled: Boolean = false,
     val linuxTerminalReady: Boolean = false,
     val linuxTerminalInfo: String? = null,
+    val avfConfigured: Boolean = false,
     val termuxInstalled: Boolean = false,
     val termuxVersion: String? = null,
     val runCommandGranted: Boolean = false,
@@ -210,6 +213,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
         private const val PREFS_NAME = "termux_bootstrap_prefs"
         private const val KEY_LINUX_BACKEND = "linux_backend"
+        private const val KEY_AVF_CONFIGURED = "avf_configured"
+        private const val KEY_AVF_INSTALLED_CLIS = "avf_installed_clis"
+        private const val KEY_AVF_AUTH_CLIS = "avf_authenticated_clis"
         private const val KEY_EXTERNAL_APPS_READY = "external_apps_ready"
         private const val KEY_BASE_UBUNTU_READY = "base_ubuntu_ready"
         private const val KEY_INSTALLED_CLIS = "installed_clis"
@@ -236,16 +242,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
     @Volatile private var avfProxyMigrationTriggered = false
-
-    init {
-        if (_status.value.backend == LinuxBackend.LINUX_TERMINAL) {
-            Thread {
-                if (probeLinuxTerminal()) {
-                    syncRealCliStates(force = true)
-                }
-            }.start()
-        }
-    }
+    @Volatile private var avfConsecutiveFailures = 0
+    @Volatile var onAvfReconnected: (() -> Unit)? = null
 
     private var lastOpenedUrl: String = ""
     private var lastOpenedAtMs: Long = 0L
@@ -256,6 +254,44 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         .readTimeout(5, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
         .build()
+
+    private val avfKeepAliveLock = Any()
+    private val avfKeepAliveExec = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "avf-keepalive").apply { isDaemon = true }
+    }
+    private var avfKeepAliveTask: ScheduledFuture<*>? = null
+
+    init {
+        updateAvfKeepAlive()
+    }
+
+    /**
+     * Keeps Android Linux Terminal (AVF) awake while me.things is active by sending a
+     * lightweight /health heartbeat every 15 seconds whenever LINUX_TERMINAL is selected.
+     * Automatically re-syncs CLI state when the VM wakes back up after a deep sleep.
+     */
+    fun updateAvfKeepAlive() {
+        val wantAvf = _status.value.backend == LinuxBackend.LINUX_TERMINAL
+        synchronized(avfKeepAliveLock) {
+            if (wantAvf && avfKeepAliveTask == null) {
+                avfKeepAliveTask = avfKeepAliveExec.scheduleWithFixedDelay({
+                    runCatching {
+                        if (_status.value.backend != LinuxBackend.LINUX_TERMINAL) return@runCatching
+                        val wasReady = _status.value.linuxTerminalReady
+                        val ok = probeLinuxTerminal(isKeepAlive = true)
+                        if (ok && !wasReady) {
+                            syncRealCliStates(force = true)
+                            onAvfReconnected?.invoke()
+                        }
+                    }
+                }, 0L, 15L, TimeUnit.SECONDS)
+            } else if (!wantAvf && avfKeepAliveTask != null) {
+                avfKeepAliveTask?.cancel(false)
+                avfKeepAliveTask = null
+                avfConsecutiveFailures = 0
+            }
+        }
+    }
 
     private fun getSharedAccessToken(): String {
         return context.getSharedPreferences("remote_access_prefs", Context.MODE_PRIVATE)
@@ -294,35 +330,34 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     }
 
     fun setBackend(backend: LinuxBackend): TermuxStatus {
-        prefs.edit().putString(KEY_LINUX_BACKEND, backend.id).apply()
+        prefs.edit().putString(KEY_LINUX_BACKEND, backend.id).commit()
+        val instKey = if (backend == LinuxBackend.LINUX_TERMINAL) KEY_AVF_INSTALLED_CLIS else KEY_INSTALLED_CLIS
+        val authKey = if (backend == LinuxBackend.LINUX_TERMINAL) KEY_AVF_AUTH_CLIS else KEY_AUTH_CLIS
+        val savedInst = prefs.getStringSet(instKey, emptySet()) ?: emptySet()
+        val savedAuth = prefs.getStringSet(authKey, emptySet()) ?: emptySet()
         _status.value = _status.value.copy(
             backend = backend,
             errorText = null,
-            installedClis = emptySet(),
-            authenticatedClis = emptySet(),
+            installedClis = CliHarness.entries.filter { it.id in savedInst }.toSet(),
+            authenticatedClis = CliHarness.entries.filter { it.id in savedAuth }.toSet(),
             cliVersions = emptyMap(),
             cliUpdates = emptyMap(),
             healthResults = emptyMap(),
         )
         refreshStatus()
+        updateAvfKeepAlive()
         if (backend == LinuxBackend.LINUX_TERMINAL) {
             Thread {
-                val ok = probeLinuxTerminal()
+                val ok = probeLinuxTerminal(isKeepAlive = false)
                 if (ok) syncRealCliStates(force = true)
             }.start()
         } else {
-            val savedInst = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
-            val savedAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
-            _status.value = _status.value.copy(
-                installedClis = CliHarness.entries.filter { it.id in savedInst }.toSet(),
-                authenticatedClis = CliHarness.entries.filter { it.id in savedAuth }.toSet(),
-            )
             syncRealCliStates(force = true)
         }
         return _status.value
     }
 
-    fun probeLinuxTerminal(): Boolean {
+    fun probeLinuxTerminal(isKeepAlive: Boolean = false): Boolean {
         val tok = getSharedAccessToken()
         val req = Request.Builder()
             .url("$AVF_RUNNER_BASE/health")
@@ -332,7 +367,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         return try {
             avfClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    _status.value = _status.value.copy(linuxTerminalReady = false, linuxTerminalInfo = null)
+                    handleAvfProbeFailure(isKeepAlive)
                     return false
                 }
                 val body = resp.body?.string().orEmpty()
@@ -341,9 +376,14 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 val gw = j?.optString("host_gw", "").orEmpty()
                 val proxyPort = j?.optInt("proxy_port", 0) ?: 0
                 val info = if (gw.isNotEmpty()) "$user@debian (gw $gw)" else "$user@debian"
+                avfConsecutiveFailures = 0
+                if (!prefs.getBoolean(KEY_AVF_CONFIGURED, false)) {
+                    prefs.edit().putBoolean(KEY_AVF_CONFIGURED, true).apply()
+                }
                 _status.value = _status.value.copy(
                     linuxTerminalReady = true,
                     linuxTerminalInfo = info,
+                    avfConfigured = true,
                     errorText = null,
                 )
                 if (proxyPort == AVF_HOST_PORT && !avfProxyMigrationTriggered && tok.isNotEmpty()) {
@@ -358,8 +398,17 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 true
             }
         } catch (_: Exception) {
-            _status.value = _status.value.copy(linuxTerminalReady = false, linuxTerminalInfo = null)
+            handleAvfProbeFailure(isKeepAlive)
             false
+        }
+    }
+
+    private fun handleAvfProbeFailure(isKeepAlive: Boolean) {
+        // Tolerate brief transient hiccups during background keep-alive (3 consecutive failures = ~45s)
+        // before marking Linux Terminal as sleeping/disconnected, and NEVER switch backend away from LINUX_TERMINAL.
+        avfConsecutiveFailures++
+        if (!isKeepAlive || avfConsecutiveFailures >= 3) {
+            _status.value = _status.value.copy(linuxTerminalReady = false, linuxTerminalInfo = null)
         }
     }
 
@@ -693,9 +742,11 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         val savedBackend = LinuxBackend.entries.firstOrNull {
             it.id == prefs.getString(KEY_LINUX_BACKEND, null)
         } ?: LinuxBackend.TERMUX
-        val rawSet = prefs.getStringSet(KEY_INSTALLED_CLIS, emptySet()) ?: emptySet()
+        val instKey = if (savedBackend == LinuxBackend.LINUX_TERMINAL) KEY_AVF_INSTALLED_CLIS else KEY_INSTALLED_CLIS
+        val authKey = if (savedBackend == LinuxBackend.LINUX_TERMINAL) KEY_AVF_AUTH_CLIS else KEY_AUTH_CLIS
+        val rawSet = prefs.getStringSet(instKey, emptySet()) ?: emptySet()
         val clis = CliHarness.entries.filter { it.id in rawSet }.toSet()
-        val rawAuth = prefs.getStringSet(KEY_AUTH_CLIS, emptySet()) ?: emptySet()
+        val rawAuth = prefs.getStringSet(authKey, emptySet()) ?: emptySet()
         val authClis = CliHarness.entries.filter { it.id in rawAuth }.toSet()
         val savedSelected = prefs.getString(KEY_SELECTED_CLI, null)
         val selected = CliHarness.entries.firstOrNull { it.id == savedSelected }
@@ -711,6 +762,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         return TermuxStatus(
             backend = savedBackend,
             linuxTerminalInstalled = isLinuxTerminalAvailable(),
+            avfConfigured = prefs.getBoolean(KEY_AVF_CONFIGURED, false),
             externalAppsReady = prefs.getBoolean(KEY_EXTERNAL_APPS_READY, false),
             baseUbuntuReady = prefs.getBoolean(KEY_BASE_UBUNTU_READY, false),
             installedClis = clis,
@@ -1069,13 +1121,18 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
             val user = json.optString("user", "droid").ifEmpty { "droid" }
             val gw = json.optString("host_gw", "")
             val info = if (gw.isNotEmpty()) "$user@debian (gw $gw)" else "$user@debian"
-            prefs.edit().putString(KEY_LINUX_BACKEND, LinuxBackend.LINUX_TERMINAL.id).apply()
+            prefs.edit()
+                .putString(KEY_LINUX_BACKEND, LinuxBackend.LINUX_TERMINAL.id)
+                .putBoolean(KEY_AVF_CONFIGURED, true)
+                .commit()
             _status.value = _status.value.copy(
                 backend = LinuxBackend.LINUX_TERMINAL,
+                avfConfigured = true,
                 linuxTerminalInfo = info,
                 errorText = null,
                 statusText = "Linux Terminal (AVF) 接続を確認中...",
             )
+            updateAvfKeepAlive()
             Thread {
                 var ready = false
                 for (attempt in 0 until 20) {
@@ -1143,8 +1200,14 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                     cliVersions = verMap,
                 )
             } else {
+                prefs.edit()
+                    .putBoolean(KEY_AVF_CONFIGURED, true)
+                    .putStringSet(KEY_AVF_INSTALLED_CLIS, instSet.map { it.id }.toSet())
+                    .putStringSet(KEY_AVF_AUTH_CLIS, authSet.map { it.id }.toSet())
+                    .apply()
                 _status.value = _status.value.copy(
                     linuxTerminalReady = true,
+                    avfConfigured = true,
                     installedClis = instSet,
                     authenticatedClis = authSet,
                     cliVersions = verMap,
