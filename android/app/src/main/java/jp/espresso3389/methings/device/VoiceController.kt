@@ -45,6 +45,9 @@ internal class VoiceController(private val context: Context) {
     private var last: Session? = null
     @Volatile var chatActive = false
         private set
+    val activeState: String get() = active?.state.orEmpty()
+    val activePartial: String get() = active?.partial.orEmpty()
+    val activeMode: String get() = active?.mode.orEmpty()
 
     private class Session(val mode: String, val chat: String, val cli: String) {
         val id = UUID.randomUUID().toString()
@@ -80,6 +83,13 @@ internal class VoiceController(private val context: Context) {
     }
 
     fun emergencyStop() {
+        scope.launch {
+            stopInput("stopped")
+            output.stop()
+        }
+    }
+
+    fun stopFromUi() {
         scope.launch {
             stopInput("stopped")
             output.stop()
@@ -144,22 +154,27 @@ internal class VoiceController(private val context: Context) {
         val seconds = args.optInt("duration_sec", if (once) 20 else 180).coerceIn(1, if (once) 60 else 600)
         val phrase = args.optString("wake_phrase").trim()
         val timeout = args.optLong("timeout_ms", 20000).coerceIn(1000, 60000)
+        val uiInitiated = args.optBoolean("ui_initiated", false)
         check(if (opts.offline) onDeviceAvailable(context) else SpeechRecognizer.isRecognitionAvailable(context)) {
             if (opts.offline) "on_device_unavailable" else "recognizer_unavailable"
         }
         check(PermissionHelper.hasAll(context, listOf(Manifest.permission.RECORD_AUDIO))) { "microphone_permission_required" }
-        approve(host, s, opts, seconds)
+        if (!uiInitiated) {
+            approve(host, s, opts, seconds)
+        }
         check(activity === host && runner.activeSessionId.value == s.chat) { "session_changed" }
-        audit("${s.mode} approved on_device=${opts.offline}", s.chat)
-        val panel = AlertDialog.Builder(host)
-            .setTitle(if (chat) local("Voice chat", "音声会話") else local("Speech recognition", "音声認識"))
-            .setMessage("")
-            .setNegativeButton(local("Stop", "停止")) { _, _ -> stopInput("stopped") }
-            .setOnCancelListener { stopInput("stopped") }.show()
+        audit("${s.mode} approved on_device=${opts.offline} ui=$uiInitiated", s.chat)
+        val panel = if (!uiInitiated) {
+            AlertDialog.Builder(host)
+                .setTitle(if (chat) local("Voice chat", "音声会話") else local("Speech recognition", "音声認識"))
+                .setMessage("")
+                .setNegativeButton(local("Stop", "停止")) { _, _ -> stopInput("stopped") }
+                .setOnCancelListener { stopInput("stopped") }.show()
+        } else null
         fun state(key: String, en: String, ja: String) {
             s.state = key
             s.changed()
-            panel.setMessage(local(en, ja))
+            panel?.setMessage(local(en, ja))
         }
         try {
             chatActive = chat
@@ -180,7 +195,7 @@ internal class VoiceController(private val context: Context) {
                             s.partial = visible
                             s.changed()
                         }
-                        panel.setMessage(partial.ifBlank { local("Listening…", "聞き取り中…") })
+                        panel?.setMessage(partial.ifBlank { local("Listening…", "聞き取り中…") })
                     }
                     s.partial = ""
                     val text = voiceMessage(heard, phrase)
@@ -224,7 +239,7 @@ internal class VoiceController(private val context: Context) {
                     delay(350)
                 }
             }
-        } finally { panel.dismiss() }
+        } finally { panel?.dismiss() }
     }
 
     private suspend fun start(mode: String, args: JSONObject): JSONObject {

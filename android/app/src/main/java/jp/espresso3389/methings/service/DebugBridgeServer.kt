@@ -613,6 +613,11 @@ class DebugBridgeServer(
                     200 to JSONObject().put("count", arr.length()).put("tools", arr).toString(2)
                 }
 
+                method == "POST" && path == "/ui/voice/stop" -> {
+                    app.toolRegistry.voice.stopFromUi()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 method == "POST" && path == "/tool" -> {
                     val req = JSONObject(body)
                     val name = req.getString("name").trim()
@@ -2450,6 +2455,9 @@ class DebugBridgeServer(
         return JSONObject().apply {
             put("running", app.agentRunner.isRunning.value)
             put("voice_chat_active", app.toolRegistry.voice.chatActive)
+            put("voice_chat_state", app.toolRegistry.voice.activeState)
+            put("voice_chat_partial", app.toolRegistry.voice.activePartial)
+            put("voice_chat_mode", app.toolRegistry.voice.activeMode)
             put("status_text", app.agentRunner.statusText.value)
             put("active_session_id", app.agentRunner.activeSessionId.value)
             put("active_session_title", app.agentRunner.activeSessionTitle.value)

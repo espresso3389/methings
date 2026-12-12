@@ -2947,7 +2947,10 @@ class ToolRegistry(
                 }
 
                 "tts_speak", "tts_stop", "tts_voices", "stt_listen", "stt_start", "stt_status",
-                "stt_read", "stt_stop", "voice_chat" -> ok(call, voice.execute(call.name, args).toString())
+                "stt_read", "stt_stop", "voice_chat" -> {
+                    val safeArgs = if (call.id.startsWith("ext_")) args else JSONObject(args.toString()).apply { remove("ui_initiated") }
+                    ok(call, voice.execute(call.name, safeArgs).toString())
+                }
 
                 "sleep" -> {
                     val ms = args.getLong("ms").coerceIn(0L, 30_000L)

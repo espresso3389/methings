@@ -1,6 +1,7 @@
   /* Unified Voice Chat, STT & TTS (Web Browser + Android Native) */
   const VOICE_PREFS_KEY = 'methings_voice_prefs';
   const defaultVoicePrefs = () => ({
+    language: '',
     on_device: true,
     voice: '',
     rate: 1.0,
@@ -37,7 +38,16 @@
     return key ? tr(key) : `${tr('voice_failed')} (${code})`;
   }
 
-  const speechLanguage = () => currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+  const speechLanguage = () => {
+    if (voicePrefs.language) return voicePrefs.language;
+    const navLang = String(navigator?.language || '').toLowerCase();
+    if (navLang.startsWith('ja') || currentLang() === 'ja') return 'ja-JP';
+    return 'en-US';
+  };
+  const VOICE_LANG_OPTIONS = [
+    { id: 'ja-JP', label: '日本語 (ja-JP)' },
+    { id: 'en-US', label: 'English (en-US)' },
+  ];
   const getWebSpeechRecog = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
   let autoTtsEnabled = false;
@@ -123,6 +133,15 @@
     if (lbl) lbl.textContent = live ? tr('voice_end') : tr('voice_chat');
     if ($('btnVoiceMic')) $('btnVoiceMic').disabled = live;
     syncAutoTtsBtn();
+    if (nativeLive) {
+      const nState = st.status.voice_chat_state || 'listening';
+      const nPartial = (st.status.voice_chat_partial || '').trim();
+      if (nState === 'speaking') showVoiceBanner(`🔊 ${tr('voice_speaking')}`, 'speaking');
+      else if (nState === 'thinking' || nState === 'waiting') showVoiceBanner(`⏳ ${tr('voice_thinking')}`, 'thinking');
+      else showVoiceBanner(`🎙 ${nPartial || tr('voice_listening')}`, 'listening');
+    } else if (!webVoiceChatActive && !voiceListening && $('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
+      hideVoiceBanner();
+    }
     if (webVoiceChatActive) {
       if (webVoiceSession && draftId && webVoiceSession !== draftId) {
         stopWebVoiceChat();
@@ -282,9 +301,9 @@
     nativeVoiceSession = draftId;
     voiceListening = true;
     $('btnVoiceMic')?.classList.add('voice-active');
-    showVoiceBanner(tr('voice_wait'), 'info');
+    showVoiceBanner(`🎤 ${tr('voice_listening')}`, 'listening');
     try {
-      const result = await speechTool('stt_listen', { ...options, chat_id: nativeVoiceSession });
+      const result = await speechTool('stt_listen', { ...options, chat_id: nativeVoiceSession, ui_initiated: true });
       onDictation(result.text, '');
     } catch (err) { onDictation('', speechError(err)); }
   }
@@ -358,19 +377,24 @@
       return;
     }
     if (uiState?.status?.voice_chat_active) {
-      await speechTool('voice_chat', { action: 'stop' }).catch(() => {});
+      await api('/ui/voice/stop', { method: 'POST' }).catch(() => {});
+      hideVoiceBanner();
       pollOnce();
       return;
     }
     const sid = draftId;
     const useWebVoice = !bridge() && !!getWebSpeechRecog();
+    const curLang = speechLanguage();
+    const langOptionsHtml = VOICE_LANG_OPTIONS.map(o => `<option value="${o.id}" ${curLang === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
 
     if (useWebVoice) {
       const hasSR = true;
       openModal(`
         <h3>🎙 ${esc(tr('voice_chat'))}</h3>
         <p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('voice_web_info'))}</p>
-        ${!hasSR ? `<div class="muted" style="color:var(--amber);font-size:12px">⚠ ${esc(tr('voice_browser_unsupported'))}</div>` : ''}
+        <label style="font-size:12px;color:var(--ink-secondary)">${esc(tr('voice_lang'))}
+          <select id="speechLang" class="field" style="margin-top:4px">${langOptionsHtml}</select>
+        </label>
         <details class="voice-details">
           <summary>⚙ ${esc(tr('voice_settings'))}</summary>
           <div style="display:flex;flex-direction:column;gap:8px">
@@ -392,6 +416,7 @@
           <button class="btn primary grow" id="speechStart" ${hasSR ? '' : 'disabled'}>${esc(tr('voice_start'))}</button>
         </div>
       `);
+      const langSel = $('speechLang');
       const select = $('speechVoice');
       const fillWebVoices = () => {
         if (!select || !select.isConnected) return;
@@ -402,12 +427,17 @@
           select.value = voicePrefs.voice;
         }
       };
+      langSel.onchange = () => {
+        saveVoicePrefs({ language: langSel.value, voice: '' });
+        fillWebVoices();
+      };
       fillWebVoices();
       if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
         const onVoices = () => fillWebVoices();
         window.speechSynthesis.addEventListener('voiceschanged', onVoices, { once: true });
       }
       const readPrefs = () => ({
+        language: langSel.value,
         voice: select.value,
         rate: Number($('speech-rate').value) || 1.0,
         pitch: Number($('speech-pitch').value) || 1.0,
@@ -417,9 +447,10 @@
         if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
         const p = readPrefs();
         saveVoicePrefs(p);
+        const sample = p.language.startsWith('ja') ? '音声会話の準備ができました。' : 'Voice chat is ready.';
         try {
           window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(buildWebUtterance(tr('voice_test_sample'), p));
+          window.speechSynthesis.speak(buildWebUtterance(sample, p));
         } catch (_) {}
       };
       $('speechOnce').onclick = () => {
@@ -439,6 +470,9 @@
     openModal(`
       <h3>🎙 ${esc(tr('voice_chat'))}</h3>
       <p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('voice_info'))}</p>
+      <label style="font-size:12px;color:var(--ink-secondary)">${esc(tr('voice_lang'))}
+        <select id="speechLang" class="field" style="margin-top:4px">${langOptionsHtml}</select>
+      </label>
       <div id="speechStatus" role="status" class="muted">${esc(tr('loading'))}</div>
       <details class="voice-details">
         <summary>⚙ ${esc(tr('voice_settings'))}</summary>
@@ -459,6 +493,7 @@
         <button class="btn outline" id="speechOnce" disabled>${esc(tr('voice_once'))}</button>
         <button class="btn primary grow" id="speechStart" disabled>${esc(tr('voice_start'))}</button>
       </div>`);
+    const langSel = $('speechLang');
     const local = $('speechLocal'), select = $('speechVoice'), start = $('speechStart');
     const once = $('speechOnce'), status = $('speechStatus');
     const current = () => status.isConnected && $('modalWrap').classList.contains('open') && sid === draftId;
@@ -476,7 +511,7 @@
         }
         return;
       }
-      const { voices } = await speechTool('tts_voices', { language: speechLanguage() }).catch(() => ({ voices: [] }));
+      let voices = (await speechTool('tts_voices', { language: speechLanguage() }).catch(() => ({ voices: [] }))).voices || [];
       if (!current()) return;
       const update = () => {
         const available = local.checked ? caps.on_device_available : caps.system_available;
@@ -490,11 +525,16 @@
           select.value = voicePrefs.voice;
         }
       };
+      langSel.onchange = async () => {
+        saveVoicePrefs({ language: langSel.value, voice: '' });
+        voices = (await speechTool('tts_voices', { language: speechLanguage() }).catch(() => ({ voices: [] }))).voices || [];
+        if (current()) update();
+      };
       local.onchange = update;
       update();
       const options = () => {
         const opts = {
-          language: speechLanguage(),
+          language: langSel.value || speechLanguage(),
           on_device: local.checked,
           voice: select.value,
           rate: Number($('speech-rate').value) || 1.0,
@@ -513,9 +553,9 @@
       start.onclick = async () => {
         if (!current()) return closeModal();
         start.disabled = once.disabled = local.disabled = true;
-        status.textContent = tr('voice_wait');
+        status.textContent = tr('voice_listening');
         try {
-          await speechTool('voice_chat', { ...options(), chat_id: sid, action: 'start', duration_sec: Number($('speechMinutes').value) * 60 });
+          await speechTool('voice_chat', { ...options(), chat_id: sid, action: 'start', duration_sec: Number($('speechMinutes').value) * 60, ui_initiated: true });
           if (current()) closeModal();
           pollOnce();
         } catch (err) {
@@ -601,6 +641,9 @@
     if (webVoiceChatActive) {
       stopWebVoiceChat();
       return;
+    }
+    if (uiState?.status?.voice_chat_active || voiceListening) {
+      api('/ui/voice/stop', { method: 'POST' }).catch(() => {});
     }
     if (voiceRecog) { try { voiceRecog.stop(); } catch (_) {} }
     hideVoiceBanner();
