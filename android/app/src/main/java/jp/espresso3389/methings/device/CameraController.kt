@@ -2,7 +2,10 @@ package jp.espresso3389.methings.device
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -20,10 +23,15 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
+import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Base64
 import android.util.Size
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import jp.espresso3389.methings.R
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -887,5 +895,193 @@ class CameraController(private val context: Context) {
             (src.height * ratio).toInt().coerceAtLeast(1),
             true
         )
+    }
+
+    data class RecordedVideo(
+        val file: File,
+        val filename: String,
+        val url: String,
+        val mimeType: String,
+        val durationSec: Int,
+        val width: Int,
+        val height: Int,
+        val lens: String,
+        val hasAudio: Boolean,
+        val sizeBytes: Long,
+    )
+
+    @SuppressLint("MissingPermission")
+    suspend fun recordVideo(
+        lens: String = "back",
+        durationSec: Int = 5,
+        resolution: String = "720p",
+        withAudio: Boolean = true,
+    ): Result<RecordedVideo> = withContext(Dispatchers.IO) {
+        val camGranted = PermissionHelper.ensurePermissions(context, listOf(Manifest.permission.CAMERA))
+        if (!camGranted) {
+            return@withContext Result.failure(
+                IllegalStateException("CAMERA permission was denied. Grant Camera permission in Setup.")
+            )
+        }
+        val clampedSec = durationSec.coerceIn(1, 60)
+        val audioGranted = withAudio && ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val cameras = listCameras()
+        val chosen = cameras.firstOrNull { it.lens.equals(lens, ignoreCase = true) } ?: cameras.firstOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("No matching camera found"))
+
+        val targetHeight = when (resolution.lowercase()) {
+            "1080p", "fhd" -> 1080
+            "480p", "sd" -> 480
+            else -> 720
+        }
+        val chars = cameraManager.getCameraCharacteristics(chosen.id)
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val videoSizes = map?.getOutputSizes(MediaRecorder::class.java).orEmpty()
+        val chosenSize = videoSizes
+            .filter { it.width <= 1920 && it.height <= 1080 }
+            .minByOrNull { abs(minOf(it.width, it.height) - targetHeight) + abs(maxOf(it.width, it.height) - (targetHeight * 16 / 9)) }
+            ?: Size(1280, 720)
+
+        val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+        val filename = "video_${System.currentTimeMillis()}.mp4"
+        val outFile = File(dir, filename)
+
+        val notifMgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val chId = "methings_video_recording"
+        val notifId = 4100
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notifMgr.getNotificationChannel(chId) == null) {
+                notifMgr.createNotificationChannel(
+                    NotificationChannel(chId, "Video Recording Indicator", NotificationManager.IMPORTANCE_LOW)
+                )
+            }
+            val n = NotificationCompat.Builder(context, chId)
+                .setSmallIcon(android.R.drawable.presence_video_online)
+                .setContentTitle("me.things")
+                .setContentText("Recording video (${clampedSec}s, ${chosen.lens})...")
+                .setOngoing(true)
+                .setSilent(true)
+                .build()
+            notifMgr.notify(notifId, n)
+        }
+
+        val thread = HandlerThread("methings_video2").apply { start() }
+        val handler = Handler(thread.looper)
+        val callbackExec = Executors.newSingleThreadExecutor()
+        var cameraDevice: CameraDevice? = null
+        var captureSession: CameraCaptureSession? = null
+        var recorder: MediaRecorder? = null
+        var started = false
+
+        try {
+            @Suppress("DEPRECATION")
+            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+            recorder = r
+            if (audioGranted) r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setOutputFile(outFile.absolutePath)
+            r.setVideoEncodingBitRate(if (targetHeight >= 1080) 6_000_000 else if (targetHeight >= 720) 3_500_000 else 1_500_000)
+            r.setVideoFrameRate(30)
+            r.setVideoSize(chosenSize.width, chosenSize.height)
+            r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            if (audioGranted) {
+                r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                r.setAudioSamplingRate(44100)
+                r.setAudioEncodingBitRate(96000)
+                r.setAudioChannels(1)
+            }
+            r.setOrientationHint(chosen.sensorOrientation)
+            r.prepare()
+
+            val openDeferred = CompletableDeferred<Result<CameraDevice>>()
+            cameraManager.openCamera(
+                chosen.id,
+                object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) { openDeferred.complete(Result.success(camera)) }
+                    override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        openDeferred.complete(Result.failure(IllegalStateException("Camera disconnected")))
+                    }
+                    override fun onError(camera: CameraDevice, error: Int) {
+                        camera.close()
+                        openDeferred.complete(Result.failure(IllegalStateException("Camera open error: $error")))
+                    }
+                },
+                handler
+            )
+            cameraDevice = (withTimeoutOrNull(6_000L) { openDeferred.await() }
+                ?: return@withContext Result.failure(IllegalStateException("Timed out opening camera")))
+                .getOrElse { return@withContext Result.failure(it) }
+
+            val recSurface = r.surface
+            val sessionDeferred = CompletableDeferred<Result<CameraCaptureSession>>()
+            val sessionConfig = SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR,
+                listOf(OutputConfiguration(recSurface)),
+                callbackExec,
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        sessionDeferred.complete(Result.success(session))
+                    }
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        sessionDeferred.complete(Result.failure(IllegalStateException("Camera video session configure failed")))
+                    }
+                }
+            )
+            cameraDevice.createCaptureSession(sessionConfig)
+            captureSession = (withTimeoutOrNull(6_000L) { sessionDeferred.await() }
+                ?: return@withContext Result.failure(IllegalStateException("Timed out configuring video session")))
+                .getOrElse { return@withContext Result.failure(it) }
+
+            val reqBuilder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(recSurface)
+                set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }
+            captureSession.setRepeatingRequest(reqBuilder.build(), null, handler)
+            r.start()
+            started = true
+            delay(clampedSec * 1000L)
+
+            runCatching { captureSession.stopRepeating() }
+            runCatching { captureSession.abortCaptures() }
+            r.stop()
+            started = false
+            val size = outFile.length()
+            if (size <= 0L) {
+                return@withContext Result.failure(IllegalStateException("Video recording produced an empty file"))
+            }
+            Result.success(
+                RecordedVideo(
+                    file = outFile,
+                    filename = filename,
+                    url = "/files/$filename",
+                    mimeType = "video/mp4",
+                    durationSec = clampedSec,
+                    width = chosenSize.width,
+                    height = chosenSize.height,
+                    lens = chosen.lens,
+                    hasAudio = audioGranted,
+                    sizeBytes = size,
+                )
+            )
+        } catch (e: Exception) {
+            if (started) runCatching { recorder?.stop() }
+            runCatching { outFile.delete() }
+            Result.failure(e)
+        } finally {
+            runCatching { captureSession?.close() }
+            runCatching { cameraDevice?.close() }
+            runCatching { recorder?.reset() }
+            runCatching { recorder?.release() }
+            runCatching { notifMgr.cancel(notifId) }
+            runCatching { thread.quitSafely() }
+            runCatching { callbackExec.shutdown() }
+        }
     }
 }

@@ -901,6 +901,16 @@ class ToolRegistry(
             ),
         ),
         tool(
+            "camera_record_video",
+            "Record an MP4 (H.264 + AAC) video clip directly from the Android camera (1-60s) with an ongoing recording indicator notification. Saves to shared_files and returns url/download_url/local_path so it can be played inline in chat via chat_send_file.",
+            obj(
+                "lens" to prop("string", "back (default) or front."),
+                "duration_sec" to prop("integer", "Recording duration in seconds (1-60, default 5)."),
+                "resolution" to prop("string", "480p, 720p (default), or 1080p."),
+                "audio" to prop("boolean", "Record microphone audio alongside video if RECORD_AUDIO permission is granted (default true)."),
+            ),
+        ),
+        tool(
             "image_annotate",
             "Draw labeled bounding boxes onto the latest captured photo and show it to the user so they can visually verify where a detected object/label is located.",
             obj(
@@ -1916,6 +1926,44 @@ class ToolRegistry(
                         })
                     }
                     ok(call, JSONObject().put("count", cams.size).put("cameras", arr).toString())
+                }
+
+                "camera_record_video" -> {
+                    val lens = args.optString("lens", "").ifBlank { args.optString("camera", "back") }
+                    val dur = args.optInt("duration_sec", 5)
+                    val resStr = args.optString("resolution", "720p")
+                    val withAudio = args.optBoolean("audio", true)
+                    val r = cameraController.recordVideo(
+                        lens = lens,
+                        durationSec = dur,
+                        resolution = resStr,
+                        withAudio = withAudio,
+                    )
+                    r.fold(
+                        onSuccess = { vid ->
+                            val baseUrl = (localBaseUrlProvider?.invoke() ?: "http://127.0.0.1:33390").trimEnd('/')
+                            val downloadUrl = "$baseUrl${vid.url}"
+                            setLatestAttachmentFile(vid.file, vid.filename, vid.mimeType, vid.url, "video")
+                            val out = JSONObject()
+                                .put("ok", true)
+                                .put("filename", vid.filename)
+                                .put("mime_type", vid.mimeType)
+                                .put("duration_sec", vid.durationSec)
+                                .put("width", vid.width)
+                                .put("height", vid.height)
+                                .put("lens", vid.lens)
+                                .put("has_audio", vid.hasAudio)
+                                .put("size_bytes", vid.sizeBytes)
+                                .put("url", vid.url)
+                                .put("download_url", downloadUrl)
+                                .put("local_path", vid.file.absolutePath)
+                                .toString()
+                            ToolResult(call.id, call.name, out, isError = false)
+                        },
+                        onFailure = { err ->
+                            ToolResult(call.id, call.name, JSONObject().put("ok", false).put("error", err.message ?: "Video recording failed").toString(), isError = true)
+                        }
+                    )
                 }
 
                 "camera_capture" -> {
