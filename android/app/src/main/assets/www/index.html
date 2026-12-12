@@ -486,6 +486,84 @@
       border: 1px solid rgba(148, 163, 184, 0.22);
       background: #0a0e17;
     }
+    .ws-edit-area {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      resize: none;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #090d16;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      padding: 10px 12px;
+      outline: none;
+      tab-size: 2;
+    }
+    .ws-edit-area:focus { border-color: var(--cyan); }
+    .ws-live-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #090d16;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      position: relative;
+      touch-action: none;
+    }
+    .ws-live-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .ws-live-tap-dot {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      margin: -12px 0 0 -12px;
+      border-radius: 50%;
+      border: 2px solid var(--cyan);
+      background: rgba(34, 211, 238, 0.28);
+      pointer-events: none;
+      animation: tapPop 0.45s ease-out forwards;
+    }
+    @keyframes tapPop {
+      0% { transform: scale(0.5); opacity: 1; }
+      100% { transform: scale(1.8); opacity: 0; }
+    }
+    .voice-active {
+      color: #f87171 !important;
+      background: rgba(239, 68, 68, 0.16) !important;
+      border-color: rgba(248, 113, 113, 0.5) !important;
+      animation: pulseVoice 1.2s ease-in-out infinite;
+    }
+    @keyframes pulseVoice {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.55; }
+    }
+    .tts-on {
+      color: var(--cyan) !important;
+      background: var(--cyan-soft) !important;
+    }
+    .search-hit {
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .search-hit:hover { border-color: var(--cyan); }
     .ws-scroll {
       flex: 1;
       overflow-y: auto;
@@ -1837,12 +1915,24 @@
           </div>
         </div>
 
-        <!-- Tab: Files / JS Libs -->
+        <!-- Tab: Files (Linux VM Browser + JS Libs + Port Preview) -->
         <div class="ws-body" id="wsBodyFiles">
-          <div class="card-header">
-            <span class="muted" style="font-size:12px" data-i18n="js_libs_label">JS Libraries &amp; Scripts</span>
-            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnRefreshWsFiles" data-i18n="refresh">Refresh</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+            <div style="display:inline-flex;gap:4px">
+              <button class="btn cyan" style="padding:4px 9px;font-size:11.5px" id="btnFilesModeLinux">🐧 Linux</button>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnFilesModeJs">📄 JS Libs</button>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnOpenPortPreview">🌐 Port</button>
+            </div>
+            <div style="display:inline-flex;gap:4px">
+              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxUp" title="Parent directory">↑</button>
+              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxHome" title="Home">~</button>
+              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxNew" title="New file">＋</button>
+              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxUpload" title="Upload file to Linux VM">⬆</button>
+              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnRefreshWsFiles" title="Refresh">↻</button>
+            </div>
           </div>
+          <input type="file" id="wsLinuxUploadInput" style="display:none" />
+          <div id="wsLinuxPathBar" class="muted" style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 4px">~</div>
           <div class="ws-scroll" id="wsFilesList"></div>
         </div>
 
@@ -1873,6 +1963,30 @@
           </div>
         </div>
 
+        <!-- Tab: Live Camera & Remote Android Screen -->
+        <div class="ws-body" id="wsBodyLive">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+            <div style="display:inline-flex;gap:4px">
+              <button class="btn cyan" style="padding:4px 9px;font-size:11.5px" id="btnLiveModeCam">📷 Camera</button>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnLiveModeScr">📱 Screen</button>
+              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnLiveCamFlip" title="Switch back/front camera">🔄 Back</button>
+            </div>
+            <div style="display:inline-flex;gap:4px;align-items:center">
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnLiveAuto">Auto: OFF</button>
+              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnLiveSnap">↻ Capture</button>
+            </div>
+          </div>
+          <div class="ws-live-stage" id="wsLiveStage">
+            <img id="wsLiveImg" style="display:none" alt="Live view" />
+            <span class="muted" id="wsLiveHint" style="font-size:12px;padding:12px;text-align:center">Tap Capture or enable Auto to start live preview</span>
+          </div>
+          <div id="wsLiveScreenControls" style="display:none;gap:6px;justify-content:center">
+            <button class="btn outline" style="padding:4px 12px;font-size:11.5px" id="btnLiveScrBack">◀ Back</button>
+            <button class="btn outline" style="padding:4px 12px;font-size:11.5px" id="btnLiveScrHome">⌂ Home</button>
+            <span class="muted" style="font-size:11px;align-self:center">Tap or drag on screen to control</span>
+          </div>
+        </div>
+
         <!-- Dynamic Preview Container (Image / Code / Text) -->
         <div class="ws-body" id="wsBodyPreview"></div>
       </div>
@@ -1900,6 +2014,12 @@
             </button>
             <button class="icon-btn ghost" id="btnMentionAt" data-i18n-title="mention_title" title="Mention (@)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
+            </button>
+            <button class="icon-btn ghost" id="btnVoiceMic" title="Voice input (STT)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <button class="icon-btn ghost" id="btnAutoTts" title="Auto-speak replies (TTS)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             </button>
             <button class="icon-btn ghost" style="color:var(--cyan);display:none" id="btnSnapNow" data-i18n-title="snap_now_title" title="Capture live camera view and send (visible while SLAM is running)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -1962,6 +2082,7 @@
       <span class="card-title" data-i18n="sessions_title">Chat History</span>
       <button class="btn primary" style="padding:6px 10px;font-size:12px" id="btnDrawerNew" data-i18n="new_btn">＋ New</button>
     </div>
+    <input class="field" id="sessionSearchInput" placeholder="🔍 Search all threads..." style="padding:7px 10px;font-size:12.5px;margin-bottom:8px" />
     <div class="drawer-list" id="sessionsList"></div>
   </div>
 </div>
@@ -2129,6 +2250,7 @@
       tab_map: '🗺 Map',
       tab_files: '📄 Files',
       tab_term: '>_ Terminal',
+      tab_live: '📷 Live',
       no_image: 'No image',
       open_new_tab: 'Open in tab',
       loading: 'Loading...',
@@ -2497,6 +2619,7 @@
       tab_map: '🗺 マップ',
       tab_files: '📄 ファイル',
       tab_term: '>_ ターミナル',
+      tab_live: '📷 ライブ',
       no_image: '画像なし',
       open_new_tab: '別タブで開く',
       loading: '読み込み中...',
@@ -2904,9 +3027,11 @@
       const mTab = wsTabs.find((x) => x.id === 'map');
       const fTab = wsTabs.find((x) => x.id === 'files');
       const tTab = wsTabs.find((x) => x.id === 'terminal');
+      const lTab = wsTabs.find((x) => x.id === 'live');
       if (mTab) mTab.title = tr('tab_map');
       if (fTab) fTab.title = tr('tab_files');
       if (tTab) tTab.title = tr('tab_term');
+      if (lTab) lTab.title = tr('tab_live');
       if (typeof renderWsTabs === 'function') renderWsTabs();
     }
     lastEntriesSig = null;
@@ -3138,25 +3263,71 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  /* Drawer (Sessions) */
-  async function openDrawer() {
-    $('drawerOverlay').classList.add('open');
+  /* Drawer (Sessions + Rename + Full-Text Search) */
+  let sessionSearchTimer = null;
+  async function renderDrawerSessions(searchQuery = '') {
+    const list = $('sessionsList');
+    if (!list) return;
+    const q = searchQuery.trim();
+    if (q) {
+      list.innerHTML = `<p class="muted" style="font-size:12px">Searching...</p>`;
+      try {
+        const res = await api(`/sessions/search?q=${encodeURIComponent(q)}`);
+        const hits = res.results || [];
+        if (!hits.length) {
+          list.innerHTML = `<p class="muted" style="font-size:12px">No matches for "${esc(q)}"</p>`;
+          return;
+        }
+        list.innerHTML = hits.map((h) => `
+          <div class="search-hit" data-sid="${esc(h.session_id)}">
+            <div style="display:flex;justify-content:space-between;gap:6px;font-size:11px">
+              <strong style="color:var(--cyan);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.session_title || 'Chat')}</strong>
+              <span class="muted">${esc(h.sender || h.role)}</span>
+            </div>
+            <div style="font-size:12px;color:var(--ink);line-height:1.4">${esc(h.snippet || '')}</div>
+          </div>
+        `).join('');
+        list.querySelectorAll('.search-hit').forEach((el) => {
+          el.onclick = async () => {
+            await api('/sessions/switch', { method: 'POST', body: JSON.stringify({ id: el.dataset.sid }) });
+            $('drawerOverlay').classList.remove('open');
+            lastEntriesSig = null;
+            pollOnce();
+          };
+        });
+      } catch (err) {
+        list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(err.message || err)}</p>`;
+      }
+      return;
+    }
     const data = await api('/sessions');
     const activeId = uiState?.status?.active_session_id || '';
-    const list = $('sessionsList');
     list.innerHTML = (data.sessions || []).map((s) => `
       <div class="sess-item ${s.id === activeId ? 'active' : ''}" data-id="${esc(s.id)}">
         <span class="sess-title">${esc(s.title || 'New Chat')}</span>
-        <button class="icon-btn ghost" style="width:28px;height:28px" data-del="${esc(s.id)}">✕</button>
+        <div style="display:inline-flex;gap:2px;flex-shrink:0">
+          <button class="icon-btn ghost" style="width:26px;height:26px;font-size:12px" data-ren="${esc(s.id)}" data-title="${esc(s.title || 'New Chat')}" title="Rename">✎</button>
+          <button class="icon-btn ghost" style="width:26px;height:26px;font-size:12px" data-del="${esc(s.id)}" title="Delete">✕</button>
+        </div>
       </div>
     `).join('') || `<p class="muted">${esc(tr('no_history'))}</p>`;
     list.querySelectorAll('.sess-item').forEach((el) => {
       el.addEventListener('click', async (e) => {
+        if (e.target.dataset.ren) {
+          e.stopPropagation();
+          const cur = e.target.dataset.title || '';
+          const next = prompt('Rename thread:', cur);
+          if (next && next.trim() && next.trim() !== cur) {
+            await api('/sessions/rename', { method: 'POST', body: JSON.stringify({ id: e.target.dataset.ren, title: next.trim() }) });
+            renderDrawerSessions('');
+          }
+          return;
+        }
         if (e.target.dataset.del) {
           e.stopPropagation();
           await api(`/sessions?id=${encodeURIComponent(e.target.dataset.del)}`, { method: 'DELETE' });
           lastEntriesSig = null;
-          openDrawer();
+          renderDrawerSessions('');
           pollOnce();
           return;
         }
@@ -3165,6 +3336,17 @@
         lastEntriesSig = null;
         pollOnce();
       });
+    });
+  }
+  async function openDrawer() {
+    $('drawerOverlay').classList.add('open');
+    if ($('sessionSearchInput')) $('sessionSearchInput').value = '';
+    renderDrawerSessions('');
+  }
+  if ($('sessionSearchInput')) {
+    $('sessionSearchInput').addEventListener('input', (e) => {
+      clearTimeout(sessionSearchTimer);
+      sessionSearchTimer = setTimeout(() => renderDrawerSessions(e.target.value), 250);
     });
   }
   $('btnDrawer').addEventListener('click', openDrawer);
@@ -3733,8 +3915,17 @@
     { id: 'map', title: tr('tab_map'), pinned: true },
     { id: 'files', title: tr('tab_files'), pinned: true },
     { id: 'terminal', title: tr('tab_term'), pinned: true },
+    { id: 'live', title: tr('tab_live'), pinned: true },
   ];
   let activeWsTab = 'map';
+  let wsFilesMode = 'linux';
+  let wsLinuxCurPath = '';
+  let wsLinuxParentPath = '';
+  let wsLiveMode = 'camera';
+  let wsLiveCamera = 'back';
+  let wsLiveAuto = false;
+  let wsLiveTimer = null;
+  let wsLiveBusy = false;
 
   function syncWsHeaderButtons() {
     $('btnOpenMapModal')?.classList.toggle('active', mapOpen && activeWsTab !== 'terminal');
@@ -3766,9 +3957,13 @@
     $('wsBodyMap').classList.toggle('active', activeWsTab === 'map');
     $('wsBodyFiles').classList.toggle('active', activeWsTab === 'files');
     if ($('wsBodyTerm')) $('wsBodyTerm').classList.toggle('active', activeWsTab === 'terminal');
+    if ($('wsBodyLive')) $('wsBodyLive').classList.toggle('active', activeWsTab === 'live');
     syncWsHeaderButtons();
     if (activeWsTab !== 'terminal' || !mapOpen) {
       xtermPollActive = false;
+    }
+    if (activeWsTab !== 'live' || !mapOpen) {
+      stopLiveLoop();
     }
     const prev = $('wsBodyPreview');
     const tab = wsTabs.find((t) => t.id === activeWsTab);
@@ -3780,6 +3975,8 @@
         loadWsFiles();
       } else if (activeWsTab === 'terminal' && mapOpen) {
         termConnect(false);
+      } else if (activeWsTab === 'live' && mapOpen && wsLiveAuto) {
+        startLiveLoop();
       }
       return;
     }
@@ -3790,15 +3987,79 @@
         <div class="ws-img-stage">
           ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
         </div>
-        ${tab.goPrompt ? `
         <div class="btn-row">
-          <button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>
+          ${tab.downloadUrl ? `<a class="btn outline grow" href="${esc(tab.downloadUrl)}" download="${esc(tab.downloadName || 'file')}">⬇ Download</a>` : ''}
+          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>` : ''}
         </div>
-        ` : ''}
       `;
       if ($('btnWsGoPin')) $('btnWsGoPin').onclick = () => {
         sendPrompt(tab.goPrompt, { interrupt: true });
       };
+    } else if (tab.kind === 'linux_edit') {
+      prev.innerHTML = `
+        <div class="card-header" style="gap:6px;flex-wrap:wrap">
+          <span class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(tab.path || tab.title)}</span>
+          <div style="display:inline-flex;gap:4px;flex-shrink:0">
+            <button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 Save</button>
+            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇</a>
+            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk" title="Mention file in chat">💬</button>
+          </div>
+        </div>
+        <textarea class="ws-edit-area" id="wsLinuxEditor" spellcheck="false"></textarea>
+      `;
+      const ed = $('wsLinuxEditor');
+      ed.value = tab.content || '';
+      const doSave = async () => {
+        const btn = $('btnWsLinuxSave');
+        if (btn) btn.textContent = 'Saving...';
+        try {
+          const r = await api('/ui/linux/fs/write', {
+            method: 'POST',
+            body: JSON.stringify({ path: tab.path, content: ed.value }),
+          });
+          tab.content = ed.value;
+          if (btn) btn.textContent = r.ok ? '✓ Saved' : 'Error';
+          setTimeout(() => { if ($('btnWsLinuxSave')) $('btnWsLinuxSave').textContent = '💾 Save'; }, 1400);
+        } catch (_) {
+          if (btn) btn.textContent = 'Error';
+        }
+      };
+      $('btnWsLinuxSave').onclick = doSave;
+      ed.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+          ev.preventDefault();
+          doSave();
+        } else if (ev.key === 'Tab') {
+          ev.preventDefault();
+          const s = ed.selectionStart, e = ed.selectionEnd;
+          ed.value = ed.value.slice(0, s) + '  ' + ed.value.slice(e);
+          ed.selectionStart = ed.selectionEnd = s + 2;
+        }
+      });
+      $('btnWsLinuxAsk').onclick = () => {
+        chatInput.value = (chatInput.value ? chatInput.value + ' ' : '') + `\`${tab.path}\` `;
+        chatInput.focus();
+      };
+    } else if (tab.kind === 'port_preview') {
+      const baseSrc = `/proxy/${tab.port}${tab.subPath || '/'}`;
+      prev.innerHTML = `
+        <div style="display:flex;gap:6px;align-items:center">
+          <span class="pill info" style="font-size:11px;flex-shrink:0">:${tab.port}</span>
+          <input class="field" id="wsPortPathInput" value="${esc(tab.subPath || '/')}" style="padding:5px 8px;font-size:12px;font-family:var(--font-mono);flex:1" />
+          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsPortReload">↻</button>
+          <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="${esc(baseSrc)}" target="_blank" title="Open in new tab">↗</a>
+        </div>
+        <iframe id="wsPortFrame" src="${esc(baseSrc)}" style="flex:1;min-height:0;width:100%;border:1px solid var(--border);border-radius:10px;background:#fff"></iframe>
+      `;
+      const reloadPort = () => {
+        let sp = ($('wsPortPathInput')?.value || '/').trim();
+        if (!sp.startsWith('/')) sp = '/' + sp;
+        tab.subPath = sp;
+        const fr = $('wsPortFrame');
+        if (fr) fr.src = `/proxy/${tab.port}${sp}`;
+      };
+      $('btnWsPortReload').onclick = reloadPort;
+      $('wsPortPathInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') reloadPort(); });
     } else {
       prev.innerHTML = `
         <div class="card-header">
@@ -3834,7 +4095,7 @@
         }
       }
       wsTabs.push(tabDef);
-      const maxTabs = isMobile ? 4 : 7;
+      const maxTabs = isMobile ? 5 : 8;
       if (wsTabs.length > maxTabs) {
         const idx = wsTabs.findIndex((t) => !t.pinned);
         if (idx >= 0) wsTabs.splice(idx, 1);
@@ -3860,7 +4121,93 @@
   async function loadWsFiles() {
     const list = $('wsFilesList');
     if (!list) return;
+    $('btnFilesModeLinux')?.classList.toggle('cyan', wsFilesMode === 'linux');
+    $('btnFilesModeLinux')?.classList.toggle('outline', wsFilesMode !== 'linux');
+    $('btnFilesModeJs')?.classList.toggle('cyan', wsFilesMode === 'js');
+    $('btnFilesModeJs')?.classList.toggle('outline', wsFilesMode !== 'js');
+    const isLinux = wsFilesMode === 'linux';
+    ['btnWsLinuxUp', 'btnWsLinuxHome', 'btnWsLinuxNew', 'btnWsLinuxUpload', 'wsLinuxPathBar'].forEach((id) => {
+      if ($(id)) $(id).style.display = isLinux ? '' : 'none';
+    });
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
+    if (isLinux) {
+      try {
+        const res = await api(`/ui/linux/fs/list?path=${encodeURIComponent(wsLinuxCurPath || '')}`);
+        if (!res || !res.ok) {
+          list.innerHTML = `<p class="muted" style="color:var(--amber)">${esc(res?.error || 'Linux VM unavailable (open Terminal or switch to JS Libs)')}</p>`;
+          return;
+        }
+        wsLinuxCurPath = res.path || '';
+        wsLinuxParentPath = res.parent || '/';
+        if ($('wsLinuxPathBar')) $('wsLinuxPathBar').textContent = wsLinuxCurPath;
+        const entries = res.entries || [];
+        if (!entries.length) {
+          list.innerHTML = `<p class="muted">(empty directory)</p>`;
+          return;
+        }
+        list.innerHTML = entries.map((e) => `
+          <div class="ws-file-item" data-lpath="${esc(e.path)}" data-ldir="${e.is_dir ? '1' : '0'}" data-lname="${esc(e.name)}">
+            <div style="min-width:0;flex:1">
+              <div style="font-family:var(--font-mono);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.is_dir ? '📁' : '📄'} ${esc(e.name)}</div>
+            </div>
+            <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
+              ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
+              <button class="icon-btn ghost" style="width:24px;height:24px;font-size:11px" data-ldel="${esc(e.path)}" title="Delete">✕</button>
+            </div>
+          </div>
+        `).join('');
+        list.querySelectorAll('[data-lpath]').forEach((el) => {
+          el.onclick = async (ev) => {
+            if (ev.target.dataset.ldel) {
+              ev.stopPropagation();
+              if (!confirm(`Delete ${ev.target.dataset.ldel}?`)) return;
+              await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ev.target.dataset.ldel }) });
+              loadWsFiles();
+              return;
+            }
+            const p = el.dataset.lpath;
+            const name = el.dataset.lname || p.split('/').pop();
+            if (el.dataset.ldir === '1') {
+              wsLinuxCurPath = p;
+              loadWsFiles();
+              return;
+            }
+            const r = await api(`/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
+            if (!r || !r.ok) {
+              alert(r?.error || 'Cannot read file');
+              return;
+            }
+            if (r.binary) {
+              if ((r.mime || '').startsWith('image/')) {
+                openWorkspaceTab({
+                  id: `lf_${p}`,
+                  title: `🖼 ${name}`,
+                  subtitle: p,
+                  kind: 'image',
+                  url: `data:${r.mime};base64,${r.data_b64}`,
+                  downloadUrl: `/ui/linux/fs/download?path=${encodeURIComponent(p)}`,
+                  downloadName: name,
+                });
+              } else {
+                window.open(`/ui/linux/fs/download?path=${encodeURIComponent(p)}`, '_blank');
+              }
+            } else {
+              openWorkspaceTab({
+                id: `lf_${p}`,
+                title: `📝 ${name}`,
+                name,
+                path: p,
+                kind: 'linux_edit',
+                content: r.content || '',
+              });
+            }
+          };
+        });
+      } catch (err) {
+        list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(err.message || err)}</p>`;
+      }
+      return;
+    }
     try {
       const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
       const parsed = JSON.parse(r.text || '{}');
@@ -3897,6 +4244,179 @@
     }
   }
   $('btnRefreshWsFiles').addEventListener('click', loadWsFiles);
+  $('btnFilesModeLinux')?.addEventListener('click', () => { wsFilesMode = 'linux'; loadWsFiles(); });
+  $('btnFilesModeJs')?.addEventListener('click', () => { wsFilesMode = 'js'; loadWsFiles(); });
+  $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadWsFiles(); } });
+  $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadWsFiles(); });
+  $('btnWsLinuxNew')?.addEventListener('click', async () => {
+    const fn = prompt('New file name (in current directory):', 'script.py');
+    if (!fn || !fn.trim()) return;
+    const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
+    const full = `${base}/${fn.trim()}`;
+    await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, content: '' }) });
+    loadWsFiles();
+    openWorkspaceTab({ id: `lf_${full}`, title: `📝 ${fn.trim()}`, name: fn.trim(), path: full, kind: 'linux_edit', content: '' });
+  });
+  $('btnWsLinuxUpload')?.addEventListener('click', () => $('wsLinuxUploadInput')?.click());
+  $('wsLinuxUploadInput')?.addEventListener('change', async (ev) => {
+    const f = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { alert('Max upload size to VM is 10 MB'); return; }
+    const b64 = await new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve(String(rd.result || '').split(',')[1] || '');
+      rd.onerror = reject;
+      rd.readAsDataURL(f);
+    });
+    const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
+    const full = `${base}/${f.name}`;
+    const r = await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, data_b64: b64 }) });
+    if (!r?.ok) alert(r?.error || 'Upload failed');
+    loadWsFiles();
+  });
+  $('btnOpenPortPreview')?.addEventListener('click', () => {
+    const pStr = prompt('Enter Linux VM local port to preview (e.g. 8000, 3000, 5173, 8501):', '8000');
+    if (!pStr) return;
+    const port = parseInt(pStr.trim(), 10);
+    if (!port || port < 1024 || port > 65535) { alert('Port must be between 1024 and 65535'); return; }
+    openWorkspaceTab({
+      id: `port_${port}`,
+      title: `🌐 :${port}`,
+      kind: 'port_preview',
+      port,
+      subPath: '/',
+    });
+  });
+
+  /* Live Camera & Remote Android Screen View */
+  function stopLiveLoop() {
+    if (wsLiveTimer) { clearTimeout(wsLiveTimer); wsLiveTimer = null; }
+  }
+  async function captureLiveFrame() {
+    if (wsLiveBusy) return;
+    wsLiveBusy = true;
+    const hint = $('wsLiveHint');
+    const img = $('wsLiveImg');
+    if (hint && img && img.style.display === 'none') hint.textContent = 'Capturing...';
+    try {
+      const toolName = wsLiveMode === 'camera' ? 'camera_capture' : 'screen_capture';
+      const args = wsLiveMode === 'camera' ? { camera: wsLiveCamera } : {};
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: toolName, arguments: args }) });
+      if (r && r.image_base64_jpeg) {
+        img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;
+        img.style.display = 'block';
+        if (hint) hint.style.display = 'none';
+      } else if (hint) {
+        hint.style.display = '';
+        hint.textContent = r?.text || 'Capture unavailable';
+      }
+    } catch (e) {
+      if (hint) { hint.style.display = ''; hint.textContent = e?.message || 'Capture failed'; }
+    } finally {
+      wsLiveBusy = false;
+    }
+  }
+  function startLiveLoop() {
+    stopLiveLoop();
+    const tick = async () => {
+      if (!wsLiveAuto || !mapOpen || activeWsTab !== 'live') return;
+      await captureLiveFrame();
+      if (wsLiveAuto && mapOpen && activeWsTab === 'live') {
+        wsLiveTimer = setTimeout(tick, 2200);
+      }
+    };
+    tick();
+  }
+  function syncLiveModeUi() {
+    const isCam = wsLiveMode === 'camera';
+    $('btnLiveModeCam')?.classList.toggle('cyan', isCam);
+    $('btnLiveModeCam')?.classList.toggle('outline', !isCam);
+    $('btnLiveModeScr')?.classList.toggle('cyan', !isCam);
+    $('btnLiveModeScr')?.classList.toggle('outline', isCam);
+    if ($('btnLiveCamFlip')) $('btnLiveCamFlip').style.display = isCam ? '' : 'none';
+    if ($('wsLiveScreenControls')) $('wsLiveScreenControls').style.display = isCam ? 'none' : 'flex';
+  }
+  $('btnLiveModeCam')?.addEventListener('click', () => { wsLiveMode = 'camera'; syncLiveModeUi(); captureLiveFrame(); });
+  $('btnLiveModeScr')?.addEventListener('click', () => { wsLiveMode = 'screen'; syncLiveModeUi(); captureLiveFrame(); });
+  $('btnLiveCamFlip')?.addEventListener('click', () => {
+    wsLiveCamera = wsLiveCamera === 'back' ? 'front' : 'back';
+    $('btnLiveCamFlip').textContent = wsLiveCamera === 'back' ? '🔄 Back' : '🔄 Front';
+    captureLiveFrame();
+  });
+  $('btnLiveSnap')?.addEventListener('click', captureLiveFrame);
+  $('btnLiveAuto')?.addEventListener('click', () => {
+    wsLiveAuto = !wsLiveAuto;
+    $('btnLiveAuto').textContent = wsLiveAuto ? 'Auto: ON' : 'Auto: OFF';
+    $('btnLiveAuto').classList.toggle('emerald', wsLiveAuto);
+    $('btnLiveAuto').classList.toggle('outline', !wsLiveAuto);
+    if (wsLiveAuto) startLiveLoop();
+    else stopLiveLoop();
+  });
+  $('btnLiveScrBack')?.addEventListener('click', async () => {
+    await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_back', arguments: {} }) });
+    setTimeout(captureLiveFrame, 450);
+  });
+  $('btnLiveScrHome')?.addEventListener('click', async () => {
+    await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_home', arguments: {} }) });
+    setTimeout(captureLiveFrame, 450);
+  });
+  (() => {
+    const img = $('wsLiveImg');
+    const stage = $('wsLiveStage');
+    if (!img || !stage) return;
+    let downPt = null;
+    img.addEventListener('pointerdown', (ev) => {
+      if (wsLiveMode !== 'screen') return;
+      const rect = img.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      downPt = {
+        x: (ev.clientX - rect.left) / rect.width,
+        y: (ev.clientY - rect.top) / rect.height,
+        cx: ev.clientX,
+        cy: ev.clientY,
+      };
+    });
+    img.addEventListener('pointerup', async (ev) => {
+      if (wsLiveMode !== 'screen' || !downPt) return;
+      const rect = img.getBoundingClientRect();
+      const srect = stage.getBoundingClientRect();
+      const upX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const upY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      const dist = Math.hypot(ev.clientX - downPt.cx, ev.clientY - downPt.cy);
+      const dot = document.createElement('div');
+      dot.className = 'ws-live-tap-dot';
+      dot.style.left = `${ev.clientX - srect.left}px`;
+      dot.style.top = `${ev.clientY - srect.top}px`;
+      stage.appendChild(dot);
+      setTimeout(() => dot.remove(), 500);
+      const natW = img.naturalWidth || 1080;
+      const natH = img.naturalHeight || 2400;
+      const startPt = downPt;
+      downPt = null;
+      if (dist > 36) {
+        await api('/tool', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'screen_swipe',
+            arguments: {
+              x1: Math.round(startPt.x * natW), y1: Math.round(startPt.y * natH),
+              x2: Math.round(upX * natW), y2: Math.round(upY * natH), duration_ms: 280,
+            },
+          }),
+        });
+      } else {
+        await api('/tool', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'screen_tap',
+            arguments: { x: Math.round(upX * natW), y: Math.round(upY * natH) },
+          }),
+        });
+      }
+      setTimeout(captureLiveFrame, 450);
+    });
+  })();
 
   function setMapOpen(next) {
     mapOpen = !!next;
@@ -3908,6 +4428,7 @@
       renderWsActiveBody();
     } else {
       xtermPollActive = false;
+      stopLiveLoop();
       if (window.innerWidth < 900) {
         // On mobile, dispose all ephemeral preview tabs & DOM immediately on close to free memory
         for (let i = wsTabs.length - 1; i >= 0; i--) {
@@ -4079,7 +4600,18 @@
     ]) : '';
     const sig = sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + (document.body.dataset.theme || 'dark') + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}`).join('|');
     if (sig === lastEntriesSig) return;
+    const isInitialLoad = lastEntriesSig === null;
     lastEntriesSig = sig;
+    if (!isInitialLoad && autoTtsEnabled && entries.length) {
+      const lastE = entries[entries.length - 1];
+      if (lastE.role === 'ASSISTANT' && lastE.id !== lastSpokenEntryId && (lastE.text || '').trim()) {
+        lastSpokenEntryId = lastE.id;
+        speakReplyText(lastE.text);
+      }
+    } else if (entries.length) {
+      const lastA = [...entries].reverse().find((e) => e.role === 'ASSISTANT');
+      if (lastA) lastSpokenEntryId = lastA.id;
+    }
 
     const list = $('chatList');
     const nearBottom = (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
@@ -4738,11 +5270,101 @@
     chatInput.style.height = 'auto';
   });
 
-  /* Programs Tab */
+  /* Voice Mode: Browser STT + Auto-TTS */
+  let autoTtsEnabled = false;
+  let lastSpokenEntryId = null;
+  let voiceRecog = null;
+  let voiceListening = false;
+  try { autoTtsEnabled = localStorage.getItem('methings_auto_tts') === '1'; } catch (_) {}
+  function syncAutoTtsBtn() {
+    $('btnAutoTts')?.classList.toggle('tts-on', autoTtsEnabled);
+  }
+  syncAutoTtsBtn();
+  function speakReplyText(rawText) {
+    const clean = String(rawText || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\[\[MEDIA_ATTACHMENT:[\s\S]*?\]\]/g, ' ')
+      .replace(/\[\[SETTINGS_CARD:[\s\S]*?\]\]/g, ' ')
+      .replace(/[#*_`>|~]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 600);
+    if (!clean) return;
+    if (window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(clean);
+        u.lang = currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+        window.speechSynthesis.speak(u);
+        return;
+      } catch (_) {}
+    }
+    api('/tool', { method: 'POST', body: JSON.stringify({ name: 'tts_speak', arguments: { text: clean } }) }).catch(() => {});
+  }
+  $('btnAutoTts')?.addEventListener('click', () => {
+    autoTtsEnabled = !autoTtsEnabled;
+    try { localStorage.setItem('methings_auto_tts', autoTtsEnabled ? '1' : '0'); } catch (_) {}
+    syncAutoTtsBtn();
+    if (!autoTtsEnabled && window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+  });
+  $('btnVoiceMic')?.addEventListener('click', () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      alert('Speech recognition is not supported in this browser.');
+      return;
+    }
+    if (voiceListening && voiceRecog) {
+      try { voiceRecog.stop(); } catch (_) {}
+      return;
+    }
+    voiceRecog = new SR();
+    voiceRecog.lang = currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+    voiceRecog.interimResults = true;
+    voiceRecog.continuous = false;
+    const baseText = chatInput.value ? chatInput.value + ' ' : '';
+    let finalTranscript = '';
+    voiceRecog.onstart = () => {
+      voiceListening = true;
+      $('btnVoiceMic')?.classList.add('voice-active');
+    };
+    voiceRecog.onresult = (ev) => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0]?.transcript || '';
+        if (ev.results[i].isFinal) finalTranscript += t;
+        else interim += t;
+      }
+      chatInput.value = (baseText + finalTranscript + interim).trimStart();
+      chatInput.style.height = 'auto';
+      chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    };
+    voiceRecog.onerror = () => {
+      voiceListening = false;
+      $('btnVoiceMic')?.classList.remove('voice-active');
+    };
+    voiceRecog.onend = () => {
+      voiceListening = false;
+      $('btnVoiceMic')?.classList.remove('voice-active');
+      if (finalTranscript.trim() && autoTtsEnabled) {
+        sendPrompt();
+      }
+    };
+    try { voiceRecog.start(); } catch (_) {}
+  });
+
+  /* Programs, Event Triggers & Interactive HTML Apps Tab */
   async function loadPrograms(force = false) {
-    const data = await api('/programs');
+    const [data, trgData, appData] = await Promise.all([
+      api('/programs').catch(() => ({ programs: [] })),
+      api('/ui/triggers').catch(() => ({ triggers: [] })),
+      api('/ui/apps').catch(() => ({ apps: [] })),
+    ]);
     const progs = data.programs || [];
-    const sig = JSON.stringify(progs);
+    const triggers = trgData.triggers || [];
+    const apps = appData.apps || [];
+    const sig = JSON.stringify({ progs, triggers, apps });
     if (!force && sig === lastProgramsSig) return;
     lastProgramsSig = sig;
 
@@ -4774,8 +5396,115 @@
             <button class="icon-btn" data-pdel="${esc(p.id)}" title="${esc(tr('delete'))}">✕</button>
           </div>
         </div>
-      `).join('')}
+      `).join('') || `<p class="muted" style="font-size:12.5px">No scheduled programs yet.</p>`}
+
+      <div class="card-header" style="margin-top:16px">
+        <div>
+          <div class="section-label">Event-Driven Automation</div>
+          <div class="card-title">⚡ Event Triggers (${triggers.length})</div>
+        </div>
+        <button class="btn cyan" style="padding:7px 12px;font-size:12px" id="btnAddTrigger">＋ Add</button>
+      </div>
+      ${triggers.map((t) => `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">${esc(t.name)}</div>
+              <div class="muted" style="font-family:var(--font-mono);font-size:11.5px">${esc(t.event)} → ${esc(t.action_type)} · fired ${t.fire_count || 0}×</div>
+            </div>
+            <span class="pill ${t.enabled ? 'ok' : 'warn'}">${t.enabled ? 'ON' : 'OFF'}</span>
+          </div>
+          ${t.action_payload ? `<div class="muted" style="font-size:12px">${esc(t.action_payload)}</div>` : ''}
+          <div class="btn-row">
+            <button class="btn outline grow" data-ttog="${esc(t.id)}" data-ten="${!t.enabled}">${t.enabled ? 'Disable' : 'Enable'}</button>
+            <button class="icon-btn" data-tdel="${esc(t.id)}" title="Delete">✕</button>
+          </div>
+        </div>
+      `).join('') || `<p class="muted" style="font-size:12.5px">No event triggers yet (notification, battery, Wi-Fi, power, USB).</p>`}
+
+      <div class="card-header" style="margin-top:16px">
+        <div>
+          <div class="section-label">Agent-Built UIs</div>
+          <div class="card-title">🎨 Interactive HTML Apps (${apps.length})</div>
+        </div>
+      </div>
+      ${apps.map((a) => `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">${esc(a.title || a.id)}</div>
+              <div class="muted" style="font-family:var(--font-mono);font-size:11px">/apps/${esc(a.id)} · ${Math.round((a.bytes || 0) / 102.4) / 10} KB</div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn cyan grow" data-ashow="${esc(a.id)}">▶ Launch</button>
+            <button class="icon-btn" data-adel="${esc(a.id)}" title="Delete">✕</button>
+          </div>
+        </div>
+      `).join('') || `<p class="muted" style="font-size:12.5px">No HTML apps yet — ask the agent to build one with <code>ui_app_create</code>!</p>`}
     `;
+
+    $('btnAddTrigger').onclick = () => {
+      openModal(`
+        <h3>Add Event Trigger</h3>
+        <input class="field" id="ntName" placeholder="Trigger name (e.g. Low battery alert)" />
+        <select class="field" id="ntEvent">
+          <option value="notification">notification</option>
+          <option value="battery_low">battery_low</option>
+          <option value="power_connected">power_connected</option>
+          <option value="power_disconnected">power_disconnected</option>
+          <option value="wifi_connected">wifi_connected</option>
+          <option value="wifi_disconnected">wifi_disconnected</option>
+          <option value="usb_attached">usb_attached</option>
+          <option value="usb_detached">usb_detached</option>
+        </select>
+        <div class="btn-row">
+          <select class="field" id="ntAction">
+            <option value="prompt">Run Agent Prompt</option>
+            <option value="notify">Send Notification</option>
+          </select>
+          <input class="field" id="ntThresh" type="number" value="20" style="width:90px" title="Battery % threshold" />
+        </div>
+        <textarea class="field" id="ntPayload" rows="3" placeholder="Prompt or notification message..."></textarea>
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn cyan grow" id="ntSave">${esc(tr('save'))}</button>
+        </div>
+      `);
+      $('ntSave').onclick = async () => {
+        const name = $('ntName').value.trim() || 'Trigger';
+        const payload = $('ntPayload').value.trim();
+        await api('/ui/triggers', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            event: $('ntEvent').value,
+            action_type: $('ntAction').value,
+            threshold_pct: Number($('ntThresh').value) || 20,
+            action_payload: payload,
+            enabled: true,
+          }),
+        });
+        closeModal();
+        loadPrograms(true);
+      };
+    };
+    wrap.querySelectorAll('[data-ttog]').forEach((b) => b.onclick = async () => {
+      await api('/ui/triggers/toggle', { method: 'POST', body: JSON.stringify({ id: b.dataset.ttog, enabled: b.dataset.ten === 'true' }) });
+      loadPrograms(true);
+    });
+    wrap.querySelectorAll('[data-tdel]').forEach((b) => b.onclick = async () => {
+      await api(`/ui/triggers?id=${encodeURIComponent(b.dataset.tdel)}`, { method: 'DELETE' });
+      loadPrograms(true);
+    });
+    wrap.querySelectorAll('[data-ashow]').forEach((b) => b.onclick = async () => {
+      await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: b.dataset.ashow, fullscreen: true }) });
+      pollOnce();
+    });
+    wrap.querySelectorAll('[data-adel]').forEach((b) => b.onclick = async () => {
+      await api(`/ui/apps?id=${encodeURIComponent(b.dataset.adel)}`, { method: 'DELETE' });
+      loadPrograms(true);
+    });
 
     $('btnAddProg').onclick = () => {
       openModal(`

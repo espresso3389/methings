@@ -160,6 +160,53 @@ class AgentRunner(
         refreshSessionList()
     }
 
+    fun renameSession(id: String, newTitle: String): Boolean {
+        val clean = newTitle.trim().take(80)
+        if (clean.isEmpty()) return false
+        if (id == _activeSessionId.value) {
+            _activeSessionTitle.value = clean
+            persistActiveSession()
+            return true
+        }
+        val loaded = sessionStore.loadSession(id) ?: return false
+        sessionStore.saveSession(loaded.copy(title = clean, updatedAtMs = System.currentTimeMillis()))
+        refreshSessionList()
+        return true
+    }
+
+    fun searchSessions(query: String, limit: Int = 30): org.json.JSONArray {
+        val q = query.trim().lowercase()
+        val results = org.json.JSONArray()
+        if (q.isEmpty()) return results
+        persistActiveSession()
+        val summaries = sessionStore.listSummaries()
+        for (sum in summaries) {
+            if (results.length() >= limit) break
+            val sess = sessionStore.loadSession(sum.id) ?: continue
+            for (e in sess.entries.asReversed()) {
+                if (results.length() >= limit) break
+                val txt = e.text
+                val idx = txt.lowercase().indexOf(q)
+                if (idx >= 0) {
+                    val start = (idx - 40).coerceAtLeast(0)
+                    val end = (idx + q.length + 80).coerceAtMost(txt.length)
+                    val snippet = (if (start > 0) "…" else "") +
+                        txt.substring(start, end).replace('\n', ' ') +
+                        (if (end < txt.length) "…" else "")
+                    results.put(JSONObject().apply {
+                        put("session_id", sess.id)
+                        put("session_title", sess.title)
+                        put("entry_id", e.id)
+                        put("role", e.role.name)
+                        put("sender", e.sender ?: e.role.name)
+                        put("snippet", snippet)
+                    })
+                }
+            }
+        }
+        return results
+    }
+
     fun exportSessionJson(id: String = _activeSessionId.value): String? {
         if (id == _activeSessionId.value) {
             persistActiveSession()

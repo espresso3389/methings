@@ -407,7 +407,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                     j != null &&
                     (!j.optBoolean("pty_support", false) ||
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
-                        j.optInt("me_cli_version", 0) < 2)
+                        j.optInt("me_cli_version", 0) < 2 ||
+                        !j.optBoolean("fs_proxy_support", false))
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -520,7 +521,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 2")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 2") && hb.contains("\"fs_proxy_support\": true")) {
                     return true
                 }
             }
@@ -545,10 +546,13 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 #!/usr/bin/env python3
 import base64
 import fcntl
+import http.client
 import json
+import mimetypes
 import os
 import pty
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -869,6 +873,74 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "rfc2217_proxy_port": RFC2217_PROXY_PORT,
                 "pty_support": True,
                 "me_cli_version": ME_CLI_VERSION,
+                "fs_proxy_support": True,
+            })
+        if parsed.path == "/fs/list":
+            qs = urllib.parse.parse_qs(parsed.query)
+            home = os.path.expanduser("~")
+            raw_p = (qs.get("path") or [home])[0] or home
+            if raw_p.startswith("~"):
+                raw_p = os.path.expanduser(raw_p)
+            target = os.path.realpath(raw_p)
+            if not os.path.isdir(target):
+                return self._send_json(404, {"ok": False, "error": "not_a_directory", "path": target})
+            entries = []
+            try:
+                for name in os.listdir(target):
+                    full = os.path.join(target, name)
+                    try:
+                        st = os.stat(full)
+                        is_dir = os.path.isdir(full)
+                        entries.append({
+                            "name": name,
+                            "path": full,
+                            "is_dir": is_dir,
+                            "size": 0 if is_dir else st.st_size,
+                            "mtime": int(st.st_mtime),
+                        })
+                    except Exception:
+                        pass
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+            entries.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+            parent = os.path.dirname(target) if target != "/" else "/"
+            return self._send_json(200, {
+                "ok": True,
+                "path": target,
+                "home": home,
+                "parent": parent,
+                "entries": entries[:400],
+            })
+        if parsed.path == "/fs/read":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_p = (qs.get("path") or [""])[0]
+            if not raw_p:
+                return self._send_json(400, {"ok": False, "error": "missing_path"})
+            if raw_p.startswith("~"):
+                raw_p = os.path.expanduser(raw_p)
+            target = os.path.realpath(raw_p)
+            if not os.path.isfile(target):
+                return self._send_json(404, {"ok": False, "error": "file_not_found"})
+            sz = os.path.getsize(target)
+            if sz > 8 * 1024 * 1024:
+                return self._send_json(413, {"ok": False, "error": "file_too_large", "size": sz})
+            raw = open(target, "rb").read()
+            mime = mimetypes.guess_type(target)[0] or "application/octet-stream"
+            force_bin = (qs.get("binary") or ["0"])[0] == "1"
+            is_bin = force_bin or (b"\x00" in raw[:8192]) or mime.startswith(("image/", "audio/", "video/", "application/pdf", "application/zip"))
+            if not is_bin:
+                try:
+                    txt = raw.decode("utf-8")
+                    return self._send_json(200, {
+                        "ok": True, "path": target, "name": os.path.basename(target),
+                        "size": sz, "mime": mime, "binary": False, "content": txt,
+                    })
+                except UnicodeDecodeError:
+                    is_bin = True
+            return self._send_json(200, {
+                "ok": True, "path": target, "name": os.path.basename(target),
+                "size": sz, "mime": mime, "binary": True,
+                "data_b64": base64.b64encode(raw).decode("ascii"),
             })
         if parsed.path == "/pty/poll":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -934,6 +1006,80 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 if sess:
                     sess.close()
                 return self._send_json(200, {"ok": True})
+            if parsed.path == "/fs/write":
+                req = self._read_json()
+                raw_p = req.get("path", "")
+                if not raw_p:
+                    return self._send_json(400, {"ok": False, "error": "missing_path"})
+                if raw_p.startswith("~"):
+                    raw_p = os.path.expanduser(raw_p)
+                target = os.path.abspath(raw_p)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if "data_b64" in req and req["data_b64"] is not None:
+                    raw = base64.b64decode(req["data_b64"])
+                else:
+                    raw = (req.get("content") or "").encode("utf-8")
+                with open(target, "wb") as f:
+                    f.write(raw)
+                return self._send_json(200, {"ok": True, "path": target, "size": len(raw)})
+            if parsed.path == "/fs/mkdir":
+                req = self._read_json()
+                raw_p = req.get("path", "")
+                if not raw_p:
+                    return self._send_json(400, {"ok": False, "error": "missing_path"})
+                if raw_p.startswith("~"):
+                    raw_p = os.path.expanduser(raw_p)
+                target = os.path.abspath(raw_p)
+                os.makedirs(target, exist_ok=True)
+                return self._send_json(200, {"ok": True, "path": target})
+            if parsed.path == "/fs/delete":
+                req = self._read_json()
+                raw_p = req.get("path", "")
+                if not raw_p:
+                    return self._send_json(400, {"ok": False, "error": "missing_path"})
+                if raw_p.startswith("~"):
+                    raw_p = os.path.expanduser(raw_p)
+                target = os.path.realpath(raw_p)
+                home = os.path.realpath(os.path.expanduser("~"))
+                if target in ("/", home, "/root", "/home", "/etc", "/usr", "/var"):
+                    return self._send_json(403, {"ok": False, "error": "protected_path"})
+                if os.path.isdir(target):
+                    shutil.rmtree(target)
+                elif os.path.exists(target):
+                    os.remove(target)
+                return self._send_json(200, {"ok": True, "path": target})
+            if parsed.path == "/vmproxy":
+                req = self._read_json()
+                port = int(req.get("port") or 0)
+                if port < 1024 or port > 65535 or port in (RUNNER_PORT, PROXY_PORT, HOST_PORT):
+                    return self._send_json(400, {"ok": False, "error": "invalid_port"})
+                method = (req.get("method") or "GET").upper()
+                sub_path = req.get("path") or "/"
+                if not sub_path.startswith("/"):
+                    sub_path = "/" + sub_path
+                body_b64 = req.get("body_b64") or ""
+                body_bytes = base64.b64decode(body_b64) if body_b64 else None
+                hdrs = {}
+                if req.get("content_type"):
+                    hdrs["Content-Type"] = req["content_type"]
+                if req.get("accept"):
+                    hdrs["Accept"] = req["accept"]
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
+                try:
+                    conn.request(method, sub_path, body=body_bytes, headers=hdrs)
+                    resp = conn.getresponse()
+                    data = resp.read(8 * 1024 * 1024)
+                    ct = resp.getheader("Content-Type") or "application/octet-stream"
+                    loc = resp.getheader("Location") or ""
+                    return self._send_json(200, {
+                        "ok": True,
+                        "status": resp.status,
+                        "content_type": ct,
+                        "location": loc,
+                        "body_b64": base64.b64encode(data).decode("ascii"),
+                    })
+                finally:
+                    conn.close()
             if parsed.path != "/exec":
                 return self._send_json(404, {"error": "not_found"})
             req = self._read_json()

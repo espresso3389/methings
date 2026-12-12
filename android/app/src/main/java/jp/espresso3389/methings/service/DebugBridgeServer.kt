@@ -263,6 +263,10 @@ class DebugBridgeServer(
                 jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Remote Relay can only be started or extended directly on the device.").toString())
             } else if (method == "POST" && path == "/ui/upload") {
                 handleBinaryUpload(input, contentLength, query, contentTypeHeader)
+            } else if (method == "GET" && path == "/ui/linux/fs/download") {
+                handleLinuxFsDownload(query)
+            } else if (path.startsWith("/proxy/")) {
+                handleVmPortProxy(method, path, query, contentTypeHeader, input, contentLength)
             } else {
                 val bodyStr = if (contentLength > 0 && contentLength <= 8 * 1024 * 1024) {
                     val buf = ByteArray(contentLength)
@@ -759,6 +763,20 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).put("deleted", id).toString()
                 }
 
+                method == "POST" && path == "/sessions/rename" -> {
+                    val req = JSONObject(body)
+                    val id = req.optString("id", "").ifBlank { app.agentRunner.activeSessionId.value }
+                    val title = req.optString("title", "")
+                    val ok = app.agentRunner.renameSession(id, title)
+                    (if (ok) 200 else 400) to JSONObject().put("ok", ok).put("id", id).put("title", title.trim()).toString()
+                }
+
+                method == "GET" && path == "/sessions/search" -> {
+                    val q = query["q"] ?: ""
+                    val arr = app.agentRunner.searchSessions(q, limit = 40)
+                    200 to JSONObject().put("ok", true).put("query", q).put("count", arr.length()).put("results", arr).toString()
+                }
+
                 method == "GET" && path == "/memory" -> {
                     val arr = JSONArray()
                     for (m in app.memoryStore.items.value) {
@@ -1184,6 +1202,63 @@ class DebugBridgeServer(
 
                 method == "POST" && path == "/ui/term/close" -> {
                     app.termuxBootstrap.avfTermRequest("POST", "/pty/close", body.ifBlank { "{}" })
+                }
+
+                method == "GET" && path == "/ui/linux/fs/list" -> {
+                    val p = java.net.URLEncoder.encode(query["path"] ?: "", "UTF-8")
+                    app.termuxBootstrap.avfTermRequest("GET", "/fs/list?path=$p", null)
+                }
+
+                method == "GET" && path == "/ui/linux/fs/read" -> {
+                    val p = java.net.URLEncoder.encode(query["path"] ?: "", "UTF-8")
+                    app.termuxBootstrap.avfTermRequest("GET", "/fs/read?path=$p", null)
+                }
+
+                method == "POST" && path == "/ui/linux/fs/write" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/fs/write", body.ifBlank { "{}" })
+                }
+
+                method == "POST" && path == "/ui/linux/fs/mkdir" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/fs/mkdir", body.ifBlank { "{}" })
+                }
+
+                method == "POST" && path == "/ui/linux/fs/delete" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/fs/delete", body.ifBlank { "{}" })
+                }
+
+                method == "GET" && path == "/ui/triggers" -> {
+                    200 to app.triggerEngine.listJson().toString()
+                }
+
+                method == "POST" && path == "/ui/triggers" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val res = app.triggerEngine.addRule(req)
+                    (if (res.optBoolean("ok")) 200 else 400) to res.toString()
+                }
+
+                method == "POST" && path == "/ui/triggers/toggle" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val id = req.optString("id", "")
+                    val en = req.optBoolean("enabled", true)
+                    val res = app.triggerEngine.setEnabled(id, en)
+                    (if (res.optBoolean("ok")) 200 else 404) to res.toString()
+                }
+
+                method == "DELETE" && path == "/ui/triggers" -> {
+                    val id = query["id"] ?: ""
+                    val res = app.triggerEngine.removeRule(id)
+                    200 to res.toString()
+                }
+
+                method == "DELETE" && path == "/ui/apps" -> {
+                    val safeId = sanitizeAppId(query["id"] ?: "")
+                    val dir = webAppsDir()
+                    val f = File(dir, "$safeId.html")
+                    val m = File(dir, "$safeId.meta.json")
+                    val ok = f.delete()
+                    m.delete()
+                    if (activeWebApp?.optString("id") == safeId) activeWebApp = null
+                    200 to JSONObject().put("ok", ok).put("id", safeId).toString()
                 }
 
                 method == "GET" && path == "/ui/apps" -> {
@@ -2330,6 +2405,92 @@ class DebugBridgeServer(
             put("usb_devices", app.usbSerial.listDevices().size)
             put("memories_count", app.memoryStore.items.value.size)
             put("programs_count", app.programEngine.programs.value.size)
+        }
+    }
+
+    private fun handleLinuxFsDownload(query: Map<String, String>): HttpResp {
+        val rawPath = query["path"]?.trim().orEmpty()
+        if (rawPath.isEmpty()) return jsonResp(400, JSONObject().put("error", "missing path").toString())
+        val enc = java.net.URLEncoder.encode(rawPath, "UTF-8")
+        val (code, body) = app.termuxBootstrap.avfTermRequest("GET", "/fs/read?binary=1&path=$enc", null)
+        if (code != 200) return jsonResp(code, body)
+        return try {
+            val j = JSONObject(body)
+            val b64 = j.optString("data_b64", "")
+            val mime = j.optString("mime", "application/octet-stream")
+            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            HttpResp(200, mime, bytes)
+        } catch (e: Exception) {
+            jsonResp(500, JSONObject().put("error", e.message ?: "decode error").toString())
+        }
+    }
+
+    private fun handleVmPortProxy(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        contentTypeHeader: String,
+        input: BufferedInputStream,
+        contentLength: Int,
+    ): HttpResp {
+        val rest = path.removePrefix("/proxy/")
+        val slash = rest.indexOf('/')
+        val portStr = if (slash >= 0) rest.substring(0, slash) else rest
+        val port = portStr.toIntOrNull()
+            ?: return jsonResp(400, JSONObject().put("error", "invalid port").toString())
+        if (port !in 1024..65535) {
+            return jsonResp(400, JSONObject().put("error", "port out of range (1024-65535)").toString())
+        }
+        val subPathBase = if (slash >= 0) rest.substring(slash) else "/"
+        val qs = if (query.isEmpty()) "" else "?" + query.entries.joinToString("&") { (k, v) ->
+            "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
+        }
+        val subPath = subPathBase + qs
+        val reqBytes = if (contentLength in 1..(8 * 1024 * 1024)) {
+            val buf = ByteArray(contentLength)
+            var read = 0
+            while (read < contentLength) {
+                val n = input.read(buf, read, contentLength - read)
+                if (n <= 0) break
+                read += n
+            }
+            buf.copyOf(read)
+        } else ByteArray(0)
+
+        val payload = JSONObject().apply {
+            put("method", method)
+            put("port", port)
+            put("path", subPath)
+            if (contentTypeHeader.isNotBlank()) put("content_type", contentTypeHeader)
+            if (reqBytes.isNotEmpty()) {
+                put("body_b64", android.util.Base64.encodeToString(reqBytes, android.util.Base64.NO_WRAP))
+            }
+        }
+        val (code, body) = app.termuxBootstrap.avfTermRequest("POST", "/vmproxy", payload.toString())
+        if (code != 200) {
+            val htmlErr = "<!doctype html><html><body style='background:#0b0f19;color:#e2e8f0;font-family:system-ui;padding:24px'><h3>Port $port unreachable</h3><pre style='color:#fca5a5;white-space:pre-wrap'>${body.replace("<", "&lt;")}</pre></body></html>"
+            return HttpResp(502, "text/html; charset=utf-8", htmlErr.toByteArray(StandardCharsets.UTF_8))
+        }
+        return try {
+            val j = JSONObject(body)
+            val st = j.optInt("status", 200)
+            val ct = j.optString("content_type", "application/octet-stream")
+            val rawBytes = android.util.Base64.decode(j.optString("body_b64", ""), android.util.Base64.DEFAULT)
+            val outBytes = if (ct.lowercase().contains("text/html")) {
+                var html = String(rawBytes, StandardCharsets.UTF_8)
+                val baseTag = "<base href=\"/proxy/$port/\">"
+                if (!html.contains("<base ", ignoreCase = true)) {
+                    html = if (html.contains("<head>", ignoreCase = true)) {
+                        html.replaceFirst(Regex("<head>", RegexOption.IGNORE_CASE), "<head>$baseTag")
+                    } else {
+                        baseTag + html
+                    }
+                }
+                html.toByteArray(StandardCharsets.UTF_8)
+            } else rawBytes
+            HttpResp(st, ct, outBytes)
+        } catch (e: Exception) {
+            jsonResp(502, JSONObject().put("error", e.message ?: "proxy error").toString())
         }
     }
 
