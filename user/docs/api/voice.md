@@ -17,7 +17,7 @@ Common options include `language` (BCP 47, defaults to the device locale), `on_d
 ## Output
 
 - `tts_voices({"language":"ja"})` lists voices with `name`, `language`, `installed` and `network_required`. Omit the language to list all voices.
-- `tts_speak({"text":"Hello.","language":"en-US","rate":1.1,"pitch":1.0,"wait":true})` waits for Android's playback completion callback. Without `wait`, `queued` only means Android accepted the request. Set `voice` to a listed name to select it explicitly. Rate and pitch range from 0.5 to 2.0. Playback timeout defaults to 60000 ms and accepts 1000-120000.
+- `tts_speak({"text":"Hello.","language":"en-US","rate":1.1,"pitch":1.0,"wait":true})` waits for Android's playback completion callback. Without `wait`, `queued` only means Android accepted the request. Set `voice` to a listed name to select it explicitly. Rate ranges from 0.5 to 4.0 and pitch ranges from 0.5 to 2.0. Playback timeout defaults to 60000 ms and accepts 1000-120000.
 - For streaming output, submit complete clauses in order. The first call replaces current audio. Use `enqueue:true` for each following chunk, then `enqueue:true, wait:true` for the final chunk. Keep at most 32 pending utterances. `tts_stop({})` stops playback and releases pending waiters. During a spoken voice-chat reply this also ends voice mode.
 
 ## Hands-free chat
