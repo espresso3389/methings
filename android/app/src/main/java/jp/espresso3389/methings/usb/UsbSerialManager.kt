@@ -5,10 +5,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbConfiguration
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Base64
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
 import com.hoho.android.usbserial.driver.Ch34xSerialDriver
@@ -28,6 +32,49 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
+data class UsbInterfaceSummary(
+    val id: Int,
+    val alternateSetting: Int,
+    val interfaceClass: Int,
+    val interfaceSubclass: Int,
+    val interfaceProtocol: Int,
+    val endpointCount: Int,
+    val name: String?,
+)
+
+data class UsbConfigSummary(
+    val index: Int,
+    val id: Int,
+    val name: String?,
+    val isCdcEcm: Boolean,
+    val isCdcNcm: Boolean,
+    val isRndis: Boolean,
+    val interfaces: List<UsbInterfaceSummary>,
+)
+
+data class NetInterfaceSnapshot(
+    val name: String,
+    val isUp: Boolean,
+    val addresses: List<String>,
+)
+
+data class UsbConfigSwitchResult(
+    val deviceId: Int,
+    val deviceName: String,
+    val vendorId: Int,
+    val productId: Int,
+    val productName: String?,
+    val setConfigurationOk: Boolean,
+    val selectedConfigId: Int,
+    val selectedConfigIndex: Int,
+    val selectedConfigName: String?,
+    val isCdcEcm: Boolean,
+    val isCdcNcm: Boolean,
+    val networkInterfacesBefore: List<NetInterfaceSnapshot>,
+    val networkInterfacesAfter: List<NetInterfaceSnapshot>,
+    val newInterfaces: List<NetInterfaceSnapshot>,
+)
+
 data class UsbDeviceSummary(
     val deviceId: Int,
     val deviceName: String,
@@ -37,7 +84,38 @@ data class UsbDeviceSummary(
     val manufacturerName: String?,
     val driverName: String?,
     val hasPermission: Boolean,
+    val configurationCount: Int = 0,
+    val configurations: List<UsbConfigSummary> = emptyList(),
 )
+
+internal object UsbConfigClassifier {
+    fun isCdcEcm(interfaces: List<UsbInterfaceSummary>): Boolean =
+        interfaces.any { it.interfaceClass == 2 && it.interfaceSubclass == 6 }
+
+    fun isCdcNcm(interfaces: List<UsbInterfaceSummary>): Boolean =
+        interfaces.any { it.interfaceClass == 2 && it.interfaceSubclass == 13 }
+
+    fun isRndis(interfaces: List<UsbInterfaceSummary>): Boolean =
+        interfaces.any {
+            (it.interfaceClass == 224 && it.interfaceSubclass == 1 && it.interfaceProtocol == 3) ||
+                (it.interfaceClass == 2 && it.interfaceSubclass == 2 && it.interfaceProtocol == 0xff)
+        }
+
+    fun selectConfig(
+        configs: List<UsbConfigSummary>,
+        configId: Int?,
+        preferCdcEcm: Boolean,
+    ): UsbConfigSummary? {
+        if (configs.isEmpty()) return null
+        if (configId != null) {
+            return configs.firstOrNull { it.id == configId }
+        }
+        if (preferCdcEcm) {
+            return configs.firstOrNull { it.isCdcEcm } ?: configs.firstOrNull { it.isCdcNcm }
+        }
+        return configs.firstOrNull()
+    }
+}
 
 data class SerialConnectionState(
     val connected: Boolean = false,
@@ -127,6 +205,7 @@ class UsbSerialManager(private val context: Context) : SerialTransport {
     fun listDevices(): List<UsbDeviceSummary> {
         return usbManager.deviceList.values.map { dev ->
             val driver = probeDriver(dev)
+            val configs = inspectConfigurations(dev)
             UsbDeviceSummary(
                 deviceId = dev.deviceId,
                 deviceName = dev.deviceName,
@@ -136,15 +215,169 @@ class UsbSerialManager(private val context: Context) : SerialTransport {
                 manufacturerName = dev.manufacturerName,
                 driverName = driver?.javaClass?.simpleName,
                 hasPermission = usbManager.hasPermission(dev),
+                configurationCount = configs.size,
+                configurations = configs,
             )
         }
     }
 
+    private fun inspectConfigurations(device: UsbDevice): List<UsbConfigSummary> {
+        val out = ArrayList<UsbConfigSummary>(device.configurationCount)
+        for (cIdx in 0 until device.configurationCount) {
+            val cfg: UsbConfiguration = device.getConfiguration(cIdx)
+            val ifs = ArrayList<UsbInterfaceSummary>(cfg.interfaceCount)
+            for (iIdx in 0 until cfg.interfaceCount) {
+                val iface = cfg.getInterface(iIdx)
+                ifs.add(
+                    UsbInterfaceSummary(
+                        id = iface.id,
+                        alternateSetting = iface.alternateSetting,
+                        interfaceClass = iface.interfaceClass,
+                        interfaceSubclass = iface.interfaceSubclass,
+                        interfaceProtocol = iface.interfaceProtocol,
+                        endpointCount = iface.endpointCount,
+                        name = iface.name,
+                    )
+                )
+            }
+            out.add(
+                UsbConfigSummary(
+                    index = cIdx,
+                    id = cfg.id,
+                    name = cfg.name,
+                    isCdcEcm = UsbConfigClassifier.isCdcEcm(ifs),
+                    isCdcNcm = UsbConfigClassifier.isCdcNcm(ifs),
+                    isRndis = UsbConfigClassifier.isRndis(ifs),
+                    interfaces = ifs,
+                )
+            )
+        }
+        return out
+    }
+
+    fun listNetworkInterfaces(): List<NetInterfaceSnapshot> {
+        val result = ArrayList<NetInterfaceSnapshot>()
+        runCatching {
+            val en = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (en.hasMoreElements()) {
+                val ni = en.nextElement()
+                val addrs = ArrayList<String>()
+                val ia = ni.inetAddresses
+                while (ia.hasMoreElements()) {
+                    val addr = ia.nextElement()
+                    val host = addr.hostAddress ?: continue
+                    if (addr is Inet4Address || !host.startsWith("fe80")) {
+                        addrs.add(host)
+                    } else {
+                        addrs.add(host)
+                    }
+                }
+                result.add(
+                    NetInterfaceSnapshot(
+                        name = ni.name,
+                        isUp = runCatching { ni.isUp }.getOrDefault(false),
+                        addresses = addrs,
+                    )
+                )
+            }
+        }
+        return result.sortedBy { it.name }
+    }
+
+    /**
+     * Switch a multi-configuration USB device (e.g. Config 1 RNDIS -> Config 2 CDC-ECM) via
+     * Android's UsbDeviceConnection.setConfiguration() (USBDEVFS_SETCONFIGURATION), then release
+     * the connection so kernel class drivers (such as cdc_ether) can probe and bind if available.
+     */
+    suspend fun setConfiguration(
+        deviceId: Int? = null,
+        configId: Int? = null,
+        preferCdcEcm: Boolean = true,
+        waitAfterMs: Long = 1500L,
+        permissionTimeoutMs: Long = 20_000L,
+    ): Result<UsbConfigSwitchResult> {
+        val candidates = usbManager.deviceList.values.toList()
+        val device = if (deviceId != null) {
+            candidates.firstOrNull { it.deviceId == deviceId }
+        } else {
+            candidates.firstOrNull { it.configurationCount > 1 } ?: candidates.firstOrNull()
+        } ?: return Result.failure(IllegalStateException("No USB device connected"))
+
+        val configs = inspectConfigurations(device)
+        val targetSummary = UsbConfigClassifier.selectConfig(configs, configId, preferCdcEcm)
+            ?: return Result.failure(
+                IllegalStateException(
+                    if (configId != null) {
+                        "USB configuration id=$configId not found (available: ${configs.map { it.id }})"
+                    } else {
+                        "No matching CDC-ECM/NCM configuration found on ${device.productName ?: device.deviceName} (configs=${configs.size})"
+                    }
+                )
+            )
+        val targetConfig = device.getConfiguration(targetSummary.index)
+
+        if (!usbManager.hasPermission(device)) {
+            val granted = requestUsbPermission(device, permissionTimeoutMs)
+            if (!granted) {
+                return Result.failure(IllegalStateException("USB permission denied or timed out"))
+            }
+        }
+
+        // Release any active serial connection before reconfiguring the device.
+        close()
+
+        val beforeIfs = listNetworkInterfaces()
+        val beforeNames = beforeIfs.map { it.name }.toSet()
+
+        val connection = usbManager.openDevice(device)
+            ?: return Result.failure(IllegalStateException("Failed to open USB device connection"))
+
+        val setOk = try {
+            connection.setConfiguration(targetConfig)
+        } finally {
+            // Close immediately so kernel drivers (e.g. cdc_ether) are free to bind the interfaces.
+            runCatching { connection.close() }
+        }
+
+        val clampedWait = waitAfterMs.coerceIn(0L, 5000L)
+        var afterIfs = listNetworkInterfaces()
+        if (clampedWait > 0L) {
+            val deadline = System.currentTimeMillis() + clampedWait
+            while (System.currentTimeMillis() < deadline) {
+                delay(250L)
+                afterIfs = listNetworkInterfaces()
+                val appeared = afterIfs.filter { it.name !in beforeNames }
+                if (appeared.any { it.addresses.isNotEmpty() }) break
+            }
+        }
+        val newIfs = afterIfs.filter { it.name !in beforeNames }
+
+        return Result.success(
+            UsbConfigSwitchResult(
+                deviceId = device.deviceId,
+                deviceName = device.deviceName,
+                vendorId = device.vendorId,
+                productId = device.productId,
+                productName = device.productName,
+                setConfigurationOk = setOk,
+                selectedConfigId = targetSummary.id,
+                selectedConfigIndex = targetSummary.index,
+                selectedConfigName = targetSummary.name,
+                isCdcEcm = targetSummary.isCdcEcm,
+                isCdcNcm = targetSummary.isCdcNcm,
+                networkInterfacesBefore = beforeIfs,
+                networkInterfacesAfter = afterIfs,
+                newInterfaces = newIfs,
+            )
+        )
+    }
+
     private fun probeDriver(device: UsbDevice): UsbSerialDriver? {
         prober.probeDevice(device)?.let { return it }
-        // Fallback: if device exposes a CDC-ACM communication interface, try CdcAcmSerialDriver
+        // Fallback: only treat CDC-ACM (class=2, subclass=2) as serial; avoid misclassifying CDC-ECM (subclass=6).
         for (i in 0 until device.interfaceCount) {
-            if (device.getInterface(i).interfaceClass == android.hardware.usb.UsbConstants.USB_CLASS_COMM) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass == UsbConstants.USB_CLASS_COMM && iface.interfaceSubclass == 2) {
                 return CdcAcmSerialDriver(device)
             }
         }

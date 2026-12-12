@@ -750,8 +750,18 @@ class ToolRegistry(
         // --- USB Serial (M5Stack / ESP32 / Arduino / Generic) ---
         tool(
             "serial_list",
-            "List connected USB devices and detected USB-Serial drivers (CP210x, CH34x/CH9102, FTDI, ESP32 CDC-ACM).",
+            "List connected USB devices, their USB configurations (including CDC-ECM/NCM/RNDIS detection), and detected USB-Serial drivers (CP210x, CH34x/CH9102, FTDI, ESP32 CDC-ACM).",
             obj(),
+        ),
+        tool(
+            "usb_set_configuration",
+            "Switch the active USB configuration of a multi-configuration USB device (e.g. from Config 1 RNDIS to Config 2 CDC-ECM) via Android UsbDeviceConnection.setConfiguration, then release the connection so kernel drivers (such as cdc_ether) can bind and report before/after network interfaces.",
+            obj(
+                "device_id" to prop("integer", "Optional USB device_id from serial_list. Omit to auto-select the first multi-configuration USB device."),
+                "config_id" to prop("integer", "Optional USB bConfigurationValue (e.g. 2). Omit with prefer_cdc_ecm=true to auto-select the CDC-ECM/NCM configuration."),
+                "prefer_cdc_ecm" to prop("boolean", "Auto-select a CDC-ECM or CDC-NCM configuration when config_id is omitted (default true)."),
+                "wait_after_ms" to prop("integer", "Milliseconds to wait for kernel network interface binding after switching (default 1500, max 5000)."),
+            ),
         ),
         tool(
             "serial_open",
@@ -1708,6 +1718,30 @@ class ToolRegistry(
                     val devices = usbSerial.listDevices()
                     val arr = JSONArray()
                     for (d in devices) {
+                        val cfgArr = JSONArray()
+                        for (c in d.configurations) {
+                            val ifArr = JSONArray()
+                            for (iface in c.interfaces) {
+                                ifArr.put(JSONObject().apply {
+                                    put("id", iface.id)
+                                    put("alt", iface.alternateSetting)
+                                    put("class", iface.interfaceClass)
+                                    put("subclass", iface.interfaceSubclass)
+                                    put("protocol", iface.interfaceProtocol)
+                                    put("endpoints", iface.endpointCount)
+                                    if (!iface.name.isNullOrBlank()) put("name", iface.name)
+                                })
+                            }
+                            cfgArr.put(JSONObject().apply {
+                                put("index", c.index)
+                                put("id", c.id)
+                                put("name", c.name ?: "")
+                                put("is_cdc_ecm", c.isCdcEcm)
+                                put("is_cdc_ncm", c.isCdcNcm)
+                                put("is_rndis", c.isRndis)
+                                put("interfaces", ifArr)
+                            })
+                        }
                         arr.put(JSONObject().apply {
                             put("device_id", d.deviceId)
                             put("device_name", d.deviceName)
@@ -1717,9 +1751,59 @@ class ToolRegistry(
                             put("manufacturer", d.manufacturerName ?: "")
                             put("driver", d.driverName ?: "unsupported")
                             put("has_permission", d.hasPermission)
+                            put("configuration_count", d.configurationCount)
+                            put("configurations", cfgArr)
                         })
                     }
                     ok(call, JSONObject().put("count", devices.size).put("devices", arr).toString())
+                }
+
+                "usb_set_configuration" -> {
+                    val deviceId = if (args.has("device_id")) args.optInt("device_id") else null
+                    val configId = if (args.has("config_id")) args.optInt("config_id") else null
+                    val preferCdcEcm = args.optBoolean("prefer_cdc_ecm", true)
+                    val waitAfterMs = args.optLong("wait_after_ms", 1500L)
+                    val res = usbSerial.setConfiguration(
+                        deviceId = deviceId,
+                        configId = configId,
+                        preferCdcEcm = preferCdcEcm,
+                        waitAfterMs = waitAfterMs,
+                    )
+                    res.fold(
+                        onSuccess = { r ->
+                            fun toNetArr(list: List<jp.espresso3389.methings.usb.NetInterfaceSnapshot>): JSONArray {
+                                val a = JSONArray()
+                                for (n in list) {
+                                    a.put(JSONObject().apply {
+                                        put("name", n.name)
+                                        put("is_up", n.isUp)
+                                        put("addresses", JSONArray(n.addresses))
+                                    })
+                                }
+                                return a
+                            }
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("ok", r.setConfigurationOk)
+                                    .put("set_configuration_ok", r.setConfigurationOk)
+                                    .put("device_id", r.deviceId)
+                                    .put("device_name", r.deviceName)
+                                    .put("vid", "0x${r.vendorId.toString(16)}")
+                                    .put("pid", "0x${r.productId.toString(16)}")
+                                    .put("product_name", r.productName ?: "")
+                                    .put("selected_config_id", r.selectedConfigId)
+                                    .put("selected_config_index", r.selectedConfigIndex)
+                                    .put("selected_config_name", r.selectedConfigName ?: "")
+                                    .put("is_cdc_ecm", r.isCdcEcm)
+                                    .put("is_cdc_ncm", r.isCdcNcm)
+                                    .put("new_interfaces", toNetArr(r.newInterfaces))
+                                    .put("network_interfaces_after", toNetArr(r.networkInterfacesAfter))
+                                    .toString()
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Failed to switch USB configuration") }
+                    )
                 }
 
                 "serial_open" -> {

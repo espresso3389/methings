@@ -17,6 +17,9 @@
           <button class="btn outline grow" id="uScan">${esc(tr('scan'))}</button>
           <button class="btn ${isOpen ? 'amber' : 'emerald'} grow" id="uToggle">${isOpen ? esc(tr('disconnect')) : esc(tr('connect_115200'))}</button>
         </div>
+        <div class="btn-row" style="margin-top:8px">
+          <button class="btn outline grow" id="uSwitchEcm">Switch CDC-ECM</button>
+        </div>
       </div>
       <div class="card">
         <div class="section-label">MicroPython REPL</div>
@@ -27,6 +30,12 @@
     `;
     $('uScan').onclick = async () => {
       const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'serial_list', arguments: {} }) });
+      usbOutput = r.text || JSON.stringify(r);
+      $('usbTerm').textContent = usbOutput;
+    };
+    $('uSwitchEcm').onclick = async () => {
+      $('usbTerm').textContent = 'Switching USB configuration to CDC-ECM...';
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'usb_set_configuration', arguments: { prefer_cdc_ecm: true } }) });
       usbOutput = r.text || JSON.stringify(r);
       $('usbTerm').textContent = usbOutput;
     };
