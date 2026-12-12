@@ -1383,6 +1383,77 @@
     /* Hide bottom navigation while mobile soft keyboard is open so composer sits flush above keyboard */
     body.kb-open .bottom-nav { display: none !important; }
     body.kb-open .composer-wrap { padding-bottom: 6px; }
+    /* App OTA Update card */
+    .ota-ver-card {
+      padding: 10px 11px;
+      border-radius: 10px;
+      background: rgba(13, 17, 24, 0.85);
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .ota-ver-card.has-upd {
+      border-color: rgba(34, 211, 238, 0.4);
+      background: linear-gradient(135deg, rgba(34, 211, 238, 0.08), rgba(16, 185, 129, 0.04));
+    }
+    .ota-ver-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ota-ver-box { display: flex; flex-direction: column; min-width: 0; }
+    .ota-ver-cap { font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; color: var(--ink-dim); text-transform: uppercase; }
+    .ota-ver-cur { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; color: var(--ink-dim); }
+    .ota-ver-arrow { font-size: 15px; font-weight: 800; color: var(--cyan); padding: 0 2px; flex-shrink: 0; }
+    .ota-ver-new { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; font-weight: 800; color: var(--cyan); }
+    .ota-ver-new.ok { color: var(--green); }
+    .ota-ver-size { margin-left: auto; font-size: 10.5px; color: var(--ink-dim); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; }
+    .ota-ver-notes {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 11.5px;
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .ota-ver-notes-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 3px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ink-dim);
+      letter-spacing: 0.04em;
+    }
+    .ota-prog-box {
+      background: rgba(13, 17, 24, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 11px;
+      margin-bottom: 10px;
+    }
+    .ota-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px; }
+    .ota-step {
+      text-align: center;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 4px 2px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--ink-dim);
+      border: 1px solid transparent;
+    }
+    .ota-step.done { background: rgba(16, 185, 129, 0.14); color: var(--green); border-color: rgba(16, 185, 129, 0.3); }
+    .ota-step.active { background: rgba(34, 211, 238, 0.18); color: var(--cyan); border-color: rgba(34, 211, 238, 0.5); }
+    .ota-step.active.amber { background: rgba(245, 158, 11, 0.18); color: var(--amber); border-color: rgba(245, 158, 11, 0.5); }
+    .ota-meta { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; margin-bottom: 6px; gap: 8px; }
+    .ota-meta-text { color: var(--ink); font-weight: 600; }
+    .ota-meta-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--cyan); font-weight: 700; font-size: 11.5px; white-space: nowrap; }
+    .ota-err-box {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-size: 11.5px;
+      margin-bottom: 10px;
+    }
   </style>
 </head>
 <body>
@@ -1787,6 +1858,43 @@
       upd_fail: 'Update failed: {err}',
       upd_already_latest: 'Already up to date.',
       upd_up_to_date_btn: 'Up to Date',
+      ota_card_title: 'App Update',
+      ota_pill_avail: 'Update available',
+      ota_pill_latest: 'Up to date',
+      ota_pill_checking: 'Checking...',
+      ota_pill_dl: 'Downloading {pct}%',
+      ota_pill_verify: 'Verifying...',
+      ota_pill_install: 'Installing',
+      ota_pill_restart: 'Restarting',
+      ota_pill_err: 'Failed',
+      ota_cap_cur: 'Current',
+      ota_cap_new: 'Update to',
+      ota_cap_cur_only: 'Current version',
+      ota_notes_label: 'Release notes',
+      ota_latest_mark: '✓ Up to date',
+      ota_step1_idle: '1. Download',
+      ota_step1_act: '1. Downloading',
+      ota_step1_done: '✓ Downloaded',
+      ota_step2_idle: '2. Verify',
+      ota_step2_act: '2. Verifying',
+      ota_step2_done: '✓ Verified',
+      ota_step3_idle: '3. Install',
+      ota_step3_act: '3. Installing',
+      ota_step3_done: '✓ Installed',
+      ota_step4_idle: '4. Restart',
+      ota_step4_act: '4. Restarting',
+      ota_msg_checking: 'Checking latest release...',
+      ota_msg_dl: 'Downloading APK...',
+      ota_msg_verify: 'Verifying APK checksum...',
+      ota_msg_install_adb: 'Installing silently via ADB...',
+      ota_msg_install_ui: 'Opening Android installer...',
+      ota_msg_restart: 'Installed — restarting app automatically...',
+      ota_btn_update_adb: 'Auto-Update to {ver}',
+      ota_btn_update_ui: 'Install {ver}',
+      ota_btn_dl: 'Downloading {pct}%...',
+      ota_btn_verify: 'Verifying...',
+      ota_btn_install: 'Installing...',
+      ota_btn_restart: 'Restarting...',
       backend_termux: 'Termux',
       backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'Android Linux Terminal is not enabled on this device. Enable "Linux development environment" in Developer Options.',
@@ -2094,6 +2202,43 @@
       upd_fail: '更新失敗: {err}',
       upd_already_latest: 'すでに最新版です。',
       upd_up_to_date_btn: '最新版です',
+      ota_card_title: 'アプリのアップデート',
+      ota_pill_avail: '更新あり',
+      ota_pill_latest: '最新',
+      ota_pill_checking: '確認中...',
+      ota_pill_dl: 'ダウンロード {pct}%',
+      ota_pill_verify: '検証中...',
+      ota_pill_install: 'インストール中',
+      ota_pill_restart: '再起動中',
+      ota_pill_err: 'エラー',
+      ota_cap_cur: '現在',
+      ota_cap_new: 'アップデート先',
+      ota_cap_cur_only: '現在のバージョン',
+      ota_notes_label: '更新内容',
+      ota_latest_mark: '✓ 最新です',
+      ota_step1_idle: '1. 取得',
+      ota_step1_act: '1. 取得中',
+      ota_step1_done: '✓ 取得済',
+      ota_step2_idle: '2. 検証',
+      ota_step2_act: '2. 検証中',
+      ota_step2_done: '✓ 検証済',
+      ota_step3_idle: '3. 導入',
+      ota_step3_act: '3. 導入中',
+      ota_step3_done: '✓ 導入済',
+      ota_step4_idle: '4. 再起動',
+      ota_step4_act: '4. 再起動',
+      ota_msg_checking: '最新リリースを確認中...',
+      ota_msg_dl: 'APK をダウンロード中...',
+      ota_msg_verify: 'APK を検証中 (SHA-256)...',
+      ota_msg_install_adb: 'ADB でインストール中...',
+      ota_msg_install_ui: 'Android インストーラを起動中...',
+      ota_msg_restart: '導入完了 — 自動再起動しています...',
+      ota_btn_update_adb: '{ver} に自動更新',
+      ota_btn_update_ui: '{ver} を導入',
+      ota_btn_dl: 'ダウンロード中 {pct}%...',
+      ota_btn_verify: '検証中...',
+      ota_btn_install: 'インストール中...',
+      ota_btn_restart: '再起動中...',
       backend_termux: 'Termux',
       backend_avf: 'Linux Terminal (AVF)',
       avf_not_inst: 'この端末では Android 標準 Linux Terminal が有効になっていません。開発者オプションで「Linux 開発環境」を ON にしてください。',
@@ -3841,7 +3986,8 @@
     const cf = st.cloudflare || { installed: false, running: false, busy: false, online: false, url: '', status_text: '', error: '' };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, cf, ac, ab, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ts, cf, ac, ab, ota, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode')) return;
     lastSettingsSig = sig;
@@ -4312,34 +4458,151 @@
         `).join('')}
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div class="section-label">App OTA Update &amp; Guide</div>
-            <div class="card-title">me.things v${esc(st.status.app_version || '2.0')}</div>
+      ${(() => {
+        const curVer = st.status.app_version || '2.0';
+        const phase = ota.phase || 'idle';
+        const otaBusy = !!ota.busy;
+        const hasUpd = !!(appUpdateInfo && appUpdateInfo.ok && appUpdateInfo.has_update);
+        const targetVer = (ota.target_version || (appUpdateInfo && appUpdateInfo.latest_version) || '').trim();
+        const shortTarget = targetVer.replace(/^2\.0\.0-/, '') || targetVer;
+        const showDiff = (hasUpd || otaBusy) && !!targetVer && targetVer !== curVer;
+        const sizeBytes = ota.total_bytes || (appUpdateInfo && appUpdateInfo.size_bytes) || 0;
+        const sizeMb = sizeBytes > 0 ? `${(sizeBytes / 1048576).toFixed(1)} MB` : '';
+        const dlMb = ota.downloaded_bytes > 0 ? `${(ota.downloaded_bytes / 1048576).toFixed(1)}` : '0.0';
+        const totMb = sizeBytes > 0 ? `${(sizeBytes / 1048576).toFixed(1)} MB` : '';
+        const pct = Math.max(0, Math.min(100, Number(ota.percent || 0)));
+
+        let pillText = `v${curVer}`;
+        let pillCls = 'info';
+        if (phase === 'checking') { pillText = tr('ota_pill_checking'); pillCls = 'info'; }
+        else if (phase === 'downloading') { pillText = tr('ota_pill_dl', { pct }); pillCls = 'info'; }
+        else if (phase === 'verifying') { pillText = tr('ota_pill_verify'); pillCls = 'info'; }
+        else if (phase === 'installing') { pillText = tr('ota_pill_install'); pillCls = 'warn'; }
+        else if (phase === 'restarting') { pillText = tr('ota_pill_restart'); pillCls = 'ok'; }
+        else if (phase === 'error') { pillText = tr('ota_pill_err'); pillCls = 'warn'; }
+        else if (hasUpd) { pillText = tr('ota_pill_avail'); pillCls = 'info'; }
+        else if (appUpdateInfo && appUpdateInfo.ok) { pillText = tr('ota_pill_latest'); pillCls = 'ok'; }
+
+        let progHtml = '';
+        if (otaBusy) {
+          const s1Cls = phase === 'checking' || phase === 'downloading' ? 'active' : 'done';
+          const s2Cls = phase === 'verifying' ? 'active' : (phase === 'installing' || phase === 'restarting' ? 'done' : '');
+          const s3Cls = phase === 'installing' ? 'active amber' : (phase === 'restarting' ? 'done' : '');
+          const s4Cls = phase === 'restarting' ? 'active' : '';
+          const s1Txt = s1Cls === 'done' ? tr('ota_step1_done') : (s1Cls === 'active' ? tr('ota_step1_act') : tr('ota_step1_idle'));
+          const s2Txt = s2Cls === 'done' ? tr('ota_step2_done') : (s2Cls === 'active' ? tr('ota_step2_act') : tr('ota_step2_idle'));
+          const s3Txt = s3Cls === 'done' ? tr('ota_step3_done') : (s3Cls.startsWith('active') ? tr('ota_step3_act') : tr('ota_step3_idle'));
+          const s4Txt = s4Cls === 'active' ? tr('ota_step4_act') : tr('ota_step4_idle');
+          let metaTxt = tr('ota_msg_checking');
+          let metaNum = ota.detail || '';
+          let barPct = 10;
+          let barStyle = '';
+          if (phase === 'downloading') {
+            metaTxt = tr('ota_msg_dl');
+            metaNum = totMb ? `${dlMb} / ${totMb} (${pct}%)` : `${pct}%`;
+            barPct = Math.max(4, pct);
+          } else if (phase === 'verifying') {
+            metaTxt = tr('ota_msg_verify');
+            metaNum = 'SHA-256';
+            barPct = 100;
+          } else if (phase === 'installing') {
+            metaTxt = ota.method === 'local_adb' ? tr('ota_msg_install_adb') : tr('ota_msg_install_ui');
+            metaNum = ota.detail || 'pm install -r';
+            barPct = 82;
+            barStyle = 'background:linear-gradient(90deg,#d97706,#fbbf24)';
+          } else if (phase === 'restarting') {
+            metaTxt = tr('ota_msg_restart');
+            metaNum = '100%';
+            barPct = 100;
+            barStyle = 'background:linear-gradient(90deg,#059669,#34d399)';
+          }
+          progHtml = `
+            <div class="ota-prog-box">
+              <div class="ota-steps">
+                <div class="ota-step ${s1Cls}">${esc(s1Txt)}</div>
+                <div class="ota-step ${s2Cls}">${esc(s2Txt)}</div>
+                <div class="ota-step ${s3Cls}">${esc(s3Txt)}</div>
+                <div class="ota-step ${s4Cls}">${esc(s4Txt)}</div>
+              </div>
+              <div class="ota-meta">
+                <span class="ota-meta-text">${esc(metaTxt)}</span>
+                <span class="ota-meta-num" style="${phase === 'installing' ? 'color:var(--amber)' : (phase === 'restarting' ? 'color:var(--green)' : '')}">${esc(metaNum)}</span>
+              </div>
+              <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${barPct}%;${barStyle}"></div></div>
+            </div>
+          `;
+        }
+
+        const errMsg = phase === 'error' && ota.error
+          ? ota.error
+          : (appUpdateInfo && appUpdateInfo.ok === false ? (appUpdateInfo.error || 'Update check failed') : '');
+
+        let installBtnCls = hasUpd ? (adb.ready ? 'cyan' : 'emerald') : 'outline';
+        let installBtnTxt = hasUpd
+          ? (adb.ready ? tr('ota_btn_update_adb', { ver: shortTarget }) : tr('ota_btn_update_ui', { ver: shortTarget }))
+          : (appUpdateInfo && appUpdateInfo.ok ? tr('upd_up_to_date_btn') : (adb.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn')));
+        if (phase === 'checking') { installBtnCls = 'outline'; installBtnTxt = tr('checking'); }
+        else if (phase === 'downloading') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_dl', { pct }); }
+        else if (phase === 'verifying') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_verify'); }
+        else if (phase === 'installing') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_install'); }
+        else if (phase === 'restarting') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_restart'); }
+
+        return `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="section-label">App OTA Update &amp; Guide</div>
+                <div class="card-title">${esc(tr('ota_card_title'))}</div>
+              </div>
+              <span class="pill ${pillCls}">${esc(pillText)}</span>
+            </div>
+            <div class="ota-ver-card ${showDiff ? 'has-upd' : ''}">
+              ${showDiff ? `
+                <div class="ota-ver-row">
+                  <div class="ota-ver-box">
+                    <span class="ota-ver-cap">${esc(tr('ota_cap_cur'))}</span>
+                    <span class="ota-ver-cur">v${esc(curVer)}</span>
+                  </div>
+                  <span class="ota-ver-arrow">→</span>
+                  <div class="ota-ver-box">
+                    <span class="ota-ver-cap">${esc(tr('ota_cap_new'))}</span>
+                    <span class="ota-ver-new">v${esc(targetVer)}</span>
+                  </div>
+                </div>
+                ${!otaBusy && appUpdateInfo && (appUpdateInfo.notes || sizeMb) ? `
+                  <div class="ota-ver-notes">
+                    <div class="ota-ver-notes-head">
+                      <span>${esc(tr('ota_notes_label'))}</span>
+                      ${sizeMb ? `<span class="ota-ver-size">${esc(sizeMb)}</span>` : ''}
+                    </div>
+                    ${appUpdateInfo.notes ? esc(appUpdateInfo.notes) : esc(adb.ready ? tr('app_ota_shizuku') : tr('app_ota_manual'))}
+                  </div>
+                ` : ''}
+              ` : `
+                <div class="ota-ver-row">
+                  <div class="ota-ver-box">
+                    <span class="ota-ver-cap">${esc(tr('ota_cap_cur_only'))}</span>
+                    <span class="ota-ver-new ok">v${esc(curVer)}</span>
+                  </div>
+                  ${appUpdateInfo && appUpdateInfo.ok ? `<span class="ota-ver-size" style="color:var(--green)">${esc(tr('ota_latest_mark'))}</span>` : ''}
+                </div>
+              `}
+            </div>
+            ${progHtml}
+            ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
+            <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
+              <button class="btn outline grow" id="btnAppUpdCheck" ${otaBusy ? 'disabled' : ''}>${esc(tr('check_updates'))}</button>
+              <button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy) ? 'disabled' : ''}>${esc(installBtnTxt)}</button>
+            </div>
+            ${otaBusy ? '' : `
+              <div class="btn-row">
+                <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
+                <button class="btn outline" data-bridge="openInstallPermission">${esc(tr('unknown_apps_btn'))}</button>
+              </div>
+            `}
           </div>
-          <span class="pill info">v${esc(st.status.app_version || '2.0')}</span>
-        </div>
-        <div id="appUpdStatus" class="muted" style="font-size:12px;margin-bottom:8px">
-          ${appUpdateInfo && appUpdateInfo.ok
-            ? (appUpdateInfo.has_update
-                ? `<strong style="color:var(--cyan)">${esc(tr('upd_new_ver', { ver: appUpdateInfo.latest_version }))}</strong>${appUpdateInfo.notes ? ` — ${esc(appUpdateInfo.notes)}` : ''}`
-                : esc(tr('upd_up_to_date', { cur: appUpdateInfo.current_version, lat: appUpdateInfo.latest_version })))
-            : (adb.ready ? esc(tr('app_ota_shizuku')) : esc(tr('app_ota_manual')))}
-        </div>
-        <div class="btn-row" style="margin-bottom:8px">
-          <button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>
-          <button class="btn ${appUpdateInfo?.has_update ? (adb.ready ? 'cyan' : 'emerald') : 'outline'} grow" id="btnAppUpdInstall" ${appUpdateInfo?.has_update ? '' : 'disabled'}>${
-            appUpdateInfo?.has_update
-              ? (adb.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn')))
-              : (appUpdateInfo?.ok ? esc(tr('upd_up_to_date_btn')) : (adb.ready ? esc(tr('app_ota_shizuku_btn')) : esc(tr('app_ota_install_btn'))))
-          }</button>
-        </div>
-        <div class="btn-row">
-          <button class="btn outline grow" id="btnWebGuide">${esc(tr('web_guide_btn'))}</button>
-          <button class="btn outline" data-bridge="openInstallPermission">${esc(tr('unknown_apps_btn'))}</button>
-        </div>
-      </div>
+        `;
+      })()}
     `;
 
     wrap.querySelectorAll('[data-set-lang]').forEach((b) => {
@@ -4395,24 +4658,18 @@
     if ($('btnAppUpdCheck')) $('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
     if ($('btnAppUpdInstall')) $('btnAppUpdInstall').onclick = async () => {
       const btn = $('btnAppUpdInstall');
-      const box = $('appUpdStatus');
-      const idleLabel = adb.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn');
-      btn.disabled = true; btn.textContent = tr('upd_dl_btn');
-      box.textContent = tr('upd_dl_status');
+      if (btn) { btn.disabled = true; btn.textContent = tr('checking'); }
       try {
-        const res = await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
-        if (!res.ok) {
-          box.textContent = tr('upd_fail', { err: res.error || 'unknown' });
-          btn.disabled = false; btn.textContent = idleLabel;
-        } else if (!res.installing) {
-          box.textContent = res.message || tr('upd_already_latest');
-          btn.disabled = false; btn.textContent = idleLabel;
-        } else {
-          box.innerHTML = `<strong style="color:var(--emerald)">${esc(tr('upd_restarting', { ver: res.target_version || '' }))}</strong>`;
-        }
+        await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
       } catch (e) {
-        box.textContent = tr('upd_started', { err: e.message });
+        if ($('appUpdStatus')) {
+          $('appUpdStatus').style.display = 'block';
+          $('appUpdStatus').className = 'ota-err-box';
+          $('appUpdStatus').textContent = tr('upd_fail', { err: e.message });
+        }
       }
+      lastSettingsSig = '';
+      pollOnce();
     };
 
     // Bind Remote Access actions

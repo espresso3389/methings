@@ -33,7 +33,50 @@ data class UpdateCheckResult(
     val hasUpdate: Boolean,
 )
 
+data class OtaProgressState(
+    val phase: String = "idle", // idle | checking | downloading | verifying | installing | restarting | error
+    val targetVersion: String = "",
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val percent: Int = 0,
+    val detail: String = "",
+    val method: String = "",
+    val error: String = "",
+)
+
 class AppUpdater(private val context: Context) {
+
+    @Volatile
+    private var otaState: OtaProgressState = OtaProgressState()
+
+    fun getState(): OtaProgressState = otaState
+
+    fun isBusy(): Boolean = otaState.phase in setOf("checking", "downloading", "verifying", "installing", "restarting")
+
+    fun setState(next: OtaProgressState) {
+        otaState = next
+    }
+
+    fun resetErrorIfNeeded() {
+        if (otaState.phase == "error") {
+            otaState = OtaProgressState()
+        }
+    }
+
+    fun getStatusJson(): JSONObject {
+        val s = otaState
+        return JSONObject().apply {
+            put("phase", s.phase)
+            put("busy", isBusy())
+            put("target_version", s.targetVersion)
+            put("downloaded_bytes", s.downloadedBytes)
+            put("total_bytes", s.totalBytes)
+            put("percent", s.percent)
+            put("detail", s.detail)
+            put("method", s.method)
+            put("error", s.error)
+        }
+    }
 
     companion object {
         fun parseManifest(jsonText: String): UpdateManifest {
@@ -102,7 +145,9 @@ class AppUpdater(private val context: Context) {
 
     suspend fun downloadApk(
         manifest: UpdateManifest,
-        onProgress: (percent: Int) -> Unit,
+        onByteProgress: ((downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit)? = null,
+        onVerifying: (() -> Unit)? = null,
+        onProgress: (percent: Int) -> Unit = {},
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -123,23 +168,28 @@ class AppUpdater(private val context: Context) {
                         val buf = ByteArray(16 * 1024)
                         var downloaded = 0L
                         var lastPct = -1
+                        var lastEmitMs = 0L
+                        onByteProgress?.invoke(0L, totalBytes, 0)
                         while (true) {
                             val read = input.read(buf)
                             if (read <= 0) break
                             output.write(buf, 0, read)
                             digest.update(buf, 0, read)
                             downloaded += read
-                            if (totalBytes > 0) {
-                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastPct) {
-                                    lastPct = pct
-                                    onProgress(pct)
-                                }
+                            val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+                            val now = System.currentTimeMillis()
+                            if (pct != lastPct || (now - lastEmitMs) >= 200L) {
+                                lastPct = pct
+                                lastEmitMs = now
+                                onProgress(pct)
+                                onByteProgress?.invoke(downloaded, totalBytes, pct)
                             }
                         }
+                        onByteProgress?.invoke(downloaded, if (totalBytes > 0) totalBytes else downloaded, 100)
                     }
                 }
 
+                onVerifying?.invoke()
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 if (manifest.sha256.isNotBlank() && actualSha != manifest.sha256.lowercase()) {
                     tmpFile.delete()

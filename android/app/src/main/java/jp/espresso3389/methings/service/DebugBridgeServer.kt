@@ -788,6 +788,7 @@ class DebugBridgeServer(
                     val res = runBlocking { app.appUpdater.checkForUpdate(baseUrl) }
                     res.fold(
                         onSuccess = { r ->
+                            app.appUpdater.resetErrorIfNeeded()
                             200 to JSONObject()
                                 .put("ok", true)
                                 .put("has_update", r.hasUpdate)
@@ -795,6 +796,7 @@ class DebugBridgeServer(
                                 .put("current_version_code", r.currentVersionCode)
                                 .put("latest_version", r.manifest.versionName)
                                 .put("latest_version_code", r.manifest.versionCode)
+                                .put("size_bytes", r.manifest.sizeBytes)
                                 .put("notes", r.manifest.notes)
                                 .put("published_at", r.manifest.publishedAt)
                                 .put("adb_ready", app.toolRegistry.localAdbController.isReady())
@@ -810,45 +812,142 @@ class DebugBridgeServer(
                     val req = if (body.isBlank()) JSONObject() else JSONObject(body)
                     val force = req.optBoolean("force", false)
                     val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
-                    val out = runBlocking {
-                        val check = app.appUpdater.checkForUpdate(baseUrl).getOrElse { ex ->
-                            return@runBlocking JSONObject().put("ok", false).put("error", "確認失敗: ${ex.message}")
-                        }
-                        if (!check.hasUpdate && !force) {
-                            return@runBlocking JSONObject()
-                                .put("ok", true)
-                                .put("installing", false)
-                                .put("has_update", false)
-                                .put("message", "すでに最新版 (v${check.currentVersionName}) です。")
-                        }
-                        val apkFile = app.appUpdater.downloadApk(check.manifest) {}.getOrElse { ex ->
-                            return@runBlocking JSONObject().put("ok", false).put("error", "ダウンロード/検証失敗: ${ex.message}")
-                        }
-                        if (app.toolRegistry.localAdbController.isReady()) {
-                            val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(apkFile)
-                            if (r.isSuccess) {
-                                JSONObject()
-                                    .put("ok", true)
-                                    .put("installing", true)
-                                    .put("method", "local_adb")
-                                    .put("target_version", check.manifest.versionName)
-                                    .put("message", r.getOrNull() ?: "更新を開始しました")
-                            } else {
-                                JSONObject().put("ok", false).put("error", r.exceptionOrNull()?.message ?: "ADB 更新失敗")
+                    if (app.appUpdater.isBusy()) {
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("installing", true)
+                            .put("already_running", true)
+                            .put("state", app.appUpdater.getStatusJson())
+                            .toString()
+                    } else {
+                        app.appUpdater.setState(
+                            jp.espresso3389.methings.update.OtaProgressState(
+                                phase = "checking",
+                                detail = "latest.json",
+                            )
+                        )
+                        bgScope.launch {
+                            val check = app.appUpdater.checkForUpdate(baseUrl).getOrElse { ex ->
+                                app.appUpdater.setState(
+                                    jp.espresso3389.methings.update.OtaProgressState(
+                                        phase = "error",
+                                        error = "確認失敗: ${ex.message}",
+                                    )
+                                )
+                                return@launch
                             }
-                        } else if (app.appUpdater.canInstallPackages()) {
-                            app.startActivity(app.appUpdater.createInstallIntent(apkFile))
-                            JSONObject()
-                                .put("ok", true)
-                                .put("installing", true)
-                                .put("method", "android_installer_ui")
-                                .put("target_version", check.manifest.versionName)
-                                .put("message", "インストーラを開きました (v${check.manifest.versionName})")
-                        } else {
-                            JSONObject().put("ok", false).put("error", "内蔵 Wireless ADB が未接続かつ「不明なアプリのインストール」が未許可です。")
+                            if (!check.hasUpdate && !force) {
+                                app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
+                                return@launch
+                            }
+                            val targetVer = check.manifest.versionName
+                            app.appUpdater.setState(
+                                jp.espresso3389.methings.update.OtaProgressState(
+                                    phase = "downloading",
+                                    targetVersion = targetVer,
+                                    downloadedBytes = 0L,
+                                    totalBytes = check.manifest.sizeBytes,
+                                    percent = 0,
+                                )
+                            )
+                            val apkFile = app.appUpdater.downloadApk(
+                                manifest = check.manifest,
+                                onByteProgress = { dl, tot, pct ->
+                                    app.appUpdater.setState(
+                                        jp.espresso3389.methings.update.OtaProgressState(
+                                            phase = "downloading",
+                                            targetVersion = targetVer,
+                                            downloadedBytes = dl,
+                                            totalBytes = tot,
+                                            percent = pct,
+                                        )
+                                    )
+                                },
+                                onVerifying = {
+                                    app.appUpdater.setState(
+                                        jp.espresso3389.methings.update.OtaProgressState(
+                                            phase = "verifying",
+                                            targetVersion = targetVer,
+                                            downloadedBytes = check.manifest.sizeBytes,
+                                            totalBytes = check.manifest.sizeBytes,
+                                            percent = 100,
+                                            detail = "SHA-256",
+                                        )
+                                    )
+                                },
+                            ).getOrElse { ex ->
+                                app.appUpdater.setState(
+                                    jp.espresso3389.methings.update.OtaProgressState(
+                                        phase = "error",
+                                        targetVersion = targetVer,
+                                        error = "ダウンロード/検証失敗: ${ex.message}",
+                                    )
+                                )
+                                return@launch
+                            }
+                            if (app.toolRegistry.localAdbController.isReady()) {
+                                app.appUpdater.setState(
+                                    jp.espresso3389.methings.update.OtaProgressState(
+                                        phase = "installing",
+                                        targetVersion = targetVer,
+                                        downloadedBytes = check.manifest.sizeBytes,
+                                        totalBytes = check.manifest.sizeBytes,
+                                        percent = 82,
+                                        detail = "pm install -r",
+                                        method = "local_adb",
+                                    )
+                                )
+                                val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(apkFile)
+                                if (r.isSuccess) {
+                                    app.appUpdater.setState(
+                                        jp.espresso3389.methings.update.OtaProgressState(
+                                            phase = "restarting",
+                                            targetVersion = targetVer,
+                                            downloadedBytes = check.manifest.sizeBytes,
+                                            totalBytes = check.manifest.sizeBytes,
+                                            percent = 100,
+                                            detail = "am start",
+                                            method = "local_adb",
+                                        )
+                                    )
+                                } else {
+                                    app.appUpdater.setState(
+                                        jp.espresso3389.methings.update.OtaProgressState(
+                                            phase = "error",
+                                            targetVersion = targetVer,
+                                            error = r.exceptionOrNull()?.message ?: "ADB 更新失敗",
+                                        )
+                                    )
+                                }
+                            } else if (app.appUpdater.canInstallPackages()) {
+                                app.appUpdater.setState(
+                                    jp.espresso3389.methings.update.OtaProgressState(
+                                        phase = "installing",
+                                        targetVersion = targetVer,
+                                        downloadedBytes = check.manifest.sizeBytes,
+                                        totalBytes = check.manifest.sizeBytes,
+                                        percent = 90,
+                                        detail = "Android Installer",
+                                        method = "android_installer_ui",
+                                    )
+                                )
+                                app.startActivity(app.appUpdater.createInstallIntent(apkFile))
+                            } else {
+                                app.appUpdater.setState(
+                                    jp.espresso3389.methings.update.OtaProgressState(
+                                        phase = "error",
+                                        targetVersion = targetVer,
+                                        error = "内蔵 Wireless ADB が未接続かつ「不明なアプリのインストール」が未許可です。",
+                                    )
+                                )
+                            }
                         }
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("installing", true)
+                            .put("state", app.appUpdater.getStatusJson())
+                            .toString()
                     }
-                    200 to out.toString()
                 }
 
                 method == "POST" && path == "/ui/tailscale/report" -> {
@@ -1324,6 +1423,7 @@ class DebugBridgeServer(
             put("cloudflare", app.cloudflareTunnelController.getStatusJson(accessToken))
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("auto_blocker", buildAutoBlockerJson())
+            put("app_update", app.appUpdater.getStatusJson())
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
         }
     }
