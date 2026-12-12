@@ -423,15 +423,15 @@ class UsbEcmL2Engine(
         }
 
         /**
-         * Derive a locally-administered unicast host MAC distinct from the USB device MAC.
+         * Per USB CDC-ECM 1.2 spec (5.2.3.1), iMACAddress in the Ethernet Networking Functional
+         * Descriptor specifies the host interface's 48-bit MAC address (e.g. TinyUSB uses
+         * iMACAddress for the host and XORs the last byte for the device's own lwIP MAC).
+         * Use iMACAddress directly as the host MAC when present (ensuring unicast bit=0).
          */
-        fun deriveHostMac(deviceMac: ByteArray?): ByteArray {
-            if (deviceMac != null && deviceMac.size == 6) {
-                val m = deviceMac.copyOf()
-                m[0] = ((m[0].toInt() or 0x02) and 0xFE).toByte()
-                m[5] = (m[5].toInt() xor 0x01).toByte()
-                if (!m.contentEquals(deviceMac)) return m
-                m[4] = (m[4].toInt() xor 0x55).toByte()
+        fun deriveHostMac(cdcEcmHostMac: ByteArray?): ByteArray {
+            if (cdcEcmHostMac != null && cdcEcmHostMac.size == 6) {
+                val m = cdcEcmHostMac.copyOf()
+                m[0] = (m[0].toInt() and 0xFE).toByte() // ensure unicast
                 return m
             }
             return byteArrayOf(0x02, 0x4D, 0x65, 0x54, 0x68, 0x02) // 02:4d:65:54:68:02

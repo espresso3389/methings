@@ -291,13 +291,10 @@ class UsbEcmBridgeController(
                 Log.w(TAG, "setInterface(alt=${ecmMatch.dataAltIf.alternateSetting}) returned false")
             }
 
-            // 5. Read device MAC from CDC-ECM functional descriptor (if exposed) and derive host MAC
-            val deviceMac = readCdcEcmDeviceMac(conn)
-            val hostMac = UsbEcmL2Engine.deriveHostMac(deviceMac)
+            // 5. Read host MAC from CDC-ECM functional descriptor (iMACAddress)
+            val ecmHostMac = readCdcEcmDeviceMac(conn)
+            val hostMac = UsbEcmL2Engine.deriveHostMac(ecmHostMac)
             val l2 = UsbEcmL2Engine(hostMac)
-            if (deviceMac != null) {
-                l2.peerMac = deviceMac
-            }
 
             // 6. Send SET_ETHERNET_PACKET_FILTER (0x21, 0x43, wValue=0x000F, wIndex=commIf.id)
             val filterRes = conn.controlTransfer(
@@ -309,7 +306,7 @@ class UsbEcmBridgeController(
                 0,
                 1000,
             )
-            Log.i(TAG, "SET_ETHERNET_PACKET_FILTER result=$filterRes hostMac=${UsbEcmL2Engine.macToString(hostMac)} devMac=${deviceMac?.let { UsbEcmL2Engine.macToString(it) }}")
+            Log.i(TAG, "SET_ETHERNET_PACKET_FILTER result=$filterRes hostMac=${UsbEcmL2Engine.macToString(hostMac)}")
 
             // 7. Negotiate IPv4 via DHCPv4 (unless explicit staticIp provided)
             val ipCfg: EcmIpConfig = if (!staticIp.isNullOrBlank()) {

@@ -18,11 +18,11 @@ class UsbEcmL2EngineTest {
         )
         assertEquals(6, UsbEcmL2Engine.parseCdcEcmMacStringIndex(raw))
 
-        val devMac = UsbEcmL2Engine.parseHexMac("0202846A9600")
-        assertNotNull(devMac)
-        val hostMac = UsbEcmL2Engine.deriveHostMac(devMac)
-        assertFalse(hostMac.contentEquals(devMac!!))
-        assertEquals(0x02, hostMac[0].toInt() and 0x03) // locally administered, unicast
+        val ecmMac = UsbEcmL2Engine.parseHexMac("0202846A9620")
+        assertNotNull(ecmMac)
+        val hostMac = UsbEcmL2Engine.deriveHostMac(ecmMac)
+        assertArrayEquals(ecmMac, hostMac)
+        assertEquals(0x00, hostMac[0].toInt() and 0x01) // unicast
     }
 
     @Test
