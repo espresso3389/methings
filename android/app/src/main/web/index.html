@@ -1797,6 +1797,15 @@
     }
     .picker-item.selected { border-color: var(--cyan); background: var(--cyan-soft); }
     .picker-item.disabled { opacity: 0.45; pointer-events: none; }
+    .picker-model-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: min(36vh, 260px);
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .picker-model-list .picker-item { padding: 8px 11px; }
 
     /* Lightbox */
     .lightbox {

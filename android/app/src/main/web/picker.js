@@ -101,20 +101,24 @@
           <span>${esc(tr('model_label', { cli: cliLabel }))}</span>
           ${(selCli === 'codex' || selCli === 'agy') ? `<button class="btn outline" id="btnRefreshModels" style="padding:2px 8px;font-size:11px;font-weight:600">↻ ${currentLang() === 'ja' ? '最新取得' : 'Refresh'}</button>` : ''}
         </div>
-        ${models.map((m) => `
-          <div class="picker-item ${curModel === m.id ? 'selected' : ''}" data-pick-model="${esc(m.id)}">
-            <div class="cli-info">
-              <div class="cli-name" style="font-size:13px">${esc(m.label)}</div>
-              ${m.id && m.id !== m.label ? `<div class="cli-ver">${esc(m.id)}</div>` : ''}
+        <div class="picker-model-list">
+          ${models.map((m) => `
+            <div class="picker-item ${curModel === m.id ? 'selected' : ''}" data-pick-model="${esc(m.id)}">
+              <div class="cli-info">
+                <div class="cli-name" style="font-size:13px">${esc(m.label)}</div>
+                ${m.id && m.id !== m.label ? `<div class="cli-ver">${esc(m.id)}</div>` : ''}
+              </div>
+              ${curModel === m.id ? '<span style="color:var(--cyan)">✓</span>' : ''}
             </div>
-            ${curModel === m.id ? '<span style="color:var(--cyan)">✓</span>' : ''}
-          </div>
-        `).join('')}
-        <div class="muted" role="status" id="modelStatus">${esc(notice)}</div>
-        <input class="field" id="customModelInput" value="${esc(curModel)}" placeholder="${esc(tr('custom_model_ph'))}" />
+          `).join('')}
+        </div>
+        <div class="muted" role="status" id="modelStatus" style="font-size:11.5px;min-height:0">${esc(notice)}</div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input class="field" style="flex:1;min-width:0" id="customModelInput" value="${esc(curModel)}" placeholder="${esc(tr('custom_model_ph'))}" />
+          <button class="btn primary" style="flex-shrink:0;padding:8px 14px" id="btnSaveModel">${esc(tr('save'))}</button>
+        </div>
         <div class="btn-row">
-          <button class="btn primary grow" id="btnSaveModel">${esc(tr('save'))}</button>
-          <button class="btn outline grow" id="btnClosePicker">${esc(tr('close'))}</button>
+          <button class="btn outline full" id="btnClosePicker">${esc(tr('close'))}</button>
         </div>
       `);
 
