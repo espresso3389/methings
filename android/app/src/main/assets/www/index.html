@@ -658,10 +658,46 @@
       background: #25274a;
       border: 1px solid rgba(99, 102, 241, 0.35);
       color: var(--ink);
-      white-space: pre-wrap;
       word-break: break-word;
       user-select: text;
       -webkit-user-select: text;
+    }
+    .bubble-user.md pre {
+      background: rgba(8, 12, 22, 0.65);
+      border-color: rgba(148, 163, 184, 0.25);
+    }
+    .bubble-user.md code {
+      background: rgba(255, 255, 255, 0.14);
+      color: #e0f2fe;
+    }
+    body[data-theme="light"] .bubble-user.md code {
+      background: rgba(15, 23, 42, 0.1);
+      color: #1e3a8a;
+    }
+    body[data-theme="light"] .bubble-user.md pre {
+      background: #f1f5f9;
+      border-color: rgba(15, 23, 42, 0.16);
+    }
+    .md-draft-preview {
+      display: none;
+      max-height: 118px;
+      overflow-y: auto;
+      padding: 7px 11px;
+      border-radius: 10px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--ink);
+    }
+    .md-draft-preview.visible { display: block; }
+    .md-draft-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 3px;
     }
     .bubble-ext {
       max-width: 92%;
@@ -1807,6 +1843,7 @@
 
       <div class="composer-wrap">
         <div class="mention-popup" id="mentionPopup"></div>
+        <div class="md-draft-preview md" id="mdDraftPreview"></div>
         <div class="attach-preview" id="attachPreview">
           <span id="attachName"></span>
           <button class="icon-btn ghost" style="width:26px;height:26px" id="btnClearAttach">✕</button>
@@ -2923,7 +2960,8 @@
   function renderMd(raw) {
     let text = String(raw || '');
     const codeBlocks = [];
-    text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    // Support both triple-backtick (```) and triple-single-quote (''') fenced code blocks
+    text = text.replace(/(?:```|''')([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)(?:```|''')/g, (_, lang, code) => {
       const idx = codeBlocks.length;
       if (String(lang).toLowerCase() === 'svg' && /<svg[\s>]/i.test(code)) {
         const safeSvg = code
@@ -2948,6 +2986,7 @@
     };
     const inline = (s) => esc(s)
       .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\*([^*]+)\*/g, '<em>$1</em>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
@@ -4259,7 +4298,7 @@
         if (isExt) {
           return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}</div>`;
         }
-        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user">${esc(clean)}</div>` : ''}</div>`;
+        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}</div>`;
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
@@ -4432,9 +4471,42 @@
     });
   }
 
+  const mdDraftPreview = $('mdDraftPreview');
+  function updateMdDraftPreview() {
+    if (!mdDraftPreview) return;
+    const raw = chatInput.value || '';
+    const hasMd = /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`|~~[^~\n]+~~|```|''')/.test(raw);
+    if (!hasMd || !raw.trim()) {
+      mdDraftPreview.classList.remove('visible');
+      mdDraftPreview.innerHTML = '';
+      return;
+    }
+    // Auto-close an unclosed ``` or ''' fence in the live preview only
+    let previewSrc = raw;
+    const btCount = (previewSrc.match(/```/g) || []).length;
+    if (btCount % 2 === 1) previewSrc += '\n```';
+    const sqCount = (previewSrc.match(/'''/g) || []).length;
+    if (sqCount % 2 === 1) previewSrc += "\n'''";
+    mdDraftPreview.innerHTML = `<div class="md-draft-label">Markdown Preview</div>${renderMd(previewSrc)}`;
+    mdDraftPreview.classList.add('visible');
+  }
+  function wrapChatSelection(beforeTok, afterTok) {
+    const start = chatInput.selectionStart ?? chatInput.value.length;
+    const end = chatInput.selectionEnd ?? start;
+    const val = chatInput.value;
+    const sel = val.slice(start, end);
+    const next = val.slice(0, start) + beforeTok + sel + afterTok + val.slice(end);
+    chatInput.value = next;
+    const cStart = start + beforeTok.length;
+    const cEnd = cStart + sel.length;
+    chatInput.setSelectionRange(cStart, cEnd);
+    chatInput.dispatchEvent(new Event('input'));
+  }
+
   chatInput.addEventListener('input', () => {
     chatInput.style.height = 'auto';
     chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    updateMdDraftPreview();
     const pos = chatInput.selectionStart ?? chatInput.value.length;
     const before = chatInput.value.slice(0, pos);
     const m = before.match(/(^|\s)(@[a-zA-Z0-9_-]*)$/);
@@ -4450,6 +4522,13 @@
       e.preventDefault();
       hideMentionPopup();
       return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.isComposing) {
+      const k = e.key.toLowerCase();
+      if (k === 'b') { e.preventDefault(); wrapChatSelection('**', '**'); return; }
+      if (k === 'i') { e.preventDefault(); wrapChatSelection('*', '*'); return; }
+      if (k === 'e') { e.preventDefault(); wrapChatSelection('`', '`'); return; }
+      if (k === 'c' && e.shiftKey) { e.preventDefault(); wrapChatSelection('```\n', '\n```'); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
@@ -4548,6 +4627,7 @@
     if (!overrideText) {
       chatInput.value = '';
       chatInput.style.height = 'auto';
+      updateMdDraftPreview();
     }
     const payload = {
       prompt: text,
