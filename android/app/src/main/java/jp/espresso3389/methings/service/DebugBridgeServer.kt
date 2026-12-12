@@ -1319,7 +1319,17 @@ class DebugBridgeServer(
                     }
                     if (cli == CliHarness.ANTIGRAVITY) {
                         app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
+                    } else if (cli == CliHarness.CODEX) {
+                        app.termuxBootstrap.fetchCodexModelsIfNeeded(force = false)
                     }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/cli/refresh_models" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val cliId = req.optString("cli", "")
+                    if (cliId.isEmpty() || cliId == "agy") app.termuxBootstrap.fetchAgyModelsIfNeeded(force = true)
+                    if (cliId.isEmpty() || cliId == "codex") app.termuxBootstrap.fetchCodexModelsIfNeeded(force = true)
                     200 to JSONObject().put("ok", true).toString()
                 }
 
@@ -1421,6 +1431,7 @@ class DebugBridgeServer(
                     }
                     app.termuxBootstrap.syncRealCliStates(force = true)
                     app.termuxBootstrap.fetchAgyModelsIfNeeded(force = false)
+                    app.termuxBootstrap.fetchCodexModelsIfNeeded(force = false)
                     200 to JSONObject().put("ok", true).toString()
                 }
 
@@ -1695,6 +1706,11 @@ class DebugBridgeServer(
             })
             put("available_agy_models", JSONArray().apply {
                 for ((id, label) in t.availableAgyModels) {
+                    put(JSONObject().put("id", id).put("label", label))
+                }
+            })
+            put("available_codex_models", JSONArray().apply {
+                for ((id, label) in t.availableCodexModels) {
                     put(JSONObject().put("id", id).put("label", label))
                 }
             })

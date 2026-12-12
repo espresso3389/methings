@@ -72,6 +72,7 @@ data class TermuxStatus(
     val selectedCli: CliHarness = CliHarness.CLAUDE,
     val selectedModels: Map<CliHarness, String> = emptyMap(),
     val availableAgyModels: List<Pair<String, String>> = emptyList(),
+    val availableCodexModels: List<Pair<String, String>> = emptyList(),
     val authenticatingCli: CliHarness? = null,
     val installingCli: CliHarness? = null,
     val checkingCli: CliHarness? = null,
@@ -1327,6 +1328,66 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
         runLinuxBash(inner, _status.value.statusText, logName = "methings_models.log", background = true)
     }
 
+    fun fetchCodexModelsIfNeeded(force: Boolean = false) {
+        val st = _status.value
+        if (!st.linuxReady || CliHarness.CODEX !in st.installedClis) return
+        if (!force && st.availableCodexModels.isNotEmpty()) return
+        val inner = """
+            python3 - <<'PY'
+import json, subprocess, urllib.request
+
+models = []
+try:
+    p = subprocess.Popen(
+        ['codex', 'app-server'],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    p.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"methings","version":"2.0"}}}) + "\n")
+    p.stdin.write(json.dumps({"jsonrpc":"2.0","method":"initialized"}) + "\n")
+    p.stdin.write(json.dumps({"jsonrpc":"2.0","id":2,"method":"model/list","params":{}}) + "\n")
+    p.stdin.flush()
+    for _ in range(25):
+        line = p.stdout.readline()
+        if not line:
+            break
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        if obj.get("id") == 2 and isinstance(obj.get("result"), dict):
+            for m in obj["result"].get("data", []) or []:
+                if not isinstance(m, dict) or m.get("hidden"):
+                    continue
+                mid = str(m.get("id") or m.get("model") or "").strip()
+                if not mid:
+                    continue
+                label = str(m.get("displayName") or mid).strip()
+                if m.get("isDefault"):
+                    label = f"{label} (Default)"
+                models.append({"id": mid, "label": label})
+            break
+    try:
+        p.terminate()
+    except Exception:
+        pass
+except Exception:
+    pass
+
+if models:
+    payload = json.dumps({"event": "codex_models", "models": models}).encode("utf-8")
+    req = urllib.request.Request("$PROGRESS_URL", data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        urllib.request.urlopen(req, timeout=5)
+    except Exception:
+        pass
+PY
+        """.trimIndent()
+        runLinuxBash(inner, _status.value.statusText, logName = "methings_codex_models.log", background = true)
+    }
+
     private val pendingFastVision = ConcurrentHashMap<String, CompletableDeferred<String>>()
 
     fun onFastVisionResult(reqId: String, text: String) {
@@ -1757,6 +1818,22 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
             }
             return
         }
+        if (event == "codex_models") {
+            val arr = json.optJSONArray("models")
+            val list = mutableListOf<Pair<String, String>>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").trim()
+                    val label = o.optString("label", "").trim().ifEmpty { id }
+                    if (id.isNotEmpty()) list.add(id to label)
+                }
+            }
+            if (list.isNotEmpty()) {
+                _status.value = _status.value.copy(availableCodexModels = list)
+            }
+            return
+        }
         if (event == "auth_failed") {
             val msg = json.optString("message", "サインインが完了しませんでした")
             _status.value = _status.value.copy(
@@ -1783,6 +1860,8 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                 errorText = null,
                 statusText = "${matched?.displayName ?: "CLI"} にサインインしました！",
             )
+            if (matched == CliHarness.CODEX) fetchCodexModelsIfNeeded(force = true)
+            if (matched == CliHarness.ANTIGRAVITY) fetchAgyModelsIfNeeded(force = true)
             // Automatically bring me.things back to the foreground after browser OAuth finishes!
             Handler(Looper.getMainLooper()).post {
                 runCatching {

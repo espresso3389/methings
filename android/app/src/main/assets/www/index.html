@@ -3596,11 +3596,11 @@
           ]
         : [
             { id: '', label: tr('default_cli_model') },
-            { id: 'gpt-5.4', label: 'GPT-5.4' },
-            { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
-            { id: 'gpt-5.2-codex', label: 'GPT-5.2 Codex' },
-            { id: 'gpt-5-mini', label: tr('gpt5_mini') },
-            { id: 'o3', label: 'o3' },
+            ...((t.available_codex_models && t.available_codex_models.length) ? t.available_codex_models : [
+              { id: 'gpt-5.4', label: 'GPT-5.4' },
+              { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
+              { id: 'gpt-5-mini', label: tr('gpt5_mini') },
+            ]),
           ];
 
       const cliLabel = CLIS.find(x => x.id === selCli)?.name || selCli;
@@ -3621,7 +3621,10 @@
             </div>
           `;
         }).join('')}
-        <div class="section-label" style="margin-top:4px">${esc(tr('model_label', { cli: cliLabel }))}</div>
+        <div class="section-label" style="margin-top:4px;display:flex;align-items:center;justify-content:space-between">
+          <span>${esc(tr('model_label', { cli: cliLabel }))}</span>
+          ${(selCli === 'codex' || selCli === 'agy') ? `<button class="btn outline" id="btnRefreshModels" style="padding:2px 8px;font-size:11px;font-weight:600">↻ ${currentLang() === 'ja' ? '最新取得' : 'Refresh'}</button>` : ''}
+        </div>
         ${models.map((m) => `
           <div class="picker-item ${curModel === m.id ? 'selected' : ''}" data-pick-model="${esc(m.id)}">
             <div class="cli-info">
@@ -3643,8 +3646,33 @@
           t.selected_cli = selCli;
           await api('/ui/cli/select', { method: 'POST', body: JSON.stringify({ cli: selCli }) });
           renderPicker();
+          if ((selCli === 'codex' && !(t.available_codex_models && t.available_codex_models.length)) ||
+              (selCli === 'agy' && !(t.available_agy_models && t.available_agy_models.length))) {
+            setTimeout(async () => {
+              await pollOnce();
+              if (uiState && $('modalBackdrop').classList.contains('show')) {
+                Object.assign(t, uiState.termux || {});
+                renderPicker();
+              }
+            }, 3000);
+          }
         };
       });
+      const btnRef = $('btnRefreshModels');
+      if (btnRef) {
+        btnRef.onclick = async () => {
+          btnRef.disabled = true;
+          btnRef.textContent = currentLang() === 'ja' ? '取得中...' : 'Loading...';
+          await api('/ui/cli/refresh_models', { method: 'POST', body: JSON.stringify({ cli: selCli }) });
+          setTimeout(async () => {
+            await pollOnce();
+            if (uiState && $('modalBackdrop').classList.contains('show')) {
+              Object.assign(t, uiState.termux || {});
+              renderPicker();
+            }
+          }, 3000);
+        };
+      }
       $('modalBox').querySelectorAll('[data-pick-model]').forEach((el) => {
         el.onclick = async () => {
           const mid = el.dataset.pickModel;
@@ -3664,6 +3692,18 @@
       };
     };
     renderPicker();
+    if ((selCli === 'codex' && !(t.available_codex_models && t.available_codex_models.length)) ||
+        (selCli === 'agy' && !(t.available_agy_models && t.available_agy_models.length))) {
+      api('/ui/cli/refresh_models', { method: 'POST', body: JSON.stringify({ cli: selCli }) }).then(() => {
+        setTimeout(async () => {
+          await pollOnce();
+          if (uiState && $('modalBackdrop').classList.contains('show')) {
+            Object.assign(t, uiState.termux || {});
+            renderPicker();
+          }
+        }, 3000);
+      }).catch(() => {});
+    }
   }
   $('btnAgentPicker').addEventListener('click', openAgentPicker);
 
