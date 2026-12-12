@@ -2,14 +2,14 @@
 
 # me.things v2
 
-**Turn your Android phone into a self-contained autonomous AI agent & robot brain — with zero PC required.**
+**Turn your Android phone into a self-contained autonomous AI agent & robot brain.**
 
 [![Website](https://img.shields.io/badge/Website-methings.org-22d3ee?style=for-the-badge&logo=cloudflare&logoColor=white)](https://methings.org/)
 [![Download APK](https://img.shields.io/badge/Download-Latest%20APK-2563eb?style=for-the-badge&logo=android&logoColor=white)](https://methings.org/)
-[![Platform](https://img.shields.io/badge/Android-14%2B%20(16KB%20Ready)-34d399?style=for-the-badge&logo=android&logoColor=white)](#quick-start-zero-pc)
+[![Platform](https://img.shields.io/badge/Android-14%2B%20(16KB%20Ready)-34d399?style=for-the-badge&logo=android&logoColor=white)](#quick-start)
 [![Kotlin](https://img.shields.io/badge/Kotlin-JVM%20%2F%20Android-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)](#build-from-source)
 
-[Download & Releases](https://methings.org/) · [Zero-PC Quick Start](#quick-start-zero-pc) · [Capabilities](#key-capabilities) · [`me` CLI](#me-terminal-cli) · [Architecture](#architecture) · [Build from Source](#build-from-source)
+[Download & Releases](https://methings.org/) · [Quick Start](#quick-start) · [Capabilities](#key-capabilities) · [`me` CLI](#me-terminal-cli) · [Architecture](#architecture) · [Build from Source](#build-from-source)
 
 <br />
 
@@ -21,18 +21,16 @@
 
 ---
 
-**me.things v2** is a self-hosted, standalone Android 14+ agent environment (16KB page-size aligned for Android 15–17) that unifies **Built-in Standalone Wireless ADB**, a **4-step Zero-PC Easy Setup Wizard**, **Zero-Knowledge E2EE Remote Web UI**, a **docked `xterm.js` Linux Terminal + `me` CLI**, **Linux VM File Browser / Editor & E2EE Local Port Preview**, **native Camera Photo/Video & Microphone Recording**, **BLE / Media / Device Control / Event Triggers**, **Interactive Fullscreen AI HTML Apps**, **ARCore 6-DoF SLAM**, **USB-Serial / MicroPython / on-device ESP32 & M5Stack flashing**, and **QuickJS + Android AICore** inside a single Android app.
+**me.things v2** is a self-hosted, standalone Android 14+ agent environment (16KB page-size aligned for Android 15–17) that unifies **Built-in Standalone Wireless ADB**, a **4-step In-App Easy Setup Wizard**, **Zero-Knowledge E2EE Remote Web UI**, a **docked `xterm.js` Linux Terminal + `me` CLI**, **Linux VM File Browser / Editor & E2EE Local Port Preview**, **native Camera Photo/Video & Microphone Recording**, **BLE / Media / Device Control / Event Triggers**, **Interactive Fullscreen AI HTML Apps**, **ARCore 6-DoF SLAM**, **USB-Serial / MicroPython / on-device ESP32 & M5Stack flashing**, and **QuickJS + Android AICore** inside a single Android app.
 
 ---
 
-## Quick Start (Zero-PC)
-
-You do not need a PC to set up **me.things v2**:
+## Quick Start
 
 1. Download and install the latest APK directly on your Android 14+ phone from **[https://methings.org/](https://methings.org/)**.
 2. Open **me.things v2** and tap **Easy Setup** right on the Agent screen.
 3. Follow the built-in 4-step wizard:
-   - **Step 1 — Built-in Wireless ADB**: Pair once with Android Wireless Debugging via notification inline-reply (standalone SPAKE2 + TLS 1.3 — zero PC required).
+   - **Step 1 — Built-in Wireless ADB**: Pair once with Android Wireless Debugging via notification inline-reply (standalone on-device SPAKE2 + TLS 1.3).
    - **Step 2 — Environment & AI Harnesses**: Choose **Termux (Ubuntu)** or **Android Linux Terminal (AVF)** (automatically shown on AVF-capable devices), and check one or more AI CLI harnesses (**Antigravity CLI**, **Claude Code**, **OpenAI Codex**).
    - **Step 3 — Automatic Setup & Permissions**: Automatically grants Android permissions, Accessibility, Notification Listener, battery whitelist, and Phantom Process Killer fixes; installs Termux + Ubuntu (or connects Linux Terminal); and installs your selected CLIs with a live progress log.
    - **Step 4 — Sign In**: Sign in to at least one harness (OAuth / Device Code / API key — works both on-device and from a PC browser) and start chatting.
@@ -188,5 +186,5 @@ powershell -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -Notes "R
 ---
 
 <div align="center">
-  <sub>Visit <a href="https://methings.org/">methings.org</a> for the latest APK and Zero-PC setup guide.</sub>
+  <sub>Visit <a href="https://methings.org/">methings.org</a> for the latest APK and setup guide.</sub>
 </div>

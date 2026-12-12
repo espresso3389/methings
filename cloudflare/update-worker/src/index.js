@@ -358,7 +358,7 @@ function renderLandingHtml(manifest, origin) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain with zero PC required. Built-in Wireless ADB, Zero-Knowledge E2EE Remote Web UI, docked xterm.js Linux Terminal + 'me' CLI, ESP32 flashing, BLE/media/device MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
+  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain. Built-in Wireless ADB, Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat, docked xterm.js Linux Terminal + 'me' CLI, ESP32 flashing, 117+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
   <meta name="theme-color" content="#070a10" />
   <link rel="canonical" href="${escapeHtml(origin)}/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-icon-192.png" />
@@ -769,7 +769,7 @@ function renderLandingHtml(manifest, origin) {
     </nav>
 
     <header class="hero">
-      <div class="eyebrow">Android 14+ · 16KB Aligned · Zero-PC Autonomous AI Agent</div>
+      <div class="eyebrow">Android 14+ · 16KB Aligned · Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
         Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat (Web &amp; Android), docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, on-device ESP32/M5Stack flashing, 117+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
@@ -830,7 +830,7 @@ function renderLandingHtml(manifest, origin) {
             </div>
           </div>
           <div class="phone-cap">
-            <strong>Zero-PC Control Center</strong>
+            <strong>On-Device Control Center</strong>
             <span>E2EE Remote Relay &amp; LAN, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
           </div>
         </div>
@@ -838,11 +838,11 @@ function renderLandingHtml(manifest, origin) {
     </section>
 
     <section class="card card-hi">
-      <div class="sec-kicker">Quick Start · Zero-PC Recommended</div>
-      <h2>4-Step In-App Easy Setup (Zero PC Required)</h2>
+      <div class="sec-kicker">Quick Start</div>
+      <h2>4-Step In-App Easy Setup</h2>
       <p class="meta">Download and install the APK directly on your Android 14+ phone, open <b>me.things v2</b>, and tap <b>Easy Setup</b> on the Agent screen:</p>
       <ol class="steps">
-        <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone SPAKE2 + TLS 1.3 — zero PC required).</li>
+        <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone on-device SPAKE2 + TLS 1.3).</li>
         <li><b>Environment &amp; AI Harnesses:</b> Pick <b>Termux (Ubuntu)</b> or <b>Android Linux Terminal (AVF)</b> (shown automatically on AVF-capable devices) and select one or more harnesses (<b>Antigravity CLI</b>, <b>Claude Code</b>, <b>OpenAI Codex</b>).</li>
         <li><b>Auto-Install &amp; Permissions:</b> Automatically grants all Android permissions, Accessibility, Notification access, battery whitelist, Phantom Process Killer fix, installs Termux + Ubuntu (or connects Linux Terminal), and installs your selected CLIs.</li>
         <li><b>Sign In &amp; Go:</b> Sign in to at least one AI harness (OAuth, Device Code, or API key — right on your phone or from a PC browser) and start controlling your phone or robot immediately.</li>
