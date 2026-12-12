@@ -479,28 +479,34 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         if (hc0 == 200 && hb0.contains("\"fs_proxy_support\": true")) return true
 
         val now = System.currentTimeMillis()
-        if (now - termuxRunnerLaunchMs > 6_000L) {
+        if (now - termuxRunnerLaunchMs > 8_000L) {
             termuxRunnerLaunchMs = now
             val pySrc = buildAvfRunnerPythonSource()
             val pyB64 = android.util.Base64.encodeToString(pySrc.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
             val tok = getSharedAccessToken().replace("'", "")
+            // IMPORTANT: Keep python3 in the FOREGROUND of `proot-distro login ubuntu` via `exec`!
+            // Backgrounding inside proot causes proot to exit and kill the child immediately.
+            // Termux RunCommandService (background = true) keeps this proot session alive in the background.
             val inner = """
                 mkdir -p "${'$'}HOME/.methings"
                 printf '%s' '$pyB64' | base64 -d > "${'$'}HOME/.methings/runner.py"
                 chmod 700 "${'$'}HOME/.methings/runner.py"
-                pkill -f 'METHINGS_TERMUX_RUNNER|\.methings/runner\.py' 2>/dev/null || true
+                if ! command -v python3 >/dev/null 2>&1; then
+                  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null 2>&1 || true
+                fi
+                pkill -f '\.methings/runner\.py' 2>/dev/null || true
                 sleep 0.2
                 export METHINGS_TOKEN='$tok'
                 export METHINGS_RUNNER_PORT='$TERMUX_RUNNER_PORT'
                 export METHINGS_RUNNER_BIND='127.0.0.1'
                 export METHINGS_DISABLE_PROXIES='1'
-                export METHINGS_TERMUX_RUNNER='1'
-                (setsid python3 "${'$'}HOME/.methings/runner.py" >/tmp/methings_termux_runner.log 2>&1 </dev/null &)
+                exec python3 "${'$'}HOME/.methings/runner.py"
             """.trimIndent()
-            runLinuxBash(inner, _status.value.statusText, logName = "methings_termux_runner_boot.log", background = true)
+            runLinuxBash(inner, _status.value.statusText, logName = "methings_termux_runner.log", background = true, useWakeLock = true)
         }
         if (!waitForReady) return false
-        for (i in 1..20) {
+        for (i in 1..32) {
             Thread.sleep(250L)
             val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
             if (hc == 200 && hb.contains("\"pty_support\": true")) return true
