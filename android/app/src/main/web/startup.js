@@ -77,5 +77,4 @@
 
   applyStaticI18n();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
-  pollOnce();
-  setInterval(pollOnce, 750);
+  startPollLoop();

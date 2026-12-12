@@ -288,3 +288,76 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
 
   assert.deepEqual(errors, []);
 });
+
+test('E2EE remote mode throttles polling, skips unchanged /entries via entries_rev, and pauses when hidden', async t => {
+  const state = {
+    status: { active_session_id: 'one', running: false, entries_rev: 'one:1:1:5:0' },
+    permissions: {},
+    termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+  };
+  const fetched = [];
+  const timeouts = [];
+  let hidden = false;
+  const dom = new JSDOM(page, {
+    url: 'https://methings.org/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.__mtE2eeRemote = true;
+      w.localStorage.setItem('methings_lang', 'en');
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      Object.defineProperty(w.document, 'hidden', { get: () => hidden, configurable: true });
+      w.setInterval = () => { throw new Error('E2EE remote should not use fixed setInterval'); };
+      w.setTimeout = (fn, ms) => {
+        const id = timeouts.length + 1;
+        timeouts.push({ id, fn, ms, cleared: false });
+        return id;
+      };
+      w.clearTimeout = (id) => {
+        const hit = timeouts.find(x => x.id === id);
+        if (hit) hit.cleared = true;
+      };
+      w.fetch = async (url) => {
+        fetched.push(url);
+        if (url === '/ui/state') return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'one', entries: [{ role: 'USER', id: 1, text: 'hello' }] }) };
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+
+  // Initial poll fetches /ui/state + /entries, and schedules idle 4000ms timer
+  assert.ok(fetched.includes('/ui/state'));
+  assert.equal(fetched.filter(u => u.startsWith('/entries?')).length, 1);
+  assert.equal(timeouts.at(-1).ms, 4000);
+
+  // Second poll with unchanged entries_rev skips /entries
+  const nextTick = timeouts.at(-1).fn;
+  fetched.length = 0;
+  await nextTick();
+  assert.deepEqual(fetched, ['/ui/state']);
+  assert.equal(timeouts.at(-1).ms, 4000);
+
+  // When running and entries_rev changes, fetches /entries and shortens delay to 1500ms
+  state.status.running = true;
+  state.status.entries_rev = 'one:2:2:12:0';
+  fetched.length = 0;
+  await timeouts.at(-1).fn();
+  assert.deepEqual(fetched, ['/ui/state', '/entries?last=120']);
+  assert.equal(timeouts.at(-1).ms, 1500);
+
+  // Hiding tab clears pending timer and stops polling
+  const pendingTimer = timeouts.at(-1);
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+  assert.equal(pendingTimer.cleared, true);
+
+  // Becoming visible again triggers an immediate poll
+  hidden = false;
+  fetched.length = 0;
+  dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+  await tick();
+  await tick();
+  assert.deepEqual(fetched, ['/ui/state']);
+});

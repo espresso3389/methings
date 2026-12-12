@@ -77,6 +77,7 @@ class RemoteRelayController(private val context: Context) {
     private var activeWs: WebSocket? = null
     private var heartbeatTask: ScheduledFuture<*>? = null
     private var reconnectTask: ScheduledFuture<*>? = null
+    private var reconnectAttempt: Int = 0
 
     private fun randomHex(len: Int): String {
         val bytes = ByteArray((len + 1) / 2)
@@ -231,6 +232,7 @@ class RemoteRelayController(private val context: Context) {
         heartbeatTask = null
         reconnectTask?.cancel(false)
         reconnectTask = null
+        reconnectAttempt = 0
         runCatching { activeWs?.close(1000, "stopped") }
         activeWs = null
         if (clearKeys) {
@@ -252,10 +254,8 @@ class RemoteRelayController(private val context: Context) {
                 statusText = "有効期限切れのため自動切断しました。"
                 return
             }
-            val ws = activeWs
-            if (ws != null && connected) {
-                ws.send("""{"type":"ping"}""")
-            }
+            // OkHttp pingInterval(20s) handles WebSocket protocol-level keepalive
+            // without consuming Cloudflare Durable Object application message quota.
         }
     }
 
@@ -273,6 +273,7 @@ class RemoteRelayController(private val context: Context) {
                         return
                     }
                     connected = true
+                    reconnectAttempt = 0
                     errorText = ""
                     statusText = "E2EE 接続中 (AES-256-GCM)"
                 }
@@ -291,14 +292,22 @@ class RemoteRelayController(private val context: Context) {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val httpInfo = response?.let { "HTTP ${it.code}" } ?: ""
-                val msg = listOf(httpInfo, t.message.orEmpty()).filter { it.isNotBlank() }.joinToString(": ")
-                onSocketDown(mySid, msg.ifBlank { "接続エラー" })
+                val code = response?.code ?: 0
+                val errBody = runCatching { response?.body?.string().orEmpty() }.getOrDefault("")
+                val isQuota = code == 503 && errBody.contains("relay_quota_exceeded")
+                val httpInfo = if (code > 0) "HTTP $code" else ""
+                val msg = if (isQuota) {
+                    "Cloudflare Durable Objects の日次上限に到達 (UTC 0:00 リセット待ち)"
+                } else {
+                    listOf(httpInfo, t.message.orEmpty()).filter { it.isNotBlank() }.joinToString(": ")
+                }
+                val isServerError = code >= 500 || isQuota
+                onSocketDown(mySid, msg.ifBlank { "接続エラー" }, serverError = isServerError)
             }
         })
     }
 
-    private fun onSocketDown(sid: String, err: String) {
+    private fun onSocketDown(sid: String, err: String, serverError: Boolean = false) {
         synchronized(lock) {
             if (!enabled || sessionId != sid) return
             connected = false
@@ -308,8 +317,14 @@ class RemoteRelayController(private val context: Context) {
                 statusText = "有効期限切れのため自動切断しました。"
                 return
             }
+            val attempt = reconnectAttempt++
+            val delaySec = if (serverError) {
+                minOf(300L, 60L shl minOf(attempt, 3))
+            } else {
+                minOf(60L, 3L shl minOf(attempt, 5))
+            }
             errorText = err
-            statusText = "再接続中..."
+            statusText = "再接続待機中 (${delaySec}秒後)..."
             reconnectTask?.cancel(false)
             reconnectTask = exec.schedule({
                 synchronized(lock) {
@@ -317,7 +332,7 @@ class RemoteRelayController(private val context: Context) {
                         connectLocked()
                     }
                 }
-            }, 3L, TimeUnit.SECONDS)
+            }, delaySec, TimeUnit.SECONDS)
         }
     }
 

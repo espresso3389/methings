@@ -2461,7 +2461,13 @@ class DebugBridgeServer(
             put("status_text", app.agentRunner.statusText.value)
             put("active_session_id", app.agentRunner.activeSessionId.value)
             put("active_session_title", app.agentRunner.activeSessionTitle.value)
-            put("entries_count", app.agentRunner.chatEntries.value.size)
+            val curEntries = app.agentRunner.chatEntries.value
+            val lastEntry = curEntries.lastOrNull()
+            put("entries_count", curEntries.size)
+            put(
+                "entries_rev",
+                "${app.agentRunner.activeSessionId.value}:${curEntries.size}:${lastEntry?.id ?: ""}:${lastEntry?.text?.length ?: 0}:${lastEntry?.durationMs ?: 0}"
+            )
             put("provider", settings.provider.id)
             put("model", settings.model)
             put("autonomous_mode", settings.autonomousMode)

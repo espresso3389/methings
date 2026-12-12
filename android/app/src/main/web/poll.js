@@ -42,15 +42,38 @@
     return false;
   };
 
-  /* Main Polling Loop (fast loopback 750ms) */
+  /* Main Polling Loop (fast loopback 750ms; adaptive/visibility-aware on E2EE remote) */
+  function isE2eeRemote() {
+    try {
+      return !!(window.__mtE2eeRemote || (window.parent && window.parent !== window && window.parent.__mtE2eeFetch));
+    } catch (_) {
+      return false;
+    }
+  }
   let pollSequence = 0, appliedPoll = 0;
+  let pollInFlight = false;
+  let pollConsecutiveErrors = 0;
+  let lastFetchedEntriesRev = null;
+  let remotePollTimer = null;
+
   async function pollOnce() {
     const sequence = ++pollSequence;
+    const remote = isE2eeRemote();
     try {
-      const [st, ent] = await Promise.all([
-        api('/ui/state'),
-        activeTab === 'agent' ? api('/entries?last=120') : Promise.resolve(null),
-      ]);
+      let st, ent;
+      if (remote) {
+        st = await api('/ui/state');
+        const rev = st?.status?.entries_rev || '';
+        const needEntries = activeTab === 'agent' && (!rev || rev !== lastFetchedEntriesRev || lastEntriesSig === null);
+        ent = needEntries ? await api('/entries?last=120') : null;
+        if (ent && rev) lastFetchedEntriesRev = rev;
+      } else {
+        [st, ent] = await Promise.all([
+          api('/ui/state'),
+          activeTab === 'agent' ? api('/entries?last=120') : Promise.resolve(null),
+        ]);
+      }
+      pollConsecutiveErrors = 0;
       if (sequence < appliedPoll || !st.status) return;
       appliedPoll = sequence;
       uiState = st;
@@ -190,6 +213,46 @@
       if (activeTab === 'programs') loadPrograms(false);
       if (wizOpen) renderSetupWizard(st, false);
     } catch (e) {
-      // Loopback server warming up
+      if (remote) pollConsecutiveErrors = Math.min(pollConsecutiveErrors + 1, 6);
+      // Loopback server warming up or relay temporarily unavailable
     }
+  }
+
+  function nextRemotePollDelayMs() {
+    if (pollConsecutiveErrors > 0) {
+      return Math.min(5000 * Math.pow(2, pollConsecutiveErrors - 1), 30000);
+    }
+    const st = uiState?.status;
+    const termux = uiState?.termux;
+    const refreshing = termux?.model_refresh && Object.values(termux.model_refresh).some((v) => String(v || '').endsWith(':pending'));
+    const active = !!(st?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || refreshing);
+    return active ? 1500 : 4000;
+  }
+
+  function startPollLoop() {
+    if (!isE2eeRemote()) {
+      pollOnce();
+      setInterval(pollOnce, 750);
+      return;
+    }
+    const tick = async () => {
+      remotePollTimer = null;
+      if (document.hidden) return;
+      if (!pollInFlight) {
+        pollInFlight = true;
+        try { await pollOnce(); } finally { pollInFlight = false; }
+      }
+      if (!document.hidden) {
+        remotePollTimer = setTimeout(tick, nextRemotePollDelayMs());
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (remotePollTimer) { clearTimeout(remotePollTimer); remotePollTimer = null; }
+      } else {
+        if (remotePollTimer) { clearTimeout(remotePollTimer); remotePollTimer = null; }
+        tick();
+      }
+    });
+    tick();
   }
