@@ -1360,10 +1360,11 @@ class DebugBridgeServer(
                     val cli = CliHarness.entries.firstOrNull { it.id == req.optString("cli") }
                         ?: return 400 to JSONObject().put("error", "unknown cli").toString()
                     val mode = req.optString("mode", "oauth")
+                    val remote = req.optBoolean("remote", false)
                     val r = if (mode == "apikey") {
                         app.termuxBootstrap.signInWithApiKey(cli, req.optString("api_key", ""))
                     } else {
-                        app.termuxBootstrap.authenticateCli(cli)
+                        app.termuxBootstrap.authenticateCli(cli, remote = remote)
                     }
                     200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
                 }
@@ -1946,16 +1947,35 @@ class DebugBridgeServer(
         put("url", getRemoteUrl() ?: JSONObject.NULL)
     }
 
+    private fun getDefaultDeviceName(): String {
+        val sysName = runCatching {
+            android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        }.getOrNull()?.trim()
+        if (!sysName.isNullOrBlank()) return sysName
+        return android.os.Build.MODEL?.trim()?.ifBlank { "Android" } ?: "Android"
+    }
+
+    private fun getDeviceName(): String {
+        val custom = uiPrefs.getString("device_name", "").orEmpty().trim()
+        return custom.ifEmpty { getDefaultDeviceName() }
+    }
+
     private fun buildUiPrefsJson(): JSONObject = JSONObject().apply {
         put("theme", uiPrefs.getString("theme", "dark").orEmpty().ifBlank { "dark" })
         put("lang", uiPrefs.getString("lang", "auto").orEmpty().ifBlank { "auto" })
         put("accent", uiPrefs.getString("accent", "cyan").orEmpty().ifBlank { "cyan" })
         put("font_scale", uiPrefs.getFloat("font_scale", 1.0f).toDouble())
         put("custom_css", uiPrefs.getString("custom_css", "").orEmpty())
+        put("device_name", getDeviceName())
+        put("default_device_name", getDefaultDeviceName())
     }
 
     private fun updateUiPrefs(req: JSONObject): JSONObject {
         val ed = uiPrefs.edit()
+        if (req.has("device_name") && !req.isNull("device_name")) {
+            val dn = req.optString("device_name", "").trim().take(40)
+            ed.putString("device_name", dn)
+        }
         if (req.has("theme") && !req.isNull("theme")) {
             val v = req.optString("theme", "").trim().lowercase()
             if (v in setOf("dark", "light", "auto")) ed.putString("theme", v)
@@ -2405,6 +2425,7 @@ class DebugBridgeServer(
             put("usb_devices", app.usbSerial.listDevices().size)
             put("memories_count", app.memoryStore.items.value.size)
             put("programs_count", app.programEngine.programs.value.size)
+            put("device_name", getDeviceName())
         }
     }
 

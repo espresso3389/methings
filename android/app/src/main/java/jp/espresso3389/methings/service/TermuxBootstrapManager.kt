@@ -252,6 +252,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
     private var lastOpenedUrl: String = ""
     private var lastOpenedAtMs: Long = 0L
+    @Volatile
+    private var remoteAuthMode: Boolean = false
     private var lastStateSyncMs: Long = 0L
 
     private val avfClient = OkHttpClient.Builder()
@@ -1601,6 +1603,11 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
             statusText = if (cleanUrl != null) "認証ページをブラウザで開いています..." else _status.value.statusText,
         )
         if (cleanUrl == null) return true
+        if (remoteAuthMode) {
+            lastOpenedUrl = cleanUrl
+            lastOpenedAtMs = now
+            return true
+        }
 
         if (cleanUrl == lastOpenedUrl && (now - lastOpenedAtMs) < 5_000L) {
             return true
@@ -2347,7 +2354,8 @@ EOF
      * Captures the OAuth URL via BROWSER / xdg-open hook AND stdout watcher, forwards it to
      * POST /termux/open_url so me.things opens Android's browser directly, and marks auth_done on completion.
      */
-    fun authenticateCli(cli: CliHarness): Result<Unit> {
+    fun authenticateCli(cli: CliHarness, remote: Boolean = false): Result<Unit> {
+        remoteAuthMode = remote
         _status.value = _status.value.copy(
             authenticatingCli = cli,
             pendingAuthUrl = null,
@@ -2364,7 +2372,7 @@ EOF
         val targetCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> "\"${'$'}HOME/.local/bin/agy\" login --no-browser"
             CliHarness.CLAUDE -> "claude auth login"
-            CliHarness.CODEX -> "codex login"
+            CliHarness.CODEX -> if (remote) "codex login --device-auth" else "codex login"
         }
         val autoEnter = if (cli == CliHarness.CLAUDE) {
             "(sleep 2; printf '\\r' > $fifo) &"
@@ -2404,13 +2412,22 @@ EOF
             mkfifo $fifo
             exec 3<> $fifo
             (
-              for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
                 sleep 1
                 [ -f "$openedFlag" ] && break
-                U=${'$'}(tr '\r' '\n' < /tmp/methings_auth_tty_${cli.id}.log | grep -oE 'https://(auth\.openai\.com|claude\.ai|accounts\.google\.com)[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
+                CLEAN_LOG=${'$'}(tr '\r' '\n' < /tmp/methings_auth_tty_${cli.id}.log | sed -E 's/\x1B\[[0-9;?]*[A-Za-z]//g')
+                U=${'$'}(printf '%s\n' "${'$'}CLEAN_LOG" | grep -oE 'https://(auth\.openai\.com|claude\.ai|accounts\.google\.com)[^[:space:]"'"'"'<>)]+' | head -n 1 || true)
+                DC=${'$'}(printf '%s\n' "${'$'}CLEAN_LOG" | grep -oE '\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b' | head -n 1 || true)
                 if [ -n "${'$'}U" ]; then
-                  "${'$'}HOME/.local/bin/methings-open" "${'$'}U"
-                  break
+                  if [ -n "${'$'}DC" ]; then
+                    touch "$openedFlag" 2>/dev/null || true
+                    curl -sS -X POST "$OPEN_URL_ENDPOINT" -H 'Content-Type: application/json' \
+                      -d "{\"url\":\"${'$'}U\",\"code\":\"${'$'}DC\"}" >/dev/null 2>&1 || true
+                    break
+                  elif [ "${cli.id}" != "codex" ] || [ ${'$'}_i -ge 4 ]; then
+                    "${'$'}HOME/.local/bin/methings-open" "${'$'}U"
+                    break
+                  fi
                 fi
               done
             ) &
