@@ -438,7 +438,7 @@ def cmd_photo(args):
             i += 1
     if not out_path:
         out_path = f"/tmp/me_photo_{int(time.time())}.jpg"
-    res = _api_json("POST", "/tool", {"name": "camera_capture", "arguments": {"camera": camera}}, timeout=30)
+    res = _api_json("POST", "/tool", {"name": "camera_capture", "arguments": {"lens": camera}}, timeout=30)
     _print_tool_result(res, save_image=out_path)
 
 

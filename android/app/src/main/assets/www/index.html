@@ -3150,12 +3150,23 @@
     return res.json();
   }
 
-  /* Offline single-pass syntax highlighter (JS / TS / JSON / Python / Kotlin / Shell) */
+  /* Offline single-pass syntax highlighter (C/C++/Arduino .ino, JS/TS/JSON, Python, Kotlin, Shell) */
+  function guessCodeLang(filename) {
+    const ext = String(filename || '').split('.').pop().toLowerCase();
+    if (/^(ino|c|cpp|cc|cxx|h|hpp|hh|arduino)$/.test(ext)) return 'cpp';
+    if (/^(py|pyw)$/.test(ext)) return 'python';
+    if (/^(sh|bash|zsh|yaml|yml|toml|conf|env)$/.test(ext)) return 'sh';
+    return ext || 'js';
+  }
+
   function highlightCode(raw, lang = 'js') {
     const src = String(raw || '');
     const l = String(lang || '').toLowerCase();
+    const isCpp = /^(ino|c|cpp|cc|cxx|c\+\+|h|hpp|hh|arduino)$/.test(l);
     const isPyOrSh = /^(py|python|sh|bash|zsh|yaml|yml|toml)$/.test(l);
-    const rx = isPyOrSh
+    const rx = isCpp
+      ? /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|^\s*#[ \t]*(?:include|define|undef|ifdef|ifndef|if|elif|else|endif|pragma|error|warning)\b[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b0x[0-9a-fA-F]+[uUlL]*\b|\b0b[01]+[uUlL]*\b|\b\d+(?:\.\d+)?[fFuUlL]*\b|\b(?:void|bool|char|byte|short|int|long|float|double|signed|unsigned|auto|const|constexpr|static|volatile|inline|extern|register|struct|union|enum|class|namespace|using|typedef|template|typename|public|private|protected|virtual|override|final|friend|operator|new|delete|this|nullptr|NULL|true|false|return|if|else|for|while|do|switch|case|default|break|continue|goto|try|catch|throw|sizeof|static_cast|reinterpret_cast|const_cast|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t|size_t|String)\b|\b(?:setup|loop|Serial|Serial1|Serial2|Wire|SPI|M5|M5Unified|FastLED|WiFi|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|millis|micros|delay|delayMicroseconds|pinMode|digitalWrite|digitalRead|analogRead|analogWrite|constrain|map|min|max|abs|sin|cos|sqrt|printf|snprintf|memcpy|memset)\b|\b[A-Za-z_]\w*(?=\s*\())/gm
+      : isPyOrSh
       ? /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b(?:def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|try|except|finally|with|async|await|yield|pass|break|continue|True|False|None|lambda|raise|local|export|then|fi|done|do|case|esac)\b|\b[A-Za-z_$][\w$]*(?=\s*\())/g
       : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b(?:const|let|var|function|async|await|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|class|extends|import|export|from|typeof|instanceof|in|of|true|false|null|undefined|this|val|fun|object|data|when|override|private|public|suspend)\b|\b(?:Math|JSON|Date|Object|Array|Promise|Map|Set|Number|String|Boolean|Error|RegExp|console|module|exports|require|tool|sleep|log|ask_ai)\b|\b[A-Za-z_$][\w$]*(?=\s*\())/g;
 
@@ -3167,10 +3178,13 @@
       const tok = m[0];
       let cls = '';
       if (tok.startsWith('//') || tok.startsWith('/*') || (isPyOrSh && tok.startsWith('#'))) cls = 'hl-com';
+      else if (isCpp && /^\s*#/.test(tok)) cls = 'hl-kw';
       else if (tok[0] === '"' || tok[0] === "'" || tok[0] === '`') cls = 'hl-str';
       else if (/^\d/.test(tok)) cls = 'hl-num';
-      else if (/^(Math|JSON|Date|Object|Array|Promise|Map|Set|Number|String|Boolean|Error|RegExp|console|module|exports|require|tool|sleep|log|ask_ai)$/.test(tok)) cls = 'hl-bi';
-      else if (/^(const|let|var|function|async|await|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|class|extends|import|export|from|typeof|instanceof|in|of|true|false|null|undefined|this|val|fun|object|data|when|override|private|public|suspend|def|elif|not|and|or|is|as|except|with|yield|pass|True|False|None|lambda|raise|local|then|fi|done|esac)$/.test(tok)) cls = 'hl-kw';
+      else if (isCpp && /^(setup|loop|Serial|Serial1|Serial2|Wire|SPI|M5|M5Unified|FastLED|WiFi|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|millis|micros|delay|delayMicroseconds|pinMode|digitalWrite|digitalRead|analogRead|analogWrite|constrain|map|min|max|abs|sin|cos|sqrt|printf|snprintf|memcpy|memset)$/.test(tok)) cls = 'hl-bi';
+      else if (isCpp && /^(void|bool|char|byte|short|int|long|float|double|signed|unsigned|auto|const|constexpr|static|volatile|inline|extern|register|struct|union|enum|class|namespace|using|typedef|template|typename|public|private|protected|virtual|override|final|friend|operator|new|delete|this|nullptr|NULL|true|false|return|if|else|for|while|do|switch|case|default|break|continue|goto|try|catch|throw|sizeof|static_cast|reinterpret_cast|const_cast|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t|size_t|String)$/.test(tok)) cls = 'hl-kw';
+      else if (!isCpp && /^(Math|JSON|Date|Object|Array|Promise|Map|Set|Number|String|Boolean|Error|RegExp|console|module|exports|require|tool|sleep|log|ask_ai)$/.test(tok)) cls = 'hl-bi';
+      else if (!isCpp && /^(const|let|var|function|async|await|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|class|extends|import|export|from|typeof|instanceof|in|of|true|false|null|undefined|this|val|fun|object|data|when|override|private|public|suspend|def|elif|not|and|or|is|as|except|with|yield|pass|True|False|None|lambda|raise|local|then|fi|done|esac)$/.test(tok)) cls = 'hl-kw';
       else cls = 'hl-fn';
       out += `<span class="${cls}">${esc(tok)}</span>`;
       last = rx.lastIndex;
@@ -4093,46 +4107,66 @@
         sendPrompt(tab.goPrompt, { interrupt: true });
       };
     } else if (tab.kind === 'linux_edit') {
+      const lang = tab.lang || guessCodeLang(tab.name || tab.path);
+      const isEditing = !!tab.editing;
       prev.innerHTML = `
         <div class="card-header" style="gap:6px;flex-wrap:wrap">
           <span class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(tab.path || tab.title)}</span>
-          <div style="display:inline-flex;gap:4px;flex-shrink:0">
-            <button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 Save</button>
+          <div style="display:inline-flex;gap:4px;flex-shrink:0;flex-wrap:wrap">
+            <div class="ws-seg">
+              <button type="button" class="${!isEditing ? 'active' : ''}" id="btnWsLinuxView">👁 View</button>
+              <button type="button" class="${isEditing ? 'active' : ''}" id="btnWsLinuxEdit">✎ Edit</button>
+            </div>
+            ${isEditing ? `<button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 Save</button>` : ''}
             <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇ Download</a>
             <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk">💬 Ask Agent</button>
           </div>
         </div>
-        <textarea class="ws-edit-area" id="wsLinuxEditor" spellcheck="false"></textarea>
+        ${isEditing
+          ? `<textarea class="ws-edit-area" id="wsLinuxEditor" spellcheck="false"></textarea>`
+          : `<div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', lang)}</div>`}
       `;
-      const ed = $('wsLinuxEditor');
-      ed.value = tab.content || '';
-      const doSave = async () => {
-        const btn = $('btnWsLinuxSave');
-        if (btn) btn.textContent = 'Saving...';
-        try {
-          const r = await api('/ui/linux/fs/write', {
-            method: 'POST',
-            body: JSON.stringify({ path: tab.path, content: ed.value }),
-          });
-          tab.content = ed.value;
-          if (btn) btn.textContent = r.ok ? '✓ Saved' : 'Error';
-          setTimeout(() => { if ($('btnWsLinuxSave')) $('btnWsLinuxSave').textContent = '💾 Save'; }, 1400);
-        } catch (_) {
-          if (btn) btn.textContent = 'Error';
-        }
+      $('btnWsLinuxView').onclick = () => {
+        const ed = $('wsLinuxEditor');
+        if (ed) tab.content = ed.value;
+        tab.editing = false;
+        renderWsActiveBody();
       };
-      $('btnWsLinuxSave').onclick = doSave;
-      ed.addEventListener('keydown', (ev) => {
-        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
-          ev.preventDefault();
-          doSave();
-        } else if (ev.key === 'Tab') {
-          ev.preventDefault();
-          const s = ed.selectionStart, e = ed.selectionEnd;
-          ed.value = ed.value.slice(0, s) + '  ' + ed.value.slice(e);
-          ed.selectionStart = ed.selectionEnd = s + 2;
-        }
-      });
+      $('btnWsLinuxEdit').onclick = () => {
+        tab.editing = true;
+        renderWsActiveBody();
+      };
+      if (isEditing) {
+        const ed = $('wsLinuxEditor');
+        ed.value = tab.content || '';
+        const doSave = async () => {
+          const btn = $('btnWsLinuxSave');
+          if (btn) btn.textContent = 'Saving...';
+          try {
+            const r = await api('/ui/linux/fs/write', {
+              method: 'POST',
+              body: JSON.stringify({ path: tab.path, content: ed.value }),
+            });
+            tab.content = ed.value;
+            if (btn) btn.textContent = r.ok ? '✓ Saved' : 'Error';
+            setTimeout(() => { if ($('btnWsLinuxSave')) $('btnWsLinuxSave').textContent = '💾 Save'; }, 1400);
+          } catch (_) {
+            if (btn) btn.textContent = 'Error';
+          }
+        };
+        $('btnWsLinuxSave').onclick = doSave;
+        ed.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+            ev.preventDefault();
+            doSave();
+          } else if (ev.key === 'Tab') {
+            ev.preventDefault();
+            const s = ed.selectionStart, e = ed.selectionEnd;
+            ed.value = ed.value.slice(0, s) + '  ' + ed.value.slice(e);
+            ed.selectionStart = ed.selectionEnd = s + 2;
+          }
+        });
+      }
       $('btnWsLinuxAsk').onclick = () => {
         chatInput.value = (chatInput.value ? chatInput.value + ' ' : '') + `\`${tab.path}\` `;
         chatInput.focus();
@@ -4407,7 +4441,7 @@
     if (hint && img && img.style.display === 'none') hint.textContent = 'Capturing...';
     try {
       const toolName = wsLiveMode === 'camera' ? 'camera_capture' : 'screen_capture';
-      const args = wsLiveMode === 'camera' ? { camera: wsLiveCamera } : {};
+      const args = wsLiveMode === 'camera' ? { lens: wsLiveCamera, max_edge: 960 } : {};
       const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: toolName, arguments: args }) });
       if (r && r.image_base64_jpeg) {
         img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;

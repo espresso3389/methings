@@ -1919,7 +1919,7 @@ class ToolRegistry(
                 }
 
                 "camera_capture" -> {
-                    val lens = args.optString("lens", "back")
+                    val lens = args.optString("lens", "").ifBlank { args.optString("camera", "back") }
                     val maxEdge = args.optInt("max_edge", 1024)
                     val flash = args.optBoolean("flash", false)
                     val annotateOcr = args.optBoolean("annotate_ocr", false)
