@@ -86,6 +86,17 @@
     body[data-theme="light"] .md .svg-card {
       background: #ffffff;
     }
+    body[data-theme="light"] .md .md-table-wrap {
+      background: #ffffff;
+      border-color: #cbd5e1;
+    }
+    body[data-theme="light"] .md th {
+      background: #e9eef6;
+      color: var(--cyan);
+    }
+    body[data-theme="light"] .md tbody tr:nth-child(even) {
+      background: #f8fafc;
+    }
     body[data-theme="light"] .bubble-user {
       background: #dbeafe;
       border-color: #93c5fd;
@@ -3538,12 +3549,20 @@
   }
 
   function openWorkspaceTab(tabDef) {
+    const isMobile = window.innerWidth < 900;
     const existing = wsTabs.find((t) => t.id === tabDef.id);
     if (existing) {
       Object.assign(existing, tabDef);
     } else {
+      // On mobile, keep only a single active preview tab to avoid background tab buildup & memory growth
+      if (isMobile) {
+        for (let i = wsTabs.length - 1; i >= 0; i--) {
+          if (!wsTabs[i].pinned) wsTabs.splice(i, 1);
+        }
+      }
       wsTabs.push(tabDef);
-      if (wsTabs.length > 8) {
+      const maxTabs = isMobile ? 3 : 6;
+      if (wsTabs.length > maxTabs) {
         const idx = wsTabs.findIndex((t) => !t.pinned);
         if (idx >= 0) wsTabs.splice(idx, 1);
       }
@@ -3614,6 +3633,20 @@
     if (mapOpen) {
       renderWsTabs();
       renderWsActiveBody();
+    } else if (window.innerWidth < 900) {
+      // On mobile, dispose all ephemeral preview tabs & DOM immediately on close to free memory
+      for (let i = wsTabs.length - 1; i >= 0; i--) {
+        if (!wsTabs[i].pinned) wsTabs.splice(i, 1);
+      }
+      if (!wsTabs.some((t) => t.id === activeWsTab)) {
+        activeWsTab = 'map';
+      }
+      const prev = $('wsBodyPreview');
+      if (prev) {
+        prev.innerHTML = '';
+        prev.classList.remove('active');
+      }
+      renderWsTabs();
     }
   }
 
@@ -5388,6 +5421,12 @@
       return true;
     }
     if (typeof mapOpen !== 'undefined' && mapOpen) {
+      if (typeof activeWsTab !== 'undefined' && typeof wsTabs !== 'undefined') {
+        const curTab = wsTabs.find((t) => t.id === activeWsTab);
+        if (curTab && !curTab.pinned) {
+          closeWorkspaceTab(curTab.id);
+        }
+      }
       setMapOpen(false);
       return true;
     }
