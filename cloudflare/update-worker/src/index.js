@@ -772,7 +772,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="eyebrow">Android 14+ · 16KB Aligned · Zero-PC Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
-        Zero-Knowledge E2EE Remote Web UI, docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, on-device ESP32/M5Stack flashing, BLE/media/device MCP tools, ARCore SLAM, and interactive fullscreen AI HTML apps — all in one Android app.
+        Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat (Web &amp; Android), docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, on-device ESP32/M5Stack flashing, 117+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -845,7 +845,7 @@ function renderLandingHtml(manifest, origin) {
         <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone SPAKE2 + TLS 1.3 — zero PC required).</li>
         <li><b>Environment &amp; AI Harnesses:</b> Pick <b>Termux (Ubuntu)</b> or <b>Android Linux Terminal (AVF)</b> (shown automatically on AVF-capable devices) and select one or more harnesses (<b>Antigravity CLI</b>, <b>Claude Code</b>, <b>OpenAI Codex</b>).</li>
         <li><b>Auto-Install &amp; Permissions:</b> Automatically grants all Android permissions, Accessibility, Notification access, battery whitelist, Phantom Process Killer fix, installs Termux + Ubuntu (or connects Linux Terminal), and installs your selected CLIs.</li>
-        <li><b>Sign In &amp; Go:</b> Sign in to at least one AI harness right inside the wizard and start controlling your phone or robot immediately.</li>
+        <li><b>Sign In &amp; Go:</b> Sign in to at least one AI harness (OAuth, Device Code, or API key — right on your phone or from a PC browser) and start controlling your phone or robot immediately.</li>
       </ol>
     </section>
 
@@ -853,12 +853,12 @@ function renderLandingHtml(manifest, origin) {
       <div class="feat">
         <span class="feat-icon">🔐</span>
         <h3>Zero-Knowledge E2EE Remote Web UI</h3>
-        <p>Access your phone from any PC or tablet browser over <code>AES-256-GCM</code> relay — keys stay strictly in the URL <code>#fragment</code>. Persists across restarts &amp; OTA, with TTL presets up to Unlimited and LAN QR pairing.</p>
+        <p>Access your phone from any PC or tablet browser over <code>AES-256-GCM</code> relay — keys stay strictly in the URL <code>#fragment</code>. Persists across restarts &amp; OTA, with custom Device Name, TTL presets up to Unlimited, and LAN QR pairing.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">💻</span>
-        <h3>Docked xterm.js Terminal &amp; <code>me</code> CLI</h3>
-        <p>Interactive Linux PTY terminal docked side-by-side with Chat on wide screens (fullscreen on mobile) — run <code>btop</code>, <code>vim</code>, or <code>esptool</code> over E2EE, plus <code>me chat</code> / <code>me send</code> / <code>me tool</code> right from bash.</p>
+        <h3>Unified Workspace &amp; <code>me</code> CLI</h3>
+        <p>Docked side-by-side tools via the <code>⊞</code> menu: interactive <code>xterm.js</code> Terminal, Linux File Browser/Editor (incl. <code>.ino</code>/C++), E2EE Local Port Preview (<code>/proxy/&lt;port&gt;/</code>), Camera, Android Screen remote tap/swipe, and <code>me</code> CLI.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">⚡</span>
@@ -872,13 +872,13 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">📱</span>
-        <h3>Device Control, BLE, Audio &amp; Event Triggers</h3>
-        <p>20+ MCP tools for screen/volume/ringer/media control, microphone recording, clipboard, recent photos, BLE GATT scan/read/write, Accessibility screen tree &amp; gestures, and persistent event triggers.</p>
+        <h3>117+ MCP Tools, Video/Audio &amp; Triggers</h3>
+        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/read/write, Accessibility gestures, and persistent event triggers.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🎨</span>
-        <h3>Fullscreen AI HTML Apps &amp; Multimodal Chat</h3>
-        <p>Agents can build &amp; launch live fullscreen HTML/Canvas/WebGL apps (<code>ui_app_*</code>) wired to MCP tools, alongside 25 MB file attachments, inline audio/video playback, Mermaid diagrams &amp; live Markdown preview.</p>
+        <span class="feat-icon">🎙️</span>
+        <h3>Hands-Free Voice Chat &amp; Modern Composer</h3>
+        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed, inline live bar), with per-chat agent/model memory, live model discovery, 25 MB attachments, Mermaid, and fullscreen AI HTML apps.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🗺️</span>

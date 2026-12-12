@@ -68,8 +68,8 @@ curl -fsSL https://methings.org/install.sh | bash
 | **Docked `xterm.js` Terminal & `me` CLI** | Full interactive Linux PTY terminal right inside the Web UI — docked side-by-side with Chat on desktop (fullscreen on mobile), running `btop`, `vim`, `esptool`, etc. even over E2EE Relay. Includes the auto-installed **`me` CLI** (`~/.local/bin/me`) to chat with the agent, send files, or call MCP tools straight from bash. |
 | **Unified Workspace Tools (`⊞` Menu)** | On-demand closeable tabs in the right pane: **Terminal**, **Linux Files** (browse, syntax-highlighted `View`/`Edit` incl. C++/Arduino `.ino`, upload/download), **JS Scripts**, **Web Port Preview** (`/proxy/<port>/` over E2EE), **Camera** (Back/Front live & snap), **Android Screen** (live view with remote tap & swipe), and **SLAM Map**. |
 | **117+ Local MCP Device Tools** | Full Android control: `camera_capture`, **`camera_record_video`** (H.264/AAC MP4), **`audio_record`** (M4A), `device_state`, volume/ringer/media controls, clipboard, recent photos, **BLE GATT** scan/connect/read/write, **Accessibility** screen tree & gestures, and persistent **Event Triggers** (notification, battery, power, Wi-Fi, USB). |
-| **Hands-free voice chat** | Open **Voice chat** beside the model name. Approve the microphone on the phone and speak to the selected agent. Android can show partial transcripts and read replies as sentences arrive. Local speech processing is the default. The selected agent still receives the final text. See [speech tools](user/docs/api/voice.md). |
-| **Fullscreen AI HTML Apps & Multimodal Chat** | Agents can create and launch live fullscreen HTML/Canvas/WebGL apps (`ui_app_*`) wired directly to MCP tools via `window.methings`. Supports 25 MB arbitrary file attachments, inline audio/video playback, Mermaid diagrams, live Markdown composer, **Voice Input (STT) & Auto-Speak (TTS)**, multi-thread history with rename & full-text search, and per-browser Dark/Light themes. |
+| **Hands-Free Voice Chat (Web & Android)** | Works seamlessly both in **PC browsers over E2EE Relay** (using browser mic & speaker) and **natively on Android** (on-device `SpeechRecognizer` + `TextToSpeech` with inline live status bar — no blocking popups). Supports independent speech language (`ja-JP` / `en-US`), up to **4.0×** playback speed, sentence-level streaming TTS, one-tap interrupt, and saved preferences. See [speech tools](user/docs/api/voice.md). |
+| **Modern Multimodal Chat & Dynamic Models** | Clean 2-row pill composer with integrated Agent + Model picker, **per-chat agent & model persistence**, **live model discovery** (Antigravity `agy models` & Codex `app-server` `model/list`), **PC browser CLI sign-in** (Device Code & localhost callback forwarding), fullscreen AI HTML apps (`ui_app_*`), 25 MB file attachments, inline audio/video & syntax-highlighted source previews (incl. `.ino`), Mermaid diagrams, timeline timestamps & tool durations, multi-thread search/rename, and per-browser Dark/Light themes. |
 | **Built-in Wireless ADB & Locked-Screen OTA** | Standalone on-device SPAKE2 + TLS 1.3 Wireless ADB client (`uid=2000`, `adb_exec`) with automatic reconnect on startup & Wi-Fi return. Powers SHA-256 verified silent self-updates (`setsid`-detached `pm install`) that revive automatically even while the screen is locked. |
 | **USB-Serial, MicroPython & ESP32 Flashing** | First-class `usb-serial-for-android` (`CP210x`, `CH34x/CH9102`, `FTDI`, ESP32 native `CDC-ACM`), MicroPython Raw REPL, 20Hz PID driving, and an isolated **RFC2217 serial bridge** (works in both Termux and Android Linux Terminal AVF VM) to compile & flash ESP32/M5Stack C++ firmware at 1+ Mbps straight from the phone. |
 | **ARCore 6-DoF SLAM, QuickJS & AICore** | Real-time 2D occupancy grid, geo-tagged photo keyframes, correlative scan matching, deferred SE(2) submap merging, on-device ES2023+ QuickJS scripts with native Bitmap CV, and optional offline **Android AICore (Gemini Nano)** inference. |
@@ -142,7 +142,7 @@ flowchart TB
   Remote <-.->|"LAN HTTP + QR Token"| Bridge
 
   Bridge <-->|"PTY / FS / /proxy/<port>"| Runner
-  CLIs <-->|"Local MCP over HTTP\n(127.0.0.1:33391 -> 33390)"| Bridge
+  CLIs <-->|"Local MCP over HTTP\n(127.0.0.1:33394 -> 33390)"| Bridge
   Toolchains <-->|"RFC2217 Bridge\n127.0.0.1:33397 -> :33396"| USBHost
   Bridge <--> Runtime
   Runtime --> SLAM
@@ -157,10 +157,10 @@ flowchart TB
 
 ### Repository Layout
 
-- [`android/`](android/) — Android 14+ application (Kotlin, Jetpack Compose, WebView UI & Easy Setup Wizard, 117+ MCP tools, ARCore, QuickJS, Built-in Wireless ADB, E2EE Relay Client, RFC2217 USB bridge, `me_cli.py`, AICore)
+- [`android/`](android/) — Android 14+ application (Kotlin, Jetpack Compose, modular WebView UI in `app/src/main/web/` & Easy Setup Wizard, 117+ MCP tools, ARCore, QuickJS, Built-in Wireless ADB, E2EE Relay Client, RFC2217 USB bridge, `me_cli.py`, AICore)
 - [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker + Durable Objects hosting [`https://methings.org/`](https://methings.org/), Zero-Knowledge E2EE Remote Relay (`/r/<sid>/`), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
-- [`scripts/`](scripts/) — Optional cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`) and release publisher (`publish_release.ps1`)
-- [`docs/`](docs/) — Design notes and debugging guides
+- [`scripts/`](scripts/) — Cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`), release publisher (`publish_release.ps1`), and bundled Web UI test suite (`web_ui.test.cjs`)
+- [`user/docs/api/`](user/docs/api/) & [`docs/`](docs/) — Agent-facing MCP API references, design notes, and debugging guides
 
 ---
 
