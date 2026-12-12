@@ -6153,12 +6153,12 @@
                 ` : `
                   <div style="margin-top:6px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
                     ${t.pending_device_code ? `
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.75);border:1px solid rgba(34,211,238,0.45)">
-                        <div>
-                          <div class="muted" style="font-size:10.5px">Device Code</div>
-                          <div style="font-family:var(--font-mono);font-size:18px;font-weight:800;letter-spacing:0.12em;color:var(--cyan)">${esc(t.pending_device_code)}</div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:var(--bg-raised);border:1px solid rgba(34,211,238,0.45)">
+                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
+                          <div style="font-size:11px;font-weight:600;color:var(--ink-muted);line-height:1.2">Device Code</div>
+                          <div style="font-family:var(--font-mono);font-size:20px;font-weight:800;letter-spacing:0.1em;color:var(--cyan);line-height:1.25;user-select:all">${esc(t.pending_device_code)}</div>
                         </div>
-                        <button class="btn cyan" style="padding:5px 10px;font-size:11.5px" id="btnCopyDeviceCode" data-dcode="${esc(t.pending_device_code)}">Copy</button>
+                        <button class="btn cyan" style="padding:7px 14px;font-size:12px;flex-shrink:0" id="btnCopyDeviceCode" data-dcode="${esc(t.pending_device_code)}">Copy</button>
                       </div>
                     ` : ''}
                     <div class="muted" style="font-size:12px">${t.pending_device_code
@@ -6965,7 +6965,7 @@
       }
       if (t.pending_auth_url) {
         if (bridge()?.openUrl) bridge().openUrl(t.pending_auth_url);
-        else window.open(t.pending_auth_url, '_blank');
+        else window.open(t.pending_auth_url, '_blank', 'noopener,noreferrer');
       }
     };
     if (q('tDlApk')) q('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });

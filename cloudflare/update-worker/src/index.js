@@ -1072,7 +1072,7 @@ function renderE2eeLoaderHtml(sid) {
   <span class="badge">Zero-Knowledge E2EE · AES-256-GCM</span>
   <div id="bootMsg" class="msg">Connecting encrypted channel to device...</div>
 </div>
-<iframe id="appFrame" allow="microphone; camera; autoplay; clipboard-read; clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"></iframe>
+<iframe id="appFrame" allow="microphone; camera; autoplay; clipboard-read; clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"></iframe>
 <script>
 (async function () {
   const SID = ${JSON.stringify(sid)};
