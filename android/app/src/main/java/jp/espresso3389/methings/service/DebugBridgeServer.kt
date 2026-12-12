@@ -1111,6 +1111,14 @@ class DebugBridgeServer(
                     200 to app.remoteRelayController.getStatusJson(accessToken).toString()
                 }
 
+                method == "POST" && path == "/ui/relay/extend" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    val unlimited = req?.optBoolean("unlimited", false) ?: false
+                    val addMin = req?.optInt("add_minutes", 60) ?: 60
+                    app.remoteRelayController.extend(addMinutes = addMin, setUnlimited = unlimited)
+                    200 to app.remoteRelayController.getStatusJson(accessToken).toString()
+                }
+
                 method == "POST" && path == "/ui/relay/stop" -> {
                     app.remoteRelayController.stop()
                     200 to app.remoteRelayController.getStatusJson(accessToken).toString()

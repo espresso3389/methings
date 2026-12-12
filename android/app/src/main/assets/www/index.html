@@ -1880,6 +1880,7 @@
 
   /* i18n (English / Japanese with Auto locale detection) */
   let langPref = (() => { try { return localStorage.getItem('methings_lang') || 'auto'; } catch { return 'auto'; } })();
+  let relayTtlPref = (() => { try { const v = localStorage.getItem('methings_relay_ttl'); return v !== null ? Number(v) : 30; } catch { return 30; } })();
   function currentLang() {
     if (langPref === 'en' || langPref === 'ja') return langPref;
     const nav = (navigator.language || '').toLowerCase();
@@ -3812,7 +3813,7 @@
     const capSig = (hasActionBadges || hasSettingsCards) && uiState ? JSON.stringify([
       uiState.permissions,
       uiState.remote?.enabled, uiState.remote?.url,
-      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error, uiState.relay?.remaining_sec,
+      uiState.relay?.enabled, uiState.relay?.connected, uiState.relay?.url, uiState.relay?.error, uiState.relay?.remaining_sec, uiState.relay?.unlimited,
       uiState.adb?.ready, uiState.adb?.paired, uiState.adb?.last_error,
       uiState.aicore?.available, uiState.aicore?.downloading, uiState.aicore?.error,
       uiState.auto_blocker?.enabled,
@@ -4534,7 +4535,7 @@
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
     const up = st.ui_prefs || uiPrefsState;
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
     lastSettingsSig = sig;
@@ -4813,12 +4814,22 @@
     `;
 
     const rlPillClass = rl.connected ? 'ok' : (rl.enabled ? 'info' : 'warn');
+    const rlUnlimited = !!rl.unlimited;
     const rlRemMin = Math.max(1, Math.ceil((rl.remaining_sec || 0) / 60));
+    const rlRemLabel = rlUnlimited
+      ? (currentLang() === 'ja' ? '無制限' : 'No limit')
+      : tr('relay_rem_min', { min: rlRemMin });
     const rlPillText = rl.connected
-      ? `ON · ${tr('relay_rem_min', { min: rlRemMin })}`
+      ? `ON · ${rlRemLabel}`
       : rl.enabled
       ? tr('processing')
       : 'OFF';
+    const ttlChoices = [
+      { v: 30, label: currentLang() === 'ja' ? '30分' : '30m' },
+      { v: 120, label: currentLang() === 'ja' ? '2時間' : '2h' },
+      { v: 480, label: currentLang() === 'ja' ? '8時間' : '8h' },
+      { v: 0, label: currentLang() === 'ja' ? '無制限' : '∞' },
+    ];
 
     const remoteCardHtml = `
       <div class="card">
@@ -4846,15 +4857,26 @@
                 </button>
                 <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnRelayStop">${esc(tr('stop'))}</button>
               </div>
-              <div class="muted" style="font-size:11px;margin-top:6px;margin-bottom:0">${esc(tr('relay_rem_min', { min: rlRemMin }))} · ${esc(tr('relay_reqs', { n: rl.req_count || 0 }))}</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <span class="muted" style="font-size:11px;margin:0">${esc(rlRemLabel)} · ${esc(tr('relay_reqs', { n: rl.req_count || 0 }))}</span>
+                ${rlUnlimited ? '' : `
+                  <div style="display:flex;gap:5px">
+                    <button class="btn outline" style="padding:3px 8px;font-size:11px" id="btnRelayExtend">+1h</button>
+                    <button class="btn outline" style="padding:3px 8px;font-size:11px" id="btnRelayUnlimited">${currentLang() === 'ja' ? '無制限にする' : 'No limit'}</button>
+                  </div>
+                `}
+              </div>
             ` : `
               <p class="muted" style="color:var(--cyan);margin-bottom:6px">${esc(rl.status_text || tr('relay_connecting'))}</p>
               <div class="progress-bar indeterminate" style="margin-bottom:8px"><div class="progress-fill" style="background:var(--cyan)"></div></div>
               <button class="btn outline full" style="padding:7px 10px;font-size:12px" id="btnRelayStop">${esc(tr('stop'))}</button>
             `}
           ` : `
-            <div class="btn-row" style="align-items:center">
-              <span class="muted" style="flex:1;margin:0;font-size:12px">${esc(tr('relay_desc'))}</span>
+            <p class="muted" style="margin:0 0 8px 0;font-size:12px">${esc(tr('relay_desc'))}</p>
+            <div class="btn-row" style="align-items:center;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;gap:4px;flex:1;min-width:170px">
+                ${ttlChoices.map(c => `<button type="button" class="btn ${relayTtlPref === c.v ? 'cyan' : 'outline'}" data-relay-ttl="${c.v}" style="padding:5px 8px;font-size:11.5px;flex:1">${esc(c.label)}</button>`).join('')}
+              </div>
               <button class="btn cyan" style="padding:7px 12px;font-size:12px;flex-shrink:0" id="btnRelayStart">${esc(tr('relay_start_btn'))}</button>
             </div>
           `}
@@ -5289,9 +5311,29 @@
         setTimeout(() => { if (q('btnCopyRelayUrl')) q('btnCopyRelayUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
+    wrap.querySelectorAll('[data-relay-ttl]').forEach((b) => {
+      b.onclick = () => {
+        relayTtlPref = Number(b.dataset.relayTtl || 0);
+        try { localStorage.setItem('methings_relay_ttl', String(relayTtlPref)); } catch (_) {}
+        lastSettingsSig = ''; lastEntriesSig = null;
+        if (uiState) renderSettings(uiState, true);
+      };
+    });
     if (q('btnRelayStart')) q('btnRelayStart').onclick = async () => {
       q('btnRelayStart').disabled = true;
-      await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
+      await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: relayTtlPref }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnRelayExtend')) q('btnRelayExtend').onclick = async () => {
+      q('btnRelayExtend').disabled = true;
+      await api('/ui/relay/extend', { method: 'POST', body: JSON.stringify({ add_minutes: 60 }) });
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnRelayUnlimited')) q('btnRelayUnlimited').onclick = async () => {
+      q('btnRelayUnlimited').disabled = true;
+      await api('/ui/relay/extend', { method: 'POST', body: JSON.stringify({ unlimited: true }) });
       lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };

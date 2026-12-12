@@ -123,7 +123,8 @@ class RemoteRelayController(private val context: Context) {
     fun isConnected(): Boolean = enabled && connected
 
     fun start(ttlMinutes: Int = 30): JSONObject {
-        val clampedTtl = ttlMinutes.coerceIn(5, 180)
+        val unlimited = ttlMinutes <= 0
+        val clampedTtl = if (unlimited) 0 else ttlMinutes.coerceIn(5, 1440)
         synchronized(lock) {
             stopLocked(clearKeys = true)
             sessionId = randomHex(16)
@@ -131,7 +132,7 @@ class RemoteRelayController(private val context: Context) {
             val (rawKey, b64Key) = generateE2eeKey()
             e2eeKeyBytes = rawKey
             e2eeKeyB64Url = b64Key
-            expiresAtMs = System.currentTimeMillis() + clampedTtl * 60_000L
+            expiresAtMs = if (unlimited) 0L else System.currentTimeMillis() + clampedTtl * 60_000L
             enabled = true
             connected = false
             reqCount.set(0)
@@ -141,6 +142,19 @@ class RemoteRelayController(private val context: Context) {
             heartbeatTask = exec.scheduleWithFixedDelay({
                 runCatching { tickHeartbeat() }
             }, 20L, 20L, TimeUnit.SECONDS)
+        }
+        return getStatusJson()
+    }
+
+    fun extend(addMinutes: Int = 60, setUnlimited: Boolean = false): JSONObject {
+        synchronized(lock) {
+            if (!enabled) return getStatusJson()
+            if (setUnlimited) {
+                expiresAtMs = 0L
+            } else {
+                val base = maxOf(System.currentTimeMillis(), expiresAtMs)
+                expiresAtMs = base + addMinutes.coerceIn(5, 1440) * 60_000L
+            }
         }
         return getStatusJson()
     }
@@ -232,7 +246,7 @@ class RemoteRelayController(private val context: Context) {
             if (!enabled || sessionId != sid) return
             connected = false
             activeWs = null
-            if (System.currentTimeMillis() >= expiresAtMs) {
+            if (expiresAtMs > 0L && System.currentTimeMillis() >= expiresAtMs) {
                 stopLocked(clearKeys = true)
                 statusText = "有効期限切れのため自動切断しました。"
                 return
@@ -357,6 +371,7 @@ class RemoteRelayController(private val context: Context) {
             put("enabled", enabled)
             put("connected", enabled && connected)
             put("e2ee", true)
+            put("unlimited", enabled && expiresAtMs == 0L)
             put("session_id", sessionId)
             put("url", url)
             put("expires_at_ms", expiresAtMs)
