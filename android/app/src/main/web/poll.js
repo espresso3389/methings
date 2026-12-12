@@ -125,8 +125,10 @@
       const cliObj = CLIS.find((c) => c.id === effCliId) || CLIS[0];
       const model = st.termux.selected_models?.[effCliId] || tr('default_model');
       const label = $('composerModel');
-      label.textContent = cliObj.short + ' · ' + model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
-      label.title = label.textContent;
+      const fullTitle = cliObj.short + ' · ' + model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+      label.textContent = model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+      label.title = fullTitle;
+      $('btnAgentPicker').title = fullTitle;
       label.hidden = !agentReady;
       $('activeAgentIcon').src = cliObj.icon;
       $('btnAgentPicker').style.display = agentReady ? '' : 'none';

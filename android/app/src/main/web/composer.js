@@ -123,6 +123,7 @@
     syncComposerHasDraft();
     chatInput.style.height = 'auto';
     chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + 'px';
+    chatInput.style.overflowY = chatInput.scrollHeight > 140 ? 'auto' : 'hidden';
     updateMdDraftPreview();
     const pos = chatInput.selectionStart ?? chatInput.value.length;
     const before = chatInput.value.slice(0, pos);

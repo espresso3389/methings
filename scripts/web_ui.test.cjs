@@ -75,7 +75,7 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   };
   await tick();
   assert.deepEqual(errors, []);
-  assert.match(get('composerModel').textContent, /Codex/);
+  assert.match(get('composerModel').title, /Codex/);
   assert.equal(w.document.documentElement.lang, lang);
   assert.ok(get('chatList').textContent.trim());
   get('chatInput').value = 'draft one';
