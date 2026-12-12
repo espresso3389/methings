@@ -128,7 +128,7 @@ class TailscaleController(
             ST_JSON="${'$'}ST_PROBE"
             STATE=$(echo "${'$'}ST_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('BackendState','Stopped'))")
             SV_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')
-            if [ "${'$'}STATE" = "Running" ] && ! echo "${'$'}SV_JSON" | grep -q '33390'; then
+            if [ "${'$'}STATE" = "Running" ] && ! echo "${'$'}SV_JSON" | grep -qE '33390|33394'; then
               "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg http://127.0.0.1:33390 >/dev/null 2>&1 || \
               "${'$'}TS_BIN" --socket="${'$'}SOCK" serve --bg --http=80 http://127.0.0.1:33390 >/dev/null 2>&1 || true
               SV_JSON=$("${'$'}TS_BIN" --socket="${'$'}SOCK" serve status --json 2>/dev/null || echo '{}')

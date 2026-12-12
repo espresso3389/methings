@@ -122,6 +122,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val TERMUX_PACKAGE = "com.termux"
         const val LINUX_TERMINAL_PACKAGE = "com.android.virtualization.terminal"
         const val AVF_RUNNER_PORT = 33395
+        const val AVF_PROXY_PORT = 33394
+        const val AVF_HOST_PORT = 33390
         const val AVF_RUNNER_BASE = "http://127.0.0.1:$AVF_RUNNER_PORT"
         const val PERM_RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
         const val ACTION_RUN_COMMAND = "com.termux.RUN_COMMAND"
@@ -233,6 +235,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
+    @Volatile private var avfProxyMigrationTriggered = false
 
     init {
         if (_status.value.backend == LinuxBackend.LINUX_TERMINAL) {
@@ -336,12 +339,22 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 val j = runCatching { JSONObject(body) }.getOrNull()
                 val user = j?.optString("user", "droid").orEmpty().ifEmpty { "droid" }
                 val gw = j?.optString("host_gw", "").orEmpty()
+                val proxyPort = j?.optInt("proxy_port", 0) ?: 0
                 val info = if (gw.isNotEmpty()) "$user@debian (gw $gw)" else "$user@debian"
                 _status.value = _status.value.copy(
                     linuxTerminalReady = true,
                     linuxTerminalInfo = info,
                     errorText = null,
                 )
+                if (proxyPort == AVF_HOST_PORT && !avfProxyMigrationTriggered && tok.isNotEmpty()) {
+                    avfProxyMigrationTriggered = true
+                    val migrateCmd = buildAvfSetupCommand(tok)
+                    Thread {
+                        runCatching {
+                            runAvfBash(migrateCmd, "Migrating Linux Terminal proxy port to $AVF_PROXY_PORT", "methings_avf_migrate.log")
+                        }
+                    }.start()
+                }
                 true
             }
         } catch (_: Exception) {
@@ -409,8 +422,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("METHINGS_TOKEN", "")
-RUNNER_PORT = int(os.environ.get("METHINGS_RUNNER_PORT", "33395"))
-PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "33390"))
+RUNNER_PORT = int(os.environ.get("METHINGS_RUNNER_PORT", "$AVF_RUNNER_PORT"))
+PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "$AVF_PROXY_PORT"))
+HOST_PORT = int(os.environ.get("METHINGS_HOST_PORT", "$AVF_HOST_PORT"))
 
 _gw_cache = {"ip": None, "ts": 0.0}
 
@@ -466,7 +480,7 @@ def handle_proxy_client(cli_sock):
                 head = head + ("\r\nAuthorization: Bearer " + TOKEN).encode("utf-8")
             buf = head + b"\r\n\r\n" + rest
         gw = get_host_gw()
-        up = socket.create_connection((gw, PROXY_PORT), timeout=10.0)
+        up = socket.create_connection((gw, HOST_PORT), timeout=10.0)
         cli_sock.settimeout(None)
         up.settimeout(None)
         up.sendall(buf)
@@ -570,9 +584,17 @@ chmod 700 "${'$'}HOME/.methings/runner.py"
 cat <<ENVEOF > "${'$'}HOME/.methings/runner.env"
 METHINGS_TOKEN=$safeTok
 METHINGS_RUNNER_PORT=$AVF_RUNNER_PORT
-METHINGS_PROXY_PORT=33390
+METHINGS_PROXY_PORT=$AVF_PROXY_PORT
+METHINGS_HOST_PORT=$AVF_HOST_PORT
 ENVEOF
 chmod 600 "${'$'}HOME/.methings/runner.env"
+
+# Migrate any existing MCP configs inside AVF from 33390 -> $AVF_PROXY_PORT so AVF port-forwarding never steals host 33390
+for _cfg in "${'$'}HOME/.claude.json" "${'$'}HOME/.codex/config.toml" "${'$'}HOME/.gemini/antigravity/mcp_config.json" "${'$'}HOME/.config/antigravity/mcp_config.json"; do
+  if [ -f "${'$'}_cfg" ] && grep -q "127.0.0.1:$AVF_HOST_PORT" "${'$'}_cfg" 2>/dev/null; then
+    sed -i "s|127.0.0.1:$AVF_HOST_PORT|127.0.0.1:$AVF_PROXY_PORT|g" "${'$'}_cfg" 2>/dev/null || true
+  fi
+done
 
 USER_NAME="${'$'}(whoami)"
 HOME_DIR="${'$'}HOME"
@@ -611,7 +633,7 @@ for _i in 1 2 3 4 5 6; do
 done
 
 GW="${'$'}(ip route | awk '/default/{print ${'$'}3}' | head -n 1)"
-curl -fsS -X POST "http://127.0.0.1:33390/termux/progress" \
+curl -fsS -X POST "http://127.0.0.1:$AVF_PROXY_PORT/termux/progress" \
   -H 'Content-Type: application/json' \
   -d "{\"event\":\"avf_ready\",\"user\":\"${'$'}USER_NAME\",\"host_gw\":\"${'$'}GW\"}" >/dev/null 2>&1 || true
 
@@ -1994,8 +2016,14 @@ EOF
 
     private fun runAvfBash(innerScript: String, label: String, logName: String): Result<Unit> {
         val tok = getSharedAccessToken()
+        // Inside AVF, local proxy listens on AVF_PROXY_PORT (33394) instead of 33390
+        // so AVF's automatic host port-forwarder never hijacks Android's 127.0.0.1:33390.
+        val rewrittenScript = innerScript.replace(
+            "http://127.0.0.1:$AVF_HOST_PORT",
+            "http://127.0.0.1:$AVF_PROXY_PORT",
+        )
         val payload = JSONObject().apply {
-            put("script", innerScript)
+            put("script", rewrittenScript)
             put("log_name", logName)
         }.toString()
         val execCall: () -> Result<Unit> = {
