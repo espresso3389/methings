@@ -37,7 +37,8 @@ class VoiceStreamTest {
         assertTrue(opts.offline)
         assertEquals("ja-JP", opts.language)
         assertFalse(SpeechOptions.parse(JSONObject().put("on_device", false)).offline)
-        for (args in listOf(JSONObject().put("pitch", 0), JSONObject().put("rate", 3), JSONObject().put("language", "!!"))) {
+        assertEquals(4.0f, SpeechOptions.parse(JSONObject().put("rate", 4.0)).rate)
+        for (args in listOf(JSONObject().put("pitch", 0), JSONObject().put("rate", 5), JSONObject().put("language", "!!"))) {
             assertTrue(runCatching { SpeechOptions.parse(args) }.isFailure)
         }
     }

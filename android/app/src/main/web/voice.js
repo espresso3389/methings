@@ -84,7 +84,7 @@
     u.lang = speechLanguage();
     const rate = Number(opts.rate ?? voicePrefs.rate);
     const pitch = Number(opts.pitch ?? voicePrefs.pitch);
-    if (Number.isFinite(rate) && rate >= 0.5 && rate <= 2.0) u.rate = rate;
+    if (Number.isFinite(rate) && rate >= 0.5 && rate <= 4.0) u.rate = rate;
     if (Number.isFinite(pitch) && pitch >= 0.5 && pitch <= 2.0) u.pitch = pitch;
     const wantedName = opts.voice ?? voicePrefs.voice;
     if (wantedName) {
@@ -404,7 +404,7 @@
             </div>
             <div class="btn-row">
               <label class="grow">${esc(tr('voice_rate'))}
-                <input class="field" type="number" id="speech-rate" min="0.5" max="2" step="0.1" value="${esc(voicePrefs.rate)}"></label>
+                <input class="field" type="number" id="speech-rate" min="0.5" max="4" step="0.1" value="${esc(voicePrefs.rate)}"></label>
               <label class="grow">${esc(tr('voice_pitch'))}
                 <input class="field" type="number" id="speech-pitch" min="0.5" max="2" step="0.1" value="${esc(voicePrefs.pitch)}"></label>
             </div>
@@ -482,7 +482,7 @@
           <label>${esc(tr('voice_name'))}<select id="speechVoice" class="field"></select></label>
           <div class="btn-row">
             ${['rate', 'pitch'].map(k => `<label class="grow">${esc(tr('voice_' + k))}
-              <input class="field" type="number" id="speech-${k}" min="0.5" max="2" step="0.1" value="${esc(voicePrefs[k])}"></label>`).join('')}
+              <input class="field" type="number" id="speech-${k}" min="0.5" max="${k === 'rate' ? 4 : 2}" step="0.1" value="${esc(voicePrefs[k])}"></label>`).join('')}
             <label class="grow">${esc(tr('voice_duration'))}<input class="field" type="number" id="speechMinutes" min="1" max="10" value="${esc(voicePrefs.duration)}"></label>
           </div>
           <input id="speechPhrase" class="field" value="${esc(voicePrefs.wake_phrase)}" placeholder="${esc(tr('voice_phrase'))}">

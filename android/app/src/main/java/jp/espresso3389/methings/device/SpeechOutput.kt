@@ -25,13 +25,13 @@ internal data class SpeechOptions(
             val tag = args.optString("language").trim().ifEmpty { Locale.getDefault().toLanguageTag() }
             val locale = Locale.Builder().setLanguageTag(tag).build()
             require(locale.language.isNotEmpty()) { "invalid_language" }
-            fun factor(key: String): Float {
+            fun factor(key: String, max: Double = 2.0): Float {
                 val value = if (args.has(key)) args.getDouble(key) else 1.0
-                require(value in 0.5..2.0) { "invalid_$key" }
+                require(value in 0.5..max) { "invalid_$key" }
                 return value.toFloat()
             }
-            return SpeechOptions(locale.toLanguageTag(), args.optString("voice"), factor("rate"),
-                factor("pitch"), args.optBoolean("on_device", true))
+            return SpeechOptions(locale.toLanguageTag(), args.optString("voice"), factor("rate", 4.0),
+                factor("pitch", 2.0), args.optBoolean("on_device", true))
         }
     }
 }
