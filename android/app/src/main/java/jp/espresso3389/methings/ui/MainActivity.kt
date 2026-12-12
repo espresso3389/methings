@@ -22,6 +22,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -76,6 +77,21 @@ class MainActivity : ComponentActivity() {
             requestRuntimePermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
         AgentForegroundService.start(this)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = webViewRef
+                if (wv == null) {
+                    moveTaskToBack(true)
+                    return
+                }
+                wv.evaluateJavascript("(function(){try{return !!(window.__handleAndroidBack&&window.__handleAndroidBack());}catch(e){return false;}})()") { res ->
+                    if (res != "true") {
+                        moveTaskToBack(true)
+                    }
+                }
+            }
+        })
 
         val app = application as MethingsApp
         setContent {

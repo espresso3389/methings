@@ -3495,10 +3495,11 @@
         <div class="ws-img-stage">
           ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
         </div>
+        ${tab.goPrompt ? `
         <div class="btn-row">
-          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>` : ''}
-          ${tab.url ? `<a class="btn outline" href="${esc(tab.url)}" target="_blank">${esc(tr('open_new_tab'))}</a>` : ''}
+          <button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>
         </div>
+        ` : ''}
       `;
       if ($('btnWsGoPin')) $('btnWsGoPin').onclick = () => {
         sendPrompt(tab.goPrompt, { interrupt: true });
@@ -5280,6 +5281,39 @@
       pollOnce();
     };
   }
+
+  /* Android hardware/gesture Back handler (called by MainActivity onBackPressedDispatcher) */
+  window.__handleAndroidBack = function () {
+    const lb = $('lightbox');
+    if (lb && lb.classList.contains('open')) {
+      lb.classList.remove('open');
+      return true;
+    }
+    const mw = $('modalWrap');
+    if (mw && mw.classList.contains('open')) {
+      closeModal();
+      return true;
+    }
+    const sw = $('setupWizardWrap');
+    if (sw && sw.classList.contains('open')) {
+      closeSetupWizard();
+      return true;
+    }
+    const dw = $('drawerWrap');
+    if (dw && dw.classList.contains('open')) {
+      closeDrawer();
+      return true;
+    }
+    if (typeof mapOpen !== 'undefined' && mapOpen) {
+      setMapOpen(false);
+      return true;
+    }
+    if (typeof activeTab !== 'undefined' && activeTab !== 'agent') {
+      switchTab('agent');
+      return true;
+    }
+    return false;
+  };
 
   /* Main Polling Loop (fast loopback 750ms) */
   async function pollOnce() {
