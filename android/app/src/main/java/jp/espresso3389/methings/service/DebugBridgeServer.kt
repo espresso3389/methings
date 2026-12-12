@@ -1388,32 +1388,39 @@ class DebugBridgeServer(
         }
         if (opened) {
             autoBlockerWatchJob?.cancel()
-            autoBlockerWatchJob = bgScope.launch {
-                val cr = app.contentResolver
-                val deadline = System.currentTimeMillis() + 180_000L
-                while (System.currentTimeMillis() < deadline) {
-                    kotlinx.coroutines.delay(1500L)
-                    val stillOn = runCatching {
-                        android.provider.Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
-                    }.getOrDefault(false)
-                    if (!stillOn) {
-                        val pkg = app.packageName
-                        if (app.toolRegistry.localAdbController.isReady()) {
-                            runCatching {
-                                app.toolRegistry.localAdbController.execShell(
-                                    "am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
-                                    timeoutMs = 5_000L,
-                                )
-                            }
-                        } else {
-                            runCatching {
-                                val back = android.content.Intent(app, jp.espresso3389.methings.ui.MainActivity::class.java).apply {
-                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            // Only start auto-return watcher if we can actually read rampart_main_switch_enabled == 1 right now!
+            // If SettingsProvider blocks reading or it is already 0, never yank the user back out of Settings.
+            val initiallyOn = runCatching {
+                android.provider.Settings.Secure.getInt(app.contentResolver, "rampart_main_switch_enabled") == 1
+            }.getOrDefault(false)
+            if (initiallyOn) {
+                autoBlockerWatchJob = bgScope.launch {
+                    val cr = app.contentResolver
+                    val deadline = System.currentTimeMillis() + 180_000L
+                    while (System.currentTimeMillis() < deadline) {
+                        kotlinx.coroutines.delay(1500L)
+                        val curVal = runCatching {
+                            android.provider.Settings.Secure.getInt(cr, "rampart_main_switch_enabled")
+                        }.getOrNull() ?: break
+                        if (curVal == 0) {
+                            val pkg = app.packageName
+                            if (app.toolRegistry.localAdbController.isReady()) {
+                                runCatching {
+                                    app.toolRegistry.localAdbController.execShell(
+                                        "am start -n $pkg/jp.espresso3389.methings.ui.MainActivity",
+                                        timeoutMs = 5_000L,
+                                    )
                                 }
-                                app.startActivity(back)
+                            } else {
+                                runCatching {
+                                    val back = android.content.Intent(app, jp.espresso3389.methings.ui.MainActivity::class.java).apply {
+                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                    }
+                                    app.startActivity(back)
+                                }
                             }
+                            break
                         }
-                        break
                     }
                 }
             }
