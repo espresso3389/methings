@@ -6173,7 +6173,9 @@
                     ` : `
                       <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
                     `}
-                    <button class="btn ${t.pending_device_code ? 'emerald' : 'outline'} full" style="font-size:12px;padding:7px 10px" id="btnReopenAuthUrl">${esc(tr('auth_reopen_browser'))} ↗</button>
+                    <button class="btn ${t.pending_device_code ? 'emerald' : 'outline'} full" style="font-size:12px;padding:7px 10px" id="btnReopenAuthUrl">${!bridge()
+                      ? (currentLang() === 'ja' ? 'サインインページを開く ↗' : 'Open Sign-In Page ↗')
+                      : esc(tr('auth_reopen_browser'))}</button>
                   </div>
                 `
               ) : ''}
@@ -6958,6 +6960,9 @@
       pollOnce();
     };
     if (q('btnReopenAuthUrl')) q('btnReopenAuthUrl').onclick = () => {
+      if (t.pending_device_code) {
+        navigator.clipboard?.writeText(t.pending_device_code).catch(() => {});
+      }
       if (t.pending_auth_url) {
         if (bridge()?.openUrl) bridge().openUrl(t.pending_auth_url);
         else window.open(t.pending_auth_url, '_blank');
