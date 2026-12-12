@@ -140,11 +140,17 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-17"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-17 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-18"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-18 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
+
+## Project & Reference Links
+- **GitHub Repository (public, read-only unless user configures GitHub auth)**: `https://github.com/espresso3389/methings`
+- **Agent-Facing API Docs**: `https://github.com/espresso3389/methings/tree/main/user/docs/api` (raw files: `https://raw.githubusercontent.com/espresso3389/methings/main/user/docs/api/<topic>.md`)
+- **Website & Releases**: `https://methings.org/` (`https://methings.org/latest.json`)
+- You can inspect source code, docs, or issues via `curl`, `git clone`, or GitHub REST API without authentication. Do not push or open issues/PRs unless the user explicitly asks and provides GitHub credentials (`gh auth login` / token).
 
 ## Multi-Participant Chat & @Mentions
 - Messages arrive prefixed with `[From: @user]` (the human on Android) or `[From: @dev]` (the external PC developer agent).
