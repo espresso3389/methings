@@ -4,6 +4,7 @@ import com.hoho.android.usbserial.driver.UsbSerialPort
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,6 +46,7 @@ class UsbSerialRfc2217Bridge(
     }
 
     private val running = AtomicBoolean(false)
+    @Volatile private var boundAvfBridge: Boolean = false
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var activeClient: Socket? = null
     @Volatile private var acceptThread: Thread? = null
@@ -52,14 +54,17 @@ class UsbSerialRfc2217Bridge(
     val isRunning: Boolean get() = running.get()
     val url: String get() = "rfc2217://127.0.0.1:$port"
 
-    fun start(): Result<String> {
-        if (running.get()) return Result.success(url)
+    fun start(allowAvfBridge: Boolean = false): Result<String> {
+        if (running.get() && boundAvfBridge == allowAvfBridge) return Result.success(url)
+        if (running.get()) stop()
         return try {
-            val srv = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))
+            val bindAddr = if (allowAvfBridge) InetAddress.getByName("0.0.0.0") else InetAddress.getByName("127.0.0.1")
+            val srv = ServerSocket(port, 4, bindAddr)
             srv.reuseAddress = true
             serverSocket = srv
+            boundAvfBridge = allowAvfBridge
             running.set(true)
-            val t = Thread({ acceptLoop(srv) }, "usb-rfc2217-bridge").apply { isDaemon = true }
+            val t = Thread({ acceptLoop(srv, allowAvfBridge) }, "usb-rfc2217-bridge").apply { isDaemon = true }
             acceptThread = t
             t.start()
             Result.success(url)
@@ -69,8 +74,23 @@ class UsbSerialRfc2217Bridge(
         }
     }
 
+    private fun isAvfBridgeClient(sock: Socket): Boolean {
+        val localAddr = sock.localAddress ?: return false
+        val remoteAddr = sock.inetAddress ?: return false
+        if (localAddr.isLoopbackAddress || remoteAddr.isLoopbackAddress) return true
+        val niName = runCatching { NetworkInterface.getByInetAddress(localAddr)?.name?.lowercase() }
+            .getOrNull() ?: return false
+        val externalPrefixes = listOf(
+            "wlan", "swlan", "ap", "p2p", "eth", "rmnet", "ccmni", "wwan", "clat",
+            "rndis", "usb", "ncm", "bt-pan", "tun", "wg", "tailscale"
+        )
+        if (externalPrefixes.any { niName.startsWith(it) }) return false
+        return localAddr.isSiteLocalAddress || localAddr.isLinkLocalAddress
+    }
+
     fun stop() {
         running.set(false)
+        boundAvfBridge = false
         usbSerial.rawReadListener = null
         runCatching { activeClient?.close() }
         activeClient = null
@@ -78,12 +98,16 @@ class UsbSerialRfc2217Bridge(
         serverSocket = null
     }
 
-    private fun acceptLoop(srv: ServerSocket) {
+    private fun acceptLoop(srv: ServerSocket, allowAvfBridge: Boolean) {
         while (running.get()) {
             val sock = try {
                 srv.accept()
             } catch (_: Exception) {
                 if (!running.get()) break
+                continue
+            }
+            if (allowAvfBridge && !isAvfBridgeClient(sock)) {
+                runCatching { sock.close() }
                 continue
             }
             // Single active client at a time (close any stale connection)

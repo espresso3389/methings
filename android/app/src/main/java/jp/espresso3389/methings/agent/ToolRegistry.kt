@@ -69,6 +69,7 @@ class ToolRegistry(
     @Volatile private var latestAttachmentName: String? = null
     @Volatile private var latestAttachmentFile: MediaAttachment? = null
     @Volatile var localBaseUrlProvider: (() -> String)? = null
+    @Volatile var avfRfc2217ProxyProvider: (() -> Int?)? = null
     @Volatile var fastVisionFallback: (suspend (prompt: String, imageBase64Jpeg: String?) -> String)? = null
     private val jsLibDir: File = File(context.filesDir, "js_lib").apply { mkdirs() }
     val slamEngine = MiniSlamEngine(cellSizeM = 0.12, stateFile = File(context.filesDir, "slam_map_state.json"))
@@ -1742,21 +1743,27 @@ class ToolRegistry(
                             return err(call, "Failed to open USB serial: ${openRes.exceptionOrNull()?.message}")
                         }
                     }
-                    val startRes = usbSerialBridge.start()
+                    val avfProxyPort = avfRfc2217ProxyProvider?.invoke()
+                    val isAvf = avfProxyPort != null
+                    val startRes = usbSerialBridge.start(allowAvfBridge = isAvf)
                     if (startRes.isFailure) {
                         return err(call, "Failed to start RFC2217 bridge: ${startRes.exceptionOrNull()?.message}")
                     }
+                    val clientPort = avfProxyPort ?: usbSerialBridge.port
+                    val clientUrl = "rfc2217://127.0.0.1:$clientPort"
                     val st = usbSerial.state.value
                     ok(
                         call,
                         JSONObject()
                             .put("ok", true)
-                            .put("url", usbSerialBridge.url)
-                            .put("port", usbSerialBridge.port)
+                            .put("url", clientUrl)
+                            .put("port", clientPort)
+                            .put("host_port", usbSerialBridge.port)
+                            .put("avf_proxied", isAvf)
                             .put("device", st.deviceName ?: "")
                             .put("driver", st.driverName ?: "")
                             .put("baud_rate", st.baudRate)
-                            .put("hint", "Use --port rfc2217://127.0.0.1:${usbSerialBridge.port} with esptool.py / mpremote / pyserial.")
+                            .put("hint", "Use --port $clientUrl with esptool.py / mpremote / pyserial.")
                             .toString()
                     )
                 }

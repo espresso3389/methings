@@ -92,6 +92,13 @@ class DebugBridgeServer(
             }
             "http://127.0.0.1:$p"
         }
+        app.toolRegistry.avfRfc2217ProxyProvider = {
+            if (app.termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL) {
+                app.termuxBootstrap.ensureAvfRfc2217ProxyPort()
+            } else {
+                null
+            }
+        }
     }
 
     private fun generateToken(): String {

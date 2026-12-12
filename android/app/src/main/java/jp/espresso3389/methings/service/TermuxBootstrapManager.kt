@@ -472,6 +472,23 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         }
     }
 
+    fun ensureAvfRfc2217ProxyPort(): Int {
+        val (hc, hb) = rawAvfRequest("GET", "/health", null)
+        if (hc == 200 && hb.contains("\"rfc2217_proxy_port\"")) {
+            val port = runCatching { JSONObject(hb).optInt("rfc2217_proxy_port", 33397) }.getOrDefault(33397)
+            if (port > 0) return port
+        }
+        // Existing AVF VM runner doesn't have the RFC2217 TCP forwarder yet — upgrade transparently!
+        if (upgradeAvfRunnerForPty()) {
+            val (hc2, hb2) = rawAvfRequest("GET", "/health", null)
+            if (hc2 == 200) {
+                val port = runCatching { JSONObject(hb2).optInt("rfc2217_proxy_port", 33397) }.getOrDefault(33397)
+                if (port > 0) return port
+            }
+        }
+        return 33397
+    }
+
     private fun upgradeAvfRunnerForPty(): Boolean {
         return try {
             val pySrc = buildAvfRunnerPythonSource()
@@ -485,7 +502,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"")) {
                     return true
                 }
             }
@@ -518,6 +535,8 @@ TOKEN = os.environ.get("METHINGS_TOKEN", "")
 RUNNER_PORT = int(os.environ.get("METHINGS_RUNNER_PORT", "$AVF_RUNNER_PORT"))
 PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "$AVF_PROXY_PORT"))
 HOST_PORT = int(os.environ.get("METHINGS_HOST_PORT", "$AVF_HOST_PORT"))
+RFC2217_PROXY_PORT = int(os.environ.get("METHINGS_RFC2217_PROXY_PORT", "33397"))
+RFC2217_HOST_PORT = int(os.environ.get("METHINGS_RFC2217_HOST_PORT", "33396"))
 
 _gw_cache = {"ip": None, "ts": 0.0}
 
@@ -602,6 +621,41 @@ def start_local_proxy():
         try:
             c, _ = srv.accept()
             threading.Thread(target=handle_proxy_client, args=(c,), daemon=True).start()
+        except Exception:
+            time.sleep(0.1)
+
+def handle_rfc2217_client(cli_sock):
+    up = None
+    try:
+        gw = get_host_gw()
+        up = socket.create_connection((gw, RFC2217_HOST_PORT), timeout=5.0)
+        cli_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        up.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        t1 = threading.Thread(target=_pump, args=(cli_sock, up), daemon=True)
+        t2 = threading.Thread(target=_pump, args=(up, cli_sock), daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+    except Exception:
+        pass
+    finally:
+        for s in (cli_sock, up):
+            if s:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+
+def start_rfc2217_proxy():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", RFC2217_PROXY_PORT))
+    srv.listen(16)
+    while True:
+        try:
+            c, _ = srv.accept()
+            threading.Thread(target=handle_rfc2217_client, args=(c,), daemon=True).start()
         except Exception:
             time.sleep(0.1)
 
@@ -750,6 +804,7 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "home": os.path.expanduser("~"),
                 "host_gw": get_host_gw(),
                 "proxy_port": PROXY_PORT,
+                "rfc2217_proxy_port": RFC2217_PROXY_PORT,
                 "pty_support": True,
             })
         if parsed.path == "/pty/poll":
@@ -844,6 +899,7 @@ class RunnerHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=start_local_proxy, daemon=True).start()
+    threading.Thread(target=start_rfc2217_proxy, daemon=True).start()
     httpd = ThreadingHTTPServer(("0.0.0.0", RUNNER_PORT), RunnerHandler)
     httpd.serve_forever()
     """.trimIndent()
