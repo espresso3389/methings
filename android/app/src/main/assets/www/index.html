@@ -503,6 +503,76 @@
       tab-size: 2;
     }
     .ws-edit-area:focus { border-color: var(--cyan); }
+    .ws-seg {
+      display: inline-flex;
+      padding: 3px;
+      gap: 3px;
+      border-radius: 10px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .ws-seg button {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, color 0.15s;
+    }
+    .ws-seg button.active {
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+    .ws-path-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 9px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+    }
+    .ws-path-text {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ws-action-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ws-port-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+    }
+    .ws-live-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 9px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
     .ws-live-stage {
       flex: 1;
       min-height: 0;
@@ -1915,24 +1985,46 @@
           </div>
         </div>
 
-        <!-- Tab: Files (Linux VM Browser + JS Libs + Port Preview) -->
+        <!-- Tab: Files (Linux Files / JS Scripts / Local Web Preview) -->
         <div class="ws-body" id="wsBodyFiles">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <div style="display:inline-flex;gap:4px">
-              <button class="btn cyan" style="padding:4px 9px;font-size:11.5px" id="btnFilesModeLinux">🐧 Linux</button>
-              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnFilesModeJs">📄 JS Libs</button>
-              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnOpenPortPreview">🌐 Port</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div class="ws-seg" role="tablist">
+              <button type="button" class="active" id="btnFilesModeLinux">🐧 Linux</button>
+              <button type="button" id="btnFilesModeJs">📜 JS Scripts</button>
+              <button type="button" id="btnFilesModePort">🌐 Web Preview</button>
             </div>
-            <div style="display:inline-flex;gap:4px">
-              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxUp" title="Parent directory">↑</button>
-              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxHome" title="Home">~</button>
-              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxNew" title="New file">＋</button>
-              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnWsLinuxUpload" title="Upload file to Linux VM">⬆</button>
-              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnRefreshWsFiles" title="Refresh">↻</button>
-            </div>
+            <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnRefreshWsFiles">↻ Refresh</button>
           </div>
           <input type="file" id="wsLinuxUploadInput" style="display:none" />
-          <div id="wsLinuxPathBar" class="muted" style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 4px">~</div>
+          <div id="wsLinuxToolbar" style="display:flex;flex-direction:column;gap:6px">
+            <div class="ws-path-bar">
+              <button class="btn outline" style="padding:3px 8px;font-size:11px;flex-shrink:0" id="btnWsLinuxUp">← Up</button>
+              <span class="ws-path-text" id="wsLinuxPathBar">~</span>
+              <button class="btn outline" style="padding:3px 8px;font-size:11px;flex-shrink:0" id="btnWsLinuxHome">Home</button>
+            </div>
+            <div class="ws-action-row">
+              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxNew">＋ New File</button>
+              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxUpload">⬆ Upload to Linux</button>
+            </div>
+          </div>
+          <div id="wsPortPanel" style="display:none">
+            <div class="ws-port-card">
+              <div>
+                <div style="font-size:13px;font-weight:700;margin-bottom:3px">🌐 Preview Local Web Server</div>
+                <div class="muted" style="font-size:11.5px;line-height:1.45">Open a dev server running inside Linux (e.g. <code>python3 -m http.server 8000</code>, Vite, Streamlit) in a preview tab — works over E2EE Relay too.</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="8000">:8000</button>
+                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="3000">:3000</button>
+                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="5173">:5173</button>
+                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="8501">:8501</button>
+              </div>
+              <div style="display:flex;gap:6px">
+                <input class="field" id="wsPortNumberInput" type="number" min="1024" max="65535" value="8000" placeholder="Port (1024-65535)" style="padding:6px 10px;font-size:12.5px;font-family:var(--font-mono);flex:1" />
+                <button class="btn cyan" style="padding:6px 14px;font-size:12px" id="btnOpenPortPreview">Open Preview</button>
+              </div>
+            </div>
+          </div>
           <div class="ws-scroll" id="wsFilesList"></div>
         </div>
 
@@ -1965,25 +2057,30 @@
 
         <!-- Tab: Live Camera & Remote Android Screen -->
         <div class="ws-body" id="wsBodyLive">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <div style="display:inline-flex;gap:4px">
-              <button class="btn cyan" style="padding:4px 9px;font-size:11.5px" id="btnLiveModeCam">📷 Camera</button>
-              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnLiveModeScr">📱 Screen</button>
-              <button class="btn outline" style="padding:4px 8px;font-size:11.5px" id="btnLiveCamFlip" title="Switch back/front camera">🔄 Back</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div class="ws-seg" role="tablist">
+              <button type="button" class="active" id="btnLiveModeCam">📷 Camera</button>
+              <button type="button" id="btnLiveModeScr">📱 Android Screen</button>
             </div>
-            <div style="display:inline-flex;gap:4px;align-items:center">
-              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnLiveAuto">Auto: OFF</button>
-              <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnLiveSnap">↻ Capture</button>
+            <div style="display:inline-flex;gap:6px;align-items:center">
+              <button class="btn cyan" style="padding:5px 11px;font-size:11.5px" id="btnLiveAuto">▶ Start Live</button>
+              <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnLiveSnap">📸 Snap</button>
             </div>
           </div>
           <div class="ws-live-stage" id="wsLiveStage">
             <img id="wsLiveImg" style="display:none" alt="Live view" />
-            <span class="muted" id="wsLiveHint" style="font-size:12px;padding:12px;text-align:center">Tap Capture or enable Auto to start live preview</span>
+            <span class="muted" id="wsLiveHint" style="font-size:12px;padding:16px;text-align:center;line-height:1.5">Press <strong>▶ Start Live</strong> for continuous preview, or <strong>📸 Snap</strong> for a single frame.</span>
           </div>
-          <div id="wsLiveScreenControls" style="display:none;gap:6px;justify-content:center">
-            <button class="btn outline" style="padding:4px 12px;font-size:11.5px" id="btnLiveScrBack">◀ Back</button>
-            <button class="btn outline" style="padding:4px 12px;font-size:11.5px" id="btnLiveScrHome">⌂ Home</button>
-            <span class="muted" style="font-size:11px;align-self:center">Tap or drag on screen to control</span>
+          <div class="ws-live-footer" id="wsLiveCamFooter">
+            <span class="muted" style="font-size:11.5px">Device camera preview</span>
+            <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnLiveCamFlip">🔄 Camera: Back</button>
+          </div>
+          <div class="ws-live-footer" id="wsLiveScreenControls" style="display:none">
+            <span class="muted" style="font-size:11.5px">Click to tap · Drag to swipe</span>
+            <div style="display:inline-flex;gap:6px">
+              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnLiveScrBack">◀ Back</button>
+              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnLiveScrHome">⌂ Home</button>
+            </div>
           </div>
         </div>
 
@@ -4001,8 +4098,8 @@
           <span class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(tab.path || tab.title)}</span>
           <div style="display:inline-flex;gap:4px;flex-shrink:0">
             <button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 Save</button>
-            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇</a>
-            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk" title="Mention file in chat">💬</button>
+            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇ Download</a>
+            <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk">💬 Ask Agent</button>
           </div>
         </div>
         <textarea class="ws-edit-area" id="wsLinuxEditor" spellcheck="false"></textarea>
@@ -4046,8 +4143,8 @@
         <div style="display:flex;gap:6px;align-items:center">
           <span class="pill info" style="font-size:11px;flex-shrink:0">:${tab.port}</span>
           <input class="field" id="wsPortPathInput" value="${esc(tab.subPath || '/')}" style="padding:5px 8px;font-size:12px;font-family:var(--font-mono);flex:1" />
-          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsPortReload">↻</button>
-          <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="${esc(baseSrc)}" target="_blank" title="Open in new tab">↗</a>
+          <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsPortReload">↻ Reload</button>
+          <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="${esc(baseSrc)}" target="_blank">↗ New Tab</a>
         </div>
         <iframe id="wsPortFrame" src="${esc(baseSrc)}" style="flex:1;min-height:0;width:100%;border:1px solid var(--border);border-radius:10px;background:#fff"></iframe>
       `;
@@ -4121,14 +4218,16 @@
   async function loadWsFiles() {
     const list = $('wsFilesList');
     if (!list) return;
-    $('btnFilesModeLinux')?.classList.toggle('cyan', wsFilesMode === 'linux');
-    $('btnFilesModeLinux')?.classList.toggle('outline', wsFilesMode !== 'linux');
-    $('btnFilesModeJs')?.classList.toggle('cyan', wsFilesMode === 'js');
-    $('btnFilesModeJs')?.classList.toggle('outline', wsFilesMode !== 'js');
+    $('btnFilesModeLinux')?.classList.toggle('active', wsFilesMode === 'linux');
+    $('btnFilesModeJs')?.classList.toggle('active', wsFilesMode === 'js');
+    $('btnFilesModePort')?.classList.toggle('active', wsFilesMode === 'port');
     const isLinux = wsFilesMode === 'linux';
-    ['btnWsLinuxUp', 'btnWsLinuxHome', 'btnWsLinuxNew', 'btnWsLinuxUpload', 'wsLinuxPathBar'].forEach((id) => {
-      if ($(id)) $(id).style.display = isLinux ? '' : 'none';
-    });
+    const isPort = wsFilesMode === 'port';
+    if ($('wsLinuxToolbar')) $('wsLinuxToolbar').style.display = isLinux ? 'flex' : 'none';
+    if ($('wsPortPanel')) $('wsPortPanel').style.display = isPort ? 'block' : 'none';
+    if ($('btnRefreshWsFiles')) $('btnRefreshWsFiles').style.display = isPort ? 'none' : '';
+    list.style.display = isPort ? 'none' : '';
+    if (isPort) return;
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     if (isLinux) {
       try {
@@ -4246,6 +4345,7 @@
   $('btnRefreshWsFiles').addEventListener('click', loadWsFiles);
   $('btnFilesModeLinux')?.addEventListener('click', () => { wsFilesMode = 'linux'; loadWsFiles(); });
   $('btnFilesModeJs')?.addEventListener('click', () => { wsFilesMode = 'js'; loadWsFiles(); });
+  $('btnFilesModePort')?.addEventListener('click', () => { wsFilesMode = 'port'; loadWsFiles(); });
   $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadWsFiles(); } });
   $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadWsFiles(); });
   $('btnWsLinuxNew')?.addEventListener('click', async () => {
@@ -4275,10 +4375,8 @@
     if (!r?.ok) alert(r?.error || 'Upload failed');
     loadWsFiles();
   });
-  $('btnOpenPortPreview')?.addEventListener('click', () => {
-    const pStr = prompt('Enter Linux VM local port to preview (e.g. 8000, 3000, 5173, 8501):', '8000');
-    if (!pStr) return;
-    const port = parseInt(pStr.trim(), 10);
+  const openPortPreviewTab = (portVal) => {
+    const port = parseInt(String(portVal || '').trim(), 10);
     if (!port || port < 1024 || port > 65535) { alert('Port must be between 1024 and 65535'); return; }
     openWorkspaceTab({
       id: `port_${port}`,
@@ -4286,6 +4384,14 @@
       kind: 'port_preview',
       port,
       subPath: '/',
+    });
+  };
+  $('btnOpenPortPreview')?.addEventListener('click', () => openPortPreviewTab($('wsPortNumberInput')?.value));
+  $('wsPortNumberInput')?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') openPortPreviewTab(ev.target.value); });
+  document.querySelectorAll('[data-port-preset]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if ($('wsPortNumberInput')) $('wsPortNumberInput').value = b.dataset.portPreset;
+      openPortPreviewTab(b.dataset.portPreset);
     });
   });
 
@@ -4330,26 +4436,24 @@
   }
   function syncLiveModeUi() {
     const isCam = wsLiveMode === 'camera';
-    $('btnLiveModeCam')?.classList.toggle('cyan', isCam);
-    $('btnLiveModeCam')?.classList.toggle('outline', !isCam);
-    $('btnLiveModeScr')?.classList.toggle('cyan', !isCam);
-    $('btnLiveModeScr')?.classList.toggle('outline', isCam);
-    if ($('btnLiveCamFlip')) $('btnLiveCamFlip').style.display = isCam ? '' : 'none';
+    $('btnLiveModeCam')?.classList.toggle('active', isCam);
+    $('btnLiveModeScr')?.classList.toggle('active', !isCam);
+    if ($('wsLiveCamFooter')) $('wsLiveCamFooter').style.display = isCam ? 'flex' : 'none';
     if ($('wsLiveScreenControls')) $('wsLiveScreenControls').style.display = isCam ? 'none' : 'flex';
   }
   $('btnLiveModeCam')?.addEventListener('click', () => { wsLiveMode = 'camera'; syncLiveModeUi(); captureLiveFrame(); });
   $('btnLiveModeScr')?.addEventListener('click', () => { wsLiveMode = 'screen'; syncLiveModeUi(); captureLiveFrame(); });
   $('btnLiveCamFlip')?.addEventListener('click', () => {
     wsLiveCamera = wsLiveCamera === 'back' ? 'front' : 'back';
-    $('btnLiveCamFlip').textContent = wsLiveCamera === 'back' ? '🔄 Back' : '🔄 Front';
+    $('btnLiveCamFlip').textContent = wsLiveCamera === 'back' ? '🔄 Camera: Back' : '🔄 Camera: Front';
     captureLiveFrame();
   });
   $('btnLiveSnap')?.addEventListener('click', captureLiveFrame);
   $('btnLiveAuto')?.addEventListener('click', () => {
     wsLiveAuto = !wsLiveAuto;
-    $('btnLiveAuto').textContent = wsLiveAuto ? 'Auto: ON' : 'Auto: OFF';
-    $('btnLiveAuto').classList.toggle('emerald', wsLiveAuto);
-    $('btnLiveAuto').classList.toggle('outline', !wsLiveAuto);
+    $('btnLiveAuto').textContent = wsLiveAuto ? '⏹ Stop Live' : '▶ Start Live';
+    $('btnLiveAuto').classList.toggle('amber', wsLiveAuto);
+    $('btnLiveAuto').classList.toggle('cyan', !wsLiveAuto);
     if (wsLiveAuto) startLiveLoop();
     else stopLiveLoop();
   });
