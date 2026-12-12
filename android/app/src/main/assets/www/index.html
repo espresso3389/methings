@@ -573,6 +573,62 @@
       border: 1px solid var(--border);
       flex-wrap: wrap;
     }
+    .tools-menu {
+      position: fixed;
+      top: calc(52px + env(safe-area-inset-top));
+      right: 12px;
+      z-index: 900;
+      min-width: 215px;
+      padding: 6px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .tools-menu.open { display: flex; }
+    .tools-menu-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 11px;
+      border: none;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+    }
+    .tools-menu-item:hover { background: var(--cyan-soft); color: var(--cyan); }
+    .tools-menu-item .tm-ico { width: 20px; text-align: center; font-size: 14px; flex-shrink: 0; }
+    .tools-menu-item .tm-sub { margin-left: auto; font-size: 10.5px; color: var(--ink-dim); font-weight: 500; }
+    .voice-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 11px;
+      margin-bottom: 6px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(248, 113, 113, 0.4);
+      color: #fca5a5;
+    }
+    .voice-banner.visible { display: flex; }
+    .voice-banner.info {
+      background: var(--cyan-soft);
+      border-color: rgba(34, 211, 238, 0.4);
+      color: var(--cyan);
+    }
     .ws-live-stage {
       flex: 1;
       min-height: 0;
@@ -1939,11 +1995,8 @@
       <span class="status-label" id="statusLabel">READY</span>
     </div>
     <div class="topbar-actions" id="chatTopActions">
-      <button class="icon-btn" id="btnOpenTerm" title="Linux Terminal (xterm.js)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-      </button>
-      <button class="icon-btn" id="btnOpenMapModal" data-i18n-title="map_btn_title" title="Room Map (SLAM &amp; Photo Pins)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+      <button class="icon-btn" id="btnToolsMenu" title="Tools (Terminal, Files, Web Preview, Camera, Screen, Map)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       </button>
       <button class="icon-btn agent-btn" id="btnAgentPicker" data-i18n-title="agent_picker_title" title="Switch Agent / Model">
         <img id="activeAgentIcon" src="/icons/agy.png" alt="agent" />
@@ -1964,11 +2017,12 @@
       <div class="slam-hud" id="slamHud">
         <div class="slam-hud-row">
           <div class="ws-tabs" id="wsTabs"></div>
+          <button class="icon-btn ghost" style="width:28px;height:28px;flex-shrink:0" id="btnWsAddTool" title="Open tool">＋</button>
           <button class="icon-btn ghost" style="width:28px;height:28px;flex-shrink:0" id="btnSlamClose" data-i18n-title="close_panel_title" title="Close panel">✕</button>
         </div>
 
         <!-- Tab: SLAM Map -->
-        <div class="ws-body active" id="wsBodyMap">
+        <div class="ws-body" id="wsBodyMap">
           <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--cyan)" id="slamHudText">🗺 ROOM MAP</div>
           <div class="slam-canvas-wrap">
             <div class="slam-canvas-bar">
@@ -1985,47 +2039,49 @@
           </div>
         </div>
 
-        <!-- Tab: Files (Linux Files / JS Scripts / Local Web Preview) -->
-        <div class="ws-body" id="wsBodyFiles">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <div class="ws-seg" role="tablist">
-              <button type="button" class="active" id="btnFilesModeLinux">🐧 Linux</button>
-              <button type="button" id="btnFilesModeJs">📜 JS Scripts</button>
-              <button type="button" id="btnFilesModePort">🌐 Web Preview</button>
-            </div>
-            <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnRefreshWsFiles">↻ Refresh</button>
-          </div>
+        <!-- Tab: Linux Files -->
+        <div class="ws-body" id="wsBodyLinuxFiles">
           <input type="file" id="wsLinuxUploadInput" style="display:none" />
-          <div id="wsLinuxToolbar" style="display:flex;flex-direction:column;gap:6px">
-            <div class="ws-path-bar">
-              <button class="btn outline" style="padding:3px 8px;font-size:11px;flex-shrink:0" id="btnWsLinuxUp">← Up</button>
-              <span class="ws-path-text" id="wsLinuxPathBar">~</span>
-              <button class="btn outline" style="padding:3px 8px;font-size:11px;flex-shrink:0" id="btnWsLinuxHome">Home</button>
+          <div class="ws-path-bar">
+            <button class="btn outline" style="padding:3px 8px;font-size:11px;flex-shrink:0" id="btnWsLinuxUp">← Up</button>
+            <span class="ws-path-text" id="wsLinuxPathBar">~</span>
+            <button class="btn outline" style="padding:3px 8px;font-size:11px;flex-shrink:0" id="btnWsLinuxHome">Home</button>
+          </div>
+          <div class="ws-action-row">
+            <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxNew">＋ New File</button>
+            <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxUpload">⬆ Upload</button>
+            <button class="btn outline" style="padding:4px 10px;font-size:11.5px;margin-left:auto" id="btnRefreshLinuxFiles">↻ Refresh</button>
+          </div>
+          <div class="ws-scroll" id="wsLinuxFilesList"></div>
+        </div>
+
+        <!-- Tab: JS Scripts -->
+        <div class="ws-body" id="wsBodyJsScripts">
+          <div class="card-header">
+            <span class="muted" style="font-size:12px">QuickJS Scripts (js_lib)</span>
+            <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnRefreshJsScripts">↻ Refresh</button>
+          </div>
+          <div class="ws-scroll" id="wsJsScriptsList"></div>
+        </div>
+
+        <!-- Tab: Web Port Preview Launcher -->
+        <div class="ws-body" id="wsBodyPortLauncher">
+          <div class="ws-port-card">
+            <div>
+              <div style="font-size:13.5px;font-weight:700;margin-bottom:4px">🌐 Local Web Server Preview</div>
+              <div class="muted" style="font-size:12px;line-height:1.5">Preview a dev server running inside Linux (e.g. <code>python3 -m http.server 8000</code>, Vite, Streamlit) in a tab — works over E2EE Relay too.</div>
             </div>
-            <div class="ws-action-row">
-              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxNew">＋ New File</button>
-              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxUpload">⬆ Upload to Linux</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn outline" style="padding:5px 11px;font-size:12px" data-port-preset="8000">:8000</button>
+              <button class="btn outline" style="padding:5px 11px;font-size:12px" data-port-preset="3000">:3000</button>
+              <button class="btn outline" style="padding:5px 11px;font-size:12px" data-port-preset="5173">:5173</button>
+              <button class="btn outline" style="padding:5px 11px;font-size:12px" data-port-preset="8501">:8501</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <input class="field" id="wsPortNumberInput" type="number" min="1024" max="65535" value="8000" placeholder="Port (1024-65535)" style="padding:6px 10px;font-size:12.5px;font-family:var(--font-mono);flex:1" />
+              <button class="btn cyan" style="padding:6px 14px;font-size:12px" id="btnOpenPortPreview">Open Preview</button>
             </div>
           </div>
-          <div id="wsPortPanel" style="display:none">
-            <div class="ws-port-card">
-              <div>
-                <div style="font-size:13px;font-weight:700;margin-bottom:3px">🌐 Preview Local Web Server</div>
-                <div class="muted" style="font-size:11.5px;line-height:1.45">Open a dev server running inside Linux (e.g. <code>python3 -m http.server 8000</code>, Vite, Streamlit) in a preview tab — works over E2EE Relay too.</div>
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="8000">:8000</button>
-                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="3000">:3000</button>
-                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="5173">:5173</button>
-                <button class="btn outline" style="padding:4px 10px;font-size:11.5px" data-port-preset="8501">:8501</button>
-              </div>
-              <div style="display:flex;gap:6px">
-                <input class="field" id="wsPortNumberInput" type="number" min="1024" max="65535" value="8000" placeholder="Port (1024-65535)" style="padding:6px 10px;font-size:12.5px;font-family:var(--font-mono);flex:1" />
-                <button class="btn cyan" style="padding:6px 14px;font-size:12px" id="btnOpenPortPreview">Open Preview</button>
-              </div>
-            </div>
-          </div>
-          <div class="ws-scroll" id="wsFilesList"></div>
         </div>
 
         <!-- Tab: Interactive Linux Terminal (xterm.js) -->
@@ -2036,7 +2092,7 @@
               <span style="font-size:12.5px;font-weight:700;color:#e5e7eb;white-space:nowrap">Linux Terminal</span>
               <span id="termStatusPill" class="pill info" style="font-size:10.5px">Connecting...</span>
             </div>
-            <button id="btnTermReconnect" class="btn outline" type="button" title="Reconnect PTY" style="padding:3px 9px;font-size:11.5px;color:#e5e7eb;border-color:rgba(148,163,184,0.3)">↻</button>
+            <button id="btnTermReconnect" class="btn outline" type="button" title="Reconnect PTY" style="padding:3px 9px;font-size:11.5px;color:#e5e7eb;border-color:rgba(148,163,184,0.3)">↻ Reconnect</button>
           </div>
           <div style="flex:1;min-height:0;padding:6px 8px;background:#0a0e17;display:flex;flex-direction:column">
             <div id="termMount" style="flex:1;min-height:0;width:100%;padding:0;background:#0a0e17;overflow:hidden"></div>
@@ -2055,32 +2111,36 @@
           </div>
         </div>
 
-        <!-- Tab: Live Camera & Remote Android Screen -->
-        <div class="ws-body" id="wsBodyLive">
+        <!-- Tab: Camera Live / Snap -->
+        <div class="ws-body" id="wsBodyCamera">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <div class="ws-seg" role="tablist">
-              <button type="button" class="active" id="btnLiveModeCam">📷 Camera</button>
-              <button type="button" id="btnLiveModeScr">📱 Android Screen</button>
+            <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnLiveCamFlip">🔄 Camera: Back</button>
+            <div style="display:inline-flex;gap:6px;align-items:center">
+              <button class="btn cyan" style="padding:5px 11px;font-size:11.5px" id="btnCamAuto">▶ Start Live</button>
+              <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnCamSnap">📸 Snap</button>
+            </div>
+          </div>
+          <div class="ws-live-stage" id="wsCamStage">
+            <img id="wsCamImg" style="display:none" alt="Camera view" />
+            <span class="muted" id="wsCamHint" style="font-size:12px;padding:16px;text-align:center;line-height:1.5">Press <strong>▶ Start Live</strong> or <strong>📸 Snap</strong> to view the device camera.</span>
+          </div>
+        </div>
+
+        <!-- Tab: Android Screen Remote Control -->
+        <div class="ws-body" id="wsBodyScreen">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="display:inline-flex;gap:6px">
+              <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnLiveScrBack">◀ Back</button>
+              <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnLiveScrHome">⌂ Home</button>
             </div>
             <div style="display:inline-flex;gap:6px;align-items:center">
-              <button class="btn cyan" style="padding:5px 11px;font-size:11.5px" id="btnLiveAuto">▶ Start Live</button>
-              <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnLiveSnap">📸 Snap</button>
+              <button class="btn cyan" style="padding:5px 11px;font-size:11.5px" id="btnScrAuto">▶ Start Live</button>
+              <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnScrSnap">📸 Capture</button>
             </div>
           </div>
-          <div class="ws-live-stage" id="wsLiveStage">
-            <img id="wsLiveImg" style="display:none" alt="Live view" />
-            <span class="muted" id="wsLiveHint" style="font-size:12px;padding:16px;text-align:center;line-height:1.5">Press <strong>▶ Start Live</strong> for continuous preview, or <strong>📸 Snap</strong> for a single frame.</span>
-          </div>
-          <div class="ws-live-footer" id="wsLiveCamFooter">
-            <span class="muted" style="font-size:11.5px">Device camera preview</span>
-            <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnLiveCamFlip">🔄 Camera: Back</button>
-          </div>
-          <div class="ws-live-footer" id="wsLiveScreenControls" style="display:none">
-            <span class="muted" style="font-size:11.5px">Click to tap · Drag to swipe</span>
-            <div style="display:inline-flex;gap:6px">
-              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnLiveScrBack">◀ Back</button>
-              <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnLiveScrHome">⌂ Home</button>
-            </div>
+          <div class="ws-live-stage" id="wsScrStage">
+            <img id="wsScrImg" style="display:none" alt="Android screen" />
+            <span class="muted" id="wsScrHint" style="font-size:12px;padding:16px;text-align:center;line-height:1.5">Click anywhere on the screen to tap, or drag to swipe.</span>
           </div>
         </div>
 
@@ -2099,6 +2159,10 @@
 
       <div class="composer-wrap">
         <div class="mention-popup" id="mentionPopup"></div>
+        <div class="voice-banner" id="voiceBanner">
+          <span id="voiceBannerText">🎤 Listening...</span>
+          <button class="btn outline" style="padding:2px 8px;font-size:11px" id="btnVoiceStop">Stop</button>
+        </div>
         <div class="md-draft-preview md" id="mdDraftPreview"></div>
         <div class="attach-preview" id="attachPreview">
           <span id="attachName"></span>
@@ -2170,6 +2234,17 @@
       <span>Settings</span>
     </button>
   </nav>
+</div>
+
+<!-- Tools Popup Menu (Header & Workspace) -->
+<div class="tools-menu" id="toolsMenuPopup" role="menu">
+  <button type="button" class="tools-menu-item" data-open-tool="terminal"><span class="tm-ico">&gt;_</span><span>Terminal</span><span class="tm-sub">Linux PTY</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="linux_files"><span class="tm-ico">📁</span><span>Linux Files</span><span class="tm-sub">Browse &amp; Edit</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="js_scripts"><span class="tm-ico">📜</span><span>JS Scripts</span><span class="tm-sub">QuickJS</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="port_launcher"><span class="tm-ico">🌐</span><span>Web Port Preview</span><span class="tm-sub">Localhost</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="camera"><span class="tm-ico">📷</span><span>Camera</span><span class="tm-sub">Back / Front</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="screen"><span class="tm-ico">📱</span><span>Android Screen</span><span class="tm-sub">Remote Tap</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="map"><span class="tm-ico">🗺</span><span>SLAM Map</span><span class="tm-sub">6-DoF</span></button>
 </div>
 
 <!-- Sessions Drawer -->
@@ -4022,26 +4097,59 @@
   let xtermPollActive = false;
   let xtermResizeObs = null;
 
-  const wsTabs = [
-    { id: 'map', title: tr('tab_map'), pinned: true },
-    { id: 'files', title: tr('tab_files'), pinned: true },
-    { id: 'terminal', title: tr('tab_term'), pinned: true },
-    { id: 'live', title: tr('tab_live'), pinned: true },
-  ];
-  let activeWsTab = 'map';
-  let wsFilesMode = 'linux';
+  const TOOL_DEFS = {
+    terminal:      { id: 'terminal',      title: '>_ Terminal',        bodyId: 'wsBodyTerm' },
+    linux_files:   { id: 'linux_files',   title: '📁 Linux Files',     bodyId: 'wsBodyLinuxFiles' },
+    js_scripts:    { id: 'js_scripts',    title: '📜 JS Scripts',      bodyId: 'wsBodyJsScripts' },
+    port_launcher: { id: 'port_launcher', title: '🌐 Web Preview',     bodyId: 'wsBodyPortLauncher' },
+    camera:        { id: 'camera',        title: '📷 Camera',          bodyId: 'wsBodyCamera' },
+    screen:        { id: 'screen',        title: '📱 Screen',          bodyId: 'wsBodyScreen' },
+    map:           { id: 'map',           title: '🗺 Map',             bodyId: 'wsBodyMap' },
+  };
+  const wsTabs = [];
+  let activeWsTab = '';
   let wsLinuxCurPath = '';
   let wsLinuxParentPath = '';
-  let wsLiveMode = 'camera';
   let wsLiveCamera = 'back';
-  let wsLiveAuto = false;
-  let wsLiveTimer = null;
-  let wsLiveBusy = false;
+  let wsCamAuto = false;
+  let wsCamTimer = null;
+  let wsCamBusy = false;
+  let wsScrAuto = false;
+  let wsScrTimer = null;
+  let wsScrBusy = false;
 
   function syncWsHeaderButtons() {
-    $('btnOpenMapModal')?.classList.toggle('active', mapOpen && activeWsTab !== 'terminal');
-    $('btnOpenTerm')?.classList.toggle('active', mapOpen && activeWsTab === 'terminal');
+    $('btnToolsMenu')?.classList.toggle('active', mapOpen);
   }
+
+  function closeToolsMenu() {
+    $('toolsMenuPopup')?.classList.remove('open');
+  }
+
+  function openToolTab(toolId) {
+    closeToolsMenu();
+    const def = TOOL_DEFS[toolId];
+    if (!def) return;
+    openWorkspaceTab({ id: def.id, title: def.title, toolId: def.id });
+  }
+
+  $('btnToolsMenu')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    $('toolsMenuPopup')?.classList.toggle('open');
+  });
+  $('btnWsAddTool')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    $('toolsMenuPopup')?.classList.toggle('open');
+  });
+  $('toolsMenuPopup')?.querySelectorAll('[data-open-tool]').forEach((btn) => {
+    btn.addEventListener('click', () => openToolTab(btn.dataset.openTool));
+  });
+  document.addEventListener('click', (ev) => {
+    const m = $('toolsMenuPopup');
+    if (m && m.classList.contains('open') && !m.contains(ev.target) && ev.target !== $('btnToolsMenu') && ev.target !== $('btnWsAddTool')) {
+      m.classList.remove('open');
+    }
+  });
 
   function renderWsTabs() {
     const bar = $('wsTabs');
@@ -4049,7 +4157,7 @@
     bar.innerHTML = wsTabs.map((t) => `
       <div class="ws-tab ${t.id === activeWsTab ? 'active' : ''}" data-wst="${esc(t.id)}">
         <span>${esc(t.title)}</span>
-        ${t.pinned ? '' : `<span class="ws-tab-x" data-wsx="${esc(t.id)}">✕</span>`}
+        <span class="ws-tab-x" data-wsx="${esc(t.id)}">✕</span>
       </div>
     `).join('');
     bar.querySelectorAll('[data-wst]').forEach((el) => {
@@ -4065,29 +4173,33 @@
   }
 
   function renderWsActiveBody() {
-    $('wsBodyMap').classList.toggle('active', activeWsTab === 'map');
-    $('wsBodyFiles').classList.toggle('active', activeWsTab === 'files');
-    if ($('wsBodyTerm')) $('wsBodyTerm').classList.toggle('active', activeWsTab === 'terminal');
-    if ($('wsBodyLive')) $('wsBodyLive').classList.toggle('active', activeWsTab === 'live');
+    Object.values(TOOL_DEFS).forEach((d) => {
+      const el = $(d.bodyId);
+      if (el) el.classList.toggle('active', activeWsTab === d.id);
+    });
     syncWsHeaderButtons();
-    if (activeWsTab !== 'terminal' || !mapOpen) {
-      xtermPollActive = false;
-    }
-    if (activeWsTab !== 'live' || !mapOpen) {
-      stopLiveLoop();
-    }
+    if (activeWsTab !== 'terminal' || !mapOpen) xtermPollActive = false;
+    if (activeWsTab !== 'camera' || !mapOpen) stopCamLoop();
+    if (activeWsTab !== 'screen' || !mapOpen) stopScrLoop();
+
     const prev = $('wsBodyPreview');
     const tab = wsTabs.find((t) => t.id === activeWsTab);
-    if (!tab || tab.pinned) {
+    if (!tab || tab.toolId) {
       prev.classList.remove('active');
       if (activeWsTab === 'map') {
         requestAnimationFrame(() => fetchAndDrawSlamMap());
-      } else if (activeWsTab === 'files') {
-        loadWsFiles();
+      } else if (activeWsTab === 'linux_files') {
+        loadLinuxFiles();
+      } else if (activeWsTab === 'js_scripts') {
+        loadJsScripts();
       } else if (activeWsTab === 'terminal' && mapOpen) {
         termConnect(false);
-      } else if (activeWsTab === 'live' && mapOpen && wsLiveAuto) {
-        startLiveLoop();
+      } else if (activeWsTab === 'camera' && mapOpen) {
+        if (wsCamAuto) startCamLoop();
+        else if ($('wsCamImg')?.style.display === 'none') captureCamFrame();
+      } else if (activeWsTab === 'screen' && mapOpen) {
+        if (wsScrAuto) startScrLoop();
+        else if ($('wsScrImg')?.style.display === 'none') captureScrFrame();
       }
       return;
     }
@@ -4219,17 +4331,10 @@
     if (existing) {
       Object.assign(existing, tabDef);
     } else {
-      // On mobile, keep only a single active preview tab to avoid background tab buildup & memory growth
-      if (isMobile) {
-        for (let i = wsTabs.length - 1; i >= 0; i--) {
-          if (!wsTabs[i].pinned) wsTabs.splice(i, 1);
-        }
-      }
       wsTabs.push(tabDef);
-      const maxTabs = isMobile ? 5 : 8;
+      const maxTabs = isMobile ? 3 : 8;
       if (wsTabs.length > maxTabs) {
-        const idx = wsTabs.findIndex((t) => !t.pinned);
-        if (idx >= 0) wsTabs.splice(idx, 1);
+        wsTabs.shift();
       }
     }
     activeWsTab = tabDef.id;
@@ -4240,107 +4345,105 @@
 
   function closeWorkspaceTab(id) {
     const idx = wsTabs.findIndex((t) => t.id === id);
-    if (idx < 0 || wsTabs[idx].pinned) return;
+    if (idx < 0) return;
     wsTabs.splice(idx, 1);
+    if (!wsTabs.length) {
+      activeWsTab = '';
+      setMapOpen(false);
+      return;
+    }
     if (activeWsTab === id) {
-      activeWsTab = wsTabs[Math.max(0, idx - 1)]?.id || 'map';
+      activeWsTab = wsTabs[Math.max(0, idx - 1)]?.id || wsTabs[0].id;
     }
     renderWsTabs();
     renderWsActiveBody();
   }
 
-  async function loadWsFiles() {
-    const list = $('wsFilesList');
+  async function loadLinuxFiles() {
+    const list = $('wsLinuxFilesList');
     if (!list) return;
-    $('btnFilesModeLinux')?.classList.toggle('active', wsFilesMode === 'linux');
-    $('btnFilesModeJs')?.classList.toggle('active', wsFilesMode === 'js');
-    $('btnFilesModePort')?.classList.toggle('active', wsFilesMode === 'port');
-    const isLinux = wsFilesMode === 'linux';
-    const isPort = wsFilesMode === 'port';
-    if ($('wsLinuxToolbar')) $('wsLinuxToolbar').style.display = isLinux ? 'flex' : 'none';
-    if ($('wsPortPanel')) $('wsPortPanel').style.display = isPort ? 'block' : 'none';
-    if ($('btnRefreshWsFiles')) $('btnRefreshWsFiles').style.display = isPort ? 'none' : '';
-    list.style.display = isPort ? 'none' : '';
-    if (isPort) return;
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
-    if (isLinux) {
-      try {
-        const res = await api(`/ui/linux/fs/list?path=${encodeURIComponent(wsLinuxCurPath || '')}`);
-        if (!res || !res.ok) {
-          list.innerHTML = `<p class="muted" style="color:var(--amber)">${esc(res?.error || 'Linux VM unavailable (open Terminal or switch to JS Libs)')}</p>`;
-          return;
-        }
-        wsLinuxCurPath = res.path || '';
-        wsLinuxParentPath = res.parent || '/';
-        if ($('wsLinuxPathBar')) $('wsLinuxPathBar').textContent = wsLinuxCurPath;
-        const entries = res.entries || [];
-        if (!entries.length) {
-          list.innerHTML = `<p class="muted">(empty directory)</p>`;
-          return;
-        }
-        list.innerHTML = entries.map((e) => `
-          <div class="ws-file-item" data-lpath="${esc(e.path)}" data-ldir="${e.is_dir ? '1' : '0'}" data-lname="${esc(e.name)}">
-            <div style="min-width:0;flex:1">
-              <div style="font-family:var(--font-mono);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.is_dir ? '📁' : '📄'} ${esc(e.name)}</div>
-            </div>
-            <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
-              ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
-              <button class="icon-btn ghost" style="width:24px;height:24px;font-size:11px" data-ldel="${esc(e.path)}" title="Delete">✕</button>
-            </div>
+    try {
+      const res = await api(`/ui/linux/fs/list?path=${encodeURIComponent(wsLinuxCurPath || '')}`);
+      if (!res || !res.ok) {
+        list.innerHTML = `<p class="muted" style="color:var(--amber)">${esc(res?.error || 'Linux VM unavailable')}</p>`;
+        return;
+      }
+      wsLinuxCurPath = res.path || '';
+      wsLinuxParentPath = res.parent || '/';
+      if ($('wsLinuxPathBar')) $('wsLinuxPathBar').textContent = wsLinuxCurPath;
+      const entries = res.entries || [];
+      if (!entries.length) {
+        list.innerHTML = `<p class="muted">(empty directory)</p>`;
+        return;
+      }
+      list.innerHTML = entries.map((e) => `
+        <div class="ws-file-item" data-lpath="${esc(e.path)}" data-ldir="${e.is_dir ? '1' : '0'}" data-lname="${esc(e.name)}">
+          <div style="min-width:0;flex:1">
+            <div style="font-family:var(--font-mono);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.is_dir ? '📁' : '📄'} ${esc(e.name)}</div>
           </div>
-        `).join('');
-        list.querySelectorAll('[data-lpath]').forEach((el) => {
-          el.onclick = async (ev) => {
-            if (ev.target.dataset.ldel) {
-              ev.stopPropagation();
-              if (!confirm(`Delete ${ev.target.dataset.ldel}?`)) return;
-              await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ev.target.dataset.ldel }) });
-              loadWsFiles();
-              return;
-            }
-            const p = el.dataset.lpath;
-            const name = el.dataset.lname || p.split('/').pop();
-            if (el.dataset.ldir === '1') {
-              wsLinuxCurPath = p;
-              loadWsFiles();
-              return;
-            }
-            const r = await api(`/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
-            if (!r || !r.ok) {
-              alert(r?.error || 'Cannot read file');
-              return;
-            }
-            if (r.binary) {
-              if ((r.mime || '').startsWith('image/')) {
-                openWorkspaceTab({
-                  id: `lf_${p}`,
-                  title: `🖼 ${name}`,
-                  subtitle: p,
-                  kind: 'image',
-                  url: `data:${r.mime};base64,${r.data_b64}`,
-                  downloadUrl: `/ui/linux/fs/download?path=${encodeURIComponent(p)}`,
-                  downloadName: name,
-                });
-              } else {
-                window.open(`/ui/linux/fs/download?path=${encodeURIComponent(p)}`, '_blank');
-              }
-            } else {
+          <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
+            ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
+            <button class="icon-btn ghost" style="width:24px;height:24px;font-size:11px" data-ldel="${esc(e.path)}" title="Delete">✕</button>
+          </div>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-lpath]').forEach((el) => {
+        el.onclick = async (ev) => {
+          if (ev.target.dataset.ldel) {
+            ev.stopPropagation();
+            if (!confirm(`Delete ${ev.target.dataset.ldel}?`)) return;
+            await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ev.target.dataset.ldel }) });
+            loadLinuxFiles();
+            return;
+          }
+          const p = el.dataset.lpath;
+          const name = el.dataset.lname || p.split('/').pop();
+          if (el.dataset.ldir === '1') {
+            wsLinuxCurPath = p;
+            loadLinuxFiles();
+            return;
+          }
+          const r = await api(`/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
+          if (!r || !r.ok) {
+            alert(r?.error || 'Cannot read file');
+            return;
+          }
+          if (r.binary) {
+            if ((r.mime || '').startsWith('image/')) {
               openWorkspaceTab({
                 id: `lf_${p}`,
-                title: `📝 ${name}`,
-                name,
-                path: p,
-                kind: 'linux_edit',
-                content: r.content || '',
+                title: `🖼 ${name}`,
+                subtitle: p,
+                kind: 'image',
+                url: `data:${r.mime};base64,${r.data_b64}`,
+                downloadUrl: `/ui/linux/fs/download?path=${encodeURIComponent(p)}`,
+                downloadName: name,
               });
+            } else {
+              window.open(`/ui/linux/fs/download?path=${encodeURIComponent(p)}`, '_blank');
             }
-          };
-        });
-      } catch (err) {
-        list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(err.message || err)}</p>`;
-      }
-      return;
+          } else {
+            openWorkspaceTab({
+              id: `lf_${p}`,
+              title: `📝 ${name}`,
+              name,
+              path: p,
+              kind: 'linux_edit',
+              content: r.content || '',
+            });
+          }
+        };
+      });
+    } catch (err) {
+      list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(err.message || err)}</p>`;
     }
+  }
+
+  async function loadJsScripts() {
+    const list = $('wsJsScriptsList');
+    if (!list) return;
+    list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
       const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
       const parsed = JSON.parse(r.text || '{}');
@@ -4376,20 +4479,19 @@
       list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(tr('load_error', { msg: err.message }))}</p>`;
     }
   }
-  $('btnRefreshWsFiles').addEventListener('click', loadWsFiles);
-  $('btnFilesModeLinux')?.addEventListener('click', () => { wsFilesMode = 'linux'; loadWsFiles(); });
-  $('btnFilesModeJs')?.addEventListener('click', () => { wsFilesMode = 'js'; loadWsFiles(); });
-  $('btnFilesModePort')?.addEventListener('click', () => { wsFilesMode = 'port'; loadWsFiles(); });
-  $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadWsFiles(); } });
-  $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadWsFiles(); });
+
+  $('btnRefreshLinuxFiles')?.addEventListener('click', loadLinuxFiles);
+  $('btnRefreshJsScripts')?.addEventListener('click', loadJsScripts);
+  $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadLinuxFiles(); } });
+  $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadLinuxFiles(); });
   $('btnWsLinuxNew')?.addEventListener('click', async () => {
     const fn = prompt('New file name (in current directory):', 'script.py');
     if (!fn || !fn.trim()) return;
     const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
     const full = `${base}/${fn.trim()}`;
     await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, content: '' }) });
-    loadWsFiles();
-    openWorkspaceTab({ id: `lf_${full}`, title: `📝 ${fn.trim()}`, name: fn.trim(), path: full, kind: 'linux_edit', content: '' });
+    loadLinuxFiles();
+    openWorkspaceTab({ id: `lf_${full}`, title: `📝 ${fn.trim()}`, name: fn.trim(), path: full, kind: 'linux_edit', content: '', editing: true });
   });
   $('btnWsLinuxUpload')?.addEventListener('click', () => $('wsLinuxUploadInput')?.click());
   $('wsLinuxUploadInput')?.addEventListener('change', async (ev) => {
@@ -4407,7 +4509,7 @@
     const full = `${base}/${f.name}`;
     const r = await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, data_b64: b64 }) });
     if (!r?.ok) alert(r?.error || 'Upload failed');
-    loadWsFiles();
+    loadLinuxFiles();
   });
   const openPortPreviewTab = (portVal) => {
     const port = parseInt(String(portVal || '').trim(), 10);
@@ -4429,83 +4531,114 @@
     });
   });
 
-  /* Live Camera & Remote Android Screen View */
-  function stopLiveLoop() {
-    if (wsLiveTimer) { clearTimeout(wsLiveTimer); wsLiveTimer = null; }
+  /* Camera Live / Snap */
+  function stopCamLoop() {
+    if (wsCamTimer) { clearTimeout(wsCamTimer); wsCamTimer = null; }
   }
-  async function captureLiveFrame() {
-    if (wsLiveBusy) return;
-    wsLiveBusy = true;
-    const hint = $('wsLiveHint');
-    const img = $('wsLiveImg');
+  async function captureCamFrame() {
+    if (wsCamBusy) return;
+    wsCamBusy = true;
+    const hint = $('wsCamHint');
+    const img = $('wsCamImg');
     if (hint && img && img.style.display === 'none') hint.textContent = 'Capturing...';
     try {
-      const toolName = wsLiveMode === 'camera' ? 'camera_capture' : 'screen_capture';
-      const args = wsLiveMode === 'camera' ? { lens: wsLiveCamera, max_edge: 960 } : {};
-      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: toolName, arguments: args }) });
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'camera_capture', arguments: { lens: wsLiveCamera, max_edge: 960 } }) });
       if (r && r.image_base64_jpeg) {
         img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;
         img.style.display = 'block';
         if (hint) hint.style.display = 'none';
       } else if (hint) {
         hint.style.display = '';
-        hint.textContent = r?.text || 'Capture unavailable';
+        hint.textContent = r?.text || 'Camera unavailable';
       }
     } catch (e) {
       if (hint) { hint.style.display = ''; hint.textContent = e?.message || 'Capture failed'; }
     } finally {
-      wsLiveBusy = false;
+      wsCamBusy = false;
     }
   }
-  function startLiveLoop() {
-    stopLiveLoop();
+  function startCamLoop() {
+    stopCamLoop();
     const tick = async () => {
-      if (!wsLiveAuto || !mapOpen || activeWsTab !== 'live') return;
-      await captureLiveFrame();
-      if (wsLiveAuto && mapOpen && activeWsTab === 'live') {
-        wsLiveTimer = setTimeout(tick, 2200);
-      }
+      if (!wsCamAuto || !mapOpen || activeWsTab !== 'camera') return;
+      await captureCamFrame();
+      if (wsCamAuto && mapOpen && activeWsTab === 'camera') wsCamTimer = setTimeout(tick, 2200);
     };
     tick();
   }
-  function syncLiveModeUi() {
-    const isCam = wsLiveMode === 'camera';
-    $('btnLiveModeCam')?.classList.toggle('active', isCam);
-    $('btnLiveModeScr')?.classList.toggle('active', !isCam);
-    if ($('wsLiveCamFooter')) $('wsLiveCamFooter').style.display = isCam ? 'flex' : 'none';
-    if ($('wsLiveScreenControls')) $('wsLiveScreenControls').style.display = isCam ? 'none' : 'flex';
-  }
-  $('btnLiveModeCam')?.addEventListener('click', () => { wsLiveMode = 'camera'; syncLiveModeUi(); captureLiveFrame(); });
-  $('btnLiveModeScr')?.addEventListener('click', () => { wsLiveMode = 'screen'; syncLiveModeUi(); captureLiveFrame(); });
   $('btnLiveCamFlip')?.addEventListener('click', () => {
     wsLiveCamera = wsLiveCamera === 'back' ? 'front' : 'back';
     $('btnLiveCamFlip').textContent = wsLiveCamera === 'back' ? '🔄 Camera: Back' : '🔄 Camera: Front';
-    captureLiveFrame();
+    captureCamFrame();
   });
-  $('btnLiveSnap')?.addEventListener('click', captureLiveFrame);
-  $('btnLiveAuto')?.addEventListener('click', () => {
-    wsLiveAuto = !wsLiveAuto;
-    $('btnLiveAuto').textContent = wsLiveAuto ? '⏹ Stop Live' : '▶ Start Live';
-    $('btnLiveAuto').classList.toggle('amber', wsLiveAuto);
-    $('btnLiveAuto').classList.toggle('cyan', !wsLiveAuto);
-    if (wsLiveAuto) startLiveLoop();
-    else stopLiveLoop();
+  $('btnCamSnap')?.addEventListener('click', captureCamFrame);
+  $('btnCamAuto')?.addEventListener('click', () => {
+    wsCamAuto = !wsCamAuto;
+    $('btnCamAuto').textContent = wsCamAuto ? '⏹ Stop Live' : '▶ Start Live';
+    $('btnCamAuto').classList.toggle('amber', wsCamAuto);
+    $('btnCamAuto').classList.toggle('cyan', !wsCamAuto);
+    if (wsCamAuto) startCamLoop();
+    else stopCamLoop();
+  });
+
+  /* Android Screen Remote Control */
+  function stopScrLoop() {
+    if (wsScrTimer) { clearTimeout(wsScrTimer); wsScrTimer = null; }
+  }
+  async function captureScrFrame() {
+    if (wsScrBusy) return;
+    wsScrBusy = true;
+    const hint = $('wsScrHint');
+    const img = $('wsScrImg');
+    if (hint && img && img.style.display === 'none') hint.textContent = 'Capturing screen...';
+    try {
+      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_capture', arguments: {} }) });
+      if (r && r.image_base64_jpeg) {
+        img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;
+        img.style.display = 'block';
+        if (hint) hint.style.display = 'none';
+      } else if (hint) {
+        hint.style.display = '';
+        hint.textContent = r?.text || 'Screen capture unavailable (check Accessibility permission)';
+      }
+    } catch (e) {
+      if (hint) { hint.style.display = ''; hint.textContent = e?.message || 'Capture failed'; }
+    } finally {
+      wsScrBusy = false;
+    }
+  }
+  function startScrLoop() {
+    stopScrLoop();
+    const tick = async () => {
+      if (!wsScrAuto || !mapOpen || activeWsTab !== 'screen') return;
+      await captureScrFrame();
+      if (wsScrAuto && mapOpen && activeWsTab === 'screen') wsScrTimer = setTimeout(tick, 2200);
+    };
+    tick();
+  }
+  $('btnScrSnap')?.addEventListener('click', captureScrFrame);
+  $('btnScrAuto')?.addEventListener('click', () => {
+    wsScrAuto = !wsScrAuto;
+    $('btnScrAuto').textContent = wsScrAuto ? '⏹ Stop Live' : '▶ Start Live';
+    $('btnScrAuto').classList.toggle('amber', wsScrAuto);
+    $('btnScrAuto').classList.toggle('cyan', !wsScrAuto);
+    if (wsScrAuto) startScrLoop();
+    else stopScrLoop();
   });
   $('btnLiveScrBack')?.addEventListener('click', async () => {
     await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_back', arguments: {} }) });
-    setTimeout(captureLiveFrame, 450);
+    setTimeout(captureScrFrame, 450);
   });
   $('btnLiveScrHome')?.addEventListener('click', async () => {
     await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_home', arguments: {} }) });
-    setTimeout(captureLiveFrame, 450);
+    setTimeout(captureScrFrame, 450);
   });
   (() => {
-    const img = $('wsLiveImg');
-    const stage = $('wsLiveStage');
+    const img = $('wsScrImg');
+    const stage = $('wsScrStage');
     if (!img || !stage) return;
     let downPt = null;
     img.addEventListener('pointerdown', (ev) => {
-      if (wsLiveMode !== 'screen') return;
       const rect = img.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
       downPt = {
@@ -4516,7 +4649,7 @@
       };
     });
     img.addEventListener('pointerup', async (ev) => {
-      if (wsLiveMode !== 'screen' || !downPt) return;
+      if (!downPt) return;
       const rect = img.getBoundingClientRect();
       const srect = stage.getBoundingClientRect();
       const upX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
@@ -4552,12 +4685,12 @@
           }),
         });
       }
-      setTimeout(captureLiveFrame, 450);
+      setTimeout(captureScrFrame, 450);
     });
   })();
 
   function setMapOpen(next) {
-    mapOpen = !!next;
+    mapOpen = !!next && wsTabs.length > 0;
     $('page-agent').classList.toggle('map-open', mapOpen);
     syncWsHeaderButtons();
     try { localStorage.setItem('methings_map_open', mapOpen ? '1' : '0'); } catch (_) {}
@@ -4566,15 +4699,11 @@
       renderWsActiveBody();
     } else {
       xtermPollActive = false;
-      stopLiveLoop();
+      stopCamLoop();
+      stopScrLoop();
       if (window.innerWidth < 900) {
-        // On mobile, dispose all ephemeral preview tabs & DOM immediately on close to free memory
-        for (let i = wsTabs.length - 1; i >= 0; i--) {
-          if (!wsTabs[i].pinned) wsTabs.splice(i, 1);
-        }
-        if (!wsTabs.some((t) => t.id === activeWsTab)) {
-          activeWsTab = 'map';
-        }
+        wsTabs.length = 0;
+        activeWsTab = '';
         const prev = $('wsBodyPreview');
         if (prev) {
           prev.innerHTML = '';
@@ -4588,14 +4717,6 @@
   /* Unified SLAM Map controls (Overlay on Mobile, Docked Pane on Desktop) */
   const redrawMainSlam = () => { slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), slamMapData, slamViewState); };
   attachSlamGestures($('slamCanvas'), slamViewState, redrawMainSlam, (ev) => handleSlamCanvasTap($('slamCanvas'), slamMapView, ev));
-  $('btnOpenMapModal').addEventListener('click', () => {
-    if (mapOpen && activeWsTab !== 'terminal') {
-      setMapOpen(false);
-    } else {
-      if (activeWsTab === 'terminal') activeWsTab = 'map';
-      setMapOpen(true);
-    }
-  });
   $('btnSlamClose').addEventListener('click', () => setMapOpen(false));
   $('btnSlamZoomIn').addEventListener('click', (e) => { e.stopPropagation(); slamViewState.zoom = Math.min(6.0, slamViewState.zoom * 1.3); redrawMainSlam(); });
   $('btnSlamZoomOut').addEventListener('click', (e) => { e.stopPropagation(); slamViewState.zoom = Math.max(0.4, slamViewState.zoom / 1.3); redrawMainSlam(); });
@@ -5447,10 +5568,67 @@
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
   });
+  let voiceBannerHideTimer = null;
+  function showVoiceBanner(msg, isListening = false, autoHideMs = 0) {
+    const b = $('voiceBanner');
+    const t = $('voiceBannerText');
+    const s = $('btnVoiceStop');
+    if (!b || !t) return;
+    if (voiceBannerHideTimer) { clearTimeout(voiceBannerHideTimer); voiceBannerHideTimer = null; }
+    t.textContent = msg;
+    b.classList.toggle('info', !isListening);
+    b.classList.add('visible');
+    if (s) s.style.display = isListening ? '' : 'none';
+    if (autoHideMs > 0) {
+      voiceBannerHideTimer = setTimeout(() => b.classList.remove('visible'), autoHideMs);
+    }
+  }
+  function hideVoiceBanner() {
+    $('voiceBanner')?.classList.remove('visible');
+  }
+  $('btnVoiceStop')?.addEventListener('click', () => {
+    if (voiceRecog) { try { voiceRecog.stop(); } catch (_) {} }
+    hideVoiceBanner();
+  });
+
+  window.__onNativeVoiceResult = function (text, err) {
+    voiceListening = false;
+    $('btnVoiceMic')?.classList.remove('voice-active');
+    if (err) {
+      showVoiceBanner(`🎤 ${err}`, false, 3500);
+      return;
+    }
+    hideVoiceBanner();
+    const spoken = String(text || '').trim();
+    if (!spoken) return;
+    chatInput.value = (chatInput.value ? chatInput.value + ' ' : '') + spoken;
+    chatInput.style.height = 'auto';
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    if (autoTtsEnabled) sendPrompt();
+    else chatInput.focus();
+  };
+
   $('btnVoiceMic')?.addEventListener('click', () => {
+    const langTag = currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+    // Inside Android app WebView: use native RecognizerIntent!
+    if (bridge()?.startVoiceInput) {
+      voiceListening = true;
+      $('btnVoiceMic')?.classList.add('voice-active');
+      showVoiceBanner(currentLang() === 'ja' ? '🎤 Android 音声認識を起動中...' : '🎤 Opening Android voice input...', true);
+      try {
+        bridge().startVoiceInput(langTag);
+      } catch (e) {
+        voiceListening = false;
+        $('btnVoiceMic')?.classList.remove('voice-active');
+        showVoiceBanner(`🎤 ${e?.message || 'Voice input failed'}`, false, 3500);
+      }
+      return;
+    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      alert('Speech recognition is not supported in this browser.');
+      showVoiceBanner(currentLang() === 'ja'
+        ? '🎤 このブラウザでは音声認識を利用できません（Chrome 推奨）'
+        : '🎤 Speech recognition is not supported in this browser (use Chrome).', false, 4500);
       return;
     }
     if (voiceListening && voiceRecog) {
@@ -5458,7 +5636,7 @@
       return;
     }
     voiceRecog = new SR();
-    voiceRecog.lang = currentLang() === 'ja' ? 'ja-JP' : 'en-US';
+    voiceRecog.lang = langTag;
     voiceRecog.interimResults = true;
     voiceRecog.continuous = false;
     const baseText = chatInput.value ? chatInput.value + ' ' : '';
@@ -5466,6 +5644,9 @@
     voiceRecog.onstart = () => {
       voiceListening = true;
       $('btnVoiceMic')?.classList.add('voice-active');
+      showVoiceBanner(currentLang() === 'ja'
+        ? '🎤 聞いています… 話し終わると入力されます'
+        : '🎤 Listening… Speak now (tap Stop to finish)', true);
     };
     voiceRecog.onresult = (ev) => {
       let interim = '';
@@ -5478,18 +5659,32 @@
       chatInput.style.height = 'auto';
       chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
     };
-    voiceRecog.onerror = () => {
+    voiceRecog.onerror = (ev) => {
       voiceListening = false;
       $('btnVoiceMic')?.classList.remove('voice-active');
+      const code = ev?.error || 'error';
+      const msg = code === 'not-allowed'
+        ? (currentLang() === 'ja' ? '🎤 マイク権限が拒否されています（ブラウザ設定で許可してください）' : '🎤 Microphone permission denied.')
+        : code === 'no-speech'
+        ? (currentLang() === 'ja' ? '🎤 音声が検出されませんでした' : '🎤 No speech detected.')
+        : `🎤 Voice error: ${code}`;
+      showVoiceBanner(msg, false, 4000);
     };
     voiceRecog.onend = () => {
       voiceListening = false;
       $('btnVoiceMic')?.classList.remove('voice-active');
-      if (finalTranscript.trim() && autoTtsEnabled) {
-        sendPrompt();
+      if (finalTranscript.trim()) {
+        hideVoiceBanner();
+        if (autoTtsEnabled) sendPrompt();
+      } else if ($('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
+        hideVoiceBanner();
       }
     };
-    try { voiceRecog.start(); } catch (_) {}
+    try {
+      voiceRecog.start();
+    } catch (e) {
+      showVoiceBanner(`🎤 ${e?.message || 'Could not start voice input'}`, false, 3500);
+    }
   });
 
   /* Programs, Event Triggers & Interactive HTML Apps Tab */
@@ -7108,16 +7303,6 @@
     }
   }
 
-  function openTermPane() {
-    if (mapOpen && activeWsTab === 'terminal') {
-      setMapOpen(false);
-    } else {
-      activeWsTab = 'terminal';
-      setMapOpen(true);
-    }
-  }
-
-  if ($('btnOpenTerm')) $('btnOpenTerm').onclick = () => openTermPane();
   if ($('btnTermReconnect')) $('btnTermReconnect').onclick = () => termConnect(true);
   if ($('termQuickBar')) {
     $('termQuickBar').querySelectorAll('[data-tkey]').forEach((b) => {
