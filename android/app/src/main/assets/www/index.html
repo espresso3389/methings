@@ -5972,6 +5972,7 @@
     bindSettingsContainer(wrap, st);
   }
 
+  let lastOpenedRemoteAuthUrl = '';
   function buildSettingsCards(st) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
@@ -6150,36 +6151,42 @@
                     <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
                     <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
                   </div>
-                ` : `
-                  <div style="margin-top:6px;padding:10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
-                    ${t.pending_device_code ? `
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:var(--bg-raised);border:1px solid rgba(34,211,238,0.45)">
-                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
-                          <div style="font-size:11px;font-weight:600;color:var(--ink-muted);line-height:1.2">Device Code</div>
-                          <div style="font-family:var(--font-mono);font-size:20px;font-weight:800;letter-spacing:0.1em;color:var(--cyan);line-height:1.25;user-select:all">${esc(t.pending_device_code)}</div>
-                        </div>
-                        <button class="btn cyan" style="padding:7px 14px;font-size:12px;flex-shrink:0" id="btnCopyDeviceCode" data-dcode="${esc(t.pending_device_code)}">Copy</button>
+                ` : (t.pending_device_code ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:10px">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:var(--bg-raised);border:1px solid rgba(34,211,238,0.45)">
+                      <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
+                        <div style="font-size:11px;font-weight:600;color:var(--ink-muted);line-height:1.2">Device Code</div>
+                        <div style="font-family:var(--font-mono);font-size:20px;font-weight:800;letter-spacing:0.1em;color:var(--cyan);line-height:1.25;user-select:all">${esc(t.pending_device_code)}</div>
                       </div>
-                    ` : ''}
-                    <div class="muted" style="font-size:12px">${t.pending_device_code
-                      ? (currentLang() === 'ja' ? '下のボタンからブラウザを開き、上の Device Code を入力してサインインしてください。' : 'Open the sign-in page below and enter the Device Code above.')
-                      : !bridge()
-                      ? (currentLang() === 'ja' ? 'サインインページで認証後、表示されたコードまたはリダイレクト先の http://localhost:... URL を下に貼り付けて送信してください（接続拒否画面で OK です）。' : 'After signing in, paste the auth code OR the redirected http://localhost:... URL below (the connection-refused page is expected).')
-                      : esc(tr('auth_waiting_desc'))}</div>
-                    ${!t.pending_device_code ? `
-                      <input class="field" id="authCodeInput" placeholder="${!bridge() ? (currentLang() === 'ja' ? '認証コード または http://localhost:... URL' : 'Auth code or http://localhost:... URL') : esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-                      <div class="btn-row">
-                        <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
-                        <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
-                      </div>
-                    ` : `
-                      <button class="btn outline full" style="font-size:12px;padding:6px 10px" id="btnCancelAuth">${esc(tr('cancel'))}</button>
-                    `}
-                    <button class="btn ${t.pending_device_code ? 'emerald' : 'outline'} full" style="font-size:12px;padding:7px 10px" id="btnReopenAuthUrl">${!bridge()
-                      ? (currentLang() === 'ja' ? 'サインインページを開く ↗' : 'Open Sign-In Page ↗')
-                      : esc(tr('auth_reopen_browser'))}</button>
+                      <button class="btn cyan" style="padding:7px 14px;font-size:12px;flex-shrink:0" id="btnCopyDeviceCode" data-dcode="${esc(t.pending_device_code)}">Copy</button>
+                    </div>
+                    <div class="muted" style="font-size:12px">${currentLang() === 'ja' ? '「サインインページを開く」を押すとコードが自動コピーされ、ブラウザが開きます。' : 'Click Open Sign-In Page to copy the code and open the sign-in tab.'}</div>
+                    <div class="btn-row">
+                      <button class="btn emerald grow" style="font-size:12.5px;padding:8px 12px" id="btnReopenAuthUrl">${currentLang() === 'ja' ? 'サインインページを開く ↗' : 'Open Sign-In Page ↗'}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
                   </div>
-                `
+                ` : (!bridge() && lastOpenedRemoteAuthUrl !== t.pending_auth_url) ? `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:10px">
+                    <div class="muted" style="font-size:12px;line-height:1.5">${currentLang() === 'ja' ? '準備ができました。下のボタンからサインインしてください。<br>※ 認証後に「このサイトにアクセスできません」と表示されても正常です。そのままアドレスバーの URL をコピーしてここに戻ってきてください。' : 'Ready. Click below to sign in.<br>Note: Seeing "This site can\'t be reached" after approving is normal — just copy the URL from the address bar and paste it back here.'}</div>
+                    <div class="btn-row">
+                      <button class="btn emerald grow" style="font-size:12.5px;padding:8px 12px" id="btnReopenAuthUrl">${currentLang() === 'ja' ? 'サインインページを開く ↗' : 'Open Sign-In Page ↗'}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
+                  </div>
+                ` : `
+                  <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);display:flex;flex-direction:column;gap:8px">
+                    <div class="muted" style="font-size:12px">${!bridge()
+                      ? (currentLang() === 'ja' ? '認証後に表示されたコード、またはリダイレクト先の http://localhost:... URL を貼り付けて送信してください（接続拒否画面で OK です）。' : 'Paste the auth code OR the redirected http://localhost:... URL below (the connection-refused page is expected).')
+                      : esc(tr('auth_waiting_desc'))}</div>
+                    <input class="field" id="authCodeInput" placeholder="${!bridge() ? (currentLang() === 'ja' ? '認証コード または http://localhost:... URL' : 'Auth code or http://localhost:... URL') : esc(tr('auth_code_ph'))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                    <div class="btn-row">
+                      <button class="btn emerald grow" id="btnSubmitAuthCode" data-auth-cli="${c.id}">${esc(tr('auth_submit_code'))}</button>
+                      <button class="btn outline" id="btnCancelAuth">${esc(tr('cancel'))}</button>
+                    </div>
+                    <button class="btn outline full" style="font-size:11.5px;padding:5px 10px" id="btnReopenAuthUrl">${esc(tr('auth_reopen_browser'))} ↗</button>
+                  </div>
+                `)
               ) : ''}
             </div>
           `;
@@ -6966,8 +6973,11 @@
         navigator.clipboard?.writeText(t.pending_device_code).catch(() => {});
       }
       if (t.pending_auth_url) {
+        lastOpenedRemoteAuthUrl = t.pending_auth_url;
         if (bridge()?.openUrl) bridge().openUrl(t.pending_auth_url);
         else window.open(t.pending_auth_url, '_blank', 'noopener,noreferrer');
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
       }
     };
     if (q('tDlApk')) q('tDlApk').onclick = () => api('/ui/termux/download_apk', { method: 'POST' });
