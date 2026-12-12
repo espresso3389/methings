@@ -20,6 +20,7 @@ import iconCodex from "./assets/icons/codex.png";
 import iconApp from "./assets/icons/app-icon-192.png";
 import shotAgent from "./assets/screenshots/agent.jpg";
 import shotSettings from "./assets/screenshots/settings.jpg";
+import shotDesktop from "./assets/screenshots/desktop_remote.jpg";
 
 const ICONS = {
   "/icons/agy.png": iconAgy,
@@ -31,6 +32,7 @@ const ICONS = {
 const SCREENSHOTS = {
   "/screenshots/agent.jpg": shotAgent,
   "/screenshots/settings.jpg": shotSettings,
+  "/screenshots/desktop_remote.jpg": shotDesktop,
 };
 
 const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#070a10"/><rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="url(#g)" fill-opacity="0.22" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.5"/><rect x="7" y="7" width="18" height="18" rx="4.5" fill="none" stroke="#22d3ee" stroke-width="2"/><circle cx="13" cy="14" r="1.5" fill="#22d3ee"/><circle cx="19" cy="14" r="1.5" fill="#22d3ee"/><path d="M12.5 19.5c1.8 1.2 5.2 1.2 7 0" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/></svg>`;
@@ -356,15 +358,15 @@ function renderLandingHtml(manifest, origin) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Turn an Android phone into the brain of an autonomous AI robot with zero PC required. Built-in Wireless ADB Easy Setup, ARCore 6-DoF SLAM, USB-Serial/MicroPython/ESP32 flashing, QuickJS + AICore, and unified LAN/Tailscale Remote Web UI." />
+  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain with zero PC required. Built-in Wireless ADB, Zero-Knowledge E2EE Remote Web UI, docked xterm.js Linux Terminal + 'me' CLI, ESP32 flashing, BLE/media/device MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
   <meta name="theme-color" content="#070a10" />
   <link rel="canonical" href="${escapeHtml(origin)}/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-icon-192.png" />
   <link rel="apple-touch-icon" href="/icons/app-icon-192.png" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="me.things" />
-  <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI robot brain" />
-  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex (+ on-device AICore) on Android 14+ with Zero-PC Easy Setup, Built-in Wireless ADB, ARCore 6-DoF SLAM, ESP32 flashing, and LAN &amp; Tailscale Remote Web UI." />
+  <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
+  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Web UI, built-in xterm.js Linux Terminal + 'me' CLI, Wireless ADB Self-OTA, ESP32 flashing, BLE/device MCP tools &amp; ARCore SLAM." />
   <meta property="og:url" content="${escapeHtml(origin)}/" />
   <meta property="og:image" content="${escapeHtml(origin)}/ogp.png" />
   <meta property="og:image:type" content="image/png" />
@@ -372,8 +374,8 @@ function renderLandingHtml(manifest, origin) {
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="me.things v2 — Antigravity, Claude Code, Codex &amp; AICore on Android" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="me.things v2 — Turn your phone into an autonomous AI robot brain" />
-  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex (+ on-device AICore) on Android 14+ with Zero-PC Easy Setup, Built-in Wireless ADB, ARCore 6-DoF SLAM, ESP32 flashing, and LAN &amp; Tailscale Remote UI." />
+  <meta name="twitter:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
+  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Web UI, built-in xterm.js Linux Terminal + 'me' CLI, Wireless ADB Self-OTA, ESP32 flashing &amp; ARCore SLAM." />
   <meta name="twitter:image" content="${escapeHtml(origin)}/ogp.png" />
   <style>
     :root {
@@ -607,7 +609,72 @@ function renderLandingHtml(manifest, origin) {
       border: 1px solid var(--border-hi);
       box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7);
     }
-    .lb-inner img { display: block; max-width: 440px; width: 100%; height: auto; }
+    .lb-inner img { display: block; max-width: min(1080px, 90vw); max-height: 88vh; width: auto; height: auto; }
+    .lb-inner.mobile-shot img { max-width: 440px; max-height: none; width: 100%; }
+
+    /* Desktop Browser Frame inside Showcase */
+    .desktop-shot {
+      margin: 0 auto 28px;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: #0d121d;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+    }
+    .desktop-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 14px;
+      background: linear-gradient(180deg, #1b2434 0%, #121826 100%);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .desktop-url {
+      flex: 1;
+      max-width: 420px;
+      margin: 0 auto;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(7, 10, 16, 0.72);
+      border: 1px solid rgba(52, 211, 153, 0.3);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: #a7f3d0;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .desktop-viewport {
+      cursor: zoom-in;
+      background: #0b0e14;
+    }
+    .desktop-viewport img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .desktop-cap {
+      margin: 12px 0 26px;
+      text-align: center;
+    }
+    .desktop-cap strong { display: block; font-size: 0.96rem; color: #f8fafc; margin-bottom: 3px; }
+    .desktop-cap span { font-size: 0.82rem; color: var(--muted); line-height: 1.5; display: block; }
+
+    /* Compact CLI snippet */
+    .cli-pre {
+      margin: 0;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      line-height: 1.65;
+      color: #e2e8f0;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .cli-pre .c-dim { color: #64748b; }
+    .cli-pre .c-cmd { color: #22d3ee; font-weight: 650; }
+    .cli-pre .c-str { color: #86efac; }
 
     /* Glass Cards */
     .card {
@@ -703,9 +770,9 @@ function renderLandingHtml(manifest, origin) {
 
     <header class="hero">
       <div class="eyebrow">Android 14+ · 16KB Aligned · Zero-PC Autonomous AI Agent</div>
-      <h1>Turn your phone into an autonomous AI robot brain.</h1>
+      <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
-        Built-in Wireless ADB Easy Setup, ARCore 6-DoF SLAM, USB-Serial &amp; on-device ESP32/M5Stack flashing, QuickJS + Android AICore, and unified LAN / Tailscale Remote Web UI — all in one Android app.
+        Zero-Knowledge E2EE Remote Web UI, docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, on-device ESP32/M5Stack flashing, BLE/media/device MCP tools, ARCore SLAM, and interactive fullscreen AI HTML apps — all in one Android app.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -719,23 +786,39 @@ function renderLandingHtml(manifest, origin) {
       ${releaseSection}
     </header>
 
-    <section class="showcase" aria-label="On-device Screenshots">
+    <section class="showcase" aria-label="On-device and Remote Screenshots">
       <div class="showcase-head">
-        <div class="sec-kicker">Running Live on Pixel 9a</div>
+        <div class="sec-kicker">Running Live on Android 14–17 (Pixel)</div>
         <h2>See me.things v2 in Action</h2>
-        <p>Real unedited screenshots — real-time hardware &amp; sensor inspection on the left, full Zero-PC Control Center on the right (scroll inside!).</p>
+        <p>Control your phone from any desktop browser over Zero-Knowledge E2EE Relay with a side-by-side Linux Terminal, or directly on-device.</p>
       </div>
+
+      <div class="desktop-shot">
+        <div class="desktop-bar">
+          <span class="term-dots"><i></i><i></i><i></i></span>
+          <div class="desktop-url">🔒 E2EE AES-256-GCM · methings.org/r/••••••/#k=••••••</div>
+          <span style="width:42px"></span>
+        </div>
+        <div class="desktop-viewport" onclick="openLb('/screenshots/desktop_remote.jpg', false)" title="Click to enlarge">
+          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 E2EE Remote Web UI on desktop: Light-mode Agent Chat side-by-side with full-color btop in docked xterm.js Linux Terminal" loading="lazy" />
+        </div>
+      </div>
+      <div class="desktop-cap">
+        <strong>Zero-Knowledge E2EE Remote Web UI + Side-by-Side Linux Terminal</strong>
+        <span>Real unedited desktop browser view — Light-mode Agent Chat inspecting live Android state &amp; USB-C ESP32-S3 on the left, full-color <code>btop</code> running inside the phone's Debian AVF VM via docked <code>xterm.js</code> on the right.</span>
+      </div>
+
       <div class="phones">
         <div class="phone-col">
           <div class="phone-frame">
             <div class="phone-punch"></div>
-            <div class="phone-screen" onclick="openLb('/screenshots/agent.jpg')" title="Click to enlarge">
+            <div class="phone-screen" onclick="openLb('/screenshots/agent.jpg', true)" title="Click to enlarge">
               <img src="/screenshots/agent.jpg" alt="me.things v2 Agent Chat inspecting USB hardware and Android sensors" loading="lazy" />
             </div>
           </div>
           <div class="phone-cap">
-            <strong>Live AI Agent Chat</strong>
-            <span>Antigravity inspecting USB-C ESP32 hardware &amp; live sensors via local MCP with Markdown tables.</span>
+            <strong>On-Device AI Agent Chat</strong>
+            <span>Antigravity inspecting USB-C ESP32 hardware &amp; live sensors via local MCP with Markdown tables, Mermaid diagrams &amp; media cards.</span>
           </div>
         </div>
         <div class="phone-col">
@@ -748,7 +831,7 @@ function renderLandingHtml(manifest, origin) {
           </div>
           <div class="phone-cap">
             <strong>Zero-PC Control Center</strong>
-            <span>LAN &amp; Tailscale, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
+            <span>E2EE Remote Relay &amp; LAN, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
           </div>
         </div>
       </div>
@@ -756,10 +839,10 @@ function renderLandingHtml(manifest, origin) {
 
     <section class="card card-hi">
       <div class="sec-kicker">Quick Start · Zero-PC Recommended</div>
-      <h2>4-Step In-App Easy Setup (No PC or Shizuku Needed)</h2>
+      <h2>4-Step In-App Easy Setup (Zero PC Required)</h2>
       <p class="meta">Download and install the APK directly on your Android 14+ phone, open <b>me.things v2</b>, and tap <b>Easy Setup</b> on the Agent screen:</p>
       <ol class="steps">
-        <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone SPAKE2 + TLS 1.3 — no PC, no Shizuku).</li>
+        <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone SPAKE2 + TLS 1.3 — zero PC required).</li>
         <li><b>Environment &amp; AI Harnesses:</b> Pick <b>Termux (Ubuntu)</b> or <b>Android Linux Terminal (AVF)</b> (shown automatically on AVF-capable devices) and select one or more harnesses (<b>Antigravity CLI</b>, <b>Claude Code</b>, <b>OpenAI Codex</b>).</li>
         <li><b>Auto-Install &amp; Permissions:</b> Automatically grants all Android permissions, Accessibility, Notification access, battery whitelist, Phantom Process Killer fix, installs Termux + Ubuntu (or connects Linux Terminal), and installs your selected CLIs.</li>
         <li><b>Sign In &amp; Go:</b> Sign in to at least one AI harness right inside the wizard and start controlling your phone or robot immediately.</li>
@@ -768,9 +851,34 @@ function renderLandingHtml(manifest, origin) {
 
     <section class="feat-grid">
       <div class="feat">
+        <span class="feat-icon">🔐</span>
+        <h3>Zero-Knowledge E2EE Remote Web UI</h3>
+        <p>Access your phone from any PC or tablet browser over <code>AES-256-GCM</code> relay — keys stay strictly in the URL <code>#fragment</code>. Persists across restarts &amp; OTA, with TTL presets up to Unlimited and LAN QR pairing.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">💻</span>
+        <h3>Docked xterm.js Terminal &amp; <code>me</code> CLI</h3>
+        <p>Interactive Linux PTY terminal docked side-by-side with Chat on wide screens (fullscreen on mobile) — run <code>btop</code>, <code>vim</code>, or <code>esptool</code> over E2EE, plus <code>me chat</code> / <code>me send</code> / <code>me tool</code> right from bash.</p>
+      </div>
+      <div class="feat">
         <span class="feat-icon">⚡</span>
-        <h3>Built-in Wireless ADB &amp; Self-OTA</h3>
-        <p>Standalone on-device <code>uid=2000</code> Wireless ADB (no Shizuku) powers 1-tap Zero-PC setup and SHA-256 verified silent self-updates with automatic app relaunch.</p>
+        <h3>Built-in Wireless ADB &amp; Locked-Screen OTA</h3>
+        <p>Standalone on-device <code>uid=2000</code> Wireless ADB auto-reconnects on startup &amp; Wi-Fi return, powering SHA-256 verified silent self-updates that revive automatically even while locked.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">🔌</span>
+        <h3>USB-Serial, MicroPython &amp; ESP32 Flashing</h3>
+        <p>Direct M5Stack / ESP32 serial, 20Hz PID driving, MicroPython REPL, plus an isolated RFC2217 bridge (Termux &amp; Android Linux Terminal AVF) to compile &amp; flash C++ firmware at 1+ Mbps straight from the phone.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">📱</span>
+        <h3>Device Control, BLE, Audio &amp; Event Triggers</h3>
+        <p>20+ MCP tools for screen/volume/ringer/media control, microphone recording, clipboard, recent photos, BLE GATT scan/read/write, Accessibility screen tree &amp; gestures, and persistent event triggers.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">🎨</span>
+        <h3>Fullscreen AI HTML Apps &amp; Multimodal Chat</h3>
+        <p>Agents can build &amp; launch live fullscreen HTML/Canvas/WebGL apps (<code>ui_app_*</code>) wired to MCP tools, alongside 25 MB file attachments, inline audio/video playback, Mermaid diagrams &amp; live Markdown preview.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🗺️</span>
@@ -778,24 +886,33 @@ function renderLandingHtml(manifest, origin) {
         <p>Real-time 2D occupancy grids, geo-tagged photo keyframes, correlative scan matching, and deferred SE(2) submap merging.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🔌</span>
-        <h3>USB-Serial, MicroPython &amp; ESP32 Flashing</h3>
-        <p>Direct M5Stack / ESP32 serial, 20Hz PID driving, MicroPython REPL, plus a loopback RFC2217 bridge to compile &amp; flash Arduino C++ firmware right from the phone.</p>
-      </div>
-      <div class="feat">
-        <span class="feat-icon">🌐</span>
-        <h3>Unified LAN &amp; Tailscale Remote UI</h3>
-        <p>Two-pane EN/JA dashboard with QR pairing, live interactive SLAM map, file browser, code viewer, and userspace Tailscale HTTPS (no VPN slot consumed).</p>
-      </div>
-      <div class="feat">
-        <span class="feat-icon">🐧</span>
-        <h3>Termux (Ubuntu) &amp; Linux Terminal (AVF)</h3>
-        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Termux Ubuntu or Android Linux Terminal, wired automatically to the phone's local MCP server.</p>
-      </div>
-      <div class="feat">
         <span class="feat-icon">🧠</span>
-        <h3>QuickJS Runtime &amp; Android AICore</h3>
-        <p>On-device ES2023+ autonomous scripts with native Bitmap CV, parallel vision callbacks, and optional offline Gemini Nano inference via Android AICore.</p>
+        <h3>Linux Terminal (AVF), Termux &amp; QuickJS</h3>
+        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu, plus ES2023+ QuickJS scripts with Bitmap CV and optional offline Gemini Nano via Android AICore.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="sec-kicker">Terminal-to-Agent Bridge · Auto-Installed</div>
+      <h2>Built-in <code>me</code> CLI inside Linux Terminal</h2>
+      <p class="meta">Talk to your on-device AI agent, attach files, or invoke Android MCP tools directly from shell scripts and pipes — automatically installed to <code>~/.local/bin/me</code>.</p>
+      <div class="term-shell" style="margin-bottom:0">
+        <div class="term-bar">
+          <span class="term-dots"><i></i><i></i><i></i></span>
+          <span class="dim" style="font-family:var(--mono);font-size:0.74rem">droid@debian:~</span>
+        </div>
+        <pre class="cli-pre"><span class="c-dim"># Pipe diffs or logs straight to the agent and wait for the answer</span>
+git diff | <span class="c-cmd">me chat</span> <span class="c-str">"Summarize these changes"</span> -w
+
+<span class="c-dim"># Send images, audio, firmware binaries, or any file (up to 25 MB)</span>
+<span class="c-cmd">me send</span> chart.png <span class="c-str">"Analyze this graph"</span>
+<span class="c-cmd">me send</span> firmware.bin <span class="c-str">"Flash this to the connected AtomS3"</span>
+
+<span class="c-dim"># Invoke Android MCP tools &amp; shortcuts right from bash</span>
+<span class="c-cmd">me state</span>                                        <span class="c-dim"># battery, screen, volume, media</span>
+<span class="c-cmd">me tool</span> device_volume_set stream=music level=40 <span class="c-dim"># call any MCP tool</span>
+<span class="c-cmd">me notify</span> -t <span class="c-str">"Build"</span> <span class="c-str">"Compilation finished!"</span>    <span class="c-dim"># Android notification</span>
+echo <span class="c-str">"hello"</span> | <span class="c-cmd">me clip</span>                          <span class="c-dim"># sync Android clipboard</span></pre>
       </div>
     </section>
 
@@ -818,9 +935,9 @@ function renderLandingHtml(manifest, origin) {
           </div>
         </div>
         <ol class="steps">
-          <li>Downloads, verifies (SHA-256), and installs the latest <b>me.things v2</b> APK and official GitHub <b>Termux (arm64)</b> (no Shizuku needed).</li>
+          <li>Downloads, verifies (SHA-256), and installs the latest <b>me.things v2</b> APK and official GitHub <b>Termux (arm64)</b>.</li>
           <li>Grants restricted settings, Accessibility, Notification access, Camera/Location permissions, battery whitelist, and disables Android's Phantom Process Killer.</li>
-          <li>Configures <code>allow-external-apps=true</code> in Termux, builds <b>Ubuntu arm64</b>, and pre-installs <b>Tailscale</b> binaries.</li>
+          <li>Configures <code>allow-external-apps=true</code> in Termux and builds <b>Ubuntu arm64</b> ready for Antigravity, Claude Code &amp; Codex.</li>
         </ol>
         <p class="meta" style="margin:10px 0 0;font-size:0.8rem">Multiple devices? Pick one interactively or pass <code>$env:ADB_SERIAL="&lt;id&gt;"</code> (PowerShell) / <code>bash -s -- &lt;id&gt;</code> (macOS/Linux).</p>
         ${manifest ? `<p class="meta" style="margin:6px 0 0;font-size:0.8rem">Manual APK-only install: <code>adb install -r -g methings-v2-${escapeHtml(manifest.versionName)}.apk</code></p>` : ""}
@@ -852,7 +969,9 @@ function renderLandingHtml(manifest, origin) {
   </div>
 
   <script>
-    function openLb(src) {
+    function openLb(src, isMobile) {
+      const inner = document.querySelector('#lb .lb-inner');
+      if (inner) inner.classList.toggle('mobile-shot', !!isMobile);
       document.getElementById('lbImg').src = src;
       document.getElementById('lb').classList.add('open');
     }
