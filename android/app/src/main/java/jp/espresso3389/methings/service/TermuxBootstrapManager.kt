@@ -138,8 +138,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-16"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-16 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-17"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-17 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -1522,20 +1522,59 @@ PY
             }
         }
         val eventEndpoint = "$CHAT_EVENT_URL?run_id=$safeRunId&cli=${cli.id}"
+        val effectiveMcpUrl = if (_status.value.backend == LinuxBackend.LINUX_TERMINAL && activeAvfProxyPort != AVF_HOST_PORT) {
+            "http://127.0.0.1:$activeAvfProxyPort/mcp"
+        } else {
+            MCP_URL
+        }
+        val guideText = WORKSPACE_GUIDE_CONTENT.replace("http://127.0.0.1:$AVF_HOST_PORT/mcp", effectiveMcpUrl)
         val guideB64 = android.util.Base64.encodeToString(
-            WORKSPACE_GUIDE_CONTENT.toByteArray(Charsets.UTF_8),
+            guideText.toByteArray(Charsets.UTF_8),
             android.util.Base64.NO_WRAP,
         )
+        val ensureCliMcp = when (cli) {
+            CliHarness.CLAUDE -> """
+            python3 - <<'PY' >/dev/null 2>&1 || true
+import json, os
+p = os.path.expanduser('~/.claude.json')
+d = {}
+if os.path.exists(p):
+    try:
+        with open(p, 'r', encoding='utf-8') as f:
+            d = json.load(f) or {}
+    except Exception:
+        d = {}
+ms = d.setdefault('mcpServers', {})
+want = {'type': 'http', 'url': '$MCP_URL'}
+if ms.get('methings') != want:
+    ms['methings'] = want
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump(d, f, indent=2)
+PY
+            """.trimIndent()
+            CliHarness.CODEX -> """
+            mkdir -p "${'$'}HOME/.codex"
+            if ! grep -q '^\[mcp_servers\.methings\]' "${'$'}HOME/.codex/config.toml" 2>/dev/null; then
+              printf '\n[mcp_servers.methings]\nurl = "%s"\n' "$MCP_URL" >> "${'$'}HOME/.codex/config.toml"
+            elif ! grep -q "$MCP_URL" "${'$'}HOME/.codex/config.toml" 2>/dev/null; then
+              sed -i -E 's#http://127\.0\.0\.1:[0-9]+/mcp#$MCP_URL#g' "${'$'}HOME/.codex/config.toml" 2>/dev/null || true
+            fi
+            """.trimIndent()
+            else -> ""
+        }
         val inner = """
             export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export BROWSER=/bin/true
             [ -f ~/.methings_env ] && source ~/.methings_env
             mkdir -p "${'$'}HOME/workspace"
             cd "${'$'}HOME/workspace"
-            if ! grep -q 'methings-guide:$WORKSPACE_GUIDE_VERSION' "${'$'}HOME/workspace/AGENTS.md" 2>/dev/null; then
+            if ! grep -q 'methings-guide:$WORKSPACE_GUIDE_VERSION' "${'$'}HOME/workspace/AGENTS.md" 2>/dev/null || ! grep -q '$effectiveMcpUrl' "${'$'}HOME/workspace/AGENTS.md" 2>/dev/null; then
               printf '%s' '$guideB64' | base64 -d > "${'$'}HOME/workspace/AGENTS.md"
-              cp "${'$'}HOME/workspace/AGENTS.md" "${'$'}HOME/workspace/CLAUDE.md"
             fi
+            if grep -q 'methings-guide:' "${'$'}HOME/workspace/CLAUDE.md" 2>/dev/null; then
+              rm -f "${'$'}HOME/workspace/CLAUDE.md"
+            fi
+            $ensureCliMcp
             curl -fsSL "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
             rm -f /tmp/methings_prompt_${safeRunId}.txt /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_${safeRunId}.pipe
@@ -2382,8 +2421,9 @@ PY
                 report 60 "Claude Code をインストール中..." false
                 ${'$'}SUDO npm install -g @anthropic-ai/claude-code
                 report 88 "me.things MCP を Claude Code に登録中..." false
-                claude mcp remove methings 2>/dev/null || true
-                claude mcp add --transport http methings $MCP_URL || true
+                claude mcp remove methings -s local 2>/dev/null || true
+                claude mcp remove methings -s user 2>/dev/null || true
+                claude mcp add --scope user --transport http methings "$MCP_URL" || true
             """.trimIndent()
 
             CliHarness.CODEX -> """
