@@ -398,14 +398,6 @@ class LocalAdbController(private val context: Context) {
                     lastError = msg
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
-                val adbWifiOn = runCatching {
-                    Settings.Global.getInt(cr, "adb_wifi_enabled", 1) == 1
-                }.getOrDefault(true)
-                if (!adbWifiOn) {
-                    val msg = "Wireless Debugging is OFF. Tap 'Open Developer Options' and turn Wireless Debugging ON."
-                    lastError = msg
-                    return@withContext Result.failure(IllegalStateException(msg))
-                }
                 val ok = if (port != null && port > 0) {
                     manager.connect("127.0.0.1", port)
                 } else {
@@ -965,15 +957,11 @@ class LocalAdbController(private val context: Context) {
         val autoBlockerOn = runCatching {
             Settings.Secure.getInt(cr, "rampart_main_switch_enabled", 0) == 1
         }.getOrDefault(false)
-        val adbWifiOn = connected || runCatching {
-            Settings.Global.getInt(cr, "adb_wifi_enabled", 1) == 1
-        }.getOrDefault(true)
         val unavailableReason = when {
             connected -> null
             !enabled -> "Built-in Wireless ADB is disabled in me.things Settings."
             autoBlockerOn -> "Samsung Auto Blocker is ON (blocks Wireless Debugging)."
             !wifiOk -> "Wi-Fi is not connected (Android Wireless Debugging requires Wi-Fi)."
-            !adbWifiOn -> "Android Wireless Debugging is OFF in Developer Options."
             else -> null
         }
         put("paired", paired)
@@ -981,7 +969,6 @@ class LocalAdbController(private val context: Context) {
         put("enabled", enabled)
         put("ready", enabled && connected)
         put("wifi_connected", wifiOk)
-        put("wireless_debugging_on", adbWifiOn)
         put("can_connect", unavailableReason == null)
         put("unavailable_reason", unavailableReason ?: JSONObject.NULL)
         put("discovered_pairing_port", discoveredPairingPort.get())
