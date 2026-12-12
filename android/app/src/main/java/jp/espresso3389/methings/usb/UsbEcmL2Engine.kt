@@ -255,13 +255,13 @@ class UsbEcmL2Engine(
     }
 
     fun buildDhcpRequest(xid: Int, requestedIp: Int, serverIp: Int): ByteArray {
-        val opts = ByteArray(19)
+        val opts = ByteArray(21)
         var p = 0
-        opts[p++] = 53; opts[p++] = 1; opts[p++] = 3 // REQUEST
-        opts[p++] = 50; opts[p++] = 4; writeI32(opts, p, requestedIp); p += 4
-        opts[p++] = 54; opts[p++] = 4; writeI32(opts, p, serverIp); p += 4
-        opts[p++] = 55; opts[p++] = 3; opts[p++] = 1; opts[p++] = 3; opts[p++] = 6
-        opts[p] = 255.toByte()
+        opts[p++] = 53; opts[p++] = 1; opts[p++] = 3 // REQUEST (3)
+        opts[p++] = 50; opts[p++] = 4; writeI32(opts, p, requestedIp); p += 4 // Requested IP (6)
+        opts[p++] = 54; opts[p++] = 4; writeI32(opts, p, serverIp); p += 4 // Server ID (6)
+        opts[p++] = 55; opts[p++] = 3; opts[p++] = 1; opts[p++] = 3; opts[p++] = 6 // Param list (5)
+        opts[p] = 255.toByte() // End (1) -> total 21
         return buildDhcpEthernetFrame(xid, opts)
     }
 

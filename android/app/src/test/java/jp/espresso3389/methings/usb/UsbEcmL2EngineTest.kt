@@ -147,5 +147,11 @@ class UsbEcmL2EngineTest {
         assertEquals("192.168.7.1", UsbEcmL2Engine.ipToString(parsed.routerIp))
         assertEquals(24, UsbEcmL2Engine.subnetMaskToPrefixLen(parsed.subnetMask))
         assertArrayEquals(serverMac, parsed.serverMac)
+
+        // Verify DHCP REQUEST builds cleanly without IndexOutOfBounds and has valid IPv4 checksum
+        val reqFrame = engine.buildDhcpRequest(xid, parsed.offeredIp, parsed.serverIp)
+        assertEquals(0, UsbEcmL2Engine.ipv4HeaderChecksum(reqFrame, 14, 20))
+        assertEquals(3, reqFrame[dOff + 242].toInt() and 0xFF) // DHCP REQUEST
+        assertEquals(255, reqFrame[dOff + 260].toInt() and 0xFF) // END option
     }
 }
