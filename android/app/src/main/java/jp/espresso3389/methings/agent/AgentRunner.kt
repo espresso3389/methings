@@ -371,10 +371,13 @@ class AgentRunner(
         //   are recorded and wake up waiting external listeners without unnecessarily firing the local CLI.
         val targetsExternalOnly = (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
             !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")
+        val directPeerTarget = if (!targetsExternalOnly && !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")) {
+            toolRegistry.peerMeshController?.findDirectPeerMention(trimmed)
+        } else null
         val shouldTriggerCli = triggerCli ?: !targetsExternalOnly
 
         val state = termuxBootstrap?.status?.value
-        if (shouldTriggerCli && state != null) {
+        if (shouldTriggerCli && directPeerTarget == null && state != null) {
             if (expectedCli != null && expectedCli != state.selectedCli.id) return "session_changed"
             if (!state.linuxReady || requestedCli(trimmed, state.selectedCli) !in state.authenticatedClis) {
                 return "agent_unavailable"
@@ -418,6 +421,7 @@ class AgentRunner(
                         shouldTriggerCli = shouldTriggerCli,
                         snap = snap,
                         wasInterrupt = wasRunning && interrupt,
+                        directPeerTarget = directPeerTarget,
                     )
                 }
             }.invokeOnCompletion {
@@ -437,6 +441,7 @@ class AgentRunner(
             snap = null,
             wasInterrupt = false,
             voiceInput = voiceInput,
+            directPeerTarget = directPeerTarget,
         )
         return null
     }
@@ -451,6 +456,7 @@ class AgentRunner(
         snap: ToolRegistry.InstantSnapshot?,
         wasInterrupt: Boolean,
         voiceInput: Boolean = false,
+        directPeerTarget: Pair<jp.espresso3389.methings.device.PairedPeer, String>? = null,
     ) {
         // Auto-title session from the first user prompt
         if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
@@ -517,6 +523,76 @@ class AgentRunner(
 
         if (!shouldTriggerCli) return
 
+        // Direct @<peer_handle> mention routing via me.me E2EE relay (no local LLM roundtrip)
+        val mesh = toolRegistry.peerMeshController
+        if (directPeerTarget != null && mesh != null) {
+            val (peer, remainder) = directPeerTarget
+            val peerPrompt = buildString {
+                if (remainder.isNotEmpty()) append(remainder)
+                if (attachment?.textContent != null) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Attached file `${attachment.name}`:\n```\n${attachment.textContent}\n```")
+                }
+            }.ifBlank { if (attachment?.imageBase64Jpeg != null) "添付した画像を確認してください。" else "現在の状況を教えてください。" }
+            activeJob = scope.launch {
+                _isRunning.value = true
+                _statusText.value = "me.me: @${peer.effectiveHandle} (${peer.name}) 応答待ち..."
+                try {
+                    val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        mesh.callPeerChat(
+                            idOrName = peer.id,
+                            prompt = peerPrompt,
+                            wait = true,
+                            timeoutSec = 120,
+                            interrupt = wasInterrupt,
+                            imageBase64 = attachment?.imageBase64Jpeg,
+                            imageName = attachment?.name,
+                        )
+                    }
+                    res.fold(
+                        onSuccess = { obj ->
+                            val reply = obj.optString("reply", "").trim()
+                            val replyImg = obj.optString("reply_image_base64_jpeg", "").trim().takeIf { it.isNotEmpty() }
+                            val textOut = reply.ifEmpty {
+                                if (replyImg != null) "📷 @${peer.effectiveHandle} から画像を受信しました。"
+                                else if (obj.optBoolean("completed", true)) "（@${peer.effectiveHandle} からの応答テキストなし）"
+                                else "（@${peer.effectiveHandle} はまだ処理中です）"
+                            }
+                            synchronized(this@AgentRunner) {
+                                history.add(ConversationMessage.Assistant("[@${peer.effectiveHandle}] $textOut", emptyList()))
+                                appendEntry(
+                                    ChatEntry(
+                                        role = ChatRole.ASSISTANT,
+                                        sender = "@${peer.effectiveHandle}",
+                                        text = textOut,
+                                        imageBase64Jpeg = replyImg,
+                                    )
+                                )
+                                persistActiveSession()
+                                notifyMentionWaiters()
+                            }
+                        },
+                        onFailure = { ex ->
+                            synchronized(this@AgentRunner) {
+                                appendEntry(
+                                    ChatEntry(
+                                        role = ChatRole.ERROR,
+                                        title = "me.me @${peer.effectiveHandle}",
+                                        text = ex.message ?: "ペア端末への送信に失敗しました",
+                                    )
+                                )
+                                persistActiveSession()
+                            }
+                        },
+                    )
+                } finally {
+                    _isRunning.value = false
+                    _statusText.value = "Idle"
+                }
+            }
+            return
+        }
+
         // Primary execution path: External CLI Harness (Antigravity / Claude Code / OpenAI Codex) via Termux + MCP
         val bootstrap = termuxBootstrap
         if (bootstrap != null) {
@@ -557,7 +633,13 @@ class AgentRunner(
             persistActiveRunSnapshot()
 
             val existingCliSession = cliSessionIds[chosenCli.id]
-            val taggedInput = "[From: $normalizedSender]\n$llmText"
+            val meshCtx = toolRegistry.peerMeshController?.formatMeshPromptContext().orEmpty()
+            val includeMeshCtx = meshCtx.isNotEmpty() && (existingCliSession.isNullOrBlank() || llmText.contains("@"))
+            val taggedInput = if (includeMeshCtx) {
+                "$meshCtx\n[From: $normalizedSender]\n$llmText"
+            } else {
+                "[From: $normalizedSender]\n$llmText"
+            }
             val promptForCli = if (existingCliSession.isNullOrBlank()) {
                 val mem = memoryStore.formatForSystemPrompt().trim()
                 if (mem.isNotEmpty()) "$mem\n\n$taggedInput" else taggedInput

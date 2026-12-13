@@ -1,11 +1,49 @@
   /* Composer, @Mention Popup & Attachments */
-  const MENTIONS = [
-    { handle: '@dev', desc: tr('mention_dev'), icon: null },
-    { handle: '@agy', desc: 'Antigravity CLI', icon: '/icons/agy.png' },
-    { handle: '@claude', desc: 'Claude Code', icon: '/icons/claude.png' },
-    { handle: '@codex', desc: 'OpenAI Codex', icon: '/icons/codex.png' },
-    { handle: '@all', desc: tr('mention_all'), icon: null },
-  ];
+  function getMentions() {
+    const list = [];
+    const peers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    for (const p of peers) {
+      const h = (p.handle || p.id || '').trim();
+      if (!h) continue;
+      const onlineMark = p.online === true ? ' 🟢' : '';
+      list.push({
+        handle: '@' + h,
+        desc: `me.me · ${p.name || h}${onlineMark}`,
+        icon: null,
+        badge: 'me',
+      });
+    }
+    list.push(
+      { handle: '@dev', desc: tr('mention_dev'), icon: null, badge: '@' },
+      { handle: '@agy', desc: 'Antigravity CLI', icon: '/icons/agy.png', badge: null },
+      { handle: '@claude', desc: 'Claude Code', icon: '/icons/claude.png', badge: null },
+      { handle: '@codex', desc: 'OpenAI Codex', icon: '/icons/codex.png', badge: null },
+      { handle: '@all', desc: tr('mention_all'), icon: null, badge: '@' },
+    );
+    return list;
+  }
+  function canUseComposer(st) {
+    return isAgentReady(st) || Number(st?.peers?.peer_count || 0) > 0;
+  }
+  function startPeerMention(handle) {
+    const clean = String(handle || '').replace(/^@+/, '').trim();
+    if (!clean) return;
+    if (typeof switchTab === 'function' && activeTab !== 'agent') {
+      switchTab('agent');
+    }
+    const prefix = `@${clean} `;
+    const cur = chatInput.value || '';
+    if (!cur.toLowerCase().startsWith(prefix.toLowerCase())) {
+      chatInput.value = cur.trim() ? `${prefix}${cur.trimStart()}` : prefix;
+    }
+    chatInput.dispatchEvent(new Event('input'));
+    hideMentionPopup();
+    chatInput.focus();
+    try {
+      const end = chatInput.value.length;
+      chatInput.setSelectionRange(end, end);
+    } catch (_) {}
+  }
   const chatInput = $('chatInput');
   let draftId = '';
   let sending = false;
@@ -49,13 +87,15 @@
 
   function showMentionPopup(queryText) {
     const q = (queryText || '').toLowerCase();
-    const matched = MENTIONS.filter((m) => m.handle.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q));
+    const matched = getMentions().filter((m) => m.handle.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q));
     if (!matched.length) { hideMentionPopup(); return; }
     mentionPopup.innerHTML = matched.map((m) => `
-      <div class="mention-opt" data-mh="${m.handle}">
-        ${m.icon ? `<img src="${m.icon}" alt="" />` : `<span class="mention-opt-badge">@</span>`}
-        <span class="mention-opt-handle">${m.handle}</span>
-        <span class="mention-opt-desc">${m.desc}</span>
+      <div class="mention-opt" data-mh="${esc(m.handle)}">
+        ${m.icon
+          ? `<img src="${m.icon}" alt="" />`
+          : `<span class="mention-opt-badge"${m.badge === 'me' ? ' style="background:rgba(34,211,238,0.18);color:var(--cyan);font-size:10px;font-weight:700"' : ''}>${esc(m.badge || '@')}</span>`}
+        <span class="mention-opt-handle">${esc(m.handle)}</span>
+        <span class="mention-opt-desc">${esc(m.desc)}</span>
       </div>
     `).join('');
     mentionPopup.classList.add('visible');
@@ -431,7 +471,7 @@
       }
     } finally {
       sending = false;
-      $('btnSend').disabled = !isAgentReady(uiState);
+      $('btnSend').disabled = !canUseComposer(uiState);
     }
   }
   $('btnSend').addEventListener('click', () => sendPrompt());

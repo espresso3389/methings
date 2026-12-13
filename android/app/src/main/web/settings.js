@@ -66,7 +66,7 @@
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
     const up = uiPrefsState;
     const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
-    const pmSig = { standby: !!pm.standby_enabled, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
+    const pmSig = { standby: !!pm.standby_enabled, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', h: pm.local_handle || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
     const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
@@ -828,7 +828,11 @@
           </div>
           <p class="muted" style="margin:0 0 8px 0;font-size:12px">${esc(tr('meme_desc'))}</p>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:8px;flex-wrap:wrap">
-            <span style="font-size:12px;color:var(--ink-secondary)">${esc(tr('meme_this_device'))}: <strong style="color:var(--ink)">${esc(pm.local_device_name || st.status?.device_name || 'Android')}</strong></span>
+            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--ink-secondary)">
+              <span>${esc(tr('meme_this_device'))}: <strong style="color:var(--ink)">${esc(pm.local_device_name || st.status?.device_name || 'Android')}</strong></span>
+              ${pm.local_handle ? `<span style="font-family:var(--font-mono);font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(34,211,238,0.14);color:var(--cyan)">@${esc(pm.local_handle)}</span>` : ''}
+              <button class="icon-btn" style="width:24px;height:24px;font-size:11px" id="btnPeerEditSelf" title="${esc(tr('meme_edit_self_title'))}">✎</button>
+            </span>
             <button class="btn ${standbyOn ? 'cyan' : 'outline'}" style="padding:4px 10px;font-size:11px" id="btnPeerStandbyToggle">${esc(standbyOn ? tr('meme_standby_on') : tr('meme_standby_off'))}</button>
           </div>
           ${pm.mesh_error ? `<div class="ota-err-box" style="margin-bottom:8px">${esc(pm.mesh_error)}</div>` : ''}
@@ -851,16 +855,18 @@
                   <div class="peer-item" data-peer-card="${esc(peer.id)}" style="padding:10px;border-radius:11px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                       <div style="min-width:0;flex:1">
-                        <div style="display:flex;align-items:center;gap:6px">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                           <span style="width:8px;height:8px;border-radius:50%;background:${dotColor};flex-shrink:0"></span>
                           <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(peer.name)}</strong>
+                          <span style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);flex-shrink:0">@${esc(peer.handle || peer.id)}</span>
                         </div>
                         ${metaParts.length ? `<div class="muted" style="font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(metaParts.join(' · '))}</div>` : ''}
                       </div>
                       <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
+                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-mention="${esc(peer.handle || peer.id)}" title="${esc(tr('meme_mention_title'))}">💬</button>
                         <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-snap="${esc(peer.id)}" title="${esc(tr('meme_snap_title'))}">📷</button>
                         <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-ping="${esc(peer.id)}" title="${esc(tr('meme_ping_title'))}">📡</button>
-                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-rename="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" title="${esc(tr('meme_rename_btn'))}">✎</button>
+                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-rename="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" data-peer-handle="${esc(peer.handle || '')}" title="${esc(tr('meme_rename_btn'))}">✎</button>
                         <button class="icon-btn" style="width:30px;height:30px;font-size:13px;color:var(--red)" data-peer-remove="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" title="${esc(tr('meme_remove_btn'))}">🗑</button>
                       </div>
                     </div>
@@ -1085,6 +1091,43 @@
     };
 
     // Bind me.me (Peer Mesh) actions
+    if (q('btnPeerEditSelf')) q('btnPeerEditSelf').onclick = () => {
+      const curName = st.peers?.local_device_name || st.status?.device_name || '';
+      const curHandle = st.peers?.local_handle || '';
+      openModal(`
+        <h3>${esc(tr('meme_edit_self_title'))}</h3>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('meme_name_label'))}</div>
+        <input class="field" id="inpSelfDevName" value="${esc(curName)}" placeholder="${esc(tr('meme_rename_ph'))}" />
+        <div class="muted" style="font-size:11.5px;margin:8px 0 4px 0">${esc(tr('meme_handle_label'))}</div>
+        <input class="field" id="inpSelfHandle" value="${esc(curHandle)}" placeholder="${esc(tr('meme_handle_ph'))}" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn cyan grow" id="btnSelfIdentitySave">${esc(tr('save'))}</button>
+        </div>
+      `);
+      $('btnSelfIdentitySave').onclick = async () => {
+        const device_name = ($('inpSelfDevName')?.value || '').trim();
+        const handle = ($('inpSelfHandle')?.value || '').trim();
+        closeModal();
+        try {
+          const res = await api('/ui/peers/identity', {
+            method: 'POST',
+            body: JSON.stringify({ device_name, handle }),
+          });
+          if (res && res.ok === false) {
+            peerNoticeIsErr = true;
+            peerNoticeText = res.error || 'Invalid handle';
+          } else {
+            peerNoticeIsErr = false;
+            peerNoticeText = '';
+          }
+        } catch (e) {
+          peerNoticeIsErr = true;
+          peerNoticeText = e.message || 'Failed to update identity';
+        }
+        refreshViews();
+      };
+    };
     if (q('btnPeerStandbyToggle')) q('btnPeerStandbyToggle').onclick = async () => {
       const curOn = st.peers?.standby_enabled !== false;
       q('btnPeerStandbyToggle').disabled = true;
@@ -1182,13 +1225,24 @@
         submitPeerPairUri(uri, nm);
       };
     };
+    wrap.querySelectorAll('[data-peer-mention]').forEach((b) => {
+      b.onclick = () => {
+        if (typeof startPeerMention === 'function') {
+          startPeerMention(b.dataset.peerMention);
+        }
+      };
+    });
     wrap.querySelectorAll('[data-peer-rename]').forEach((b) => {
       b.onclick = () => {
         const pid = b.dataset.peerRename;
         const curName = b.dataset.peerName || '';
+        const curHandle = b.dataset.peerHandle || '';
         openModal(`
           <h3>${esc(tr('meme_rename_title'))}</h3>
+          <div class="muted" style="font-size:11.5px;margin-bottom:4px">${esc(tr('meme_name_label'))}</div>
           <input class="field" id="inpPeerRename" value="${esc(curName)}" placeholder="${esc(tr('meme_rename_ph'))}" />
+          <div class="muted" style="font-size:11.5px;margin:8px 0 4px 0">${esc(tr('meme_handle_label'))}</div>
+          <input class="field" id="inpPeerHandle" value="${esc(curHandle)}" placeholder="${esc(tr('meme_handle_ph'))}" autocomplete="off" autocapitalize="off" spellcheck="false" />
           <div class="btn-row">
             <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
             <button class="btn cyan grow" id="btnPeerRenameSave">${esc(tr('save'))}</button>
@@ -1196,9 +1250,25 @@
         `);
         $('btnPeerRenameSave').onclick = async () => {
           const nextName = ($('inpPeerRename')?.value || '').trim();
+          const nextHandle = ($('inpPeerHandle')?.value || '').trim();
           if (!nextName) return;
           closeModal();
-          await api('/ui/peers/rename', { method: 'POST', body: JSON.stringify({ id: pid, name: nextName }) }).catch(() => {});
+          try {
+            const res = await api('/ui/peers/rename', {
+              method: 'POST',
+              body: JSON.stringify({ id: pid, name: nextName, handle: nextHandle }),
+            });
+            if (res && res.ok === false) {
+              peerNoticeIsErr = true;
+              peerNoticeText = res.error || 'Rename failed';
+            } else {
+              peerNoticeIsErr = false;
+              peerNoticeText = '';
+            }
+          } catch (e) {
+            peerNoticeIsErr = true;
+            peerNoticeText = e.message || 'Rename failed';
+          }
           refreshViews();
         };
       };

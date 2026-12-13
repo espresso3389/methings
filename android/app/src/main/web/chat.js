@@ -347,7 +347,9 @@
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
-        return `<div class="msg-row assistant">${tag}<div class="bubble-assistant md">${renderMd(e.text)}</div>${entryMeta(e)}</div>`;
+        const imgHtml = e.has_image ? `<div class="card-flow"><div class="img-card"><img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" /></div></div>` : '';
+        const bodyHtml = e.text ? `<div class="bubble-assistant md">${renderMd(e.text)}</div>` : '';
+        return `<div class="msg-row assistant">${tag}${imgHtml}${bodyHtml}${entryMeta(e)}</div>`;
       }
       if (e.role === 'ERROR') {
         return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}

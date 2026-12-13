@@ -1358,6 +1358,7 @@ class DebugBridgeServer(
                         put("ok", true)
                         put("device_id", app.peerMeshController.getLocalDeviceId())
                         put("device_name", app.peerMeshController.getLocalDisplayName())
+                        put("handle", app.peerMeshController.getLocalHandle())
                         put("model", android.os.Build.MODEL ?: "Android")
                         put("app_version", jp.espresso3389.methings.BuildConfig.VERSION_NAME)
                         put("battery_pct", bat.optInt("level", -1).takeIf { it >= 0 } ?: JSONObject.NULL)
@@ -1422,11 +1423,43 @@ class DebugBridgeServer(
                     }
                 }
 
+                method == "POST" && path == "/ui/peers/identity" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val handle = req?.optString("handle", "").orEmpty().trim()
+                    val devName = req?.optString("device_name", "").orEmpty().trim()
+                    if (devName.isNotEmpty()) {
+                        uiPrefs.edit().putString("device_name", devName.take(40)).apply()
+                    }
+                    if (handle.isNotEmpty()) {
+                        app.peerMeshController.setLocalHandle(handle).fold(
+                            onSuccess = { h ->
+                                200 to JSONObject()
+                                    .put("ok", true)
+                                    .put("local_handle", h)
+                                    .put("local_device_name", app.peerMeshController.getLocalDisplayName())
+                                    .put("peers", app.peerMeshController.getStatusJson())
+                                    .toString()
+                            },
+                            onFailure = { ex ->
+                                400 to JSONObject().put("ok", false).put("error", ex.message ?: "invalid_handle").toString()
+                            },
+                        )
+                    } else {
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("local_handle", app.peerMeshController.getLocalHandle())
+                            .put("local_device_name", app.peerMeshController.getLocalDisplayName())
+                            .put("peers", app.peerMeshController.getStatusJson())
+                            .toString()
+                    }
+                }
+
                 method == "POST" && path == "/ui/peers/rename" -> {
                     val req = runCatching { JSONObject(body) }.getOrNull()
                     val id = req?.optString("id", "").orEmpty().trim()
                     val name = req?.optString("name", "").orEmpty().trim()
-                    app.peerMeshController.renamePeer(id, name).fold(
+                    val handle = req?.optString("handle", "").orEmpty().trim().takeIf { it.isNotEmpty() }
+                    app.peerMeshController.renamePeer(id, name, handle).fold(
                         onSuccess = { p ->
                             200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
                         },
@@ -1950,8 +1983,12 @@ class DebugBridgeServer(
         val newEntries = if (all.size > beforeCount) all.subList(beforeCount, all.size) else emptyList()
         val arr = JSONArray()
         var lastAssistantText = ""
+        var lastReplyImageB64: String? = null
         for (e in newEntries) {
             if (e.role.name == "ASSISTANT") lastAssistantText = e.text
+            if (e.role.name != "USER" && !e.imageBase64Jpeg.isNullOrEmpty() && e.imageBase64Jpeg.length <= 600_000) {
+                lastReplyImageB64 = e.imageBase64Jpeg
+            }
             arr.put(JSONObject().apply {
                 put("id", e.id)
                 put("role", e.role.name)
@@ -1968,6 +2005,9 @@ class DebugBridgeServer(
             .put("reply", lastAssistantText)
             .put("new_entries_count", arr.length())
             .put("entries", arr)
+            .apply {
+                if (lastReplyImageB64 != null) put("reply_image_base64_jpeg", lastReplyImageB64)
+            }
     }
 
     private fun buildUiStateJson(): JSONObject {

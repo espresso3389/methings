@@ -30,6 +30,7 @@ import javax.crypto.spec.SecretKeySpec
 data class PairedPeer(
     val id: String,
     val name: String,
+    val handle: String = "",
     val model: String = "",
     val relaySid: String,
     val outgoingKid: String,
@@ -43,9 +44,13 @@ data class PairedPeer(
     val lastBatteryPct: Int? = null,
     val lastAppVersion: String = "",
 ) {
+    val effectiveHandle: String
+        get() = handle.ifBlank { PeerMeshController.sanitizeHandle(name, fallbackId = id) }
+
     fun toPublicJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
+        put("handle", effectiveHandle)
         put("model", model)
         put("scope", scope)
         put("paired_at_ms", pairedAtMs)
@@ -58,6 +63,7 @@ data class PairedPeer(
     internal fun toStorageJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
+        put("handle", effectiveHandle)
         put("model", model)
         put("relaySid", relaySid)
         put("outgoingKid", outgoingKid)
@@ -85,9 +91,16 @@ data class PairedPeer(
             val scope = o.optString("scope", PeerMeshController.SCOPE_FULL).let {
                 if (it in PeerMeshController.VALID_SCOPES) it else PeerMeshController.SCOPE_FULL
             }
+            val storedHandle = o.optString("handle", "").trim()
+            val handle = if (storedHandle.isNotEmpty()) {
+                PeerMeshController.sanitizeHandle(storedHandle, fallbackId = id)
+            } else {
+                PeerMeshController.sanitizeHandle(name, fallbackId = id)
+            }
             return PairedPeer(
                 id = id,
                 name = name,
+                handle = handle,
                 model = o.optString("model", ""),
                 relaySid = relaySid,
                 outgoingKid = outKid,
@@ -119,6 +132,7 @@ data class ParsedPairInvite(
     val keyBytes: ByteArray,
     val remoteDeviceId: String,
     val remoteName: String,
+    val remoteHandle: String,
     val remoteModel: String,
 )
 
@@ -202,11 +216,29 @@ class PeerMeshController internal constructor(
         private val BLOCKED_PEER_PATHS = listOf(
             "/ui/relay/", "/ui/remote/", "/ui/peers/invite", "/ui/peers/pair",
             "/ui/peers/remove", "/ui/peers/rename", "/ui/peers/scope",
-            "/ui/peers/standby", "/ui/app_update/", "/ui/adb/pair", "/ui/adb/config",
+            "/ui/peers/standby", "/ui/peers/identity", "/ui/app_update/", "/ui/adb/pair", "/ui/adb/config",
         )
+
+        val RESERVED_HANDLES = setOf(
+            "user", "dev", "pc", "ext", "agy", "claude", "codex", "all", "me", "system", "assistant",
+        )
+
+        private val LEADING_MENTION_RE = Regex("""^@([a-zA-Z0-9][a-zA-Z0-9_-]{0,23})(?:[:：,\s]+(.*)|$)""", RegexOption.DOT_MATCHES_ALL)
 
         fun normalizeName(raw: String): String =
             raw.lowercase().replace(Regex("[^a-z0-9\\p{L}\\p{N}]"), "")
+
+        fun sanitizeHandle(raw: String, fallbackId: String = ""): String {
+            val cleaned = raw.trim().removePrefix("@").lowercase()
+                .replace(Regex("\\s+"), "")
+                .replace(Regex("[^a-z0-9_-]"), "")
+                .trim('_', '-')
+                .take(24)
+            val suffix = fallbackId.replace(Regex("[^a-zA-Z0-9]"), "").lowercase().takeLast(4).ifEmpty { "01" }
+            if (cleaned.length < 2) return "dev_$suffix"
+            if (cleaned in RESERVED_HANDLES) return "${cleaned}_$suffix".take(24)
+            return cleaned
+        }
 
         fun parsePairInviteUri(rawInput: String): Result<ParsedPairInvite> {
             val trimmed = rawInput.trim()
@@ -236,6 +268,7 @@ class PeerMeshController internal constructor(
             val kStr = params["k"]?.trim().orEmpty()
             val id = params["id"]?.trim().orEmpty()
             val name = params["name"]?.trim().orEmpty().ifEmpty { "Device" }
+            val handle = params["h"]?.trim().orEmpty().ifEmpty { sanitizeHandle(name, fallbackId = id) }
             val model = params["model"]?.trim().orEmpty()
             if (ver != "1" || sid.length < 8 || !kid.startsWith("inv_") || kStr.isEmpty() || id.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Incomplete pairing code"))
@@ -251,6 +284,7 @@ class PeerMeshController internal constructor(
                     keyBytes = keyBytes,
                     remoteDeviceId = id,
                     remoteName = name,
+                    remoteHandle = sanitizeHandle(handle, fallbackId = id),
                     remoteModel = model,
                 )
             )
@@ -335,6 +369,7 @@ class PeerMeshController internal constructor(
     private val auditLog = ArrayDeque<PeerAuditEntry>()
 
     private var localDeviceId: String = ""
+    private var localHandle: String = ""
     @Volatile private var standbyEnabled: Boolean = true
     @Volatile private var activeInvite: PeerInvite? = null
     @Volatile private var lastPairedEvent: Pair<String, Long>? = null // peerName to tsMs
@@ -374,20 +409,28 @@ class PeerMeshController internal constructor(
                 runCatching {
                     val root = JSONObject(storeFile.readText(StandardCharsets.UTF_8))
                     localDeviceId = root.optString("localDeviceId", "").trim()
+                    localHandle = root.optString("localHandle", "").trim()
                     standbyEnabled = root.optBoolean("standbyEnabled", true)
                     val arr = root.optJSONArray("peers")
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val p = PairedPeer.fromStorageJson(arr.getJSONObject(i)) ?: continue
-                            peers[p.id] = p
+                            val uniqueHandle = ensureUniqueHandleLocked(p.effectiveHandle, excludeId = p.id)
+                            peers[p.id] = p.copy(handle = uniqueHandle)
                         }
                     }
                 }
             }
+            var dirty = false
             if (localDeviceId.isEmpty()) {
                 localDeviceId = "d_${randomHex(10)}"
-                saveToDiskLocked()
+                dirty = true
             }
+            if (localHandle.isEmpty()) {
+                localHandle = sanitizeHandle(getLocalDisplayName(), fallbackId = localDeviceId)
+                dirty = true
+            }
+            if (dirty) saveToDiskLocked()
         }
     }
 
@@ -395,6 +438,7 @@ class PeerMeshController internal constructor(
         val root = JSONObject().apply {
             put("schema", "methings.peers.v1")
             put("localDeviceId", localDeviceId)
+            put("localHandle", localHandle)
             put("standbyEnabled", standbyEnabled)
             put("peers", JSONArray().apply {
                 for (p in peers.values) put(p.toStorageJson())
@@ -416,6 +460,54 @@ class PeerMeshController internal constructor(
     fun getLocalDeviceId(): String = synchronized(lock) { localDeviceId }
 
     fun getLocalDisplayName(): String = localNameProvider().trim().ifEmpty { localModel }
+
+    fun getLocalHandle(): String = synchronized(lock) {
+        if (localHandle.isBlank()) {
+            localHandle = sanitizeHandle(getLocalDisplayName(), fallbackId = localDeviceId)
+        }
+        localHandle
+    }
+
+    fun setLocalHandle(rawHandle: String): Result<String> {
+        val cleaned = rawHandle.trim().removePrefix("@").lowercase()
+            .replace(Regex("\\s+"), "")
+            .replace(Regex("[^a-z0-9_-]"), "")
+            .trim('_', '-')
+            .take(24)
+        if (cleaned.length < 2) {
+            return Result.failure(IllegalArgumentException("Handle must be 2–24 ASCII characters (a-z, 0-9, _, -)"))
+        }
+        if (cleaned in RESERVED_HANDLES) {
+            return Result.failure(IllegalArgumentException("'@$cleaned' is reserved for built-in commands"))
+        }
+        synchronized(lock) {
+            localHandle = cleaned
+            saveToDiskLocked()
+        }
+        return Result.success(cleaned)
+    }
+
+    fun formatMeshPromptContext(): String {
+        val all = listPeers()
+        if (all.isEmpty()) return ""
+        val self = "@${getLocalHandle()} (${getLocalDisplayName()})"
+        val roster = all.joinToString(", ") { "@${it.effectiveHandle} (${it.name})" }
+        return "[me.me identity: $self | paired peers: $roster]"
+    }
+
+    /**
+     * Checks if a user chat message directly addresses a paired me.me device at the start
+     * (e.g. "@pixel9a take a photo"). Returns the matched peer and the remaining prompt text.
+     */
+    fun findDirectPeerMention(prompt: String): Pair<PairedPeer, String>? {
+        val trimmed = prompt.trim()
+        val m = LEADING_MENTION_RE.find(trimmed) ?: return null
+        val token = m.groupValues[1].lowercase()
+        if (token in RESERVED_HANDLES) return null
+        val peer = listPeers().firstOrNull { it.effectiveHandle.equals(token, ignoreCase = true) } ?: return null
+        val remainder = m.groupValues.getOrNull(2)?.trim().orEmpty()
+        return peer to remainder
+    }
 
     fun isStandbyEnabled(): Boolean = standbyEnabled
 
@@ -456,45 +548,77 @@ class PeerMeshController internal constructor(
         }
     }
 
+    private fun ensureUniqueHandleLocked(desiredRaw: String, excludeId: String? = null): String {
+        val base = sanitizeHandle(desiredRaw, fallbackId = excludeId.orEmpty())
+        val existing = peers.values.filter { it.id != excludeId }.map { it.effectiveHandle.lowercase() }.toSet()
+        if (base !in existing) return base
+        var n = 2
+        while (true) {
+            val cand = "${base.take(21)}$n"
+            if (cand !in existing && cand !in RESERVED_HANDLES) return cand
+            n++
+        }
+    }
+
     fun listPeers(): List<PairedPeer> = synchronized(lock) { peers.values.toList() }
 
     fun resolvePeer(query: String): Result<PairedPeer> {
-        val q = query.trim()
-        if (q.isEmpty()) return Result.failure(IllegalArgumentException("Peer name or ID is required"))
+        val q = query.trim().removePrefix("@").trim()
+        if (q.isEmpty()) return Result.failure(IllegalArgumentException("Peer handle, name, or ID is required"))
         val all = listPeers()
         if (all.isEmpty()) {
-            return Result.failure(IllegalStateException("No paired devices yet. Pair a device in Settings -> Paired Devices."))
+            return Result.failure(IllegalStateException("No paired devices yet. Pair a device in Settings -> me.me."))
         }
-        // 1. Exact ID match
+        // 1. Exact @handle match
+        all.firstOrNull { it.effectiveHandle.equals(q, ignoreCase = true) }?.let { return Result.success(it) }
+        // 2. Exact ID match
         all.firstOrNull { it.id.equals(q, ignoreCase = true) }?.let { return Result.success(it) }
-        // 2. Exact name match
+        // 3. Exact name match
         all.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return Result.success(it) }
-        // 3. Normalized exact match
+        // 4. Normalized exact match
         val normQ = normalizeName(q)
         if (normQ.isNotEmpty()) {
-            val normMatches = all.filter { normalizeName(it.name) == normQ }
+            val normMatches = all.filter { normalizeName(it.effectiveHandle) == normQ || normalizeName(it.name) == normQ }
             if (normMatches.size == 1) return Result.success(normMatches.first())
-            // 4. Unambiguous prefix / contains match
+            // 5. Unambiguous prefix / contains match
             val subMatches = all.filter {
-                normalizeName(it.name).contains(normQ) || normalizeName(it.model).contains(normQ)
+                normalizeName(it.effectiveHandle).contains(normQ) ||
+                    normalizeName(it.name).contains(normQ) ||
+                    normalizeName(it.model).contains(normQ)
             }
             if (subMatches.size == 1) return Result.success(subMatches.first())
             if (subMatches.size > 1) {
-                val names = subMatches.joinToString(", ") { it.name }
-                return Result.failure(IllegalArgumentException("Ambiguous device name '$q' (matches: $names). Use a more specific name."))
+                val names = subMatches.joinToString(", ") { "@${it.effectiveHandle} (${it.name})" }
+                return Result.failure(IllegalArgumentException("Ambiguous device '$q' (matches: $names). Use an exact @handle."))
             }
         }
-        val avail = all.joinToString(", ") { it.name }
+        val avail = all.joinToString(", ") { "@${it.effectiveHandle} (${it.name})" }
         return Result.failure(IllegalArgumentException("Paired device '$q' not found (paired devices: $avail)"))
     }
 
-    fun renamePeer(idOrName: String, newNameRaw: String): Result<PairedPeer> {
+    fun renamePeer(idOrName: String, newNameRaw: String, newHandleRaw: String? = null): Result<PairedPeer> {
         val clean = newNameRaw.trim().take(48)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Device name cannot be empty"))
         synchronized(lock) {
             val target = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
-            val unique = ensureUniqueNameLocked(clean, excludeId = target.id)
-            val updated = target.copy(name = unique)
+            val uniqueName = ensureUniqueNameLocked(clean, excludeId = target.id)
+            val nextHandle = if (!newHandleRaw.isNullOrBlank()) {
+                val cleaned = newHandleRaw.trim().removePrefix("@").lowercase()
+                    .replace(Regex("\\s+"), "")
+                    .replace(Regex("[^a-z0-9_-]"), "")
+                    .trim('_', '-')
+                    .take(24)
+                if (cleaned.length < 2) {
+                    return Result.failure(IllegalArgumentException("Handle must be 2–24 ASCII characters (a-z, 0-9, _, -)"))
+                }
+                if (cleaned in RESERVED_HANDLES) {
+                    return Result.failure(IllegalArgumentException("'@$cleaned' is reserved for built-in commands"))
+                }
+                ensureUniqueHandleLocked(cleaned, excludeId = target.id)
+            } else {
+                target.effectiveHandle
+            }
+            val updated = target.copy(name = uniqueName, handle = nextHandle)
             peers[target.id] = updated
             saveToDiskLocked()
             return Result.success(updated)
@@ -578,9 +702,10 @@ class PeerMeshController internal constructor(
         val kid = "inv_${randomHex(8)}"
         val now = System.currentTimeMillis()
         val nameEnc = URLEncoder.encode(getLocalDisplayName(), "UTF-8")
+        val handleEnc = URLEncoder.encode(getLocalHandle(), "UTF-8")
         val modelEnc = URLEncoder.encode(localModel, "UTF-8")
         val devId = getLocalDeviceId()
-        val uri = "${RemoteRelayController.RELAY_BASE_HTTPS}/m/pair#v=1&sid=$sid&kid=$kid&k=$keyB64Url&id=$devId&name=$nameEnc&model=$modelEnc"
+        val uri = "${RemoteRelayController.RELAY_BASE_HTTPS}/m/pair#v=1&sid=$sid&kid=$kid&k=$keyB64Url&id=$devId&h=$handleEnc&name=$nameEnc&model=$modelEnc"
         val invite = PeerInvite(
             kid = kid,
             keyB64Url = keyB64Url,
@@ -621,6 +746,7 @@ class PeerMeshController internal constructor(
             }
             val remoteId = body.optString("device_id", "").trim()
             val remoteName = body.optString("name", "").trim().ifEmpty { "Device" }
+            val remoteHandleRaw = body.optString("handle", "").trim().ifEmpty { remoteName }
             val remoteModel = body.optString("model", "").trim()
             val remoteSid = body.optString("relay_sid", "").trim()
             val outKeyB64 = body.optString("key_for_peer", "").trim()
@@ -640,9 +766,11 @@ class PeerMeshController internal constructor(
             val myKidForRemote = "peer_${remoteId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24)}"
             val existing = peers[remoteId]
             val finalName = existing?.name ?: ensureUniqueNameLocked(remoteName, excludeId = remoteId)
+            val finalHandle = existing?.effectiveHandle ?: ensureUniqueHandleLocked(remoteHandleRaw, excludeId = remoteId)
             val peer = PairedPeer(
                 id = remoteId,
                 name = finalName,
+                handle = finalHandle,
                 model = remoteModel,
                 relaySid = remoteSid,
                 outgoingKid = outKid,
@@ -664,6 +792,7 @@ class PeerMeshController internal constructor(
                 put("ok", true)
                 put("device_id", localDeviceId)
                 put("name", getLocalDisplayName())
+                put("handle", getLocalHandle())
                 put("model", localModel)
                 put("relay_sid", mySid)
                 put("key_for_peer", myKeyForRemoteB64)
@@ -692,6 +821,7 @@ class PeerMeshController internal constructor(
         val reqBody = JSONObject().apply {
             put("device_id", myId)
             put("name", getLocalDisplayName())
+            put("handle", getLocalHandle())
             put("model", localModel)
             put("relay_sid", mySid)
             put("key_for_peer", myKeyForRemoteB64)
@@ -724,6 +854,7 @@ class PeerMeshController internal constructor(
         val remoteId = resp.optString("device_id", parsed.remoteDeviceId).trim().ifEmpty { parsed.remoteDeviceId }
         val remoteName = customName?.trim()?.takeIf { it.isNotEmpty() }
             ?: resp.optString("name", parsed.remoteName).trim().ifEmpty { parsed.remoteName }
+        val remoteHandleRaw = resp.optString("handle", parsed.remoteHandle).trim().ifEmpty { remoteName }
         val remoteModel = resp.optString("model", parsed.remoteModel).trim()
         val remoteSid = resp.optString("relay_sid", parsed.relaySid).trim().ifEmpty { parsed.relaySid }
         val outKeyB64 = resp.optString("key_for_peer", "").trim()
@@ -737,9 +868,11 @@ class PeerMeshController internal constructor(
             val finalName = customName?.trim()?.takeIf { it.isNotEmpty() }?.let { ensureUniqueNameLocked(it, excludeId = remoteId) }
                 ?: existing?.name
                 ?: ensureUniqueNameLocked(remoteName, excludeId = remoteId)
+            val finalHandle = existing?.effectiveHandle ?: ensureUniqueHandleLocked(remoteHandleRaw, excludeId = remoteId)
             val saved = PairedPeer(
                 id = remoteId,
                 name = finalName,
+                handle = finalHandle,
                 model = remoteModel,
                 relaySid = remoteSid,
                 outgoingKid = outKid,
@@ -902,17 +1035,25 @@ class PeerMeshController internal constructor(
         wait: Boolean = true,
         timeoutSec: Int = 90,
         interrupt: Boolean = false,
+        imageBase64: String? = null,
+        imageName: String? = null,
     ): Result<JSONObject> {
         val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
         val cleanPrompt = prompt.trim()
-        if (cleanPrompt.isEmpty()) return Result.failure(IllegalArgumentException("prompt is required"))
+        if (cleanPrompt.isEmpty() && imageBase64.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("prompt is required"))
+        }
         val clampedTimeoutSec = timeoutSec.coerceIn(5, 180)
         val reqBody = JSONObject().apply {
             put("prompt", cleanPrompt)
-            put("sender", "@peer:${getLocalDisplayName()}")
+            put("sender", "@${getLocalHandle()}")
             put("wait", wait)
             put("timeout_ms", clampedTimeoutSec * 1000L)
             put("interrupt", interrupt)
+            if (!imageBase64.isNullOrBlank()) {
+                put("image_base64", imageBase64)
+                put("image_name", imageName?.ifBlank { "shared.jpg" } ?: "shared.jpg")
+            }
         }
         return runCatching {
             val res = callPeerRaw(
@@ -931,6 +1072,7 @@ class PeerMeshController internal constructor(
             }
             parsed.put("peer_id", peer.id)
             parsed.put("peer_name", peer.name)
+            parsed.put("peer_handle", peer.effectiveHandle)
             parsed
         }
     }
@@ -1000,6 +1142,7 @@ class PeerMeshController internal constructor(
         JSONObject().apply {
             put("local_device_id", localDeviceId)
             put("local_device_name", getLocalDisplayName())
+            put("local_handle", getLocalHandle())
             put("local_model", localModel)
             put("standby_enabled", standbyEnabled)
             put("mesh_connected", isMeshConnectedProvider())

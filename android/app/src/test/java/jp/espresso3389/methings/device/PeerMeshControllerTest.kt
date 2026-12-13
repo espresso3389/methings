@@ -75,16 +75,43 @@ class PeerMeshControllerTest {
         assertNull(deviceA.resolveIncomingKey(invite.kid))
         assertTrue(deviceB.pairFromUri(invite.uri).isFailure)
 
-        // Both devices now have each other with independent keys
+        // Both devices now have each other with independent keys and exchanged @handles
+        assertEquals("pixel11pro", deviceA.getLocalHandle())
+        assertEquals("espressozfold8", deviceB.getLocalHandle())
+        assertEquals("pixel11pro", pairedAOnB.effectiveHandle)
         val peerBOnA = deviceA.resolvePeer("fold8").getOrThrow()
         assertEquals("espressoZ Fold8", peerBOnA.name)
+        assertEquals("espressozfold8", peerBOnA.effectiveHandle)
+        assertEquals(peerBOnA.id, deviceA.resolvePeer("@espressozfold8").getOrThrow().id)
         assertNotNull(deviceA.resolveIncomingKey(peerBOnA.incomingKid))
         assertNotNull(deviceB.resolveIncomingKey(pairedAOnB.incomingKid))
         assertFalse(peerBOnA.incomingKeyB64 == peerBOnA.outgoingKeyB64)
 
-        // Renaming and deleting work by name/ID and revoke keys cleanly
-        val renamed = deviceA.renamePeer(peerBOnA.id, "Kitchen Camera").getOrThrow()
+        // Direct @mention detection matches paired peer handle at start, ignores reserved/mid-sentence
+        val direct = deviceA.findDirectPeerMention("@espressozfold8 写真を撮って")
+        assertNotNull(direct)
+        assertEquals(peerBOnA.id, direct!!.first.id)
+        assertEquals("写真を撮って", direct.second)
+        assertNull(deviceA.findDirectPeerMention("あとで @espressozfold8 に聞いて"))
+        assertNull(deviceA.findDirectPeerMention("@claude hello"))
+        assertNull(deviceA.findDirectPeerMention("@dev hello"))
+
+        // Prompt identity context advertises self handle and paired peer handles
+        val ctx = deviceA.formatMeshPromptContext()
+        assertTrue(ctx.contains("@pixel11pro"))
+        assertTrue(ctx.contains("@espressozfold8"))
+
+        // Local handle editing rejects reserved words and persists custom handles
+        assertTrue(deviceA.setLocalHandle("claude").isFailure)
+        assertTrue(deviceA.setLocalHandle("dev").isFailure)
+        assertEquals("mainphone", deviceA.setLocalHandle("@Main Phone!").getOrThrow())
+        assertEquals("main_phone", deviceA.setLocalHandle("@Main_Phone!").getOrThrow())
+
+        // Renaming and editing @handle work and persist cleanly
+        val renamed = deviceA.renamePeer(peerBOnA.id, "Kitchen Camera", "kitchen_cam").getOrThrow()
         assertEquals("Kitchen Camera", renamed.name)
+        assertEquals("kitchen_cam", renamed.effectiveHandle)
+        assertEquals(peerBOnA.id, deviceA.resolvePeer("@kitchen_cam").getOrThrow().id)
         assertEquals(peerBOnA.id, deviceA.resolvePeer("kitchencamera").getOrThrow().id)
 
         // Persists across restart
@@ -97,7 +124,8 @@ class PeerMeshControllerTest {
             isMeshConnectedProvider = { true },
             meshErrorProvider = { "" },
         )
-        assertEquals("Kitchen Camera", reopenedA.resolvePeer("kitchen").getOrThrow().name)
+        assertEquals("main_phone", reopenedA.getLocalHandle())
+        assertEquals("Kitchen Camera", reopenedA.resolvePeer("@kitchen_cam").getOrThrow().name)
 
         // Removing revokes incoming key and disables standby when 0 peers remain
         reopenedA.removePeer("Kitchen Camera", notifyRemote = false).getOrThrow()

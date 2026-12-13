@@ -177,13 +177,14 @@
       $('activeAgentIcon').src = cliObj.icon;
       $('btnAgentPicker').style.display = agentReady ? '' : 'none';
 
-      // Gate composer when no External CLI harness / built-in LLM is ready
+      // Gate composer when no External CLI harness / built-in LLM (or paired me.me peer) is ready
+      const composerOk = typeof canUseComposer === 'function' ? canUseComposer(st) : agentReady;
       const ci = $('chatInput');
-      ci.disabled = !agentReady;
-      ci.placeholder = agentReady ? tr('chat_placeholder') : tr('setup_required_ph');
-      $('btnSend').disabled = !agentReady || sending;
-      $('btnAttach').disabled = !agentReady;
-      $('btnMentionAt').disabled = !agentReady;
+      ci.disabled = !composerOk;
+      ci.placeholder = composerOk ? tr('chat_placeholder') : tr('setup_required_ph');
+      $('btnSend').disabled = !composerOk || sending;
+      $('btnAttach').disabled = !composerOk;
+      $('btnMentionAt').disabled = !composerOk;
 
       if (running) {
         if (!runStartedAt) runStartedAt = Date.now();

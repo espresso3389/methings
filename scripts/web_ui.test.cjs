@@ -800,11 +800,12 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
     peers: {
       local_device_id: 'd_local',
       local_device_name: 'Pixel 11 Pro',
+      local_handle: 'pixel11pro',
       standby_enabled: true,
       mesh_connected: true,
       mesh_error: '',
       peer_count: 1,
-      peers: [{ id: 'd_fold8', name: 'espressoZ Fold8', model: 'SM-F966', scope: 'full', online: true, battery_pct: 91 }],
+      peers: [{ id: 'd_fold8', name: 'espressoZ Fold8', handle: 'fold8', model: 'SM-F966', scope: 'full', online: true, battery_pct: 91 }],
       active_invite: null,
     },
     termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
@@ -818,10 +819,19 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
       w.fetch = async (url, opts) => {
         calls.push({ url, method: opts?.method || 'GET', body: opts?.body ? JSON.parse(opts.body) : null });
         if (url === '/ui/state') return { json: async () => structuredClone(state) };
-        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'pm1', entries: [] }) };
+        if (url.startsWith('/entries?')) {
+          return {
+            json: async () => ({
+              session_id: 'pm1',
+              entries: [
+                { id: 101, role: 'ASSISTANT', sender: '@fold8', text: 'Here is a photo!', has_image: true, created_at_ms: Date.now() },
+              ],
+            }),
+          };
+        }
         if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'pm1', title: 'PM', active: true }] }) };
         if (url === '/ui/peers/invite') {
-          return { json: async () => ({ ...state.peers, active_invite: { kid: 'inv_1234', uri: 'https://methings.org/m/pair#v=1&sid=abc&kid=inv_1234&k=aaa&id=d_local' } }) };
+          return { json: async () => ({ ...state.peers, active_invite: { kid: 'inv_1234', uri: 'https://methings.org/m/pair#v=1&sid=abc&kid=inv_1234&k=aaa&id=d_local&h=pixel11pro' } }) };
         }
         if (url === '/ui/peers/snap') {
           return { json: async () => ({ ok: true, peer_name: 'espressoZ Fold8', image_base64_jpeg: 'AAAA' }) };
@@ -834,11 +844,38 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   await tick();
   const doc = dom.window.document;
+
+  // Assistant entry from paired peer renders @handle tag and inline photo
+  assert.match(doc.getElementById('chatList').innerHTML, /@fold8/);
+  assert.match(doc.getElementById('chatList').innerHTML, /\/entry\/image\?id=101/);
+
+  // Chat composer @ mention popup includes paired me.me devices
+  const chatInput = doc.getElementById('chatInput');
+  chatInput.value = '@fo';
+  chatInput.setSelectionRange(3, 3);
+  chatInput.dispatchEvent(new dom.window.Event('input'));
+  await tick();
+  const peerOpt = doc.querySelector('#mentionPopup [data-mh="@fold8"]');
+  assert.ok(peerOpt, 'expected @fold8 in mention popup');
+  peerOpt.click();
+  assert.equal(chatInput.value, '@fold8 ');
+
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
 
   assert.match(doc.getElementById('settingsContent').textContent, /me\.me/);
   assert.match(doc.getElementById('settingsContent').textContent, /espressoZ Fold8/);
+  assert.match(doc.getElementById('settingsContent').textContent, /@pixel11pro/);
+  assert.match(doc.getElementById('settingsContent').textContent, /@fold8/);
+
+  // Edit this device's identity (@handle + display name)
+  doc.getElementById('btnPeerEditSelf').click();
+  await tick();
+  doc.getElementById('inpSelfDevName').value = 'Main Pixel';
+  doc.getElementById('inpSelfHandle').value = 'main_pixel';
+  doc.getElementById('btnSelfIdentitySave').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/identity' && c.body?.handle === 'main_pixel' && c.body?.device_name === 'Main Pixel'));
 
   // Show QR Invite modal
   doc.getElementById('btnPeerShowInvite').click();
@@ -860,15 +897,24 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/scope' && c.body?.id === 'd_fold8' && c.body?.scope === 'safe'));
 
-  // Rename device
+  // Rename device + @handle
   doc.querySelector('[data-peer-rename="d_fold8"]').click();
   await tick();
   doc.getElementById('inpPeerRename').value = 'Desk Cam';
+  doc.getElementById('inpPeerHandle').value = 'desk_cam';
   doc.getElementById('btnPeerRenameSave').click();
   await tick();
-  assert.ok(calls.some((c) => c.url === '/ui/peers/rename' && c.body?.id === 'd_fold8' && c.body?.name === 'Desk Cam'));
+  assert.ok(calls.some((c) => c.url === '/ui/peers/rename' && c.body?.id === 'd_fold8' && c.body?.name === 'Desk Cam' && c.body?.handle === 'desk_cam'));
 
-  // Delete device
+  // Quick mention button switches to chat and inserts @fold8
+  chatInput.value = '';
+  doc.querySelector('[data-peer-mention="fold8"]').click();
+  await tick();
+  assert.equal(chatInput.value, '@fold8 ');
+
+  // Switch back to settings and delete device
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
   doc.querySelector('[data-peer-remove="d_fold8"]').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/remove' && c.body?.id === 'd_fold8'));
