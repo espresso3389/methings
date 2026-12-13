@@ -13,6 +13,11 @@ Antigravity, Claude Code and Codex share these MCP tools for inspecting and cont
 - `usb_ecm_status({})` returns the live state (`running`, `phase`, `local_ip`, `prefix_len`, `gateway_ip`, `subnet_route`, `host_mac`, `peer_mac`, `via_dhcp`, `mtu`, `rx_packets`, `tx_packets`, `rx_bytes`, `tx_bytes`, `last_error`).
 - `usb_ecm_stop({})` stops the userspace USB CDC-ECM bridge, tears down the TUN interface, and releases the USB device.
 
+## RP2040 / RP2350 PICOBOOT Flashing
+
+- `usb_rp2_flash_uf2({"device_id":1002,"uf2_path":"/sdcard/Download/RPI_PICO.uf2","verify":true,"reboot":true})` flashes a `.uf2` firmware image directly to a Raspberry Pi RP2040 (`0x2e8a:0x0003`) or RP2350 (`0x2e8a:0x000f`) in BOOTSEL mode over the PICOBOOT USB vendor interface, bypassing Android `vold` USB Mass Storage mount rejections. Accepts `uf2_path` (an Android-readable path, `/files/<storedName>` uploaded via `POST /files/upload`, or `shared_files/<storedName>`) or `uf2_base64`. Automatically runs `IF_RESET`, `EXCLUSIVE_ACCESS`, `EXIT_XIP`, 4 KB sector `FLASH_ERASE`, 256-byte page-aligned `WRITE`, optional `ENTER_CMD_XIP` + `READ` byte-for-byte verification, and `REBOOT` / `REBOOT2`.
+- `usb_rp2_reboot({"device_id":1002,"delay_ms":500})` reboots an RP2040 or RP2350 board out of BOOTSEL mode over PICOBOOT without flashing.
+
 ## USB-Serial & RFC2217 Bridge
 
 - `serial_open({"device_id":1002,"baud_rate":115200,"dtr":false,"rts":false})` opens a USB-Serial connection (CP210x, CH34x/CH9102, FTDI, CDC-ACM).

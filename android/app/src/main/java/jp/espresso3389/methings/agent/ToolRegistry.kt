@@ -30,9 +30,11 @@ import jp.espresso3389.methings.script.ScriptEngine
 import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
+import jp.espresso3389.methings.usb.PicobootProtocol
 import jp.espresso3389.methings.usb.UsbSerialManager
 import jp.espresso3389.methings.usb.UsbEcmBridgeController
 import jp.espresso3389.methings.usb.UsbEcmState
+import jp.espresso3389.methings.usb.UsbPicobootFlasher
 import jp.espresso3389.methings.usb.UsbSerialRfc2217Bridge
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -79,6 +81,7 @@ class ToolRegistry(
     val localAdbController = LocalAdbController(context)
     val usbSerialBridge = UsbSerialRfc2217Bridge(usbSerial)
     val usbEcmBridge = UsbEcmBridgeController(context, usbSerial)
+    val usbPicobootFlasher = UsbPicobootFlasher(context, usbSerial)
     val aiCoreController = AiCoreController()
     val deviceControlController = DeviceControlController(context)
     val audioRecorderController = AudioRecorderController(context)
@@ -787,6 +790,27 @@ class ToolRegistry(
             "usb_ecm_status",
             "Get the live status, negotiated IPv4/subnet/MAC, and packet counters of the userspace USB Ethernet (CDC-ECM) bridge.",
             obj(),
+        ),
+        tool(
+            "usb_rp2_flash_uf2",
+            "Flash a .uf2 firmware image directly to a Raspberry Pi RP2040 or RP2350 board in BOOTSEL mode (0x2e8a:0x0003 / 0x2e8a:0x000f) over the PICOBOOT USB vendor interface, bypassing Android vold mass-storage mount issues. Requests Android USB permission if needed.",
+            obj(
+                "device_id" to prop("integer", "Optional USB device_id from serial_list. Omit to auto-select the first connected RP2040/RP2350 BOOTSEL device."),
+                "uf2_path" to prop("string", "Path to a .uf2 file readable by Android (e.g. '/sdcard/Download/RPI_PICO.uf2', '/files/<storedName>', or 'shared_files/<storedName>')."),
+                "uf2_base64" to prop("string", "Base64-encoded .uf2 file contents (alternative to uf2_path)."),
+                "verify" to prop("boolean", "Read back flashed bytes via PICOBOOT READ and verify byte-for-byte (default true)."),
+                "reboot" to prop("boolean", "Reboot the board into the newly flashed firmware after writing (default true)."),
+                "reboot_delay_ms" to prop("integer", "Delay before reboot in milliseconds (default 500, range 50-10000)."),
+                "exclusive_mode" to prop("integer", "PICOBOOT exclusive mode: 2 = exclusive + eject MSC (default), 1 = exclusive lock."),
+            ),
+        ),
+        tool(
+            "usb_rp2_reboot",
+            "Reboot a Raspberry Pi RP2040 or RP2350 board out of BOOTSEL mode over PICOBOOT without flashing.",
+            obj(
+                "device_id" to prop("integer", "Optional USB device_id from serial_list. Omit to auto-select the first connected RP2040/RP2350 BOOTSEL device."),
+                "delay_ms" to prop("integer", "Delay before reboot in milliseconds (default 500, range 50-10000)."),
+            ),
         ),
         tool(
             "serial_open",
@@ -1964,6 +1988,79 @@ class ToolRegistry(
 
                 "usb_ecm_status" -> {
                     ok(call, usbEcmStateToJson(usbEcmBridge.snapshotState()).put("ok", true).toString())
+                }
+
+                "usb_rp2_flash_uf2" -> {
+                    val deviceId = if (args.has("device_id")) args.optInt("device_id") else null
+                    val uf2Path = args.optString("uf2_path", "").takeIf { it.isNotBlank() }
+                    val uf2Base64 = args.optString("uf2_base64", "").takeIf { it.isNotBlank() }
+                    val verify = args.optBoolean("verify", true)
+                    val reboot = args.optBoolean("reboot", true)
+                    val rebootDelayMs = args.optInt("reboot_delay_ms", 500)
+                    val exclusiveMode = args.optInt("exclusive_mode", PicobootProtocol.EXCLUSIVE_AND_EJECT)
+                    val res = usbPicobootFlasher.flashUf2(
+                        deviceId = deviceId,
+                        uf2Path = uf2Path,
+                        uf2Base64 = uf2Base64,
+                        verify = verify,
+                        reboot = reboot,
+                        rebootDelayMs = rebootDelayMs,
+                        exclusiveMode = exclusiveMode,
+                    )
+                    res.fold(
+                        onSuccess = { r ->
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("device_id", r.deviceId)
+                                    .put("device_name", r.deviceName)
+                                    .put("vid", "0x${r.vendorId.toString(16)}")
+                                    .put("pid", "0x${r.productId.toString(16)}")
+                                    .put("product_name", r.productName ?: "")
+                                    .put("chip", r.chip)
+                                    .put("source", r.source)
+                                    .put("uf2_size_bytes", r.uf2SizeBytes)
+                                    .put("uf2_blocks_total", r.totalBlocks)
+                                    .put("uf2_blocks_flashed", r.flashedBlocks)
+                                    .put("uf2_blocks_skipped", r.skippedBlocks)
+                                    .put("family_ids", JSONArray(r.familyIds))
+                                    .put("flash_start", r.flashStart ?: "")
+                                    .put("flash_end", r.flashEnd ?: "")
+                                    .put("erased_bytes", r.erasedBytes)
+                                    .put("written_bytes", r.writtenBytes)
+                                    .put("verified", r.verified)
+                                    .put("rebooted", r.rebooted)
+                                    .put("elapsed_ms", r.elapsedMs)
+                                    .toString(),
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Failed to flash UF2 via PICOBOOT") },
+                    )
+                }
+
+                "usb_rp2_reboot" -> {
+                    val deviceId = if (args.has("device_id")) args.optInt("device_id") else null
+                    val delayMs = args.optInt("delay_ms", 500)
+                    val res = usbPicobootFlasher.reboot(deviceId = deviceId, delayMs = delayMs)
+                    res.fold(
+                        onSuccess = { r ->
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("device_id", r.deviceId)
+                                    .put("device_name", r.deviceName)
+                                    .put("vid", "0x${r.vendorId.toString(16)}")
+                                    .put("pid", "0x${r.productId.toString(16)}")
+                                    .put("product_name", r.productName ?: "")
+                                    .put("chip", r.chip)
+                                    .put("delay_ms", r.delayMs)
+                                    .toString(),
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "Failed to reboot RP2 device via PICOBOOT") },
+                    )
                 }
 
                 "mpy_exec" -> {
