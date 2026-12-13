@@ -11,6 +11,7 @@
  *   POST /admin/publish-commit   -> Finalizes release metadata & updates latest.json
  */
 
+import { DurableObject } from "cloudflare:workers";
 import installPs1 from "./generated/install.ps1";
 import installSh from "./generated/install.sh";
 import ogpPng from "./assets/ogp.png";
@@ -1772,15 +1773,47 @@ function renderPeerPairHandoffHtml(origin) {
 </html>`;
 }
 
-export class RelaySession {
-  constructor(state, env) {
-    this.state = state;
-    this.env = env;
-    this.deviceWs = null;
-    this.deviceKey = "";
-    this.clientSockets = new Set();
+export class RelaySession extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
     this.reqSeq = 0;
     this.pending = new Map();
+    // Auto-respond to exact JSON pings without waking the hibernated Durable Object.
+    this.ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}')
+    );
+  }
+
+  getDeviceSocket() {
+    const sockets = this.ctx.getWebSockets("device");
+    return sockets.length > 0 ? sockets[sockets.length - 1] : null;
+  }
+
+  cleanupSocket(ws) {
+    const att = ws.deserializeAttachment();
+    if (att && att.role === "device") {
+      for (const [id, p] of this.pending.entries()) {
+        if (p.deviceWs !== ws) continue;
+        clearTimeout(p.timer);
+        if (p.clientWs) {
+          try {
+            p.clientWs.send(JSON.stringify({ type: "e2ee_err", cid: p.cid, status: 503, error: "device_disconnected" }));
+          } catch (_) {}
+        } else if (p.reject) {
+          p.reject(new Error("device_disconnected"));
+        }
+        this.pending.delete(id);
+      }
+      return;
+    }
+    if (att && att.role === "client") {
+      for (const [id, p] of this.pending.entries()) {
+        if (p.clientWs === ws) {
+          clearTimeout(p.timer);
+          this.pending.delete(id);
+        }
+      }
+    }
   }
 
   async fetch(request) {
@@ -1789,150 +1822,51 @@ export class RelaySession {
     const slashIdx = rest.indexOf("/");
     const subPath = slashIdx === -1 ? "/" : (rest.slice(slashIdx) || "/");
 
-    // 1) Device WebSocket uplink: GET /r/<sid>/ws?dk=...
+    // 1) Device WebSocket uplink (Hibernation API): GET /r/<sid>/ws?dk=...
     if (subPath === "/ws" && (request.headers.get("upgrade") || "").toLowerCase() === "websocket") {
       const dk = (url.searchParams.get("dk") || "").trim();
       if (dk.length < 16) {
         return jsonResponse({ error: "missing_device_key" }, 400);
       }
-      if (this.deviceWs && this.deviceKey && this.deviceKey !== dk) {
-        return jsonResponse({ error: "session_in_use" }, 409);
+      const existingDevices = this.ctx.getWebSockets("device");
+      for (const existing of existingDevices) {
+        const att = existing.deserializeAttachment();
+        if (att && att.dk && att.dk !== dk) {
+          return jsonResponse({ error: "session_in_use" }, 409);
+        }
       }
-      if (this.deviceWs) {
-        try { this.deviceWs.close(1000, "replaced"); } catch (_) {}
+      for (const existing of existingDevices) {
+        this.cleanupSocket(existing);
+        try { existing.close(1000, "replaced"); } catch (_) {}
       }
+
       const pair = new WebSocketPair();
       const client = pair[0];
       const server = pair[1];
-      server.accept();
-      this.deviceWs = server;
-      this.deviceKey = dk;
-
-      server.addEventListener("message", (ev) => {
-        try {
-          const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
-          if (msg.type === "ping") {
-            server.send(JSON.stringify({ type: "pong", ts: Date.now() }));
-            return;
-          }
-          if ((msg.type === "e2ee_res" || msg.type === "e2ee_err") && msg.id && this.pending.has(msg.id)) {
-            const p = this.pending.get(msg.id);
-            this.pending.delete(msg.id);
-            clearTimeout(p.timer);
-            if (p.clientWs) {
-              try {
-                p.clientWs.send(JSON.stringify(
-                  msg.type === "e2ee_err"
-                    ? { type: "e2ee_err", cid: p.cid, status: Number(msg.status || 403), error: msg.error || "e2ee_auth_failed" }
-                    : { type: "e2ee_res", cid: p.cid, iv: msg.iv, ct: msg.ct }
-                ));
-              } catch (_) {}
-            } else if (p.resolve) {
-              p.resolve(msg);
-            }
-          }
-        } catch (_) {}
-      });
-
-      const cleanup = () => {
-        if (this.deviceWs === server) {
-          this.deviceWs = null;
-        }
-        for (const [id, p] of this.pending.entries()) {
-          clearTimeout(p.timer);
-          if (p.clientWs) {
-            try {
-              p.clientWs.send(JSON.stringify({ type: "e2ee_err", cid: p.cid, status: 503, error: "device_disconnected" }));
-            } catch (_) {}
-          } else if (p.reject) {
-            p.reject(new Error("device_disconnected"));
-          }
-          this.pending.delete(id);
-        }
-      };
-      server.addEventListener("close", cleanup);
-      server.addEventListener("error", cleanup);
+      this.ctx.acceptWebSocket(server, ["device"]);
+      server.serializeAttachment({ role: "device", dk });
 
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2) Browser WebSocket multiplex: GET /r/<sid>/client-ws
+    // 2) Browser WebSocket multiplex (Hibernation API): GET /r/<sid>/client-ws
     if (subPath === "/client-ws" && (request.headers.get("upgrade") || "").toLowerCase() === "websocket") {
-      if (this.clientSockets.size >= 16) {
+      if (this.ctx.getWebSockets("client").length >= 16) {
         return jsonResponse({ error: "too_many_clients" }, 429);
       }
       const pair = new WebSocketPair();
       const client = pair[0];
       const server = pair[1];
-      server.accept();
-      this.clientSockets.add(server);
-
-      server.addEventListener("message", (ev) => {
-        const raw = typeof ev.data === "string" ? ev.data : "";
-        if (!raw) return;
-        if (raw.length > 12 * 1024 * 1024) {
-          try { server.send(JSON.stringify({ type: "e2ee_err", cid: "", status: 413, error: "payload_too_large" })); } catch (_) {}
-          return;
-        }
-        let msg;
-        try { msg = JSON.parse(raw); } catch (_) { return; }
-        if (!msg || typeof msg !== "object") return;
-        if (msg.type === "ping") {
-          try { server.send(JSON.stringify({ type: "pong", ts: Date.now() })); } catch (_) {}
-          return;
-        }
-        if (msg.type !== "e2ee_req") return;
-        const cid = typeof msg.cid === "string" ? msg.cid : "";
-        if (!cid || typeof msg.iv !== "string" || typeof msg.ct !== "string") {
-          try { server.send(JSON.stringify({ type: "e2ee_err", cid, status: 400, error: "invalid_e2ee_envelope" })); } catch (_) {}
-          return;
-        }
-        if (!this.deviceWs) {
-          try { server.send(JSON.stringify({ type: "e2ee_err", cid, status: 503, error: "device_offline" })); } catch (_) {}
-          return;
-        }
-        const reqId = `c${++this.reqSeq}_${Date.now()}`;
-        const timer = setTimeout(() => {
-          this.pending.delete(reqId);
-          try { server.send(JSON.stringify({ type: "e2ee_err", cid, status: 504, error: "relay_timeout" })); } catch (_) {}
-        }, 60_000);
-        this.pending.set(reqId, { clientWs: server, cid, timer });
-        try {
-          const reqPayload = {
-            type: "e2ee_req",
-            id: reqId,
-            iv: msg.iv,
-            ct: msg.ct,
-          };
-          if (typeof msg.kid === "string" && msg.kid.length > 0 && msg.kid.length <= 64) {
-            reqPayload.kid = msg.kid;
-          }
-          this.deviceWs.send(JSON.stringify(reqPayload));
-        } catch (e) {
-          clearTimeout(timer);
-          this.pending.delete(reqId);
-          try { server.send(JSON.stringify({ type: "e2ee_err", cid, status: 502, error: (e && e.message) || "relay_error" })); } catch (_) {}
-        }
-      });
-
-      const cleanupClient = () => {
-        this.clientSockets.delete(server);
-        for (const [id, p] of this.pending.entries()) {
-          if (p.clientWs === server) {
-            clearTimeout(p.timer);
-            this.pending.delete(id);
-          }
-        }
-      };
-      server.addEventListener("close", cleanupClient);
-      server.addEventListener("error", cleanupClient);
+      this.ctx.acceptWebSocket(server, ["client"]);
+      server.serializeAttachment({ role: "client" });
 
       return new Response(null, { status: 101, webSocket: client });
     }
 
     // 3) Opaque E2EE envelope relay (HTTP fallback): POST /r/<sid>/e2ee
     if (request.method === "POST" && subPath === "/e2ee") {
-      if (!this.deviceWs) {
+      const deviceWs = this.getDeviceSocket();
+      if (!deviceWs) {
         return jsonResponse({ error: "device_offline", message: "Device relay is not connected or has expired." }, 503);
       }
       let envBody;
@@ -1956,7 +1890,7 @@ export class RelaySession {
             this.pending.delete(reqId);
             reject(new Error("relay_timeout"));
           }, 60_000);
-          this.pending.set(reqId, { resolve, reject, timer });
+          this.pending.set(reqId, { resolve, reject, timer, deviceWs });
           try {
             const reqPayload = {
               type: "e2ee_req",
@@ -1967,7 +1901,7 @@ export class RelaySession {
             if (typeof envBody.kid === "string" && envBody.kid.length > 0 && envBody.kid.length <= 64) {
               reqPayload.kid = envBody.kid;
             }
-            this.deviceWs.send(JSON.stringify(reqPayload));
+            deviceWs.send(JSON.stringify(reqPayload));
           } catch (e) {
             clearTimeout(timer);
             this.pending.delete(reqId);
@@ -1984,5 +1918,100 @@ export class RelaySession {
     }
 
     return jsonResponse({ error: "e2ee_only_endpoint" }, 404);
+  }
+
+  async webSocketMessage(ws, message) {
+    const raw = typeof message === "string" ? message : "";
+    if (!raw) return;
+
+    const att = ws.deserializeAttachment();
+    if (!att) return;
+
+    if (att.role === "device") {
+      try {
+        const msg = JSON.parse(raw);
+        if (msg.type === "ping") {
+          ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+          return;
+        }
+        if ((msg.type === "e2ee_res" || msg.type === "e2ee_err") && msg.id && this.pending.has(msg.id)) {
+          const p = this.pending.get(msg.id);
+          this.pending.delete(msg.id);
+          clearTimeout(p.timer);
+          if (p.clientWs) {
+            try {
+              p.clientWs.send(JSON.stringify(
+                msg.type === "e2ee_err"
+                  ? { type: "e2ee_err", cid: p.cid, status: Number(msg.status || 403), error: msg.error || "e2ee_auth_failed" }
+                  : { type: "e2ee_res", cid: p.cid, iv: msg.iv, ct: msg.ct }
+              ));
+            } catch (_) {}
+          } else if (p.resolve) {
+            p.resolve(msg);
+          }
+        }
+      } catch (_) {}
+      return;
+    }
+
+    if (att.role === "client") {
+      if (raw.length > 12 * 1024 * 1024) {
+        try { ws.send(JSON.stringify({ type: "e2ee_err", cid: "", status: 413, error: "payload_too_large" })); } catch (_) {}
+        return;
+      }
+      let msg;
+      try { msg = JSON.parse(raw); } catch (_) { return; }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "ping") {
+        try { ws.send(JSON.stringify({ type: "pong", ts: Date.now() })); } catch (_) {}
+        return;
+      }
+      if (msg.type !== "e2ee_req") return;
+      const cid = typeof msg.cid === "string" ? msg.cid : "";
+      if (!cid || typeof msg.iv !== "string" || typeof msg.ct !== "string") {
+        try { ws.send(JSON.stringify({ type: "e2ee_err", cid, status: 400, error: "invalid_e2ee_envelope" })); } catch (_) {}
+        return;
+      }
+      const deviceWs = this.getDeviceSocket();
+      if (!deviceWs) {
+        try { ws.send(JSON.stringify({ type: "e2ee_err", cid, status: 503, error: "device_offline" })); } catch (_) {}
+        return;
+      }
+      const reqId = `c${++this.reqSeq}_${Date.now()}`;
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        try { ws.send(JSON.stringify({ type: "e2ee_err", cid, status: 504, error: "relay_timeout" })); } catch (_) {}
+      }, 60_000);
+      this.pending.set(reqId, { clientWs: ws, deviceWs, cid, timer });
+      try {
+        const reqPayload = {
+          type: "e2ee_req",
+          id: reqId,
+          iv: msg.iv,
+          ct: msg.ct,
+        };
+        if (typeof msg.kid === "string" && msg.kid.length > 0 && msg.kid.length <= 64) {
+          reqPayload.kid = msg.kid;
+        }
+        deviceWs.send(JSON.stringify(reqPayload));
+      } catch (e) {
+        clearTimeout(timer);
+        this.pending.delete(reqId);
+        try { ws.send(JSON.stringify({ type: "e2ee_err", cid, status: 502, error: (e && e.message) || "relay_error" })); } catch (_) {}
+      }
+    }
+  }
+
+  async webSocketClose(ws, code, reason) {
+    this.cleanupSocket(ws);
+    try {
+      const safeCode = code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+      ws.close(safeCode, reason || "");
+    } catch (_) {}
+  }
+
+  async webSocketError(ws) {
+    this.cleanupSocket(ws);
+    try { ws.close(1011, "websocket_error"); } catch (_) {}
   }
 }
