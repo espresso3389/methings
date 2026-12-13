@@ -877,9 +877,11 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/identity' && c.body?.handle === 'main_pixel' && c.body?.device_name === 'Main Pixel'));
 
-  // Only Show QR button is exposed (no in-app scan or link-paste UI)
+  // Only Show QR button is exposed inside the This Device box (no in-app scan or link-paste UI), with sliding receive switch
   assert.equal(doc.getElementById('btnPeerScanQr'), null);
   assert.equal(doc.getElementById('btnPeerPasteCode'), null);
+  assert.ok(doc.querySelector('.peer-self-box #btnPeerShowInvite'));
+  assert.equal(doc.getElementById('btnPeerStandbyToggle')?.getAttribute('role'), 'switch');
 
   // Show QR Invite modal (no raw link or copy button; closing revokes invite)
   doc.getElementById('btnPeerShowInvite').click();
@@ -905,18 +907,17 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   await tick();
   assert.equal(doc.getElementById('peerApprovalSas')?.textContent, '482-917');
-  assert.ok(doc.querySelector('[data-approve-scope="safe"]')?.classList.contains('cyan'));
+  assert.ok(doc.querySelector('[data-approve-scope="safe"]')?.classList.contains('active'));
   state.peers.pending_approval = null;
   doc.getElementById('btnPeerApprove').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/approve' && c.body?.request_id === 'req_99' && c.body?.scope === 'safe'));
 
-  // Remote camera snap opens lightbox
-  doc.querySelector('[data-peer-snap="d_fold8"]').click();
-  await tick();
-  assert.ok(calls.some((c) => c.url === '/ui/peers/snap' && c.body?.id === 'd_fold8'));
-  assert.equal(doc.getElementById('lightbox').classList.contains('open'), true);
-  doc.getElementById('lightbox').click();
+  // Peer card exposes only Edit and Delete (no snap/ping/mention buttons) plus unified segmented scope toggle
+  assert.equal(doc.querySelector('[data-peer-snap="d_fold8"]'), null);
+  assert.equal(doc.querySelector('[data-peer-ping="d_fold8"]'), null);
+  assert.equal(doc.querySelector('[data-peer-mention="fold8"]'), null);
+  assert.ok(doc.querySelector('[data-peer-card="d_fold8"] .seg-toggle'));
 
   // Scope toggle
   doc.querySelector('[data-peer-scope="d_fold8"][data-scope-val="safe"]').click();
@@ -932,15 +933,7 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/rename' && c.body?.id === 'd_fold8' && c.body?.name === 'Desk Cam' && c.body?.handle === 'desk_cam'));
 
-  // Quick mention button switches to chat and inserts @fold8
-  chatInput.value = '';
-  doc.querySelector('[data-peer-mention="fold8"]').click();
-  await tick();
-  assert.equal(chatInput.value, '@fold8 ');
-
-  // Switch back to settings and delete device
-  doc.querySelector('[data-drawer-tab="settings"]').click();
-  await tick();
+  // Delete device
   doc.querySelector('[data-peer-remove="d_fold8"]').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/remove' && c.body?.id === 'd_fold8'));

@@ -13,12 +13,12 @@
 
   function renderPeerApprovalModal(pend) {
     const scopes = [
+      { id: 'chat_only', label: tr('meme_scope_chat'), hint: tr('meme_scope_chat_hint') },
       { id: 'safe', label: tr('meme_scope_safe'), hint: tr('meme_scope_safe_hint') },
       { id: 'full', label: tr('meme_scope_full'), hint: tr('meme_scope_full_hint') },
-      { id: 'chat_only', label: tr('meme_scope_chat'), hint: tr('meme_scope_chat_hint') },
     ];
     selectedApprovalScope = scopes.some((s) => s.id === pend.default_scope) ? pend.default_scope : 'safe';
-    const curHint = () => (scopes.find((s) => s.id === selectedApprovalScope) || scopes[0]).hint;
+    const curHint = () => (scopes.find((s) => s.id === selectedApprovalScope) || scopes[1]).hint;
     const modelLine = pend.model && pend.model !== pend.name ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(pend.model)}</div>` : '';
     openModal(`
       <h3>${esc(tr('meme_approve_title'))}</h3>
@@ -36,8 +36,8 @@
         <div id="peerApprovalRem" class="muted" style="font-size:11px;margin-top:4px">${esc(tr('meme_remaining_sec', { sec: Number(pend.remaining_sec || 60) }))}</div>
       </div>
       <div class="muted" style="font-size:11.5px;margin-bottom:5px">${esc(tr('meme_initial_scope_label'))}</div>
-      <div style="display:flex;gap:5px;margin-bottom:5px" id="peerApproveScopeRow">
-        ${scopes.map((sc) => `<button type="button" class="btn ${selectedApprovalScope === sc.id ? 'cyan' : 'outline'}" data-approve-scope="${sc.id}" style="padding:6px 8px;font-size:11.5px;flex:1">${esc(sc.label)}</button>`).join('')}
+      <div class="seg-toggle" style="margin-bottom:6px" id="peerApproveScopeRow" role="radiogroup">
+        ${scopes.map((sc) => `<button type="button" class="seg-toggle-btn ${selectedApprovalScope === sc.id ? 'active' : ''}" data-approve-scope="${sc.id}" aria-pressed="${selectedApprovalScope === sc.id ? 'true' : 'false'}">${esc(sc.label)}</button>`).join('')}
       </div>
       <div id="peerApproveScopeHint" class="muted" style="font-size:11px;margin-bottom:12px;line-height:1.4">${esc(curHint())}</div>
       <div class="btn-row">
@@ -49,8 +49,9 @@
       b.onclick = () => {
         selectedApprovalScope = b.dataset.approveScope || 'safe';
         $('peerApproveScopeRow')?.querySelectorAll('[data-approve-scope]').forEach((x) => {
-          x.classList.toggle('cyan', x.dataset.approveScope === selectedApprovalScope);
-          x.classList.toggle('outline', x.dataset.approveScope !== selectedApprovalScope);
+          const on = x.dataset.approveScope === selectedApprovalScope;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
         if ($('peerApproveScopeHint')) $('peerApproveScopeHint').textContent = curHint();
       };
@@ -294,9 +295,9 @@
     const isAvf = t.backend === 'linux_terminal';
     const hasAvf = !!(t.linux_terminal_installed || isAvf);
     const backendSwitcherHtml = hasAvf ? `
-      <div class="btn-row" style="margin-bottom:8px">
-        <button class="btn ${!isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="termux">${esc(tr('backend_termux'))}</button>
-        <button class="btn ${isAvf ? 'cyan' : 'outline'} grow" style="padding:6px 8px;font-size:12px" data-set-backend="linux_terminal">${esc(tr('backend_avf'))}</button>
+      <div class="seg-toggle" style="margin-bottom:8px" role="radiogroup">
+        <button type="button" class="seg-toggle-btn ${!isAvf ? 'active' : ''}" data-set-backend="termux" aria-pressed="${!isAvf ? 'true' : 'false'}">${esc(tr('backend_termux'))}</button>
+        <button type="button" class="seg-toggle-btn ${isAvf ? 'active' : ''}" data-set-backend="linux_terminal" aria-pressed="${isAvf ? 'true' : 'false'}">${esc(tr('backend_avf'))}</button>
       </div>
     ` : '';
 
@@ -1000,10 +1001,12 @@
         }
       }
       const scopes = [
-        { id: 'full', label: tr('meme_scope_full') },
-        { id: 'safe', label: tr('meme_scope_safe') },
         { id: 'chat_only', label: tr('meme_scope_chat') },
+        { id: 'safe', label: tr('meme_scope_safe') },
+        { id: 'full', label: tr('meme_scope_full') },
       ];
+      const editSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+      const trashSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
       return `
         <div class="card">
           <div class="card-header">
@@ -1014,19 +1017,27 @@
             <span class="pill ${pillCls}">${esc(pillTxt)}</span>
           </div>
           <p class="muted" style="margin:0 0 8px 0;font-size:12px">${esc(tr('meme_desc'))}</p>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:8px;flex-wrap:wrap">
-            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--ink-secondary)">
-              <span>${esc(tr('meme_this_device'))}: <strong style="color:var(--ink)">${esc(pm.local_device_name || st.status?.device_name || 'Android')}</strong></span>
-              ${pm.local_handle ? `<span style="font-family:var(--font-mono);font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(34,211,238,0.14);color:var(--cyan)">@${esc(pm.local_handle)}</span>` : ''}
-              <button class="icon-btn" style="width:24px;height:24px;font-size:11px" id="btnPeerEditSelf" title="${esc(tr('meme_edit_self_title'))}">✎</button>
-            </span>
-            <button class="btn ${standbyOn ? 'cyan' : 'outline'}" style="padding:4px 10px;font-size:11px" id="btnPeerStandbyToggle">${esc(standbyOn ? tr('meme_standby_on') : tr('meme_standby_off'))}</button>
+          <div class="peer-self-box">
+            <div class="peer-self-row">
+              <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--ink-secondary)">
+                <span>${esc(tr('meme_this_device'))}: <strong style="color:var(--ink)">${esc(pm.local_device_name || st.status?.device_name || 'Android')}</strong></span>
+                ${pm.local_handle ? `<span style="font-family:var(--font-mono);font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(34,211,238,0.14);color:var(--cyan)">@${esc(pm.local_handle)}</span>` : ''}
+              </span>
+              <button type="button" class="peer-act-btn" style="width:28px;height:28px" id="btnPeerEditSelf" title="${esc(tr('meme_edit_self_title'))}" aria-label="${esc(tr('meme_edit_self_title'))}">${editSvg}</button>
+            </div>
+            <div class="peer-self-row">
+              <div style="min-width:0">
+                <div style="font-size:12px;font-weight:600">${esc(tr('meme_recv_label'))}</div>
+                <div class="muted" style="font-size:11px;margin-top:1px">${esc(standbyOn ? tr('meme_recv_on_sub') : tr('meme_recv_off_sub'))}</div>
+              </div>
+              <button type="button" class="mt-switch ${standbyOn ? 'on' : ''}" id="btnPeerStandbyToggle" role="switch" aria-checked="${standbyOn ? 'true' : 'false'}" aria-label="${esc(tr('meme_recv_label'))}"></button>
+            </div>
+            <div class="peer-self-qr-row">
+              <button class="btn emerald full" style="padding:8px 12px;font-size:12.5px" id="btnPeerShowInvite"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg> ${esc(tr('meme_show_qr'))}</button>
+            </div>
           </div>
           ${pm.mesh_error ? `<div class="ota-err-box" style="margin-bottom:8px">${esc(pm.mesh_error)}</div>` : ''}
           ${peerNoticeText ? `<div style="margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:12px;${peerNoticeIsErr ? 'background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:var(--red)' : 'background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:var(--green)'}">${esc(peerNoticeText)}</div>` : ''}
-          <div class="btn-row" style="margin-bottom:10px">
-            <button class="btn emerald grow" style="padding:8px 12px;font-size:12.5px" id="btnPeerShowInvite"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg> ${esc(tr('meme_show_qr'))}</button>
-          </div>
           ${list.length ? `
             <div style="display:flex;flex-direction:column;gap:8px">
               ${list.map((peer) => {
@@ -1035,8 +1046,9 @@
                 if (peer.model && peer.model !== peer.name) metaParts.push(peer.model);
                 if (typeof peer.battery_pct === 'number') metaParts.push(`🔋 ${peer.battery_pct}%`);
                 if (peer.app_version) metaParts.push(`v${peer.app_version}`);
+                const activeScope = peer.scope || 'safe';
                 return `
-                  <div class="peer-item" data-peer-card="${esc(peer.id)}" style="padding:10px;border-radius:11px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
+                  <div class="peer-item" data-peer-card="${esc(peer.id)}" style="padding:10px;border-radius:11px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:9px">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                       <div style="min-width:0;flex:1">
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -1046,16 +1058,13 @@
                         </div>
                         ${metaParts.length ? `<div class="muted" style="font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(metaParts.join(' · '))}</div>` : ''}
                       </div>
-                      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
-                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-mention="${esc(peer.handle || peer.id)}" title="${esc(tr('meme_mention_title'))}">💬</button>
-                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-snap="${esc(peer.id)}" title="${esc(tr('meme_snap_title'))}">📷</button>
-                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-ping="${esc(peer.id)}" title="${esc(tr('meme_ping_title'))}">📡</button>
-                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-rename="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" data-peer-handle="${esc(peer.handle || '')}" title="${esc(tr('meme_rename_btn'))}">✎</button>
-                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px;color:var(--red)" data-peer-remove="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" title="${esc(tr('meme_remove_btn'))}">🗑</button>
+                      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+                        <button type="button" class="peer-act-btn" data-peer-rename="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" data-peer-handle="${esc(peer.handle || '')}" title="${esc(tr('meme_rename_btn'))}" aria-label="${esc(tr('meme_rename_btn'))}">${editSvg}</button>
+                        <button type="button" class="peer-act-btn danger" data-peer-remove="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" title="${esc(tr('meme_remove_btn'))}" aria-label="${esc(tr('meme_remove_btn'))}">${trashSvg}</button>
                       </div>
                     </div>
-                    <div style="display:flex;gap:4px">
-                      ${scopes.map((sc) => `<button type="button" class="btn ${(peer.scope || 'full') === sc.id ? 'cyan' : 'outline'}" data-peer-scope="${esc(peer.id)}" data-scope-val="${sc.id}" style="padding:4px 8px;font-size:11px;flex:1">${esc(sc.label)}</button>`).join('')}
+                    <div class="seg-toggle" role="radiogroup">
+                      ${scopes.map((sc) => `<button type="button" class="seg-toggle-btn ${activeScope === sc.id ? 'active' : ''}" data-peer-scope="${esc(peer.id)}" data-scope-val="${sc.id}" aria-pressed="${activeScope === sc.id ? 'true' : 'false'}">${esc(sc.label)}</button>`).join('')}
                     </div>
                   </div>
                 `;
@@ -1353,13 +1362,6 @@
       }
       refreshViews();
     };
-    wrap.querySelectorAll('[data-peer-mention]').forEach((b) => {
-      b.onclick = () => {
-        if (typeof startPeerMention === 'function') {
-          startPeerMention(b.dataset.peerMention);
-        }
-      };
-    });
     wrap.querySelectorAll('[data-peer-rename]').forEach((b) => {
       b.onclick = () => {
         const pid = b.dataset.peerRename;
@@ -1418,51 +1420,6 @@
         const sc = b.dataset.scopeVal;
         b.disabled = true;
         await api('/ui/peers/scope', { method: 'POST', body: JSON.stringify({ id: pid, scope: sc }) }).catch(() => {});
-        refreshViews();
-      };
-    });
-    wrap.querySelectorAll('[data-peer-ping]').forEach((b) => {
-      b.onclick = async () => {
-        const pid = b.dataset.peerPing;
-        b.disabled = true;
-        try {
-          const res = await api('/ui/peers/ping', { method: 'POST', body: JSON.stringify({ id: pid }) });
-          if (res?.ok) {
-            peerNoticeIsErr = false;
-            const bat = typeof res.battery_pct === 'number' ? ` · 🔋 ${res.battery_pct}%` : '';
-            peerNoticeText = `✓ ${res.peer_name || pid}: ${res.latency_ms || 0}ms${bat}`;
-          } else {
-            peerNoticeIsErr = true;
-            peerNoticeText = `${pid}: ${res?.error || 'offline'}`;
-          }
-        } catch (e) {
-          peerNoticeIsErr = true;
-          peerNoticeText = e.message || 'ping failed';
-        }
-        refreshViews();
-      };
-    });
-    wrap.querySelectorAll('[data-peer-snap]').forEach((b) => {
-      b.onclick = async () => {
-        const pid = b.dataset.peerSnap;
-        b.disabled = true;
-        peerNoticeIsErr = false;
-        peerNoticeText = `📷 ${tr('processing')}`;
-        lastSettingsSig = '';
-        if (uiState) renderSettings(uiState, true);
-        try {
-          const res = await api('/ui/peers/snap', { method: 'POST', body: JSON.stringify({ id: pid }) });
-          if (res?.ok && res.image_base64_jpeg) {
-            peerNoticeText = `📷 ${res.peer_name || pid}`;
-            showLightbox(`data:image/jpeg;base64,${res.image_base64_jpeg}`);
-          } else {
-            peerNoticeIsErr = true;
-            peerNoticeText = res?.error || 'Remote camera capture failed';
-          }
-        } catch (e) {
-          peerNoticeIsErr = true;
-          peerNoticeText = e.message || 'Remote camera capture failed';
-        }
         refreshViews();
       };
     });
