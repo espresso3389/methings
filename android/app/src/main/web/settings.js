@@ -254,7 +254,7 @@
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
     const up = uiPrefsState;
     const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
-    const pmSig = { standby: !!pm.standby_enabled, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', h: pm.local_handle || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
+    const pmSig = { standby: !!pm.standby_enabled, lan: pm.lan_direct_enabled !== false, lanPort: pm.lan_port || 0, lanDisc: pm.lan_discovered_count || 0, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', h: pm.local_handle || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
     const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
@@ -986,6 +986,7 @@
     const peersCardHtml = (() => {
       const list = Array.isArray(pm.peers) ? pm.peers : [];
       const standbyOn = pm.standby_enabled !== false;
+      const lanDirectOn = pm.lan_direct_enabled !== false;
       let pillCls = 'info';
       let pillTxt = tr('meme_no_devices');
       if (!standbyOn) {
@@ -1032,6 +1033,13 @@
               </div>
               <button type="button" class="mt-switch ${standbyOn ? 'on' : ''}" id="btnPeerStandbyToggle" role="switch" aria-checked="${standbyOn ? 'true' : 'false'}" aria-label="${esc(tr('meme_recv_label'))}"></button>
             </div>
+            <div class="peer-self-row">
+              <div style="min-width:0">
+                <div style="font-size:12px;font-weight:600">${esc(tr('meme_lan_label'))}</div>
+                <div class="muted" style="font-size:11px;margin-top:1px">${esc(lanDirectOn ? tr('meme_lan_on_sub') : tr('meme_lan_off_sub'))}</div>
+              </div>
+              <button type="button" class="mt-switch ${lanDirectOn ? 'on' : ''}" id="btnPeerLanDirectToggle" role="switch" aria-checked="${lanDirectOn ? 'true' : 'false'}" aria-label="${esc(tr('meme_lan_label'))}"></button>
+            </div>
             <div class="peer-self-qr-row">
               <button class="btn emerald full" style="padding:8px 12px;font-size:12.5px" id="btnPeerShowInvite"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg> ${esc(tr('meme_show_qr'))}</button>
             </div>
@@ -1055,6 +1063,7 @@
                           <span style="width:8px;height:8px;border-radius:50%;background:${dotColor};flex-shrink:0"></span>
                           <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(peer.name)}</strong>
                           <span style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);flex-shrink:0">@${esc(peer.handle || peer.id)}</span>
+                          ${(peer.lan_available || peer.via === 'lan') ? `<span style="font-family:var(--font-mono);font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,0.14);color:var(--green);flex-shrink:0">${esc(tr('meme_lan_badge'))}</span>` : ''}
                         </div>
                         ${metaParts.length ? `<div class="muted" style="font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(metaParts.join(' · '))}</div>` : ''}
                       </div>
@@ -1325,6 +1334,12 @@
       const curOn = st.peers?.standby_enabled !== false;
       q('btnPeerStandbyToggle').disabled = true;
       await api('/ui/peers/standby', { method: 'POST', body: JSON.stringify({ enabled: !curOn }) }).catch(() => {});
+      refreshViews();
+    };
+    if (q('btnPeerLanDirectToggle')) q('btnPeerLanDirectToggle').onclick = async () => {
+      const curOn = st.peers?.lan_direct_enabled !== false;
+      q('btnPeerLanDirectToggle').disabled = true;
+      await api('/ui/peers/lan_direct', { method: 'POST', body: JSON.stringify({ enabled: !curOn }) }).catch(() => {});
       refreshViews();
     };
     if (q('btnPeerShowInvite')) q('btnPeerShowInvite').onclick = async () => {

@@ -229,4 +229,143 @@ class PeerMeshControllerTest {
         assertEquals(42, dec.getInt("n"))
         assertTrue(runCatching { PeerMeshController.decryptEnvelope("sid_wrong", key, iv, ct) }.isFailure)
     }
+
+    @Test
+    fun lanDirectPrefersSameLanAndFallsBackToRelay() {
+        val rng = SecureRandom()
+        val peerSid = "sid_lan_peer_0001"
+        val outKid = "p_out_lan01"
+        val outKey = ByteArray(32).also { rng.nextBytes(it) }
+        val outKeyB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(outKey)
+        val inKeyB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also { rng.nextBytes(it) })
+
+        assertEquals(16, PeerLanTransport.sidHash(peerSid).length)
+        assertEquals(PeerLanTransport.sidHash(peerSid), PeerLanTransport.sidHash(peerSid))
+
+        var lanHits = 0
+        var relayHits = 0
+        fun makeE2eeHandler(onHit: () -> Unit): (String, String, String, String) -> E2eeEnvelopeResult =
+            { sid, kid, ivB64, ctB64 ->
+                if (sid != peerSid || kid != outKid) {
+                    E2eeEnvelopeResult(ok = false, httpStatus = 403, error = "unknown_peer_key")
+                } else {
+                    val plainReq = PeerMeshController.decryptEnvelope(sid, outKey, ivB64, ctB64)
+                    assertEquals("/peers/ping", plainReq.optString("path"))
+                    onHit()
+                    val pingBody = JSONObject().put("ok", true).put("battery_pct", 88).put("app_version", "2.0.0").toString()
+                    val plainRes = JSONObject()
+                        .put("status", 200)
+                        .put("headers", JSONObject().put("content-type", "application/json"))
+                        .put("body_b64", Base64.getEncoder().encodeToString(pingBody.toByteArray(StandardCharsets.UTF_8)))
+                    val (resIv, resCt) = PeerMeshController.encryptEnvelope(rng, sid, outKey, plainRes)
+                    E2eeEnvelopeResult(ok = true, httpStatus = 200, ivB64 = resIv, ctB64 = resCt)
+                }
+            }
+
+        val lanServer = PeerLanTransport({ peerSid }, makeE2eeHandler { lanHits++ })
+        val mockRelayServer = PeerLanTransport({ peerSid }, makeE2eeHandler { relayHits++ })
+        lanServer.syncState(serve = true, discover = false)
+        mockRelayServer.syncState(serve = true, discover = false)
+
+        try {
+            assertTrue(lanServer.getBoundPort() > 0)
+            assertTrue(mockRelayServer.getBoundPort() > 0)
+
+            // Non-E2EE paths on the LAN listener are strictly rejected (404)
+            val nonE2eeConn = java.net.URL("http://127.0.0.1:${lanServer.getBoundPort()}/status").openConnection() as java.net.HttpURLConnection
+            assertEquals(404, nonE2eeConn.responseCode)
+            nonE2eeConn.disconnect()
+
+            val storeFile = File(temp.root, "peers_lan.json")
+            storeFile.writeText(
+                JSONObject()
+                    .put("schema", "methings.peers.v1")
+                    .put("localDeviceId", "d_local_01")
+                    .put("localHandle", "localdev")
+                    .put("standbyEnabled", true)
+                    .put("lanDirectEnabled", true)
+                    .put(
+                        "peers",
+                        org.json.JSONArray().put(
+                            JSONObject()
+                                .put("id", "d_peer_01")
+                                .put("name", "Pixel 9a")
+                                .put("handle", "pixel9a")
+                                .put("model", "Pixel 9a")
+                                .put("relaySid", peerSid)
+                                .put("outgoingKid", outKid)
+                                .put("outgoingKeyB64", outKeyB64)
+                                .put("incomingKid", "p_in_lan01")
+                                .put("incomingKeyB64", inKeyB64)
+                                .put("scope", PeerMeshController.SCOPE_SAFE)
+                        )
+                    )
+                    .toString(),
+                StandardCharsets.UTF_8,
+            )
+
+            var lanFailedCount = 0
+            var currentLanPort: Int? = lanServer.getBoundPort()
+            val controller = PeerMeshController(
+                storeFile = storeFile,
+                localModel = "Pixel 11 Pro",
+                localNameProvider = { "Pixel 11 Pro" },
+                ensureRelaySid = { "sid_local_0001" },
+                onStandbyChanged = {},
+                isMeshConnectedProvider = { true },
+                meshErrorProvider = { "" },
+                relayBaseUrl = "http://127.0.0.1:${mockRelayServer.getBoundPort()}",
+                lanEndpointResolverInit = { sid ->
+                    val p = currentLanPort
+                    if (sid == peerSid && p != null) "127.0.0.1" to p else null
+                },
+                onLanEndpointFailedInit = { lanFailedCount++ },
+            )
+
+            // 1) Same-LAN direct succeeds without touching relay
+            val ping1 = controller.pingPeer("@pixel9a").getOrThrow()
+            assertEquals("lan", ping1.getString("via"))
+            assertEquals(88, ping1.getInt("battery_pct"))
+            assertEquals(1, lanHits)
+            assertEquals(0, relayHits)
+            assertEquals(0, lanFailedCount)
+
+            // 2) LAN listener disappears -> marks failed and falls back transparently to relay
+            lanServer.stopAll()
+            val ping2 = controller.pingPeer("@pixel9a").getOrThrow()
+            assertEquals("relay", ping2.getString("via"))
+            assertEquals(1, lanHits)
+            assertEquals(1, relayHits)
+            assertEquals(1, lanFailedCount)
+
+            // 3) Disabling LAN direct skips LAN even if a server is available, and persists to disk
+            val lanServer2 = PeerLanTransport({ peerSid }, makeE2eeHandler { lanHits++ })
+            lanServer2.syncState(serve = true, discover = false)
+            try {
+                currentLanPort = lanServer2.getBoundPort()
+                val stOff = controller.setLanDirectEnabled(false)
+                assertFalse(stOff.getBoolean("lan_direct_enabled"))
+                val ping3 = controller.pingPeer("@pixel9a").getOrThrow()
+                assertEquals("relay", ping3.getString("via"))
+                assertEquals(1, lanHits)
+                assertEquals(2, relayHits)
+
+                val reopened = PeerMeshController(
+                    storeFile = storeFile,
+                    localModel = "Pixel 11 Pro",
+                    localNameProvider = { "Pixel 11 Pro" },
+                    ensureRelaySid = { "sid_local_0001" },
+                    onStandbyChanged = {},
+                    isMeshConnectedProvider = { true },
+                    meshErrorProvider = { "" },
+                )
+                assertFalse(reopened.isLanDirectEnabled())
+            } finally {
+                lanServer2.stopAll()
+            }
+        } finally {
+            lanServer.stopAll()
+            mockRelayServer.stopAll()
+        }
+    }
 }

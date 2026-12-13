@@ -1531,6 +1531,12 @@ class DebugBridgeServer(
                     200 to app.peerMeshController.setStandbyEnabled(en).toString()
                 }
 
+                method == "POST" && path == "/ui/peers/lan_direct" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val en = req?.optBoolean("enabled", true) ?: true
+                    200 to app.peerMeshController.setLanDirectEnabled(en).toString()
+                }
+
                 method == "POST" && path == "/ui/peers/ping" -> {
                     val req = runCatching { JSONObject(body) }.getOrNull()
                     val id = req?.optString("id", "").orEmpty().ifBlank { req?.optString("peer", "").orEmpty() }.trim()

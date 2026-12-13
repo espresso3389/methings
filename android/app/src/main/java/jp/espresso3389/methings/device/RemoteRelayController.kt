@@ -39,6 +39,14 @@ data class RelayPeerAuth(
     val isInvite: Boolean = false,
 )
 
+data class E2eeEnvelopeResult(
+    val ok: Boolean,
+    val httpStatus: Int,
+    val ivB64: String = "",
+    val ctB64: String = "",
+    val error: String = "",
+)
+
 class RemoteRelayController(private val context: Context) {
 
     companion object {
@@ -415,28 +423,65 @@ class RemoteRelayController(private val context: Context) {
         val id = msg.optString("id", "")
         if (id.isEmpty()) return
 
-        val kid = msg.optString("kid", "").trim()
-        val peerAuth: RelayPeerAuth? = if (kid.isNotEmpty()) peerKeyResolver?.invoke(kid) else null
-        val keyBytes = if (kid.isNotEmpty()) {
+        val res = handleIncomingE2eeEnvelope(
+            sid = sid,
+            kid = msg.optString("kid", ""),
+            ivB64 = msg.optString("iv", ""),
+            ctB64 = msg.optString("ct", ""),
+            allowBrowserSession = true,
+        )
+        runCatching {
+            if (res.ok) {
+                ws.send(
+                    JSONObject()
+                        .put("type", "e2ee_res")
+                        .put("id", id)
+                        .put("iv", res.ivB64)
+                        .put("ct", res.ctB64)
+                        .toString()
+                )
+            } else {
+                ws.send(
+                    JSONObject()
+                        .put("type", "e2ee_err")
+                        .put("id", id)
+                        .put("status", res.httpStatus)
+                        .put("error", res.error)
+                        .toString()
+                )
+            }
+        }
+    }
+
+    /**
+     * Decrypts an incoming AES-256-GCM E2EE envelope, enforces peer/invite scopes,
+     * forwards the inner HTTP request to the loopback bridge (127.0.0.1:33390),
+     * and returns the encrypted response envelope. Shared by both the Cloudflare
+     * WebSocket relay uplink and the optional same-LAN E2EE listener.
+     */
+    fun handleIncomingE2eeEnvelope(
+        sid: String,
+        kid: String,
+        ivB64: String,
+        ctB64: String,
+        allowBrowserSession: Boolean = true,
+    ): E2eeEnvelopeResult {
+        val cleanKid = kid.trim()
+        val peerAuth: RelayPeerAuth? = if (cleanKid.isNotEmpty()) peerKeyResolver?.invoke(cleanKid) else null
+        val keyBytes = if (cleanKid.isNotEmpty()) {
             peerAuth?.keyBytes
         } else {
-            if (enabled) e2eeKeyBytes else null
+            if (allowBrowserSession && enabled) e2eeKeyBytes else null
         }
         if (keyBytes == null || sessionId != sid) {
-            val errCode = if (kid.isNotEmpty()) "unknown_peer_key" else "session_closed"
-            runCatching {
-                ws.send(JSONObject().put("type", "e2ee_err").put("id", id).put("status", 403).put("error", errCode).toString())
-            }
-            return
+            val errCode = if (cleanKid.isNotEmpty()) "unknown_peer_key" else "session_closed"
+            return E2eeEnvelopeResult(ok = false, httpStatus = 403, error = errCode)
         }
 
         val plainReq = try {
-            decryptEnvelope(sid, keyBytes, msg.optString("iv", ""), msg.optString("ct", ""))
+            decryptEnvelope(sid, keyBytes, ivB64, ctB64)
         } catch (_: Exception) {
-            runCatching {
-                ws.send(JSONObject().put("type", "e2ee_err").put("id", id).put("status", 403).put("error", "e2ee_decrypt_failed").toString())
-            }
-            return
+            return E2eeEnvelopeResult(ok = false, httpStatus = 403, error = "e2ee_decrypt_failed")
         }
 
         reqCount.incrementAndGet()
@@ -453,11 +498,12 @@ class RemoteRelayController(private val context: Context) {
                 put("headers", JSONObject().put("content-type", "application/json; charset=utf-8"))
                 put("body_b64", Base64.encodeToString(errBody.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             }
-            runCatching {
-                val (ivB64, ctB64) = encryptEnvelope(sid, keyBytes, forbiddenRes)
-                ws.send(JSONObject().put("type", "e2ee_res").put("id", id).put("iv", ivB64).put("ct", ctB64).toString())
+            return try {
+                val (outIv, outCt) = encryptEnvelope(sid, keyBytes, forbiddenRes)
+                E2eeEnvelopeResult(ok = true, httpStatus = 200, ivB64 = outIv, ctB64 = outCt)
+            } catch (e: Exception) {
+                E2eeEnvelopeResult(ok = false, httpStatus = 500, error = e.message ?: "encrypt_failed")
             }
-            return
         }
 
         val targetUrl = if (query.isNotEmpty()) "$LOCAL_BASE$path?$query" else "$LOCAL_BASE$path"
@@ -482,7 +528,7 @@ class RemoteRelayController(private val context: Context) {
                 reqBuilder.header("X-Methings-Peer-Id", peerAuth.peerId)
                 reqBuilder.header("X-Methings-Peer-Name", peerAuth.peerName)
                 reqBuilder.header("X-Methings-Peer-Scope", peerAuth.scope)
-                reqBuilder.header("X-Methings-Peer-Kid", kid)
+                reqBuilder.header("X-Methings-Peer-Kid", cleanKid)
                 val localTok = localAuthTokenProvider?.invoke().orEmpty()
                 if (localTok.isNotEmpty()) {
                     reqBuilder.header("Authorization", "Bearer $localTok")
@@ -530,16 +576,11 @@ class RemoteRelayController(private val context: Context) {
             }
         }
 
-        runCatching {
-            val (ivB64, ctB64) = encryptEnvelope(sid, keyBytes, plainRes)
-            ws.send(
-                JSONObject()
-                    .put("type", "e2ee_res")
-                    .put("id", id)
-                    .put("iv", ivB64)
-                    .put("ct", ctB64)
-                    .toString()
-            )
+        return try {
+            val (outIv, outCt) = encryptEnvelope(sid, keyBytes, plainRes)
+            E2eeEnvelopeResult(ok = true, httpStatus = 200, ivB64 = outIv, ctB64 = outCt)
+        } catch (e: Exception) {
+            E2eeEnvelopeResult(ok = false, httpStatus = 500, error = e.message ?: "encrypt_failed")
         }
     }
 

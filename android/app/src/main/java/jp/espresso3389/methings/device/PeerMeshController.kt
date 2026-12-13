@@ -48,11 +48,12 @@ data class PairedPeer(
     val lastOnline: Boolean? = null,
     val lastBatteryPct: Int? = null,
     val lastAppVersion: String = "",
+    val lastVia: String = "",
 ) {
     val effectiveHandle: String
         get() = handle.ifBlank { PeerMeshController.sanitizeHandle(name, fallbackId = id) }
 
-    fun toPublicJson(): JSONObject = JSONObject().apply {
+    fun toPublicJson(lanAvailable: Boolean = false): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
         put("handle", effectiveHandle)
@@ -63,6 +64,8 @@ data class PairedPeer(
         if (lastOnline != null) put("online", lastOnline)
         if (lastBatteryPct != null) put("battery_pct", lastBatteryPct)
         if (lastAppVersion.isNotEmpty()) put("app_version", lastAppVersion)
+        if (lastVia.isNotEmpty()) put("via", lastVia)
+        put("lan_available", lanAvailable)
     }
 
     internal fun toStorageJson(): JSONObject = JSONObject().apply {
@@ -145,6 +148,7 @@ data class PeerRpcResponse(
     val status: Int,
     val headers: JSONObject,
     val bodyBytes: ByteArray,
+    val via: String = "relay",
 ) {
     val bodyText: String get() = String(bodyBytes, StandardCharsets.UTF_8)
 }
@@ -227,7 +231,20 @@ class PeerMeshController internal constructor(
     private val meshErrorProvider: () -> String,
     private val e2eeTransport: ((relaySid: String, kid: String, keyBytes: ByteArray, plainReq: JSONObject, timeoutSec: Int) -> PeerRpcResponse)? = null,
     private val pairingPollIntervalMs: Long = 1000L,
+    private val relayBaseUrl: String = RemoteRelayController.RELAY_BASE_HTTPS,
+    lanEndpointResolverInit: ((relaySid: String) -> Pair<String, Int>?)? = null,
+    onLanEndpointFailedInit: ((relaySid: String) -> Unit)? = null,
+    onLanStateChangedInit: ((serve: Boolean, discover: Boolean) -> Unit)? = null,
+    lanPortProviderInit: (() -> Int)? = null,
+    lanDiscoveredCountProviderInit: (() -> Int)? = null,
 ) {
+    @Volatile private var lanTransport: PeerLanTransport? = null
+    @Volatile private var lanEndpointResolver: ((relaySid: String) -> Pair<String, Int>?)? = lanEndpointResolverInit
+    @Volatile private var onLanEndpointFailed: ((relaySid: String) -> Unit)? = onLanEndpointFailedInit
+    @Volatile private var onLanStateChanged: ((serve: Boolean, discover: Boolean) -> Unit)? = onLanStateChangedInit
+    @Volatile private var lanPortProvider: (() -> Int)? = lanPortProviderInit
+    @Volatile private var lanDiscoveredCountProvider: (() -> Int)? = lanDiscoveredCountProviderInit
+
     constructor(
         context: Context,
         relay: RemoteRelayController,
@@ -249,6 +266,19 @@ class PeerMeshController internal constructor(
         relay.onPeerRequestAudited = { peerId, peerName, method, path, status ->
             recordAudit(peerId, peerName, method, path, status)
         }
+        val lan = PeerLanTransport(
+            context = context,
+            ensureRelaySid = { relay.ensureMeshSessionId() },
+            onE2eeEnvelope = { sid, kid, iv, ct ->
+                relay.handleIncomingE2eeEnvelope(sid, kid, iv, ct, allowBrowserSession = false)
+            },
+        )
+        lanTransport = lan
+        lanEndpointResolver = { sid -> lan.resolveEndpoint(sid) }
+        onLanEndpointFailed = { sid -> lan.markFailed(sid) }
+        onLanStateChanged = { serve, discover -> lan.syncState(serve, discover) }
+        lanPortProvider = { lan.getBoundPort() }
+        lanDiscoveredCountProvider = { lan.getDiscoveredCount() }
     }
 
     companion object {
@@ -450,6 +480,7 @@ class PeerMeshController internal constructor(
     private var localDeviceId: String = ""
     private var localHandle: String = ""
     @Volatile private var standbyEnabled: Boolean = true
+    @Volatile private var lanDirectEnabled: Boolean = true
     @Volatile private var activeInvite: PeerInvite? = null
     @Volatile private var pendingApproval: PendingPeerApproval? = null
     @Volatile private var resolvedApproval: ResolvedPeerApproval? = null
@@ -459,6 +490,12 @@ class PeerMeshController internal constructor(
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(95, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val lanHttpClient = OkHttpClient.Builder()
+        .connectTimeout(1500, TimeUnit.MILLISECONDS)
         .readTimeout(95, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -494,6 +531,7 @@ class PeerMeshController internal constructor(
                     localDeviceId = root.optString("localDeviceId", "").trim()
                     localHandle = root.optString("localHandle", "").trim()
                     standbyEnabled = root.optBoolean("standbyEnabled", true)
+                    lanDirectEnabled = root.optBoolean("lanDirectEnabled", true)
                     val arr = root.optJSONArray("peers")
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
@@ -523,6 +561,7 @@ class PeerMeshController internal constructor(
             put("localDeviceId", localDeviceId)
             put("localHandle", localHandle)
             put("standbyEnabled", standbyEnabled)
+            put("lanDirectEnabled", lanDirectEnabled)
             put("peers", JSONArray().apply {
                 for (p in peers.values) put(p.toStorageJson())
             })
@@ -594,18 +633,34 @@ class PeerMeshController internal constructor(
 
     fun isStandbyEnabled(): Boolean = standbyEnabled
 
+    fun isLanDirectEnabled(): Boolean = lanDirectEnabled
+
     fun syncStandby() {
-        val needed = synchronized(lock) {
+        val (needed, serveLan, discoverLan) = synchronized(lock) {
             pruneExpiredPairingStateLocked()
             val hasInvite = activeInvite != null || pendingApproval != null || resolvedApproval != null
-            hasInvite || (standbyEnabled && peers.isNotEmpty())
+            val hasOutgoing = outgoingPairing?.status == "pending"
+            val relayNeeded = hasInvite || (standbyEnabled && peers.isNotEmpty())
+            val lanServe = lanDirectEnabled && relayNeeded
+            val lanDiscover = lanDirectEnabled && (hasInvite || hasOutgoing || peers.isNotEmpty())
+            Triple(relayNeeded, lanServe, lanDiscover)
         }
         onStandbyChanged(needed)
+        onLanStateChanged?.invoke(serveLan, discoverLan)
     }
 
     fun setStandbyEnabled(enabled: Boolean): JSONObject {
         synchronized(lock) {
             standbyEnabled = enabled
+            saveToDiskLocked()
+        }
+        syncStandby()
+        return getStatusJson()
+    }
+
+    fun setLanDirectEnabled(enabled: Boolean): JSONObject {
+        synchronized(lock) {
+            lanDirectEnabled = enabled
             saveToDiskLocked()
         }
         syncStandby()
@@ -1321,11 +1376,41 @@ class PeerMeshController internal constructor(
             put("iv", ivB64)
             put("ct", ctB64)
         }.toString()
+
+        // Try same-LAN direct E2EE first when enabled and discovered; fall back transparently to relay.
+        if (lanDirectEnabled) {
+            val lanEp = lanEndpointResolver?.invoke(relaySid)
+            if (lanEp != null) {
+                val urlHost = if (lanEp.first.contains(':')) "[${lanEp.first}]" else lanEp.first
+                val lanUrl = "http://$urlHost:${lanEp.second}/r/$relaySid/e2ee"
+                val lanClient = if (timeoutSec <= 90) lanHttpClient else lanHttpClient.newBuilder()
+                    .readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
+                    .build()
+                try {
+                    return executeE2eePost(lanClient, lanUrl, relaySid, keyBytes, envJson, via = "lan")
+                } catch (_: Exception) {
+                    onLanEndpointFailed?.invoke(relaySid)
+                }
+            }
+        }
+
         val client = if (timeoutSec <= 90) httpClient else httpClient.newBuilder()
             .readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
             .build()
+        val relayUrl = "${relayBaseUrl.trimEnd('/')}/r/$relaySid/e2ee"
+        return executeE2eePost(client, relayUrl, relaySid, keyBytes, envJson, via = "relay")
+    }
+
+    private fun executeE2eePost(
+        client: OkHttpClient,
+        url: String,
+        relaySid: String,
+        keyBytes: ByteArray,
+        envJson: String,
+        via: String,
+    ): PeerRpcResponse {
         val req = Request.Builder()
-            .url("${RemoteRelayController.RELAY_BASE_HTTPS}/r/$relaySid/e2ee")
+            .url(url)
             .post(envJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         client.newCall(req).execute().use { resp ->
@@ -1341,6 +1426,7 @@ class PeerMeshController internal constructor(
                 status = dec.optInt("status", 200),
                 headers = dec.optJSONObject("headers") ?: JSONObject(),
                 bodyBytes = outBytes,
+                via = via,
             )
         }
     }
@@ -1357,7 +1443,7 @@ class PeerMeshController internal constructor(
         val keyBytes = Base64.getUrlDecoder().decode(peer.outgoingKeyB64)
         return try {
             val res = sendE2eeHttp(peer.relaySid, peer.outgoingKid, keyBytes, method, path, query, bodyBytes, contentType, timeoutSec)
-            updatePeerPresence(peer.id, online = true)
+            updatePeerPresence(peer.id, online = true, via = res.via)
             res
         } catch (e: Exception) {
             updatePeerPresence(peer.id, online = false)
@@ -1365,7 +1451,13 @@ class PeerMeshController internal constructor(
         }
     }
 
-    private fun updatePeerPresence(peerId: String, online: Boolean, batteryPct: Int? = null, appVersion: String? = null) {
+    private fun updatePeerPresence(
+        peerId: String,
+        online: Boolean,
+        batteryPct: Int? = null,
+        appVersion: String? = null,
+        via: String? = null,
+    ) {
         synchronized(lock) {
             val cur = peers[peerId] ?: return
             peers[peerId] = cur.copy(
@@ -1373,6 +1465,7 @@ class PeerMeshController internal constructor(
                 lastSeenMs = if (online) System.currentTimeMillis() else cur.lastSeenMs,
                 lastBatteryPct = batteryPct ?: cur.lastBatteryPct,
                 lastAppVersion = appVersion?.takeIf { it.isNotBlank() } ?: cur.lastAppVersion,
+                lastVia = via?.takeIf { it.isNotBlank() } ?: cur.lastVia,
             )
         }
     }
@@ -1389,10 +1482,11 @@ class PeerMeshController internal constructor(
             val j = JSONObject(res.bodyText)
             val bat = if (j.has("battery_pct") && !j.isNull("battery_pct")) j.optInt("battery_pct") else null
             val ver = j.optString("app_version", "")
-            updatePeerPresence(peer.id, online = true, batteryPct = bat, appVersion = ver)
+            updatePeerPresence(peer.id, online = true, batteryPct = bat, appVersion = ver, via = res.via)
             j.put("peer_id", peer.id)
             j.put("peer_name", peer.name)
             j.put("online", true)
+            j.put("via", res.via)
             j.put("latency_ms", elapsed)
             j
         }
@@ -1546,11 +1640,17 @@ class PeerMeshController internal constructor(
             put("local_handle", getLocalHandle())
             put("local_model", localModel)
             put("standby_enabled", standbyEnabled)
+            put("lan_direct_enabled", lanDirectEnabled)
+            put("lan_port", lanPortProvider?.invoke() ?: 0)
+            put("lan_discovered_count", lanDiscoveredCountProvider?.invoke() ?: 0)
             put("mesh_connected", isMeshConnectedProvider())
             put("mesh_error", meshErrorProvider())
             put("peer_count", peers.size)
             put("peers", JSONArray().apply {
-                for (p in peers.values) put(p.toPublicJson())
+                for (p in peers.values) {
+                    val lanAvail = lanDirectEnabled && (lanEndpointResolver?.invoke(p.relaySid) != null)
+                    put(p.toPublicJson(lanAvailable = lanAvail))
+                }
             })
             if (inv != null) {
                 put("active_invite", JSONObject().apply {
