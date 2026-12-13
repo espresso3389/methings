@@ -432,7 +432,7 @@ function renderLandingHtml(manifest, origin) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain. me.me multi-device E2EE mesh (same-LAN direct + relay), Zero-Knowledge E2EE Remote Web UI, agent-surviving Wireless ADB OTA, hands-free Voice Chat, docked xterm.js Linux Terminal + 'me' CLI, Arduino/ESP32/RP2040 flashing, 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
+  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain. End-to-end encrypted remote access from any browser, me.me multi-device E2EE mesh, agent-surviving Wireless ADB OTA, hands-free Voice Chat, Linux Terminal + 'me' CLI, Arduino/ESP32/RP2040 flashing, 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
   <meta name="theme-color" content="#070a10" />
   <link rel="canonical" href="${escapeHtml(origin)}/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-icon-192.png" />
@@ -440,7 +440,7 @@ function renderLandingHtml(manifest, origin) {
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="me.things" />
   <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
-  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with me.me multi-device E2EE mesh, Zero-Knowledge E2EE Remote Web UI, docked xterm.js Linux Terminal + 'me' CLI, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing, 150+ MCP tools &amp; ARCore SLAM." />
+  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Access, me.me multi-device E2EE mesh, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing, 150+ MCP tools &amp; ARCore SLAM." />
   <meta property="og:url" content="${escapeHtml(origin)}/" />
   <meta property="og:image" content="${escapeHtml(origin)}/ogp.png" />
   <meta property="og:image:type" content="image/png" />
@@ -449,7 +449,7 @@ function renderLandingHtml(manifest, origin) {
   <meta property="og:image:alt" content="me.things v2 — Antigravity, Claude Code, Codex &amp; AICore on Android" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
-  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with me.me multi-device E2EE mesh, Zero-Knowledge E2EE Remote Web UI, docked xterm.js Linux Terminal + 'me' CLI, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing &amp; ARCore SLAM." />
+  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Access, me.me multi-device E2EE mesh, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing &amp; ARCore SLAM." />
   <meta name="twitter:image" content="${escapeHtml(origin)}/ogp.png" />
   <style>
     :root {
@@ -854,7 +854,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="eyebrow">Android 14+ · 16KB Aligned · Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
-        <code>me.me</code> multi-device E2EE mesh (same-LAN direct + relay), Zero-Knowledge E2EE Remote Web UI, agent-surviving Wireless ADB OTA, hands-free Voice Chat, docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
+        Zero-Knowledge E2EE Remote Access from any browser, <code>me.me</code> multi-device E2EE mesh, agent-surviving Wireless ADB OTA, hands-free Voice Chat, Linux Terminal &amp; <code>me</code> CLI, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -872,22 +872,22 @@ function renderLandingHtml(manifest, origin) {
       <div class="showcase-head">
         <div class="sec-kicker">Running Live on Android 14–17 (Pixel)</div>
         <h2>See me.things v2 in Action</h2>
-        <p>Control your phone from any desktop browser over Zero-Knowledge E2EE Relay with a side-by-side Linux Terminal, or directly on-device.</p>
+        <p>Access and control your Android phone from any desktop browser over end-to-end encryption, or use it directly on-device.</p>
       </div>
 
       <div class="desktop-shot">
         <div class="desktop-bar">
           <span class="term-dots"><i></i><i></i><i></i></span>
-          <div class="desktop-url">🔒 E2EE AES-256-GCM · methings.org/r/••••••/#k=••••••</div>
+          <div class="desktop-url">🔒 E2EE · methings.org/r/••••••</div>
           <span style="width:42px"></span>
         </div>
         <div class="desktop-viewport" onclick="openLb('/screenshots/desktop_remote.jpg', false)" title="Click to enlarge">
-          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 E2EE Remote Web UI on desktop: Dark-mode Agent Chat inspecting USB-C ESP32 &amp; Android sensors side-by-side with full-color btop in docked xterm.js Linux Terminal" loading="lazy" />
+          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 End-to-End Encrypted Remote Web UI on desktop controlling an Android phone, USB-C hardware, sensors, and Linux terminal" loading="lazy" />
         </div>
       </div>
       <div class="desktop-cap">
-        <strong>Zero-Knowledge E2EE Remote Web UI + Side-by-Side Linux Terminal</strong>
-        <span>Real unedited desktop browser view — Agent Chat inspecting USB-C ESP32 hardware &amp; 10 live Android sensors on the left, full-color <code>btop</code> running inside the phone's Debian AVF VM via docked <code>xterm.js</code> on the right.</span>
+        <strong>End-to-End Encrypted Remote Access from Any Browser</strong>
+        <span>Real unedited desktop browser view — inspect connected USB-C hardware, live Android sensors, and your phone's built-in Linux environment remotely with zero server-side visibility.</span>
       </div>
 
       <div class="phones">
@@ -900,7 +900,7 @@ function renderLandingHtml(manifest, origin) {
           </div>
           <div class="phone-cap">
             <strong>On-Device AI Agent Chat</strong>
-            <span>Antigravity inspecting USB-C ESP32 hardware &amp; live sensors via local MCP with Markdown tables, Mermaid diagrams &amp; media cards.</span>
+            <span>Antigravity inspecting USB-C ESP32 hardware &amp; live Android sensors directly on-device via local MCP tools.</span>
           </div>
         </div>
         <div class="phone-col">
@@ -935,17 +935,17 @@ function renderLandingHtml(manifest, origin) {
       <div class="feat">
         <span class="feat-icon">🔐</span>
         <h3>Zero-Knowledge E2EE Remote Web UI</h3>
-        <p>Access your phone from any PC or tablet browser over <code>AES-256-GCM</code> relay (Durable Objects WebSocket Hibernation) — keys stay strictly in the URL <code>#fragment</code>. Supports chunked 25 MB drag-and-drop uploads, custom Device Name, TTL presets up to Unlimited, and LAN QR pairing.</p>
+        <p>Access and control your phone from any PC or tablet browser over end-to-end encryption — the relay server never sees your keys or data. Supports drag-and-drop file uploads up to 25 MB, custom device names, flexible session lifetimes (up to unlimited), and LAN QR access.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">💻</span>
-        <h3>Activity Rail, Workspace &amp; <code>me</code> CLI</h3>
-        <p>Permanent activity rail across mobile &amp; desktop, resizable docked sidebar, and on-demand right-pane tabs: interactive <code>xterm.js</code> Terminal, Linux File Browser/Editor (incl. <code>.ino</code>/C++), E2EE Local Port Preview (<code>/proxy/&lt;port&gt;/</code>), Camera, Android Screen remote tap/swipe, and <code>me</code> CLI.</p>
+        <span class="feat-icon">🤝</span>
+        <h3><code>me.me</code> Multi-Device E2EE Mesh</h3>
+        <p>Pair multiple Android phones via stock-camera QR and a 6-digit verification code. Uses direct same-LAN E2EE on Wi-Fi with automatic relay fallback, <code>@handle</code> chat mentions, synced device names, and per-device permission scopes (<code>Chat only</code> / <code>Safe</code> / <code>Full</code>).</p>
       </div>
       <div class="feat">
         <span class="feat-icon">⚡</span>
         <h3>Agent-Surviving OTA &amp; Wireless ADB</h3>
-        <p>Standalone on-device <code>uid=2000</code> Wireless ADB powers SHA-256 silent self-updates that revive even while locked. External Linux CLI agents stay alive across APK restarts, while active hardware tasks safely defer updates with an optional Force Interrupt override.</p>
+        <p>Standalone on-device Wireless ADB powers silent self-updates that revive even while locked. External Linux CLI agents stay alive across APK restarts, while active hardware tasks safely defer updates with an optional Force Interrupt override.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🔌</span>
@@ -959,8 +959,8 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">🎙️</span>
-        <h3>Hands-Free Voice Chat &amp; Modern Composer</h3>
-        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed, inline live bar), with <code>@</code> mention autocomplete, drag-and-drop 25 MB uploads, per-chat agent/model memory, live model discovery, Mermaid, and fullscreen AI HTML apps.</p>
+        <h3>Hands-Free Voice Chat &amp; Multimodal Chat</h3>
+        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed), with <code>@</code> mention autocomplete, drag-and-drop 25 MB uploads, per-chat agent/model memory, live model discovery, and fullscreen AI HTML apps.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🗺️</span>
@@ -969,8 +969,8 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">🧠</span>
-        <h3>Linux Terminal (AVF), Termux &amp; QuickJS</h3>
-        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu, plus ES2023+ QuickJS scripts with Bitmap CV and optional offline Gemini Nano via Android AICore.</p>
+        <h3>Linux Terminal (AVF), Termux, <code>me</code> CLI &amp; QuickJS</h3>
+        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu with the built-in <code>me</code> CLI to bridge shell commands to your agent and Android tools — plus ES2023+ QuickJS scripts with Bitmap CV and optional offline Gemini Nano via Android AICore.</p>
       </div>
     </section>
 
