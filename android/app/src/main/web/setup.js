@@ -15,6 +15,50 @@
     }
   });
 
+  let connectingAdb = false;
+  async function connectAdbFromUi(probeOnly = false) {
+    if (connectingAdb) return { ok: false, error: tr('processing') };
+    connectingAdb = true;
+    try {
+      const r = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({ probe_only: probeOnly }) });
+      const adb = r.status;
+      const ab = uiState?.auto_blocker;
+      const b = bridge();
+      if (!r.ok && ab?.present && adb?.enabled && adb.paired && adb.wifi_connected && !adb.ready
+          && (r.wireless_debugging_unavailable || ab.enabled || ab.blocking_adb)
+          && b?.openAutoBlockerForAdb && !document.hidden && !uiState.adb?.ready
+          && confirm(tr('ab_adb_confirm'))) {
+        b.openAutoBlockerForAdb();
+      }
+      return r;
+    } finally {
+      connectingAdb = false;
+    }
+  }
+
+  function blockedInstall(ota) {
+    return ota?.phase === 'error' && /INSTALL_FAILED_USER_RESTRICTED|INSTALL_FAILED_BLOCKED|STATUS_FAILURE_BLOCKED|auto[ _-]?blocker|自動ブロッカー/i.test(ota.error || '');
+  }
+
+  let installStartedAtPoll = null;
+  async function installAppFromUi() {
+    const ab = uiState?.auto_blocker;
+    if (bridge() && ab?.present && (ab.enabled || ab.blocking_unknown_apps)) {
+      if (confirm(tr('ab_update_confirm'))) openAutoBlockerUi();
+      return;
+    }
+    const r = await api('/ui/app_update/install', { method: 'POST', body: '{}' });
+    if (bridge() && ab?.present && r.ok && r.installing && !r.already_running) installStartedAtPoll = pollSequence;
+  }
+
+  function checkInstallBlocker(st) {
+    if (installStartedAtPoll === null || appliedPoll <= installStartedAtPoll || st.app_update?.busy) return;
+    installStartedAtPoll = null;
+    if (blockedInstall(st.app_update) && !document.hidden && confirm(tr('ab_update_confirm'))) {
+      openAutoBlockerUi();
+    }
+  }
+
   function autoBlockerControl(ab, action, id, deviceOnly = '') {
     if (!ab.present) return '';
     const adb = action === 'adb';
@@ -157,7 +201,8 @@
     if (wizStep === 1) {
       bodyHtml = `
         <div class="card-title" style="font-size:16px">${esc(tr('wiz_adb_title'))}</div>
-        ${autoBlockerControl(ab, 'adb', 'wizBtnAutoBlocker')}
+        ${!adb.paired || ab.enabled || ab.blocking_adb
+          ? autoBlockerControl(ab, 'adb', 'wizBtnAutoBlocker') : ''}
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${!adb.paired ? `
           <p class="muted">${esc(tr('wiz_adb_desc'))}</p>
@@ -308,7 +353,7 @@
     if ($('wizBtnConnect')) $('wizBtnConnect').onclick = async () => {
       $('wizBtnConnect').disabled = true;
       $('wizBtnConnect').textContent = tr('running_dots');
-      await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+      await connectAdbFromUi();
       lastWizSig = '';
       pollOnce();
     };

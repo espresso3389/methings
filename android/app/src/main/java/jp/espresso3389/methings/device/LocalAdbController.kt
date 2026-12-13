@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -377,9 +378,13 @@ class LocalAdbController(private val context: Context) {
         Result.success(msg)
     }
 
-    suspend fun connect(port: Int? = null): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun connect(port: Int? = null, probeOnly: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         synchronized(connLock) {
             try {
+                if (probeOnly && (!isEnabled() || !isPaired())) {
+                    return@withContext Result.failure(IllegalStateException("ADB must be enabled and paired"))
+                }
+                if (probeOnly) appendAudit("AUTO_BLOCKER_PROBE")
                 if (manager.isConnected) {
                     lastError = null
                     return@withContext Result.success("Already connected")
@@ -391,7 +396,7 @@ class LocalAdbController(private val context: Context) {
                 if (autoBlockerOn) {
                     val msg = "Samsung Auto Blocker is ON (it disables Wireless Debugging). Turn Auto Blocker OFF first."
                     lastError = msg
-                    return@withContext Result.failure(IllegalStateException(msg))
+                    return@withContext Result.failure(WirelessDebuggingUnavailable(msg))
                 }
                 if (!isWifiConnected()) {
                     val msg = "Wi-Fi is not connected. Android Wireless Debugging requires an active Wi-Fi connection."
@@ -406,9 +411,9 @@ class LocalAdbController(private val context: Context) {
                 if (!ok) {
                     val msg = "Could not find or connect to Wireless Debugging. Make sure Wi-Fi & Wireless Debugging are ON."
                     lastError = msg
-                    return@withContext Result.failure(IllegalStateException(msg))
+                    return@withContext Result.failure(WirelessDebuggingUnavailable(msg))
                 }
-                prefs.edit().putBoolean(KEY_PAIRED, true).putBoolean(KEY_ENABLED, true).apply()
+                if (!probeOnly) prefs.edit().putBoolean(KEY_PAIRED, true).putBoolean(KEY_ENABLED, true).apply()
                 lastError = null
                 Result.success("Connected to Wireless ADB (127.0.0.1)")
             } catch (e: Exception) {
@@ -417,7 +422,7 @@ class LocalAdbController(private val context: Context) {
                 Result.failure(e)
             }
         }.also { res ->
-            if (res.isSuccess) {
+            if (res.isSuccess && !probeOnly) {
                 runCatching { whitelistLinuxTerminalQuietly() }
             }
         }
@@ -452,6 +457,17 @@ class LocalAdbController(private val context: Context) {
         if (runCatching { manager.isConnected }.getOrDefault(false)) return true
         if (!isPaired()) return false
         return runCatching { manager.autoConnect(context, 5_000L) }.getOrDefault(false)
+    }
+
+    // Recovery must not enable ADB, pair, or run the normal post-connect setup.
+    suspend fun retryPairedConnection(sessionId: String): Boolean = runInterruptible(Dispatchers.IO) {
+        synchronized(connLock) {
+            if (!isEnabled() || !isPaired() || !isWifiConnected()) return@synchronized false
+            val ready = ensureConnectedLocked() && isReady()
+            if (ready) lastError = null
+            appendAudit("AUTO_BLOCKER_RETRY session=$sessionId ready=$ready")
+            ready
+        }
     }
 
     suspend fun execShell(command: String, timeoutMs: Long = 15_000L): ShellResult = withContext(Dispatchers.IO) {
@@ -535,7 +551,7 @@ class LocalAdbController(private val context: Context) {
      * and launches a detached `nohup sh -c 'sleep 1.2; pm install -r -d ...; am start ...' &`
      * so me.things can update and relaunch itself completely unattended!
      */
-    suspend fun selfInstallApkAndRelaunch(apkFile: File): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun selfInstallApkAndRelaunch(apkFile: File, observeFailure: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         if (!apkFile.exists() || apkFile.length() < 1024L) {
             return@withContext Result.failure(IllegalArgumentException("APK file missing or too small"))
         }
@@ -555,10 +571,12 @@ class LocalAdbController(private val context: Context) {
         // 3) Launch detached pm install + am start surviving process death
         val pkg = context.packageName
         val mainActivity = "jp.espresso3389.methings.ui.MainActivity"
+        val attempt = System.nanoTime()
         val detachCmd =
             "(setsid sh -c '" +
                 "sleep 1.2; " +
-                "pm install -r -d $stagePath >$logPath 2>&1; " +
+                "echo ATTEMPT=$attempt >$logPath; " +
+                "pm install -r -d $stagePath >>$logPath 2>&1; " +
                 "RC=\$?; echo EXIT=\$RC >>$logPath; " +
                 "rm -f $stagePath; " +
                 "sleep 0.6; " +
@@ -570,6 +588,17 @@ class LocalAdbController(private val context: Context) {
             return@withContext Result.failure(IllegalStateException("Failed to launch detached updater: ${launch.error ?: launch.stdout}"))
         }
         appendAudit("SELF_UPDATE detached launched staged=$stagedBytes")
+        // Successful replacement kills this process. A rejected install leaves it running.
+        if (observeFailure) {
+            for (i in 1..12) {
+                delay(1_500L)
+                if (!isReady()) break
+                val log = execShell("head -c 4096 $logPath", timeoutMs = 3_000L)
+                if (!log.ok) break
+                val result = parseInstallFailure(log.stdout, attempt) ?: continue
+                return@withContext Result.failure(IllegalStateException(result))
+            }
+        }
         Result.success("Detached self-update started ($stagedBytes bytes). App will restart automatically in ~5-15s.")
     }
 

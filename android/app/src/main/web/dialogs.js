@@ -101,7 +101,7 @@
 
     $('qUpdClose')?.addEventListener('click', closeModal);
     $('qUpdAppBtn')?.addEventListener('click', async () => {
-      await api('/ui/app_update/install', { method: 'POST', body: '{}' }).catch(() => {});
+      await installAppFromUi().catch(() => {});
       pollOnce();
     });
     $('qUpdCheckNow')?.addEventListener('click', async (ev) => {
@@ -174,6 +174,7 @@
     document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
     $('page-' + tab).classList.add('active');
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
+    document.querySelectorAll('.drawer-nav-btn').forEach((n) => n.classList.toggle('active', n.dataset.drawerTab === tab));
     $('chatTopActions').style.display = tab === 'agent' ? 'flex' : 'none';
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();

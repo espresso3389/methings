@@ -19,6 +19,7 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   const vc = new VirtualConsole();
   vc.on('jsdomError', e => errors.push(e.message));
   let poll, confirmAction = false, reject = true;
+  let connectAttempts = 0, unavailable = true, installs = 0;
   const sent = [];
   const speech = [];
   const fileRequests = [];
@@ -35,6 +36,22 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
       w.confirm = () => confirmAction;
       w.alert = message => errors.push(message);
       w.fetch = async (url, opts = {}) => {
+        if (url === '/ui/adb/config') {
+          state.adb.enabled = JSON.parse(opts.body).enabled;
+          return { json: async () => structuredClone(state.adb) };
+        }
+        if (url === '/ui/adb/connect') {
+          connectAttempts++;
+          assert.equal(JSON.parse(opts.body).probe_only, connectAttempts === 1);
+          return { json: async () => ({ ok: state.adb.ready, status: structuredClone(state.adb),
+            wireless_debugging_unavailable: unavailable, error: 'connection failed' }) };
+        }
+        if (url === '/ui/app_update/check') return { json: async () => ({ ok: true, has_update: true }) };
+        if (url === '/ui/app_update/install') {
+          installs++;
+          state.app_update = { phase: 'checking', busy: true };
+          return { json: async () => ({ ok: true, installing: true }) };
+        }
         if (url.startsWith('/files/')) {
           fileRequests.push(url);
           if (url.endsWith('.cpp') && fileRequests.length === 2) return new Response('', { status: 404 });
@@ -252,20 +269,63 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   w.MethingsBridge = savedBridge;
 
   const links = [];
-  let blockerOpens = 0;
+  let blockerOpens = 0, retries = 0, prompts = 0;
+  Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });
+  w.confirm = () => { prompts++; return confirmAction; };
   w.MethingsBridge = {
+    openAutoBlockerForAdb() { retries++; },
     openAutoBlockerSettings() { blockerOpens++; },
     openUrl(url) { links.push(url); },
   };
-  state.adb = { enabled: false, ready: false };
-  state.auto_blocker = { present: true, enabled: true };
+  state.adb = { enabled: false, ready: false, paired: true, wifi_connected: true };
+  state.auto_blocker = { present: true, enabled: false, read_error: 'restricted' };
   await poll();
   w.document.querySelector('[data-tab="settings"]').click();
   await tick();
-  assert.equal(get('btnAdbToggle').previousElementSibling.querySelector('button'), get('btnAdbAutoBlocker'));
+  assert.equal(get('btnAdbAutoBlocker'), null);
+  confirmAction = false;
+  await click('btnAdbToggle');
+  await poll();
+  assert.equal(connectAttempts, 1);
+  assert.equal(prompts, 1);
+  assert.equal(retries, 0);
+  confirmAction = true;
+  unavailable = false;
+  await click('btnAdbConnect');
+  unavailable = true;
+  state.adb.wifi_connected = false;
+  await click('btnAdbConnect');
+  assert.equal(prompts, 1);
+  state.adb.wifi_connected = true;
+  await click('btnAdbConnect');
+  assert.equal(retries, 1);
+  assert.equal(prompts, 2);
+  await click('btnAppUpdInstall');
+  state.app_update = { phase: 'error', error: 'INSTALL_FAILED_VERSION_DOWNGRADE' };
+  await poll();
+  assert.equal(blockerOpens, 0);
+  await click('btnAppUpdInstall');
+  state.app_update = { phase: 'error', error: 'INSTALL_FAILED_USER_RESTRICTED' };
+  await poll();
+  await poll();
+  assert.equal(installs, 2);
+  assert.equal(blockerOpens, 1);
+  assert.equal(prompts, 3);
+  state.auto_blocker = { present: true, enabled: true };
+  state.app_update = { phase: 'idle' };
+  confirmAction = false;
+  await poll();
+  await click('btnAppUpdInstall');
+  assert.equal(installs, 2);
+  assert.equal(blockerOpens, 1);
+  assert.equal(prompts, 4);
+  state.adb.paired = false;
+  await poll();
+  assert.ok(get('btnAdbAutoBlocker'));
+  assert.equal(get('btnAdbConnect'), null);
   await click('btnAdbAutoBlocker');
-  await click('btnUpdateAutoBlocker');
   assert.equal(blockerOpens, 2);
+  assert.equal(retries, 1);
   await click('btnWebsite');
   await click('btnGitHub');
   const urls = ['https://methings.org/', 'https://github.com/espresso3389/methings'];
@@ -275,10 +335,14 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   w.open = url => links.push(url);
   state.adb = { enabled: true, ready: true, paired: true };
   state.auto_blocker = { present: true, enabled: false, read_error: 'restricted' };
+  state.app_update = { phase: 'error', error: 'INSTALL_FAILED_USER_RESTRICTED' };
   await poll();
   assert.equal(get('btnAdbAutoBlocker'), null);
   assert.equal(get('btnUpdateAutoBlocker').disabled, true);
   assert.match(get('btnUpdateAutoBlocker').previousElementSibling.textContent, /If the update is blocked|更新がブロックされる場合/);
+  state.app_update = { phase: 'idle' };
+  await poll();
+  assert.equal(get('btnUpdateAutoBlocker'), null);
   await click('btnWebsite');
   await click('btnGitHub');
   assert.deepEqual(links, [...urls, ...urls]);
@@ -360,4 +424,117 @@ test('E2EE remote mode throttles polling, skips unchanged /entries via entries_r
   await tick();
   await tick();
   assert.deepEqual(fetched, ['/ui/state']);
+});
+
+test('wide viewport docks left pane by default with status info, nav, quick tools, and utility controls', async t => {
+  const state = {
+    status: { active_session_id: 's1', device_name: 'Pixel-Test', app_version: '2.5.0', running: false },
+    permissions: { camera: true },
+    termux: {
+      backend: 'termux',
+      base_ubuntu_ready: true,
+      linux_ready: true,
+      selected_cli: 'claude',
+      authenticated_clis: ['claude'],
+      selected_models: { claude: 'claude-sonnet-4-5' },
+      model_refresh: {},
+    },
+    battery: { level_pct: 82, charging: true },
+    network: { connected: true, transport: 'wifi', lan_ip: '192.168.1.42' },
+    adb: { enabled: true, ready: true, paired: true },
+    relay: { enabled: true, connected: true },
+    slam: { running: false },
+  };
+  const sessions = [
+    { id: 's1', title: 'First Thread', active: true, cli: 'claude', model: 'claude-sonnet-4-5', updated_at_ms: Date.now() },
+    { id: 's2', title: 'Second Thread', active: false, cli: 'codex', model: '', updated_at_ms: Date.now() - 1000 },
+  ];
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on('jsdomError', e => errors.push(e.message));
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'ja');
+      w.setInterval = () => {};
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width: 960px'), addEventListener() {} });
+      w.alert = (m) => errors.push(m);
+      w.fetch = async (url, opts = {}) => {
+        const body = JSON.parse(opts.body || '{}');
+        if (url === '/ui/state') return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: state.status.active_session_id, entries: [] }) };
+        if (url === '/sessions') return { json: async () => ({ sessions }) };
+        if (url === '/sessions/switch') {
+          state.status.active_session_id = body.id;
+          sessions.forEach(s => { s.active = s.id === body.id; });
+          return { json: async () => ({ ok: true }) };
+        }
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  const get = id => w.document.getElementById(id);
+  await tick();
+  await tick();
+
+  assert.deepEqual(errors, []);
+  // Docked open by default on wide viewport
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
+  assert.equal(w.document.body.classList.contains('sidebar-open'), true);
+  assert.equal(get('btnDrawer').classList.contains('active'), true);
+
+  // Sessions auto-loaded and counted
+  assert.equal(get('drawerSessionCount').textContent, '2');
+  assert.equal(w.document.querySelectorAll('[data-session]').length, 2);
+
+  // Live status info & agent bar populated
+  assert.equal(get('drawerDevName').textContent, 'Pixel-Test');
+  assert.equal(get('drawerDevVer').textContent, 'v2.5.0');
+  assert.match(get('drawerStatusChips').textContent, /82%/);
+  assert.match(get('drawerStatusChips').textContent, /Wi-Fi/);
+  assert.match(get('drawerStatusChips').textContent, /ADB/);
+  assert.match(get('drawerStatusChips').textContent, /Relay/);
+  assert.equal(get('drawerAgentName').textContent, 'Claude');
+  assert.equal(get('drawerAgentModel').textContent, 'claude-sonnet-4-5');
+
+  // Switching session keeps docked pane open on wide viewport
+  w.document.querySelector('[data-session="1"]').click();
+  await tick();
+  await tick();
+  assert.equal(state.status.active_session_id, 's2');
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
+
+  // Quick tool launches right workspace pane and highlights tool button
+  w.document.querySelector('[data-drawer-tool="port_launcher"]').click();
+  await tick();
+  assert.equal(get('page-agent').classList.contains('map-open'), true);
+  assert.equal(w.document.querySelector('[data-drawer-tool="port_launcher"]').classList.contains('active'), true);
+
+  // Drawer navigation switches tabs
+  w.document.querySelector('[data-drawer-tab="programs"]').click();
+  await tick();
+  assert.equal(get('page-programs').classList.contains('active'), true);
+  assert.equal(w.document.querySelector('[data-drawer-tab="programs"]').classList.contains('active'), true);
+
+  // Theme & language toggles in footer
+  assert.equal(w.document.body.dataset.theme, 'dark');
+  get('btnDrawerTheme').click();
+  await tick();
+  assert.equal(w.document.body.dataset.theme, 'light');
+  assert.equal(get('btnDrawerLang').textContent, 'JA');
+  get('btnDrawerLang').click();
+  await tick();
+  assert.equal(get('btnDrawerLang').textContent, 'EN');
+
+  // Collapse & reopen via btnDrawer
+  get('btnDrawerCollapse').click();
+  await tick();
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
+  assert.equal(w.document.body.classList.contains('sidebar-open'), false);
+  get('btnDrawer').click();
+  await tick();
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
+  assert.deepEqual(errors, []);
 });

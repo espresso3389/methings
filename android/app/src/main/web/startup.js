@@ -17,11 +17,13 @@
     });
     resizer.addEventListener('pointermove', (e) => {
       if (!resizing) return;
+      const pageEl = $('page-agent');
+      const rect = pageEl ? pageEl.getBoundingClientRect() : { right: window.innerWidth, width: window.innerWidth };
       const minMap = 260;
-      const maxMap = Math.max(minMap, window.innerWidth - 320);
-      const mapW = Math.round(Math.max(minMap, Math.min(maxMap, window.innerWidth - e.clientX)));
+      const maxMap = Math.max(minMap, (rect.width || window.innerWidth) - 320);
+      const mapW = Math.round(Math.max(minMap, Math.min(maxMap, rect.right - e.clientX)));
       document.documentElement.style.setProperty('--map-pane-w', `${mapW}px`);
-      redrawMainSlam();
+      if (slamMapData && mapOpen && activeWsTab === 'map') redrawMainSlam();
     });
     const endResize = () => {
       if (!resizing) return;
@@ -32,14 +34,14 @@
         const cur = getComputedStyle(document.documentElement).getPropertyValue('--map-pane-w').trim();
         if (cur) localStorage.setItem('methings_map_pane_w', cur);
       } catch (_) {}
-      redrawMainSlam();
+      if (slamMapData && mapOpen && activeWsTab === 'map') redrawMainSlam();
     };
     resizer.addEventListener('pointerup', endResize);
     resizer.addEventListener('pointercancel', endResize);
     resizer.addEventListener('dblclick', () => {
       document.documentElement.style.setProperty('--map-pane-w', '44%');
       try { localStorage.removeItem('methings_map_pane_w'); } catch (_) {}
-      redrawMainSlam();
+      if (slamMapData && mapOpen && activeWsTab === 'map') redrawMainSlam();
     });
   })();
 
@@ -75,6 +77,53 @@
     document.addEventListener('focusout', () => setTimeout(syncKb, 120));
   })();
 
+  /* Draggable Left Sidebar Resizer (PC / Wide Screen) */
+  (() => {
+    const resizer = $('leftPaneResizer');
+    if (!resizer) return;
+    try {
+      const saved = prefStorage()?.getItem('methings_left_pane_w');
+      if (saved) document.documentElement.style.setProperty('--left-pane-w', saved);
+    } catch (_) {}
+
+    let resizing = false;
+    resizer.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      resizing = true;
+      resizer.setPointerCapture?.(e.pointerId);
+      resizer.classList.add('dragging');
+      document.body.style.userSelect = 'none';
+    });
+    resizer.addEventListener('pointermove', (e) => {
+      if (!resizing) return;
+      const minW = 240;
+      const maxW = Math.min(440, Math.max(minW, window.innerWidth - 420));
+      const leftW = Math.round(Math.max(minW, Math.min(maxW, e.clientX)));
+      document.documentElement.style.setProperty('--left-pane-w', `${leftW}px`);
+      if (slamMapData && mapOpen && activeWsTab === 'map') redrawMainSlam();
+    });
+    const endResize = () => {
+      if (!resizing) return;
+      resizing = false;
+      resizer.classList.remove('dragging');
+      document.body.style.userSelect = '';
+      try {
+        const cur = getComputedStyle(document.documentElement).getPropertyValue('--left-pane-w').trim();
+        if (cur) prefStorage()?.setItem('methings_left_pane_w', cur);
+      } catch (_) {}
+      if (slamMapData && mapOpen && activeWsTab === 'map') redrawMainSlam();
+    };
+    resizer.addEventListener('pointerup', endResize);
+    resizer.addEventListener('pointercancel', endResize);
+    resizer.addEventListener('dblclick', () => {
+      document.documentElement.style.setProperty('--left-pane-w', '296px');
+      try { prefStorage()?.removeItem('methings_left_pane_w'); } catch (_) {}
+      if (slamMapData && mapOpen && activeWsTab === 'map') redrawMainSlam();
+    });
+  })();
+
   applyStaticI18n();
+  syncDrawerLayout(true);
+  syncDrawerFooterControls();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   startPollLoop();

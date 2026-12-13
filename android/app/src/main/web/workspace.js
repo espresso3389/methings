@@ -31,6 +31,11 @@
 
   function syncWsHeaderButtons() {
     $('btnToolsMenu')?.classList.toggle('active', mapOpen);
+    document.querySelectorAll('[data-drawer-tool]').forEach((btn) => {
+      const id = btn.dataset.drawerTool;
+      const isOpen = mapOpen && wsTabs.some((t) => t.id === id);
+      btn.classList.toggle('active', isOpen);
+    });
   }
 
   function closeToolsMenu() {

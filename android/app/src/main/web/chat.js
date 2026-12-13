@@ -451,7 +451,7 @@
           } else if (target === 'remote_relay') {
             res = await api('/ui/relay/start', { method: 'POST', body: JSON.stringify({ ttl_minutes: 30 }) });
           } else if (target === 'wireless_adb') {
-            if (uiState?.adb?.paired) res = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+            if (uiState?.adb?.paired) res = await connectAdbFromUi();
             else res = await api('/ui/adb/open_settings', { method: 'POST' });
           } else if (target === 'aicore') {
             res = await api('/ui/aicore/download', { method: 'POST' });

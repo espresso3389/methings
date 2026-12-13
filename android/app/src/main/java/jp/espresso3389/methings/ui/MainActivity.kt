@@ -40,14 +40,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.device.awaitAdbRecovery
 import jp.espresso3389.methings.service.AgentForegroundService
 import jp.espresso3389.methings.service.TermuxBootstrapManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var webViewRef: WebView? = null
+    private var adbRecovery: Job? = null
 
     private val requestRuntimePermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -171,6 +177,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        adbRecovery?.cancel()
+        adbRecovery = null
         (application as MethingsApp).toolRegistry.voice.attach(this)
         (application as? MethingsApp)?.termuxBootstrap?.let {
             it.refreshStatus()
@@ -266,11 +274,31 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun openAutoBlockerSettings() = runOnUiThread {
+        fun openAutoBlockerSettings() = runOnUiThread { launchAutoBlockerSettings() }
+
+        private fun launchAutoBlockerSettings(): Boolean =
             runCatching {
                 startActivity(Intent("com.samsung.android.rampart.action.MAIN_SETTING_ACTIVITY"))
-            }.onFailure {
-                runCatching { startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+            }.recoverCatching {
+                startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            }.isSuccess
+
+        @JavascriptInterface
+        fun openAutoBlockerForAdb() = runOnUiThread {
+            val adb = app.toolRegistry.localAdbController
+            if (lifecycle.currentState != Lifecycle.State.RESUMED || adb.isReady()) return@runOnUiThread
+            if (!adb.isEnabled() || !adb.isPaired() || !adb.isWifiConnected()) return@runOnUiThread
+            if (!launchAutoBlockerSettings()) return@runOnUiThread
+            val session = app.agentRunner.activeSessionId.value
+            adbRecovery?.cancel()
+            adbRecovery = lifecycleScope.launch {
+                val recovered = awaitAdbRecovery(
+                    canRetry = { adb.isEnabled() && adb.isPaired() && adb.isWifiConnected() },
+                    connect = { adb.retryPairedConnection(session) },
+                )
+                if (recovered && adb.isReady() && lifecycle.currentState != Lifecycle.State.RESUMED) {
+                    adb.execShell("am start -n $packageName/jp.espresso3389.methings.ui.MainActivity", 5_000L)
+                }
             }
         }
 

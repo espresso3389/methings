@@ -13,6 +13,7 @@ import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
+import jp.espresso3389.methings.device.isAdbDiscoveryFailure
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.program.AgentProgram
 import jp.espresso3389.methings.program.ProgramTrigger
@@ -949,9 +950,12 @@ class DebugBridgeServer(
                 method == "POST" && path == "/ui/adb/connect" -> {
                     val req = if (body.isBlank()) JSONObject() else JSONObject(body)
                     val port = req.optInt("port", 0).takeIf { it > 0 }
-                    val r = runBlocking { app.toolRegistry.localAdbController.connect(port) }
+                    val probeOnly = req.optBoolean("probe_only", false)
+                    val r = runBlocking { app.toolRegistry.localAdbController.connect(port, probeOnly) }
+                    val failure = r.exceptionOrNull()
                     200 to JSONObject()
                         .put("ok", r.isSuccess)
+                        .put("wireless_debugging_unavailable", port == null && isAdbDiscoveryFailure(failure))
                         .put("message", r.getOrNull() ?: JSONObject.NULL)
                         .put("error", r.exceptionOrNull()?.message ?: JSONObject.NULL)
                         .put("status", app.toolRegistry.localAdbController.getStatusJson())
@@ -1120,7 +1124,11 @@ class DebugBridgeServer(
                                         method = "local_adb",
                                     )
                                 )
-                                val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(apkFile)
+                                val installing = app.appUpdater.getState()
+                                val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(
+                                    apkFile, observeFailure = isSamsungAutoBlockerPresent(),
+                                )
+                                if (app.appUpdater.getState() !== installing) return@launch
                                 if (r.isSuccess) {
                                     app.appUpdater.setState(
                                         jp.espresso3389.methings.update.OtaProgressState(

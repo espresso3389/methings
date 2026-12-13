@@ -21,8 +21,8 @@
       return true;
     }
     const dw = $('drawerOverlay');
-    if (dw && dw.classList.contains('open')) {
-      dw.classList.remove('open');
+    if (dw && !isWideViewport() && dw.classList.contains('open')) {
+      closeDrawerIfOverlay();
       return true;
     }
     if (typeof mapOpen !== 'undefined' && mapOpen) {
@@ -76,7 +76,12 @@
       pollConsecutiveErrors = 0;
       if (sequence < appliedPoll || !st.status) return;
       appliedPoll = sequence;
+      if (st.adb?.ready && !uiState?.adb?.ready) {
+        adbTestOutput = '';
+        delete actionBadgeErrors.wireless_adb;
+      }
       uiState = st;
+      checkInstallBlocker(st);
       switchDraft(st.status.active_session_id);
       observeModels?.(st.termux);
       if (st.ui_prefs) applyUiPrefs(st.ui_prefs, true);
@@ -122,6 +127,14 @@
       const agentReady = isAgentReady(st);
       syncVoiceUi(st);
       syncTopUpdateUi(st);
+      syncDrawerInfo(st);
+      if (st.status.active_session_id && st.status.active_session_id !== lastDrawerSessionId) {
+        const prevSid = lastDrawerSessionId;
+        lastDrawerSessionId = st.status.active_session_id;
+        if (prevSid && isDrawerVisible()) {
+          renderDrawerSessions($('sessionSearchInput')?.value || '');
+        }
+      }
       const dot = $('statusDot');
       dot.classList.toggle('busy', running);
       dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';
@@ -197,13 +210,13 @@
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
         $('slamHudText').textContent = `SLAM (${pose.x ?? 0}, ${pose.y ?? 0}) ${pose.yaw_deg ?? 0}° | C:${clr.center_m ?? '-'}m${slam.tipped_over ? ' ⚠TIP' : ''}${slam.localization_lost ? tr('slam_lost_tag') : ''}`;
-        if (mapOpen && Date.now() - lastSlamMapFetch > 1000) {
+        if (mapOpen && activeWsTab === 'map' && Date.now() - lastSlamMapFetch > 1000) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
         }
       } else {
         $('slamHudText').textContent = tr('slam_idle_hud');
-        if (mapOpen && Date.now() - lastSlamMapFetch > 2500) {
+        if (mapOpen && activeWsTab === 'map' && Date.now() - lastSlamMapFetch > 2500) {
           lastSlamMapFetch = Date.now();
           fetchAndDrawSlamMap();
         }

@@ -464,7 +464,8 @@
 
     const allPermsOk = !!(p.accessibility && p.notifications && p.camera && p.location && p.battery && p.post_notifications && p.overlay);
     const needsAutoSetup = !allPermsOk || (isAvf ? false : (!t.termux_installed || !t.external_apps_ready || !t.base_ubuntu_ready));
-    const adbBlocker = autoBlockerControl(ab, 'adb', 'btnAdbAutoBlocker', isRemote ? devOnlyLbl : '');
+    const adbBlocker = !adb.paired || ab.enabled || ab.blocking_adb
+      ? autoBlockerControl(ab, 'adb', 'btnAdbAutoBlocker', isRemote ? devOnlyLbl : '') : '';
     const adbCardHtml = `
       <div class="card">
         <div class="card-header">
@@ -481,7 +482,6 @@
           <div class="progress-bar"><div class="progress-fill" style="width:${adb.auto_setup_progress || 10}%"></div></div>
         ` : !adb.enabled ? `
           <p class="muted">${esc(tr('adb_disabled_desc'))}</p>
-          ${adbBlocker}
           <button class="btn emerald full" id="btnAdbToggle">${esc(tr('adb_turn_on'))}</button>
         ` : adb.ready ? `
           <p class="muted">${esc(tr('adb_ready_desc'))}</p>
@@ -705,7 +705,8 @@
               `}
             </div>
             ${progHtml}
-            ${autoBlockerControl(ab, 'update', 'btnUpdateAutoBlocker', isRemote ? devOnlyLbl : '')}
+            ${ab.enabled || ab.blocking_unknown_apps || blockedInstall(ota) || isUiInstaller || (hasUpd && !adb.ready && ab.read_error)
+              ? autoBlockerControl(ab, 'update', 'btnUpdateAutoBlocker', isRemote ? devOnlyLbl : '') : ''}
             ${isRemote && !adb.ready ? `<p class="muted" style="font-size:11.5px;color:var(--amber);margin:0 0 8px 0">${esc(remoteOtaNote)}</p>` : ''}
             ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
             <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
@@ -830,7 +831,7 @@
       const btn = q('btnAppUpdInstall');
       if (btn) { btn.disabled = true; btn.textContent = tr('checking'); }
       try {
-        await api('/ui/app_update/install', { method: 'POST', body: JSON.stringify({ force: false }) });
+        await installAppFromUi();
       } catch (e) {
         if (q('appUpdStatus')) {
           q('appUpdStatus').style.display = 'block';
@@ -966,7 +967,7 @@
     if (q('btnAdbConnect')) q('btnAdbConnect').onclick = async () => {
       q('btnAdbConnect').disabled = true;
       q('btnAdbConnect').textContent = tr('running_dots');
-      const r = await api('/ui/adb/connect', { method: 'POST', body: JSON.stringify({}) });
+      const r = await connectAdbFromUi();
       adbTestOutput = r.ok ? (r.message || 'Connected!') : (`ERROR: ${r.error || JSON.stringify(r)}`);
       lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
@@ -978,7 +979,10 @@
       pollOnce();
     };
     if (q('btnAdbToggle')) q('btnAdbToggle').onclick = async () => {
-      await api('/ui/adb/config', { method: 'POST', body: JSON.stringify({ enabled: !adb.enabled }) });
+      const status = await api('/ui/adb/config', { method: 'POST', body: JSON.stringify({ enabled: !adb.enabled }) });
+      if (bridge() && !adb.enabled && st.auto_blocker?.present && status.enabled && status.paired && status.wifi_connected && !status.ready) {
+        await connectAdbFromUi(true);
+      }
       lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };

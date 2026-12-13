@@ -17,6 +17,7 @@
       canvas.height = Math.round(cssH * dpr);
     }
     const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Background
