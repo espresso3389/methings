@@ -576,6 +576,8 @@
         const curVer = st.status.app_version || '2.0';
         const phase = ota.phase || 'idle';
         const otaBusy = !!ota.busy;
+        const isWaitingBlockers = phase === 'waiting_blockers';
+        const blockers = Array.isArray(ota.blockers) ? ota.blockers : [];
         const hasUpd = !!(appUpdateInfo && appUpdateInfo.ok && appUpdateInfo.has_update);
         const targetVer = (ota.target_version || (appUpdateInfo && appUpdateInfo.latest_version) || '').trim();
         const shortTarget = targetVer.replace(/^2\.0\.0-/, '') || targetVer;
@@ -591,6 +593,7 @@
         if (phase === 'checking') { pillText = tr('ota_pill_checking'); pillCls = 'info'; }
         else if (phase === 'downloading') { pillText = tr('ota_pill_dl', { pct }); pillCls = 'info'; }
         else if (phase === 'verifying') { pillText = tr('ota_pill_verify'); pillCls = 'info'; }
+        else if (isWaitingBlockers) { pillText = tr('ota_pill_waiting'); pillCls = 'warn'; }
         else if (phase === 'installing') { pillText = tr('ota_pill_install'); pillCls = 'warn'; }
         else if (phase === 'restarting') { pillText = tr('ota_pill_restart'); pillCls = 'ok'; }
         else if (phase === 'error') { pillText = tr('ota_pill_err'); pillCls = 'warn'; }
@@ -600,8 +603,8 @@
         let progHtml = '';
         if (otaBusy) {
           const s1Cls = phase === 'checking' || phase === 'downloading' ? 'active' : 'done';
-          const s2Cls = phase === 'verifying' ? 'active' : (phase === 'installing' || phase === 'restarting' ? 'done' : '');
-          const s3Cls = phase === 'installing' ? 'active amber' : (phase === 'restarting' ? 'done' : '');
+          const s2Cls = phase === 'verifying' ? 'active' : (isWaitingBlockers || phase === 'installing' || phase === 'restarting' ? 'done' : '');
+          const s3Cls = (isWaitingBlockers || phase === 'installing') ? 'active amber' : (phase === 'restarting' ? 'done' : '');
           const s4Cls = phase === 'restarting' ? 'active' : '';
           const s1Txt = s1Cls === 'done' ? tr('ota_step1_done') : (s1Cls === 'active' ? tr('ota_step1_act') : tr('ota_step1_idle'));
           const s2Txt = s2Cls === 'done' ? tr('ota_step2_done') : (s2Cls === 'active' ? tr('ota_step2_act') : tr('ota_step2_idle'));
@@ -619,6 +622,11 @@
             metaTxt = tr('ota_msg_verify');
             metaNum = 'SHA-256';
             barPct = 100;
+          } else if (isWaitingBlockers) {
+            metaTxt = tr('ota_msg_waiting_blockers');
+            metaNum = blockers.length ? `${blockers.length}` : '';
+            barPct = 100;
+            barStyle = 'background:linear-gradient(90deg,#d97706,#fbbf24)';
           } else if (phase === 'installing') {
             metaTxt = ota.method === 'local_adb' ? tr('ota_msg_install_adb') : tr('ota_msg_install_ui');
             metaNum = ota.detail || 'pm install -r';
@@ -630,6 +638,12 @@
             barPct = 100;
             barStyle = 'background:linear-gradient(90deg,#059669,#34d399)';
           }
+          const blockersListHtml = isWaitingBlockers ? `
+            <div class="ota-blockers-box" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);display:flex;flex-direction:column;gap:4px">
+              ${blockers.map((b) => `<div style="font-size:12px;color:var(--ink)">• <strong>${esc(b.label || b.id || '')}</strong>${b.detail ? ` <span class="muted" style="font-size:11px">(${esc(b.detail)})</span>` : ''}</div>`).join('')}
+              <div class="muted" style="font-size:11px;line-height:1.4;margin-top:2px">${esc(tr('ota_waiting_hint'))}</div>
+            </div>
+          ` : '';
           progHtml = `
             <div class="ota-prog-box">
               <div class="ota-steps">
@@ -640,9 +654,10 @@
               </div>
               <div class="ota-meta">
                 <span class="ota-meta-text">${esc(metaTxt)}</span>
-                <span class="ota-meta-num" style="${phase === 'installing' ? 'color:var(--amber)' : (phase === 'restarting' ? 'color:var(--green)' : '')}">${esc(metaNum)}</span>
+                <span class="ota-meta-num" style="${(isWaitingBlockers || phase === 'installing') ? 'color:var(--amber)' : (phase === 'restarting' ? 'color:var(--green)' : '')}">${esc(metaNum)}</span>
               </div>
               <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${barPct}%;${barStyle}"></div></div>
+              ${blockersListHtml}
             </div>
           `;
         }
@@ -713,7 +728,9 @@
               ${otaBusy
                 ? `<button class="btn outline grow" id="btnAppUpdReset">${esc(tr('ota_btn_reset'))}</button>`
                 : `<button class="btn outline grow" id="btnAppUpdCheck">${esc(tr('check_updates'))}</button>`}
-              ${isUiInstaller
+              ${isWaitingBlockers
+                ? `<button class="btn amber grow" id="btnAppUpdForceInterrupt">${esc(tr('ota_force_interrupt_btn'))}</button>`
+                : isUiInstaller
                 ? `<button class="btn cyan grow" id="btnAppUpdReopen" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(installBtnTxt)}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>`
                 : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy || (isRemote && !adb.ready)) ? 'disabled' : ''}>${esc(installBtnTxt)}${(isRemote && !adb.ready && hasUpd) ? ` (${esc(devOnlyLbl)})` : ''}</button>`}
             </div>
@@ -817,6 +834,12 @@
     if (q('btnAppUpdReset')) q('btnAppUpdReset').onclick = async () => {
       q('btnAppUpdReset').disabled = true;
       await api('/ui/app_update/reset', { method: 'POST' }).catch(() => {});
+      lastSettingsSig = ''; lastEntriesSig = null;
+      pollOnce();
+    };
+    if (q('btnAppUpdForceInterrupt')) q('btnAppUpdForceInterrupt').onclick = async () => {
+      q('btnAppUpdForceInterrupt').disabled = true;
+      await api('/ui/app_update/force_install', { method: 'POST', body: '{}' }).catch(() => {});
       lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
     };

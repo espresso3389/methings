@@ -149,4 +149,33 @@ class SessionStoreTest {
         assertNotEquals("sess0001", imported.id)
         assertTrue(imported.id.isNotBlank())
     }
+
+    @Test
+    fun activeRunSnapshotPersistsAcrossReopenExpiresAndDoesNotPolluteSessions() {
+        var active: String? = null
+        fun open() = SessionStore(temp.root, { active }, { active = it })
+        val store = open()
+        store.saveSession(ChatSessionData(id = "s1", title = "Chat 1", updatedAtMs = 100L))
+        val snap = ActiveRunSnapshot(
+            runId = "run123",
+            sessionId = "s1",
+            cliId = "antigravity",
+            senderLabel = "Antigravity",
+            streamEntryId = 42L,
+            emittedAssistant = true,
+            startedAtMs = 1_000_000L,
+        )
+        store.saveActiveRun(snap)
+
+        val reopened = open()
+        assertEquals(listOf("s1"), reopened.listSummaries().map { it.id })
+        assertEquals(snap, reopened.loadActiveRun(maxAgeMs = 60_000L, nowMs = 1_030_000L))
+        // Stale snapshot beyond TTL is auto-cleared
+        assertEquals(null, reopened.loadActiveRun(maxAgeMs = 60_000L, nowMs = 1_100_000L))
+        assertEquals(null, reopened.loadActiveRun(maxAgeMs = 60_000L, nowMs = 1_030_000L))
+
+        reopened.saveActiveRun(snap)
+        reopened.clearActiveRun()
+        assertEquals(null, reopened.loadActiveRun(maxAgeMs = 60_000L, nowMs = 1_030_000L))
+    }
 }

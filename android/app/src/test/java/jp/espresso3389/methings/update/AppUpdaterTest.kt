@@ -35,4 +35,21 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.isNewer(1, 1))
         assertFalse(AppUpdater.isNewer(1, 2))
     }
+
+    @Test
+    fun waitingBlockersStateIsBusyAndSerializesBlockerJson() {
+        val blocker = UpdateBlocker(id = "camera_record_video", label = "Video Recording", detail = "camera_record_video")
+        val state = OtaProgressState(
+            phase = "waiting_blockers",
+            targetVersion = "2.0.0-alpha238",
+            percent = 100,
+            blockers = listOf(blocker),
+        )
+        assertTrue(state.isBusy())
+        val j = blocker.toJson()
+        assertEquals("camera_record_video", j.getString("id"))
+        assertEquals("Video Recording", j.getString("label"))
+        assertEquals("camera_record_video", j.getString("detail"))
+        assertFalse(OtaProgressState(phase = "idle").isBusy())
+    }
 }

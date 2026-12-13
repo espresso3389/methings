@@ -1038,8 +1038,12 @@ class DebugBridgeServer(
                 method == "POST" && path == "/ui/app_update/install" -> {
                     val req = if (body.isBlank()) JSONObject() else JSONObject(body)
                     val force = req.optBoolean("force", false)
+                    val forceInterrupt = req.optBoolean("force_interrupt", false)
                     val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
                     if (app.appUpdater.isBusy()) {
+                        if (forceInterrupt && app.appUpdater.getState().phase == "waiting_blockers") {
+                            app.appUpdater.requestForceInterruptBlockers()
+                        }
                         200 to JSONObject()
                             .put("ok", true)
                             .put("installing", true)
@@ -1047,6 +1051,8 @@ class DebugBridgeServer(
                             .put("state", app.appUpdater.getStatusJson())
                             .toString()
                     } else {
+                        app.appUpdater.clearForceInterruptRequested()
+                        if (forceInterrupt) app.appUpdater.requestForceInterruptBlockers()
                         app.appUpdater.setState(
                             jp.espresso3389.methings.update.OtaProgressState(
                                 phase = "checking",
@@ -1112,6 +1118,36 @@ class DebugBridgeServer(
                                 )
                                 return@launch
                             }
+
+                            // Wait for non-resumable hardware blockers (voice chat, video/audio recording,
+                            // firmware flash, USB serial/ECM, ARCore SLAM). External Linux CLI agent turns
+                            // survive the restart via MCP proxy retry + active run persistence and do NOT block!
+                            var blockers = app.toolRegistry.collectUpdateBlockers()
+                            while (blockers.isNotEmpty() && !app.appUpdater.isForceInterruptRequested()) {
+                                if (app.appUpdater.getState().phase == "idle") return@launch
+                                app.appUpdater.setState(
+                                    jp.espresso3389.methings.update.OtaProgressState(
+                                        phase = "waiting_blockers",
+                                        targetVersion = targetVer,
+                                        downloadedBytes = check.manifest.sizeBytes,
+                                        totalBytes = check.manifest.sizeBytes,
+                                        percent = 100,
+                                        detail = blockers.joinToString(", ") { it.label },
+                                        blockers = blockers,
+                                    )
+                                )
+                                kotlinx.coroutines.delay(400L)
+                                if (app.appUpdater.getState().phase == "idle") return@launch
+                                blockers = app.toolRegistry.collectUpdateBlockers()
+                            }
+                            if (blockers.isNotEmpty() && app.appUpdater.isForceInterruptRequested()) {
+                                app.toolRegistry.forceStopInterruptibleUpdateBlockers()
+                                kotlinx.coroutines.delay(250L)
+                            }
+                            app.appUpdater.clearForceInterruptRequested()
+                            if (app.appUpdater.getState().phase == "idle") return@launch
+                            app.agentRunner.flushStateForRestart()
+
                             if (app.toolRegistry.localAdbController.isReady()) {
                                 app.appUpdater.setState(
                                     jp.espresso3389.methings.update.OtaProgressState(
@@ -1180,6 +1216,11 @@ class DebugBridgeServer(
                             .put("state", app.appUpdater.getStatusJson())
                             .toString()
                     }
+                }
+
+                method == "POST" && path == "/ui/app_update/force_install" -> {
+                    app.appUpdater.requestForceInterruptBlockers()
+                    200 to JSONObject().put("ok", true).put("state", app.appUpdater.getStatusJson()).toString()
                 }
 
                 method == "POST" && path == "/ui/app_update/reset" -> {

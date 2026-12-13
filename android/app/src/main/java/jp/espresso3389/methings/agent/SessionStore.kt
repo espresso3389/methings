@@ -17,6 +17,16 @@ data class ChatSessionSummary(
     val lastModel: String?,
 )
 
+data class ActiveRunSnapshot(
+    val runId: String,
+    val sessionId: String,
+    val cliId: String,
+    val senderLabel: String,
+    val streamEntryId: Long? = null,
+    val emittedAssistant: Boolean = false,
+    val startedAtMs: Long = System.currentTimeMillis(),
+)
+
 data class ChatSessionData(
     val id: String = UUID.randomUUID().toString().take(8),
     val title: String = "New Chat",
@@ -44,6 +54,9 @@ class SessionStore internal constructor(
     )
 
     companion object {
+        private const val ACTIVE_RUN_FILE = "active_run.state"
+        const val ACTIVE_RUN_TTL_MS = 15L * 60L * 1000L
+
         fun serializeSession(session: ChatSessionData): String {
             val root = JSONObject().apply {
                 put("schema", "methings.session.v1")
@@ -297,6 +310,64 @@ class SessionStore internal constructor(
             .copy(updatedAtMs = System.currentTimeMillis())
         saveSession(imported)
         return imported
+    }
+
+    private val activeRunFile: File get() = File(dir, ACTIVE_RUN_FILE)
+
+    @Synchronized
+    fun saveActiveRun(snapshot: ActiveRunSnapshot) {
+        val obj = JSONObject().apply {
+            put("runId", snapshot.runId)
+            put("sessionId", snapshot.sessionId)
+            put("cliId", snapshot.cliId)
+            put("senderLabel", snapshot.senderLabel)
+            if (snapshot.streamEntryId != null) put("streamEntryId", snapshot.streamEntryId)
+            put("emittedAssistant", snapshot.emittedAssistant)
+            put("startedAtMs", snapshot.startedAtMs)
+        }
+        val f = activeRunFile
+        val tmp = File(dir, "${f.name}.tmp")
+        try {
+            tmp.outputStream().use {
+                it.write(obj.toString().toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Synchronized
+    fun loadActiveRun(maxAgeMs: Long = ACTIVE_RUN_TTL_MS, nowMs: Long = System.currentTimeMillis()): ActiveRunSnapshot? {
+        val f = activeRunFile
+        if (!f.exists()) return null
+        val snap = runCatching {
+            val obj = JSONObject(f.readText(Charsets.UTF_8))
+            val runId = obj.optString("runId", "").trim()
+            val sessionId = obj.optString("sessionId", "").trim()
+            val cliId = obj.optString("cliId", "").trim()
+            if (runId.isEmpty() || sessionId.isEmpty()) return@runCatching null
+            ActiveRunSnapshot(
+                runId = runId,
+                sessionId = sessionId,
+                cliId = cliId,
+                senderLabel = obj.optString("senderLabel", "Assistant").ifBlank { "Assistant" },
+                streamEntryId = if (obj.has("streamEntryId") && !obj.isNull("streamEntryId")) obj.optLong("streamEntryId") else null,
+                emittedAssistant = obj.optBoolean("emittedAssistant", false),
+                startedAtMs = obj.optLong("startedAtMs", 0L),
+            )
+        }.getOrNull()
+        if (snap == null || snap.startedAtMs <= 0L || (nowMs - snap.startedAtMs) > maxAgeMs) {
+            runCatching { f.delete() }
+            return null
+        }
+        return snap
+    }
+
+    @Synchronized
+    fun clearActiveRun() {
+        runCatching { activeRunFile.delete() }
     }
 
     private fun fileFor(id: String): File {

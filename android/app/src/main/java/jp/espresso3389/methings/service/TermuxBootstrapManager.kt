@@ -423,7 +423,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                     (!j.optBoolean("pty_support", false) ||
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
                         j.optInt("me_cli_version", 0) < 2 ||
-                        !j.optBoolean("fs_proxy_support", false))
+                        !j.optBoolean("fs_proxy_support", false) ||
+                        !j.optBoolean("proxy_retry_support", false))
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -592,6 +593,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             val pyB64 = android.util.Base64.encodeToString(pySrc.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
             val script = """
                 python3 -c 'import base64,os; p=os.path.expanduser("~/.methings/runner.py"); open(p,"wb").write(base64.b64decode("$pyB64")); os.chmod(p,0o700)'
+                if [ -f /etc/systemd/system/methings-runner.service ] && ! grep -q '^KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null; then
+                  sudo -n sed -i '/^Restart=/i KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null && sudo -n systemctl daemon-reload 2>/dev/null || true
+                fi
                 (sleep 0.3; sudo -n systemctl restart methings-runner 2>/dev/null || (pkill -f '.methings/runner.py' 2>/dev/null; sleep 0.3; set -a; . ~/.methings/runner.env; set +a; nohup python3 ~/.methings/runner.py >/tmp/methings_runner.log 2>&1 &)) </dev/null >/dev/null 2>&1 &
             """.trimIndent()
             val payload = JSONObject().put("script", script).put("log_name", "pty_upgrade.log").toString()
@@ -599,7 +603,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 2") && hb.contains("\"fs_proxy_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 2") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true")) {
                     return true
                 }
             }
@@ -716,6 +720,28 @@ def _pump(src, dst):
         except Exception:
             pass
 
+PROXY_RETRY_DEADLINE_S = 35.0
+PROXY_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+
+def _parse_http_headers(head_bytes):
+    content_length = None
+    is_chunked = False
+    expect_100 = False
+    lines = head_bytes.split(b"\r\n")
+    method = lines[0].split(b" ", 1)[0].upper() if lines else b""
+    for line in lines[1:]:
+        low = line.lower()
+        if low.startswith(b"content-length:"):
+            try:
+                content_length = int(line.split(b":", 1)[1].strip())
+            except Exception:
+                content_length = None
+        elif low.startswith(b"transfer-encoding:") and b"chunked" in low:
+            is_chunked = True
+        elif low.startswith(b"expect:") and b"100-continue" in low:
+            expect_100 = True
+    return method, content_length, is_chunked, expect_100
+
 def handle_proxy_client(cli_sock):
     up = None
     try:
@@ -729,17 +755,50 @@ def handle_proxy_client(cli_sock):
         if not buf:
             return
         idx = buf.find(b"\r\n\r\n")
-        if idx != -1 and TOKEN:
+        full_buffered = False
+        if idx != -1:
             head = buf[:idx]
             rest = buf[idx + 4:]
-            if b"\r\nauthorization:" not in head.lower():
+            method, content_length, is_chunked, expect_100 = _parse_http_headers(head)
+            if not is_chunked and not expect_100:
+                if content_length is not None and 0 <= content_length <= PROXY_MAX_BUFFER_BYTES:
+                    while len(rest) < content_length:
+                        chunk = cli_sock.recv(min(16384, content_length - len(rest)))
+                        if not chunk:
+                            break
+                        rest += chunk
+                    full_buffered = len(rest) >= content_length
+                elif content_length is None and method in (b"GET", b"HEAD", b"DELETE", b"OPTIONS"):
+                    full_buffered = True
+            if TOKEN and b"\r\nauthorization:" not in head.lower():
                 head = head + ("\r\nAuthorization: Bearer " + TOKEN).encode("utf-8")
             buf = head + b"\r\n\r\n" + rest
-        gw = get_host_gw()
-        up = socket.create_connection((gw, HOST_PORT), timeout=10.0)
         cli_sock.settimeout(None)
-        up.settimeout(None)
-        up.sendall(buf)
+        deadline = time.monotonic() + PROXY_RETRY_DEADLINE_S
+        first_resp = None
+        while True:
+            gw = get_host_gw()
+            try:
+                up = socket.create_connection((gw, HOST_PORT), timeout=3.0)
+                up.settimeout(None)
+                up.sendall(buf)
+                if full_buffered:
+                    first_resp = up.recv(16384)
+                    if not first_resp:
+                        raise ConnectionResetError("upstream closed before response")
+                break
+            except Exception:
+                if up:
+                    try:
+                        up.close()
+                    except Exception:
+                        pass
+                    up = None
+                if time.monotonic() >= deadline:
+                    return
+                time.sleep(0.25)
+        if first_resp:
+            cli_sock.sendall(first_resp)
         t1 = threading.Thread(target=_pump, args=(cli_sock, up), daemon=True)
         t2 = threading.Thread(target=_pump, args=(up, cli_sock), daemon=True)
         t1.start()
@@ -952,6 +1011,7 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "pty_support": True,
                 "me_cli_version": ME_CLI_VERSION,
                 "fs_proxy_support": True,
+                "proxy_retry_support": True,
             })
         if parsed.path == "/fs/list":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1260,6 +1320,7 @@ User=${'$'}USER_NAME
 Environment=HOME=${'$'}HOME_DIR
 EnvironmentFile=${'$'}HOME_DIR/.methings/runner.env
 ExecStart=/usr/bin/python3 ${'$'}HOME_DIR/.methings/runner.py
+KillMode=process
 Restart=always
 RestartSec=2
 
@@ -1663,7 +1724,7 @@ PY
               rm -f "${'$'}HOME/workspace/CLAUDE.md"
             fi
             $ensureCliMcp
-            curl -fsSL "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
+            curl -fsSL --retry 15 --retry-delay 1 --retry-all-errors --connect-timeout 3 "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
             rm -f /tmp/methings_prompt_${safeRunId}.txt /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_${safeRunId}.pipe
             mkfifo /tmp/methings_chat_${safeRunId}.pipe
@@ -1676,7 +1737,7 @@ PY
             while IFS= read -r LINE; do
               case "${'$'}LINE" in
                 \{*)
-                  curl -sS -X POST "$eventEndpoint" -H 'Content-Type: application/json' --data-binary "${'$'}LINE" >/dev/null 2>&1 || true
+                  curl -sS --retry 30 --retry-delay 1 --retry-all-errors --connect-timeout 3 --max-time 45 -X POST "$eventEndpoint" -H 'Content-Type: application/json' --data-binary "${'$'}LINE" >/dev/null 2>&1 || true
                   ;;
               esac
             done < /tmp/methings_chat_${safeRunId}.pipe
@@ -1684,7 +1745,7 @@ PY
             RC=${'$'}(cat /tmp/methings_chat_${safeRunId}.rc 2>/dev/null || echo 0)
             ERR_TAIL=${'$'}(tail -n 3 /tmp/methings_chat_${safeRunId}.err 2>/dev/null | tr '\r\n' ' ' | tr '"' "'" | cut -c1-220)
             rm -f /tmp/methings_chat_${safeRunId}.pipe /tmp/methings_chat_${safeRunId}.rc /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_active.pid
-            curl -sS -X POST "$eventEndpoint" -H 'Content-Type: application/json' \
+            curl -sS --retry 30 --retry-delay 1 --retry-all-errors --connect-timeout 3 --max-time 45 -X POST "$eventEndpoint" -H 'Content-Type: application/json' \
               -d "{\"_methings_done\":true,\"rc\":${'$'}RC,\"stderr_tail\":\"${'$'}ERR_TAIL\"}" >/dev/null 2>&1 || true
         """.trimIndent()
         return runLinuxBash(

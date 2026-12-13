@@ -61,6 +61,8 @@ class AgentRunner(
     private var claudePartial = false
     private val toolTimes = CliToolTimes()
     private var activeRunId: String? = null
+    private var activeRunCliId: String? = null
+    private var activeRunStartedAtMs: Long = 0L
     private var activeStreamEntryId: Long? = null
     private var activeRunEmittedAssistant: Boolean = false
     private var activeRunSenderLabel: String = "Assistant"
@@ -90,7 +92,8 @@ class AgentRunner(
     }
 
     private fun restoreOrInitSession() {
-        val lastId = sessionStore.getLastActiveSessionId()
+        val activeRun = sessionStore.loadActiveRun()
+        val lastId = activeRun?.sessionId ?: sessionStore.getLastActiveSessionId()
         val summaries = sessionStore.listSummaries()
         val toLoad = when {
             lastId != null -> sessionStore.loadSession(lastId)
@@ -103,6 +106,18 @@ class AgentRunner(
             val fresh = ChatSessionData()
             sessionStore.saveSession(fresh)
             applySession(fresh)
+        }
+        if (activeRun != null && _activeSessionId.value == activeRun.sessionId) {
+            activeRunId = activeRun.runId
+            activeRunCliId = activeRun.cliId.ifBlank { activeSessionCliId }
+            activeRunSenderLabel = activeRun.senderLabel
+            activeStreamEntryId = activeRun.streamEntryId
+            activeRunEmittedAssistant = activeRun.emittedAssistant
+            activeRunStartedAtMs = activeRun.startedAtMs
+            _isRunning.value = true
+            _statusText.value = "${activeRun.senderLabel} 継続中..."
+        } else if (activeRun != null) {
+            sessionStore.clearActiveRun()
         }
         refreshSessionList()
     }
@@ -162,7 +177,34 @@ class AgentRunner(
             lastModel = savedModel,
         )
         sessionStore.saveSession(data)
+        if (activeRunId != null) {
+            persistActiveRunSnapshot()
+        }
         refreshSessionList()
+    }
+
+    private fun persistActiveRunSnapshot() {
+        val rid = activeRunId ?: return
+        val sid = _activeSessionId.value.ifBlank { return }
+        sessionStore.saveActiveRun(
+            ActiveRunSnapshot(
+                runId = rid,
+                sessionId = sid,
+                cliId = activeRunCliId.orEmpty(),
+                senderLabel = activeRunSenderLabel,
+                streamEntryId = activeStreamEntryId,
+                emittedAssistant = activeRunEmittedAssistant,
+                startedAtMs = activeRunStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            )
+        )
+    }
+
+    @Synchronized
+    fun flushStateForRestart() {
+        persistActiveSession()
+        if (activeRunId != null) {
+            persistActiveRunSnapshot()
+        }
     }
 
     private fun refreshSessionList() {
@@ -505,11 +547,14 @@ class AgentRunner(
             claudePartial = false
             toolTimes.clear()
             activeRunId = runId
+            activeRunCliId = chosenCli.id
+            activeRunStartedAtMs = System.currentTimeMillis()
             activeStreamEntryId = null
             activeRunEmittedAssistant = false
             activeRunSenderLabel = senderTag
             _isRunning.value = true
             _statusText.value = "${chosenCli.displayName} 実行中..."
+            persistActiveRunSnapshot()
 
             val existingCliSession = cliSessionIds[chosenCli.id]
             val taggedInput = "[From: $normalizedSender]\n$llmText"
@@ -531,7 +576,10 @@ class AgentRunner(
             )
             if (res.isFailure) {
                 activeRunId = null
+                activeRunCliId = null
+                activeRunStartedAtMs = 0L
                 activeStreamEntryId = null
+                sessionStore.clearActiveRun()
                 _isRunning.value = false
                 _statusText.value = "Idle"
                 appendEntry(
@@ -659,7 +707,10 @@ class AgentRunner(
         toolTimes.clear()
         val hadCliRun = activeRunId != null
         activeRunId = null
+        activeRunCliId = null
+        activeRunStartedAtMs = 0L
         activeStreamEntryId = null
+        sessionStore.clearActiveRun()
         if (hadCliRun) {
             termuxBootstrap?.cancelCliChatTurn()
             scope.launch { toolRegistry.emergencyStopHardware(stopSlam = stopSlam) }
@@ -703,7 +754,10 @@ class AgentRunner(
                 voiceStream?.close(if (rc == 0) null else IllegalStateException("agent_error"))
                 voiceStream = null
                 activeRunId = null
+                activeRunCliId = null
+                activeRunStartedAtMs = 0L
                 activeStreamEntryId = null
+                sessionStore.clearActiveRun()
                 _isRunning.value = false
                 _statusText.value = "Idle"
                 persistActiveSession()

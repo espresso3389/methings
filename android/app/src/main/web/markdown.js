@@ -176,12 +176,23 @@
         if (inOl) { html += '</ol>'; inOl = false; }
         if (!inUl) { html += '<ul>'; inUl = true; }
         html += `<li>${inline(line.replace(/^\s*[-*•]\s+/, ''))}</li>`;
-      } else if (/^\s*\d+\.\s+(.+)/.test(line)) {
+      } else if (/^\s*(\d+)\.\s+(.+)/.test(line)) {
+        const m = line.match(/^\s*(\d+)\.\s+(.+)/);
+        const num = parseInt(m[1], 10);
         if (inUl) { html += '</ul>'; inUl = false; }
-        if (!inOl) { html += '<ol>'; inOl = true; }
-        html += `<li>${inline(line.replace(/^\s*\d+\.\s+/, ''))}</li>`;
+        if (!inOl) {
+          html += num > 1 ? `<ol start="${num}">` : '<ol>';
+          inOl = true;
+        }
+        html += `<li>${inline(m[2])}</li>`;
       } else if (line.trim() === '') {
-        closeLists();
+        // Keep loose lists open across blank lines when followed by the same list kind
+        let next = li + 1;
+        while (next < lines.length && lines[next].trim() === '') next++;
+        const nextLine = next < lines.length ? lines[next] : '';
+        const keepOl = inOl && /^\s*\d+\.\s+/.test(nextLine);
+        const keepUl = inUl && /^\s*[-*•]\s+/.test(nextLine);
+        if (!keepOl && !keepUl) closeLists();
       } else {
         closeLists();
         html += `<p>${inline(line)}</p>`;

@@ -33,8 +33,20 @@ data class UpdateCheckResult(
     val hasUpdate: Boolean,
 )
 
+data class UpdateBlocker(
+    val id: String,
+    val label: String,
+    val detail: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("label", label)
+        if (detail.isNotBlank()) put("detail", detail)
+    }
+}
+
 data class OtaProgressState(
-    val phase: String = "idle", // idle | checking | downloading | verifying | installing | restarting | error
+    val phase: String = "idle", // idle | checking | downloading | verifying | waiting_blockers | installing | restarting | error
     val targetVersion: String = "",
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
@@ -42,7 +54,14 @@ data class OtaProgressState(
     val detail: String = "",
     val method: String = "",
     val error: String = "",
-)
+    val blockers: List<UpdateBlocker> = emptyList(),
+) {
+    fun isBusy(): Boolean = phase in BUSY_PHASES
+
+    companion object {
+        private val BUSY_PHASES = setOf("checking", "downloading", "verifying", "waiting_blockers", "installing", "restarting")
+    }
+}
 
 class AppUpdater(private val context: Context) {
 
@@ -58,9 +77,22 @@ class AppUpdater(private val context: Context) {
     @Volatile
     private var lastCheckMs: Long = 0L
 
+    @Volatile
+    private var forceInterruptBlockers: Boolean = false
+
     fun getState(): OtaProgressState = otaState
 
-    fun isBusy(): Boolean = otaState.phase in setOf("checking", "downloading", "verifying", "installing", "restarting")
+    fun isBusy(): Boolean = otaState.isBusy()
+
+    fun requestForceInterruptBlockers() {
+        forceInterruptBlockers = true
+    }
+
+    fun isForceInterruptRequested(): Boolean = forceInterruptBlockers
+
+    fun clearForceInterruptRequested() {
+        forceInterruptBlockers = false
+    }
 
     fun setState(next: OtaProgressState) {
         otaState = next
@@ -73,6 +105,7 @@ class AppUpdater(private val context: Context) {
     fun getLastDownloadedApk(): File? = lastDownloadedApk?.takeIf { it.exists() && it.length() > 0L }
 
     fun resetState() {
+        forceInterruptBlockers = false
         otaState = OtaProgressState()
     }
 
@@ -101,6 +134,9 @@ class AppUpdater(private val context: Context) {
             put("latest_version_code", latest?.manifest?.versionCode ?: 0)
             put("notes", latest?.manifest?.notes ?: "")
             put("last_checked_ms", lastCheckMs)
+            put("blockers", org.json.JSONArray().apply {
+                for (b in s.blockers) put(b.toJson())
+            })
         }
     }
 

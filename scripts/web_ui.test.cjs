@@ -594,3 +594,99 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
   assert.deepEqual(errors, []);
 });
+
+test('markdown ordered lists preserve numbering across blank lines, sub-bullets, and code blocks', async t => {
+  const state = {
+    status: { active_session_id: 'md1', running: false }, permissions: {},
+    termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+  };
+  const md = [
+    '1. First item',
+    '',
+    '2. Second item',
+    '   - nested note',
+    '3. Third item',
+    '```sh',
+    'echo hi',
+    '```',
+    '4. Fourth item',
+  ].join('\n');
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => {};
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async (url) => {
+        if (url === '/ui/state') return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'md1', entries: [{ role: 'ASSISTANT', id: 1, text: md }] }) };
+        if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'md1', title: 'MD', active: true }] }) };
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const ols = [...dom.window.document.querySelectorAll('#chatList .md ol')];
+  assert.equal(ols.length, 3);
+  assert.equal(ols[0].querySelectorAll('li').length, 2);
+  assert.equal(ols[0].getAttribute('start'), null);
+  assert.equal(ols[1].getAttribute('start'), '3');
+  assert.equal(ols[2].getAttribute('start'), '4');
+});
+
+test('OTA waiting_blockers UI displays active hardware blockers and triggers force interrupt', async t => {
+  const calls = [];
+  const state = {
+    status: { active_session_id: 'ota1', running: true, app_version: '2.0.0-alpha237' },
+    permissions: {},
+    adb: { paired: true, connected: true, enabled: true, ready: true },
+    app_update: {
+      phase: 'waiting_blockers',
+      busy: true,
+      has_update: true,
+      target_version: '2.0.0-alpha238',
+      latest_version: '2.0.0-alpha238',
+      percent: 100,
+      detail: 'Video Recording',
+      blockers: [{ id: 'camera_record_video', label: 'Video Recording', detail: 'camera_record_video' }],
+    },
+    termux: { selected_cli: 'antigravity', authenticated_clis: ['antigravity'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => {};
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        calls.push({ url, method: opts?.method || 'GET' });
+        if (url === '/ui/state') return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'ota1', entries: [] }) };
+        if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'ota1', title: 'OTA', active: true }] }) };
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+  // Open Settings tab and verify OTA blocker card + force interrupt button
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  assert.match(doc.getElementById('settingsContent').textContent, /Video Recording/);
+  const forceBtn = doc.getElementById('btnAppUpdForceInterrupt');
+  assert.ok(forceBtn, 'Settings OTA card should render Force Interrupt button');
+  forceBtn.click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/app_update/force_install' && c.method === 'POST'));
+  // Open top Quick Updates modal and verify blocker list + cancel button
+  doc.getElementById('btnTopUpdate').click();
+  await tick();
+  assert.match(doc.getElementById('modalBox').textContent, /Video Recording/);
+  const cancelBtn = doc.getElementById('qUpdCancelWait');
+  assert.ok(cancelBtn, 'Quick Updates modal should render Cancel button while waiting');
+  cancelBtn.click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/app_update/reset' && c.method === 'POST'));
+});

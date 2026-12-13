@@ -29,6 +29,8 @@
     let rowsHtml = '';
     if (appHasUpdate || appBusy || appErr) {
       const targetV = au.target_version || au.latest_version || '';
+      const isWaiting = au.phase === 'waiting_blockers';
+      const blockers = Array.isArray(au.blockers) ? au.blockers : [];
       rowsHtml += `
         <div style="padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-raised);display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
@@ -36,12 +38,24 @@
               <div style="font-weight:700;font-size:13.5px">me.things App</div>
               <div class="muted" style="font-size:12px">v${esc(curVer)}${targetV ? ` → v${esc(targetV)}` : ''}</div>
             </div>
-            ${appBusy
+            ${isWaiting
+              ? `<span class="pill warn">${esc(tr('ota_pill_waiting'))}</span>`
+              : appBusy
               ? `<strong style="color:var(--cyan);font-size:12.5px">${Number(au.percent || 0)}%</strong>`
               : `<button class="btn emerald" style="padding:6px 12px;font-size:12px" id="qUpdAppBtn">${esc(tr('update_now_btn'))}</button>`}
           </div>
           ${au.notes && !appBusy ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(au.notes)}</div>` : ''}
-          ${appBusy ? `
+          ${isWaiting ? `
+            <div style="font-size:11.5px;color:var(--amber);font-weight:600">${esc(tr('ota_msg_waiting_blockers'))}</div>
+            <div style="padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);display:flex;flex-direction:column;gap:3px">
+              ${blockers.map((b) => `<div style="font-size:12px">• <strong>${esc(b.label || b.id || '')}</strong>${b.detail ? ` <span class="muted" style="font-size:11px">(${esc(b.detail)})</span>` : ''}</div>`).join('')}
+              <div class="muted" style="font-size:11px;line-height:1.4;margin-top:2px">${esc(tr('ota_waiting_hint'))}</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn outline" style="font-size:11.5px;padding:6px 10px" id="qUpdCancelWait">${esc(tr('ota_btn_reset'))}</button>
+              <button class="btn amber grow" style="font-size:11.5px;padding:6px 10px" id="qUpdForceInterrupt">${esc(tr('ota_force_interrupt_btn'))}</button>
+            </div>
+          ` : appBusy ? `
             <div class="muted" style="font-size:11.5px;color:var(--cyan)">${esc(au.detail || au.phase || tr('processing'))}</div>
             <div class="progress-bar"><div class="progress-fill" style="width:${Number(au.percent || 0)}%"></div></div>
           ` : ''}
@@ -102,6 +116,16 @@
     $('qUpdClose')?.addEventListener('click', closeModal);
     $('qUpdAppBtn')?.addEventListener('click', async () => {
       await installAppFromUi().catch(() => {});
+      pollOnce();
+    });
+    $('qUpdForceInterrupt')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api('/ui/app_update/force_install', { method: 'POST', body: '{}' }).catch(() => {});
+      pollOnce();
+    });
+    $('qUpdCancelWait')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api('/ui/app_update/reset', { method: 'POST', body: '{}' }).catch(() => {});
       pollOnce();
     });
     $('qUpdCheckNow')?.addEventListener('click', async (ev) => {

@@ -91,6 +91,56 @@ class ToolRegistry(
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
     @Volatile var appActionHandler: ((action: String, args: JSONObject) -> JSONObject)? = null
     private val appUpdater = AppUpdater(context)
+    private val inFlightTools = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+
+    /**
+     * Collects non-resumable on-device hardware operations that cannot survive an APK restart.
+     * External Linux CLI agent turns (Antigravity / Claude / Codex) intentionally do NOT block updates
+     * because they run outside the Android app process and reconnect after restart.
+     */
+    fun collectUpdateBlockers(): List<jp.espresso3389.methings.update.UpdateBlocker> {
+        val out = mutableListOf<jp.espresso3389.methings.update.UpdateBlocker>()
+        fun count(name: String) = inFlightTools[name]?.get() ?: 0
+
+        if (voice.chatActive) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("voice_chat", "Voice Chat", "Active voice conversation")
+        }
+        if (count("camera_record_video") > 0) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("camera_record_video", "Video Recording", "Camera video capture in progress")
+        }
+        if (count("audio_record") > 0) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("audio_record", "Audio Recording", "Microphone recording in progress")
+        }
+        if (count("usb_rp2_flash_uf2") > 0) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("usb_rp2_flash_uf2", "Firmware Flashing", "RP2040/RP2350 UF2 flash in progress")
+        }
+        if (usbSerial.isOpen || usbSerialBridge.isRunning) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("usb_serial", "USB Serial", "Serial / RFC2217 connection open")
+        }
+        if (usbEcmBridge.state.value.running) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("usb_ecm", "USB Ethernet (VPN)", "CDC-ECM network bridge active")
+        }
+        if (arCoreSlam.isRunning) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("slam", "ARCore SLAM", "Live SLAM mapping session")
+        }
+        val activeIo = listOf("motor_pid_drive", "mpy_exec", "serial_write", "ble_connect", "ble_write", "ble_read")
+            .filter { count(it) > 0 }
+        if (activeIo.isNotEmpty()) {
+            out += jp.espresso3389.methings.update.UpdateBlocker("hardware_io", "Hardware I/O", activeIo.joinToString(", "))
+        }
+        return out
+    }
+
+    /**
+     * Gracefully terminates interruptible hardware sessions when the user explicitly forces an OTA update.
+     */
+    fun forceStopInterruptibleUpdateBlockers() {
+        runCatching { if (voice.chatActive) voice.stopFromUi() }
+        runCatching { if (arCoreSlam.isRunning) arCoreSlam.stop() }
+        runCatching { if (usbSerialBridge.isRunning) usbSerialBridge.stop() }
+        runCatching { if (usbSerial.isOpen) usbSerial.close() }
+        runCatching { if (usbEcmBridge.state.value.running) usbEcmBridge.stop("force_ota_update") }
+    }
 
     init {
         seedDefaultJsLibs()
@@ -1368,7 +1418,13 @@ class ToolRegistry(
 
     suspend fun execute(call: ToolCall): ToolResult {
         val start = android.os.SystemClock.elapsedRealtime()
-        val result = dispatch(call)
+        val counter = inFlightTools.computeIfAbsent(call.name) { java.util.concurrent.atomic.AtomicInteger(0) }
+        counter.incrementAndGet()
+        val result = try {
+            dispatch(call)
+        } finally {
+            counter.decrementAndGet()
+        }
         return result.copy(durationMs = android.os.SystemClock.elapsedRealtime() - start)
     }
 
