@@ -937,4 +937,9 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   doc.querySelector('[data-peer-remove="d_fold8"]').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/remove' && c.body?.id === 'd_fold8'));
+
+  // Unified circular refresh buttons on both External CLI Harness and App OTA cards, and no disabled Up-to-Date button when latest
+  assert.ok(doc.getElementById('tCheckUpd')?.classList.contains('refresh-circle-btn'));
+  assert.ok(doc.getElementById('btnAppUpdCheck')?.classList.contains('refresh-circle-btn'));
+  assert.equal(doc.getElementById('btnAppUpdInstall'), null);
 });
