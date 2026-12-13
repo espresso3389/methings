@@ -192,8 +192,10 @@
       const kind = isAudio ? 'audio' : (isVideo ? 'video' : 'file');
       const icon = isAudio ? '🎵' : (isVideo ? '🎬' : '📎');
       const sz = file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-      pendingAttachment = { name: fname, file, mime: mime || 'application/octet-stream', kind, size: file.size };
-      $('attachName').textContent = `${icon} ${fname} (${sz})`;
+      const label = `${icon} ${fname} (${sz})`;
+      pendingAttachment = { name: fname, label, file, mime: mime || 'application/octet-stream', kind, size: file.size };
+      $('attachName').textContent = label;
+      $('attachPreview').classList.remove('uploading');
       $('attachPreview').classList.add('visible'); syncComposerHasDraft();
     };
     if (isImage) {
@@ -293,8 +295,38 @@
       attachFile(files[0]);
     }
   });
+  function formatUploadSize(bytes) {
+    if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  function setAttachUploadUi(active, sentBytes = 0, totalBytes = 0, indeterminate = false) {
+    const box = $('attachPreview');
+    const pctEl = $('attachPct');
+    const prog = $('attachProg');
+    const fill = $('attachProgFill');
+    if (!box) return;
+    if (!active) {
+      box.classList.remove('uploading');
+      if (pctEl) pctEl.textContent = '';
+      if (prog) prog.classList.remove('indeterminate');
+      if (fill) fill.style.width = '0%';
+      return;
+    }
+    box.classList.add('uploading');
+    if (indeterminate || totalBytes <= 0) {
+      if (pctEl) pctEl.textContent = totalBytes > 0 ? formatUploadSize(totalBytes) : '';
+      if (prog) prog.classList.add('indeterminate');
+      if (fill) fill.style.width = '';
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Math.round((sentBytes / totalBytes) * 100)));
+    if (pctEl) pctEl.textContent = `${formatUploadSize(sentBytes)} / ${formatUploadSize(totalBytes)} · ${pct}%`;
+    if (prog) prog.classList.remove('indeterminate');
+    if (fill) fill.style.width = `${Math.max(4, pct)}%`;
+  }
   $('btnClearAttach').addEventListener('click', () => {
     pendingAttachment = null;
+    setAttachUploadUi(false);
     $('attachPreview').classList.remove('visible'); syncComposerHasDraft();
   });
 
@@ -337,9 +369,10 @@
         if (window.__mtE2eeRemote && rawBytes.byteLength > CHUNK_BYTES) {
           const totalChunks = Math.ceil(rawBytes.byteLength / CHUNK_BYTES);
           const uploadId = `u${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+          setAttachUploadUi(true, 0, rawBytes.byteLength, false);
           for (let i = 0; i < totalChunks; i++) {
-            $('attachName').textContent = `${tr('uploading', { name: att.name })} (${i + 1}/${totalChunks})`;
-            const slice = rawBytes.subarray(i * CHUNK_BYTES, Math.min(rawBytes.byteLength, (i + 1) * CHUNK_BYTES));
+            const end = Math.min(rawBytes.byteLength, (i + 1) * CHUNK_BYTES);
+            const slice = rawBytes.subarray(i * CHUNK_BYTES, end);
             const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${i}&total_chunks=${totalChunks}`;
             const upRes = await fetch(upUrl, {
               method: 'POST',
@@ -348,8 +381,10 @@
             });
             upJson = await upRes.json();
             if (!upJson.ok) throw new Error('upload');
+            setAttachUploadUi(true, end, rawBytes.byteLength, false);
           }
         } else {
+          setAttachUploadUi(true, 0, rawBytes.byteLength, true);
           const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}`;
           const upRes = await fetch(upUrl, {
             method: 'POST',
@@ -358,6 +393,7 @@
           });
           upJson = await upRes.json();
           if (!upJson.ok) throw new Error('upload');
+          setAttachUploadUi(true, rawBytes.byteLength, rawBytes.byteLength, false);
         }
         const meta = {
           url: upJson.url,
@@ -382,7 +418,8 @@
       }
       pollOnce();
     } catch (err) {
-      if (attachment && pendingAttachment === attachment) $('attachName').textContent = attachment.name;
+      setAttachUploadUi(false);
+      if (attachment && pendingAttachment === attachment) $('attachName').textContent = attachment.label || attachment.name;
       const notice = $('chatNotice');
       notice.textContent = failureText(err) + ' ';
       if (sid === draftId && !captureNow && !opts.retry && overrideText == null) {

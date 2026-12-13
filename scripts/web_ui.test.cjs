@@ -714,7 +714,14 @@ test('chat composer accepts dropped binary files and uploads Uint8Array chunks o
         if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'drop1', title: 'Drop', active: true }] }) };
         if (url.startsWith('/ui/upload?')) {
           assert.ok(ArrayBuffer.isView(opts?.body), 'upload body must be an ArrayBufferView (Uint8Array), not a cross-realm File');
-          uploads.push({ url, bytes: Buffer.from(opts.body.buffer, opts.body.byteOffset, opts.body.byteLength) });
+          const pctText = w.document.getElementById('attachPct')?.textContent || '';
+          const uploadingActive = w.document.getElementById('attachPreview')?.classList.contains('uploading');
+          uploads.push({
+            url,
+            pctText,
+            uploadingActive,
+            bytes: Buffer.from(opts.body.buffer, opts.body.byteOffset, opts.body.byteLength),
+          });
           const u = new URL(url, 'http://127.0.0.1:33390');
           const idx = Number(u.searchParams.get('chunk_index') || 0);
           const total = Number(u.searchParams.get('total_chunks') || 1);
@@ -773,6 +780,9 @@ test('chat composer accepts dropped binary files and uploads Uint8Array chunks o
   await tick();
 
   assert.equal(uploads.length, 2, '500 KB file over E2EE relay should split into 2 chunks');
+  assert.equal(uploads[0].uploadingActive, true);
+  assert.match(uploads[0].pctText, /0 KB \/ 500 KB · 0%/);
+  assert.match(uploads[1].pctText, /384 KB \/ 500 KB · 77%/);
   assert.match(uploads[0].url, /chunk_index=0&total_chunks=2/);
   assert.match(uploads[1].url, /chunk_index=1&total_chunks=2/);
   const combined = Buffer.concat(uploads.map((u) => u.bytes));
