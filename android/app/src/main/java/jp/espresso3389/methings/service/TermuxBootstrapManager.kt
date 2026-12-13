@@ -235,6 +235,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         private const val KEY_SELECTED_MODEL_PREFIX = "selected_model_"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_cli_update_check_ms"
         private const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
+        private const val CLI_JOB_STALE_TIMEOUT_MS = 5L * 60L * 1000L // 5 minutes without progress
 
         private const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/termux/termux-app/releases/latest"
@@ -252,6 +253,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
     private val _status = MutableStateFlow(loadPersistedStatus())
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
+    @Volatile private var lastCliJobProgressMs: Long = 0L
     @Volatile private var avfProxyMigrationTriggered = false
     @Volatile private var avfRunnerAutoUpgradeTriggered = false
     @Volatile private var activeAvfProxyPort: Int = AVF_PROXY_PORT
@@ -1732,6 +1734,12 @@ PY
         val avfInstalled = isLinuxTerminalAvailable()
 
         val cur = _status.value
+        val staleJob = cur.installingCli != null &&
+            lastCliJobProgressMs > 0L &&
+            (System.currentTimeMillis() - lastCliJobProgressMs) > CLI_JOB_STALE_TIMEOUT_MS
+        if (staleJob) {
+            lastCliJobProgressMs = 0L
+        }
         val useTermuxPersisted = cur.backend == LinuxBackend.TERMUX
         val clis = if (useTermuxPersisted) {
             if (installed) {
@@ -1748,6 +1756,11 @@ PY
 
         val next = cur.copy(
             linuxTerminalInstalled = avfInstalled,
+            installingCli = if (staleJob) null else cur.installingCli,
+            runningJobLabel = if (staleJob) null else cur.runningJobLabel,
+            jobProgress = if (staleJob) 0 else cur.jobProgress,
+            updatingQueue = if (staleJob) emptyList() else cur.updatingQueue,
+            errorText = if (staleJob) "CLI アップデート/導入がタイムアウトしました（VM 再起動または中断）。再試行してください。" else cur.errorText,
             termuxInstalled = installed,
             termuxVersion = pkgInfo?.versionName,
             runCommandGranted = granted,
@@ -2046,6 +2059,7 @@ PY
         val err = json.optString("error", "").takeIf { it.isNotBlank() }
 
         if (err != null) {
+            lastCliJobProgressMs = 0L
             _status.value = _status.value.copy(
                 installingCli = null,
                 runningJobLabel = null,
@@ -2085,6 +2099,7 @@ PY
             }
             val remainingQueue = _status.value.updatingQueue.filterNot { it == matchedCli }
 
+            lastCliJobProgressMs = 0L
             _status.value = _status.value.copy(
                 externalAppsReady = true,
                 baseUbuntuReady = nextBase,
@@ -2106,6 +2121,7 @@ PY
         } else {
             prefs.edit().putBoolean(KEY_EXTERNAL_APPS_READY, true).apply()
             val matchedCli = CliHarness.entries.firstOrNull { it.id == cliId }
+            lastCliJobProgressMs = System.currentTimeMillis()
             _status.value = _status.value.copy(
                 externalAppsReady = true,
                 installingCli = matchedCli ?: _status.value.installingCli,
@@ -2127,6 +2143,7 @@ PY
     }
 
     fun cancelRunningJobState() {
+        lastCliJobProgressMs = 0L
         _status.value = _status.value.copy(
             installingCli = null,
             checkingUpdates = false,
@@ -2201,8 +2218,13 @@ PY
      */
     fun updateCli(cli: CliHarness): Result<Unit> {
         if (_status.value.installingCli != null) {
-            return Result.failure(IllegalStateException("Another CLI job is running"))
+            if (lastCliJobProgressMs > 0L && (System.currentTimeMillis() - lastCliJobProgressMs) > CLI_JOB_STALE_TIMEOUT_MS) {
+                cancelRunningJobState()
+            } else {
+                return Result.failure(IllegalStateException("Another CLI job is running"))
+            }
         }
+        lastCliJobProgressMs = System.currentTimeMillis()
         _status.value = _status.value.copy(
             installingCli = cli,
             runningJobLabel = "${cli.displayName} をアップデート中...",
@@ -2230,7 +2252,7 @@ PY
                   exit 0
                 fi
                 report 50 "Claude Code (v${'$'}CUR → v${'$'}LAT) を更新中..." false
-                ${'$'}SUDO npm install -g @anthropic-ai/claude-code@latest
+                ${'$'}SUDO npm install -g --no-audit --no-fund @anthropic-ai/claude-code@latest
             """.trimIndent()
             CliHarness.CODEX -> """
                 report 25 "最新バージョンを確認中..." false
@@ -2241,7 +2263,7 @@ PY
                   exit 0
                 fi
                 report 50 "OpenAI Codex (v${'$'}CUR → v${'$'}LAT) を更新中..." false
-                ${'$'}SUDO npm install -g --include=optional @openai/codex@latest
+                ${'$'}SUDO npm install -g --no-audit --no-fund --include=optional @openai/codex@latest
             """.trimIndent()
         }
         val inner = """
@@ -2463,6 +2485,7 @@ PY
         if (_status.value.installingCli != null) {
             return Result.failure(IllegalStateException("Another CLI installation is already running"))
         }
+        lastCliJobProgressMs = System.currentTimeMillis()
         _status.value = _status.value.copy(
             installingCli = cli,
             runningJobLabel = "${cli.displayName} を導入中...",

@@ -205,7 +205,10 @@
                     </button>` : ''}
                 </div>
               ` : ''}
-              ${isInstNow ? `<div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>` : ''}
+              ${isInstNow ? `
+                <div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>
+                <button class="btn outline full" style="margin-top:6px;font-size:12px;padding:6px 10px" id="tCancelJob">${esc(tr('cancel'))}</button>
+              ` : ''}
               ${isAuthNow ? (
                 t.auth_code_submitted ? `
                   <div style="margin-top:6px;padding:12px;border-radius:10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.35);display:flex;flex-direction:column;gap:8px">

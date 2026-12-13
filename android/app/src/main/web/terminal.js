@@ -80,12 +80,14 @@
   }
 
   async function termStartPollLoop(sid) {
-    if (xtermPollActive) return;
-    xtermPollActive = true;
-    while (xtermPollActive && xtermSid === sid && mapOpen && activeWsTab === 'terminal') {
+    const myGen = ++xtermPollGen;
+    let missCount = 0;
+    while (xtermPollGen === myGen && xtermSid === sid && mapOpen && activeWsTab === 'terminal') {
       try {
         const r = await api(`/ui/term/poll?id=${encodeURIComponent(sid)}&cursor=${xtermCursor}&wait_ms=400`);
+        if (xtermPollGen !== myGen || xtermSid !== sid) break;
         if (r && r.ok) {
+          missCount = 0;
           if (typeof r.cursor === 'number') xtermCursor = r.cursor;
           if (r.data_b64 && xtermInst) {
             xtermInst.write(b64ToUint8(r.data_b64));
@@ -96,73 +98,99 @@
             xtermSid = '';
             break;
           }
+        } else if (r && (r.error === 'not_found' || r.error === 'session_not_found')) {
+          xtermSid = '';
+          xtermCursor = 0;
+          setTermPill('Reconnecting...', 'info');
+          xtermInst?.write('\r\n\x1b[33m[Session expired. Reconnecting...]\x1b[0m\r\n');
+          termConnect(false);
+          break;
         } else {
-          await new Promise((res) => setTimeout(res, 600));
+          missCount++;
+          await new Promise((res) => setTimeout(res, Math.min(2000, 400 + missCount * 200)));
         }
       } catch (_) {
-        await new Promise((res) => setTimeout(res, 700));
+        if (xtermPollGen !== myGen) break;
+        missCount++;
+        await new Promise((res) => setTimeout(res, Math.min(2000, 500 + missCount * 200)));
       }
     }
-    xtermPollActive = false;
   }
 
   async function termConnect(forceNew = false) {
-    setTermPill('Connecting...', 'info');
+    if (xtermConnectPromise) {
+      if (!forceNew) return xtermConnectPromise;
+      try { await xtermConnectPromise; } catch (_) {}
+    }
+    const run = (async () => {
+      setTermPill('Connecting...', 'info');
+      try {
+        await ensureXtermLoaded();
+        const mount = $('termMount');
+        if (!mount) return;
+        if (!xtermInst) {
+          const FitCtor = (window.FitAddon && window.FitAddon.FitAddon) || window.FitAddon;
+          xtermInst = new window.Terminal({
+            cursorBlink: true,
+            fontSize: window.innerWidth < 600 ? 12 : 13.5,
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            theme: {
+              background: '#0a0e17',
+              foreground: '#e5e7eb',
+              cursor: '#22d3ee',
+              selectionBackground: 'rgba(34,211,238,0.28)',
+            },
+            scrollback: 2000,
+          });
+          xtermFit = new FitCtor();
+          xtermInst.loadAddon(xtermFit);
+          mount.innerHTML = '';
+          xtermInst.open(mount);
+          xtermInst.onData((data) => { termSendInput(data); });
+          if (typeof ResizeObserver !== 'undefined') {
+            xtermResizeObs = new ResizeObserver(() => { termSyncResize(); });
+            xtermResizeObs.observe(mount);
+          }
+        }
+        try { xtermFit.fit(); } catch (_) {}
+        if (forceNew && xtermSid) {
+          xtermPollGen++;
+          await api('/ui/term/close', { method: 'POST', body: JSON.stringify({ id: xtermSid }) }).catch(() => {});
+          xtermSid = '';
+          xtermCursor = 0;
+          xtermInst.reset();
+        }
+        if (!xtermSid) {
+          const cols = Math.max(40, Number(xtermInst.cols) || 80);
+          const rows = Math.max(12, Number(xtermInst.rows) || 24);
+          const r = await api('/ui/term/open', {
+            method: 'POST',
+            body: JSON.stringify({ cols, rows }),
+          });
+          if (!r || !r.ok || !r.id) {
+            setTermPill('Error', 'warn');
+            xtermInst.write(`\r\n\x1b[31mFailed to open Linux PTY: ${r?.error || 'Linux Terminal VM not running'}\x1b[0m\r\n`);
+            return;
+          }
+          xtermSid = r.id;
+          xtermCursor = Number(r.cursor || 0);
+        }
+        setTermPill('Connected', 'ok');
+        xtermInst.focus();
+        requestAnimationFrame(() => termSyncResize());
+        setTimeout(() => termSyncResize(), 150);
+        setTimeout(() => termSyncResize(), 450);
+        termStartPollLoop(xtermSid);
+      } catch (e) {
+        setTermPill('Error', 'warn');
+        if (xtermInst) xtermInst.write(`\r\n\x1b[31mError: ${e?.message || e}\x1b[0m\r\n`);
+      }
+    })();
+    xtermConnectPromise = run;
     try {
-      await ensureXtermLoaded();
-      const mount = $('termMount');
-      if (!xtermInst) {
-        const FitCtor = (window.FitAddon && window.FitAddon.FitAddon) || window.FitAddon;
-        xtermInst = new window.Terminal({
-          cursorBlink: true,
-          fontSize: window.innerWidth < 600 ? 12 : 13.5,
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          theme: {
-            background: '#0a0e17',
-            foreground: '#e5e7eb',
-            cursor: '#22d3ee',
-            selectionBackground: 'rgba(34,211,238,0.28)',
-          },
-          scrollback: 2000,
-        });
-        xtermFit = new FitCtor();
-        xtermInst.loadAddon(xtermFit);
-        mount.innerHTML = '';
-        xtermInst.open(mount);
-        xtermInst.onData((data) => { termSendInput(data); });
-        if (typeof ResizeObserver !== 'undefined') {
-          xtermResizeObs = new ResizeObserver(() => { termSyncResize(); });
-          xtermResizeObs.observe(mount);
-        }
-      }
-      xtermFit.fit();
-      if (forceNew && xtermSid) {
-        await api('/ui/term/close', { method: 'POST', body: JSON.stringify({ id: xtermSid }) }).catch(() => {});
-        xtermSid = '';
-        xtermCursor = 0;
-        xtermInst.reset();
-      }
-      if (!xtermSid) {
-        const r = await api('/ui/term/open', {
-          method: 'POST',
-          body: JSON.stringify({ cols: xtermInst.cols || 80, rows: xtermInst.rows || 24 }),
-        });
-        if (!r || !r.ok || !r.id) {
-          setTermPill('Error', 'warn');
-          xtermInst.write(`\r\n\x1b[31mFailed to open Linux PTY: ${r?.error || 'Linux Terminal VM not running'}\x1b[0m\r\n`);
-          return;
-        }
-        xtermSid = r.id;
-        xtermCursor = Number(r.cursor || 0);
-      }
-      setTermPill('Connected', 'ok');
-      xtermInst.focus();
-      requestAnimationFrame(() => termSyncResize());
-      setTimeout(() => termSyncResize(), 150);
-      termStartPollLoop(xtermSid);
-    } catch (e) {
-      setTermPill('Error', 'warn');
-      if (xtermInst) xtermInst.write(`\r\n\x1b[31mError: ${e?.message || e}\x1b[0m\r\n`);
+      await run;
+    } finally {
+      if (xtermConnectPromise === run) xtermConnectPromise = null;
     }
   }
 

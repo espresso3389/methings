@@ -165,7 +165,7 @@
       renderWsTabs();
       renderWsActiveBody();
     } else {
-      xtermPollActive = false;
+      xtermPollGen++;
       stopCamLoop();
       stopScrLoop();
       if (window.innerWidth < 900) {

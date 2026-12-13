@@ -4,7 +4,8 @@
   let xtermFit = null;
   let xtermSid = '';
   let xtermCursor = 0;
-  let xtermPollActive = false;
+  let xtermPollGen = 0;
+  let xtermConnectPromise = null;
   let xtermResizeObs = null;
 
   const TOOL_DEFS = {
@@ -88,7 +89,7 @@
       if (el) el.classList.toggle('active', activeWsTab === d.id);
     });
     syncWsHeaderButtons();
-    if (activeWsTab !== 'terminal' || !mapOpen) xtermPollActive = false;
+    if (activeWsTab !== 'terminal' || !mapOpen) xtermPollGen++;
     if (activeWsTab !== 'camera' || !mapOpen) stopCamLoop();
     if (activeWsTab !== 'screen' || !mapOpen) stopScrLoop();
 
