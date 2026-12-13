@@ -12,10 +12,18 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class AgentForegroundService : Service() {
 
     private var debugBridge: DebugBridgeServer? = null
+    private var periodicScope: CoroutineScope? = null
 
     companion object {
         private const val CHANNEL_ID = "methings_agent_channel"
@@ -38,10 +46,29 @@ class AgentForegroundService : Service() {
         val app = application as? MethingsApp
         if (app != null) {
             debugBridge = DebugBridgeServer(app).also { it.start() }
+            periodicScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
+                scope.launch {
+                    delay(15_000L)
+                    while (isActive) {
+                        runCatching {
+                            val url = app.settingsStore.settings.value.updateServerUrl
+                            if (url.isNotBlank()) {
+                                app.appUpdater.checkForUpdateIfDue(url)
+                            }
+                        }
+                        runCatching {
+                            app.termuxBootstrap.checkCliUpdatesIfDue(force = false)
+                        }
+                        delay(60L * 60L * 1000L) // re-check eligibility every 1h (actual checks are 6h gated)
+                    }
+                }
+            }
         }
     }
 
     override fun onDestroy() {
+        periodicScope?.cancel()
+        periodicScope = null
         (application as MethingsApp).toolRegistry.voice.shutdown()
         debugBridge?.stop()
         debugBridge = null

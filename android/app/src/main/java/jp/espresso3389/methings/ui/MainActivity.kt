@@ -175,6 +175,7 @@ class MainActivity : ComponentActivity() {
         (application as? MethingsApp)?.termuxBootstrap?.let {
             it.refreshStatus()
             it.syncRealCliStates(force = false)
+            it.checkCliUpdatesIfDue(force = false)
         }
     }
 

@@ -52,6 +52,12 @@ class AppUpdater(private val context: Context) {
     @Volatile
     private var lastDownloadedApk: File? = null
 
+    @Volatile
+    private var latestCheckResult: UpdateCheckResult? = null
+
+    @Volatile
+    private var lastCheckMs: Long = 0L
+
     fun getState(): OtaProgressState = otaState
 
     fun isBusy(): Boolean = otaState.phase in setOf("checking", "downloading", "verifying", "installing", "restarting")
@@ -78,6 +84,8 @@ class AppUpdater(private val context: Context) {
 
     fun getStatusJson(): JSONObject {
         val s = otaState
+        val latest = latestCheckResult
+        val hasUpd = latest != null && isNewer(latest.manifest.versionCode, BuildConfig.VERSION_CODE)
         return JSONObject().apply {
             put("phase", s.phase)
             put("busy", isBusy())
@@ -88,7 +96,23 @@ class AppUpdater(private val context: Context) {
             put("detail", s.detail)
             put("method", s.method)
             put("error", s.error)
+            put("has_update", hasUpd)
+            put("latest_version", latest?.manifest?.versionName ?: "")
+            put("latest_version_code", latest?.manifest?.versionCode ?: 0)
+            put("notes", latest?.manifest?.notes ?: "")
+            put("last_checked_ms", lastCheckMs)
         }
+    }
+
+    suspend fun checkForUpdateIfDue(
+        serverBaseUrl: String,
+        intervalMs: Long = 6L * 60L * 60L * 1000L,
+        force: Boolean = false,
+    ): Result<UpdateCheckResult>? {
+        if (isBusy()) return null
+        val now = System.currentTimeMillis()
+        if (!force && lastCheckMs > 0L && (now - lastCheckMs) < intervalMs) return null
+        return checkForUpdate(serverBaseUrl)
     }
 
     companion object {
@@ -146,12 +170,15 @@ class AppUpdater(private val context: Context) {
                     throw IllegalStateException("Update check failed: HTTP ${resp.code} (${body.take(120)})")
                 }
                 val manifest = parseManifest(body)
-                UpdateCheckResult(
+                val result = UpdateCheckResult(
                     currentVersionCode = BuildConfig.VERSION_CODE,
                     currentVersionName = BuildConfig.VERSION_NAME,
                     manifest = manifest,
                     hasUpdate = isNewer(manifest.versionCode, BuildConfig.VERSION_CODE),
                 )
+                latestCheckResult = result
+                lastCheckMs = System.currentTimeMillis()
+                result
             }
         }
     }

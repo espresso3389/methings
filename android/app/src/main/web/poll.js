@@ -121,6 +121,7 @@
       const running = !!st.status.running;
       const agentReady = isAgentReady(st);
       syncVoiceUi(st);
+      syncTopUpdateUi(st);
       const dot = $('statusDot');
       dot.classList.toggle('busy', running);
       dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';

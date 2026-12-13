@@ -1,13 +1,165 @@
   /* Modal helpers */
+  let quickUpdatesModalOpen = false;
   function openModal(html) {
+    quickUpdatesModalOpen = false;
     $('modalBox').innerHTML = html;
     $('modalWrap').classList.add('open');
   }
   function closeModal() {
+    quickUpdatesModalOpen = false;
     $('modalWrap').classList.remove('open');
   }
   $('modalWrap').addEventListener('click', (e) => {
     if (e.target === $('modalWrap')) closeModal();
+  });
+
+  function renderQuickUpdatesModal(st) {
+    if (!st) return;
+    const au = st.app_update || {};
+    const t = st.termux || {};
+    const curVer = st.status?.app_version || '';
+    const appHasUpdate = !!au.has_update;
+    const appBusy = !!au.busy;
+    const appErr = au.phase === 'error' && au.error ? au.error : '';
+    const cliUpdates = Object.entries(t.cli_updates || {}).filter(([, u]) => u && u.has_update);
+    const installingCli = t.installing_cli || '';
+    const anyCliBusy = !!(installingCli || t.checking_cli);
+    const cliMeta = (id) => (typeof CLIS !== 'undefined' && CLIS.find((c) => c.id === id)) || { id, name: id, short: id };
+
+    let rowsHtml = '';
+    if (appHasUpdate || appBusy || appErr) {
+      const targetV = au.target_version || au.latest_version || '';
+      rowsHtml += `
+        <div style="padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-raised);display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="min-width:0">
+              <div style="font-weight:700;font-size:13.5px">me.things App</div>
+              <div class="muted" style="font-size:12px">v${esc(curVer)}${targetV ? ` → v${esc(targetV)}` : ''}</div>
+            </div>
+            ${appBusy
+              ? `<strong style="color:var(--cyan);font-size:12.5px">${Number(au.percent || 0)}%</strong>`
+              : `<button class="btn emerald" style="padding:6px 12px;font-size:12px" id="qUpdAppBtn">${esc(tr('update_now_btn'))}</button>`}
+          </div>
+          ${au.notes && !appBusy ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(au.notes)}</div>` : ''}
+          ${appBusy ? `
+            <div class="muted" style="font-size:11.5px;color:var(--cyan)">${esc(au.detail || au.phase || tr('processing'))}</div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${Number(au.percent || 0)}%"></div></div>
+          ` : ''}
+          ${appErr ? `<div style="font-size:11.5px;color:var(--red)">${esc(appErr)}</div>` : ''}
+        </div>
+      `;
+    }
+
+    const cliIdsToShow = Array.from(new Set([
+      ...cliUpdates.map(([id]) => id),
+      ...(installingCli ? [installingCli] : []),
+    ]));
+    for (const id of cliIdsToShow) {
+      const m = cliMeta(id);
+      const u = t.cli_updates?.[id];
+      const isNow = installingCli === id;
+      const verText = u ? `v${u.current} → v${u.latest}` : (t.cli_versions?.[id] ? `v${t.cli_versions[id]}` : '');
+      rowsHtml += `
+        <div style="padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-raised);display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="min-width:0">
+              <div style="font-weight:700;font-size:13.5px">${esc(m.name)}</div>
+              <div class="muted" style="font-size:12px;${isNow ? 'color:var(--cyan)' : ''}">${esc(isNow ? (t.running_job_label || tr('processing')) : verText)}</div>
+            </div>
+            ${isNow
+              ? `<strong style="color:var(--green);font-size:12.5px">${Number(t.job_progress || 0)}%</strong>`
+              : `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-qupd-cli="${esc(id)}" ${anyCliBusy ? 'disabled' : ''}>${esc(tr('update_title'))}</button>`}
+          </div>
+          ${isNow ? `
+            <div class="progress-bar"><div class="progress-fill" style="width:${Number(t.job_progress || 0)}%"></div></div>
+            <button class="btn outline full" style="font-size:11.5px;padding:5px 10px" id="qUpdCancelCli">${esc(tr('cancel'))}</button>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    if (!rowsHtml) {
+      rowsHtml = `<div style="padding:16px;text-align:center;color:var(--green);font-weight:600;font-size:13px">✓ ${esc(tr('updates_all_latest'))}</div>`;
+    }
+
+    const html = `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <h3 style="margin:0;font-size:15.5px">${esc(tr('updates_modal_title'))}</h3>
+          <button class="btn outline" style="padding:5px 10px;font-size:11.5px" id="qUpdCheckNow">${esc(tr('updates_check_now'))}</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto">${rowsHtml}</div>
+        <div class="btn-row" style="margin-top:2px">
+          ${cliUpdates.length >= 2 && !anyCliBusy ? `<button class="btn cyan grow" id="qUpdAllClis">${esc(tr('updates_all_clis', { n: cliUpdates.length }))}</button>` : ''}
+          <button class="btn outline grow" id="qUpdClose">${esc(tr('close'))}</button>
+        </div>
+      </div>
+    `;
+    $('modalBox').innerHTML = html;
+    $('modalWrap').classList.add('open');
+    quickUpdatesModalOpen = true;
+
+    $('qUpdClose')?.addEventListener('click', closeModal);
+    $('qUpdAppBtn')?.addEventListener('click', async () => {
+      await api('/ui/app_update/install', { method: 'POST', body: '{}' }).catch(() => {});
+      pollOnce();
+    });
+    $('qUpdCheckNow')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await Promise.all([
+        api('/ui/app_update/check', { method: 'POST', body: '{}' }).catch(() => {}),
+        api('/ui/cli/check_updates', { method: 'POST', body: '{}' }).catch(() => {}),
+      ]);
+      pollOnce();
+    });
+    $('qUpdCancelCli')?.addEventListener('click', async () => {
+      await api('/ui/cli/cancel_job', { method: 'POST', body: '{}' }).catch(() => {});
+      pollOnce();
+    });
+    $('qUpdAllClis')?.addEventListener('click', async () => {
+      await api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ all: true }) }).catch(() => {});
+      pollOnce();
+    });
+    $('modalBox').querySelectorAll('[data-qupd-cli]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        await api('/ui/cli/update', { method: 'POST', body: JSON.stringify({ cli: b.dataset.qupdCli }) }).catch(() => {});
+        pollOnce();
+      });
+    });
+  }
+
+  function syncTopUpdateUi(st) {
+    const btn = $('btnTopUpdate');
+    if (!btn || !st) return;
+    const au = st.app_update || {};
+    const t = st.termux || {};
+    const appHasUpdate = !!au.has_update;
+    const appBusy = !!au.busy;
+    const cliUpdates = Object.entries(t.cli_updates || {}).filter(([, u]) => u && u.has_update);
+    const cliBusy = !!t.installing_cli;
+    const count = (appHasUpdate ? 1 : 0) + cliUpdates.length;
+    const busy = appBusy || cliBusy;
+    const visible = count > 0 || busy;
+
+    btn.style.display = visible ? '' : 'none';
+    btn.classList.toggle('updating', busy);
+    const dot = $('topUpdateCount');
+    if (dot) dot.textContent = busy ? '…' : String(count);
+
+    const parts = [];
+    if (appHasUpdate) parts.push(`me.things v${au.latest_version || ''}`);
+    for (const [id, u] of cliUpdates) parts.push(`${id} v${u.latest || ''}`);
+    btn.title = busy
+      ? tr('updates_in_progress')
+      : (parts.length ? `${tr('updates_available_tip')}: ${parts.join(', ')}` : tr('updates_modal_title'));
+
+    if (quickUpdatesModalOpen && $('modalWrap')?.classList.contains('open')) {
+      renderQuickUpdatesModal(st);
+    }
+  }
+
+  $('btnTopUpdate')?.addEventListener('click', () => {
+    if (uiState) renderQuickUpdatesModal(uiState);
   });
 
   function showLightbox(src) {

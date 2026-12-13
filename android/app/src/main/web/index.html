@@ -368,6 +368,36 @@
       gap: 6px;
       flex-shrink: 0;
     }
+    .update-badge-btn {
+      position: relative;
+      border-color: rgba(245, 158, 11, 0.55) !important;
+      background: rgba(245, 158, 11, 0.10) !important;
+      color: var(--amber) !important;
+    }
+    .update-badge-btn.updating {
+      border-color: rgba(34, 211, 238, 0.6) !important;
+      background: rgba(34, 211, 238, 0.12) !important;
+      color: var(--cyan) !important;
+    }
+    .update-count-dot {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--amber);
+      color: #0b0f17;
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 16px;
+      text-align: center;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+    }
+    .update-badge-btn.updating .update-count-dot {
+      background: var(--cyan);
+    }
 
     .icon-btn {
       width: 36px;
@@ -2188,6 +2218,10 @@
       <span class="status-label" id="statusLabel">READY</span>
     </div>
     <div class="topbar-actions" id="chatTopActions">
+      <button class="icon-btn update-badge-btn" id="btnTopUpdate" style="display:none" title="Updates available">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+        <span class="update-count-dot" id="topUpdateCount">1</span>
+      </button>
       <button class="icon-btn" id="btnToolsMenu" title="Tools (Terminal, Files, Web Preview, Camera, Screen, Map)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       </button>
