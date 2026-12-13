@@ -200,8 +200,10 @@
       const p = st.permissions;
       const missing = [p.accessibility, p.notifications, p.camera, p.location, p.battery, p.post_notifications, p.overlay, (st.termux.base_ubuntu_ready && (st.termux.authenticated_clis || []).length > 0)].filter(x => !x).length;
       const badge = $('settingsBadge');
-      badge.textContent = String(missing);
-      badge.classList.toggle('visible', missing > 0);
+      if (badge) {
+        badge.textContent = String(missing);
+        badge.classList.toggle('visible', missing > 0);
+      }
 
       // Unified SLAM Map status & live refresh (only fetches when map panel is open!)
       const slam = st.slam || {};

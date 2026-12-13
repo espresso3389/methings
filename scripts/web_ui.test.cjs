@@ -150,6 +150,13 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   confirmAction = true;
   await click('sessionDelete');
   assert.equal(sessions.length, 1);
+  assert.equal(get('drawerOverlay').classList.contains('open'), false);
+  await click('btnDrawerCollapse');
+  assert.equal(get('drawerOverlay').classList.contains('open'), true);
+  assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
+  await click('btnDrawerCollapse');
+  assert.equal(get('drawerOverlay').classList.contains('open'), false);
+  assert.equal(w.document.body.classList.contains('drawer-panel-open'), false);
   await click('btnVoiceChat');
   assert.equal(get('speechLocal').checked, true);
   assert.equal(get('speechVoice').options.length, 2);
@@ -535,11 +542,33 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   await tick();
   assert.equal(get('btnDrawerLang').textContent, 'EN');
 
-  // Collapse & reopen via btnDrawer
+  assert.equal(w.document.querySelector('.bottom-nav'), null);
+  assert.ok(get('drawerRail'));
+  assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
+
+  // Collapse to rail-only & reopen via rail toggle / active agent icon / btnDrawer
   get('btnDrawerCollapse').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
   assert.equal(w.document.body.classList.contains('sidebar-open'), false);
+  assert.equal(w.document.body.classList.contains('drawer-panel-open'), false);
+  assert.match(get('btnDrawerCollapse').title, /Expand/i);
+  get('btnDrawerCollapse').click();
+  await tick();
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
+  assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
+  assert.match(get('btnDrawerCollapse').title, /Collapse/i);
+  w.document.querySelector('[data-drawer-tab="agent"]').click();
+  await tick();
+  get('btnDrawerCollapse').click();
+  await tick();
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
+  w.document.querySelector('[data-drawer-tab="agent"]').click();
+  await tick();
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
+  get('btnDrawer').click();
+  await tick();
+  assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
   get('btnDrawer').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);

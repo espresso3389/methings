@@ -1745,14 +1745,21 @@
       z-index: 40;
     }
     .overlay.open { display: flex; }
+    #drawerOverlay {
+      position: absolute;
+      inset: 0 0 0 var(--drawer-rail-w, 44px);
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 40;
+    }
     .drawer {
-      width: 86%;
-      max-width: 320px;
+      width: min(272px, 88%);
+      max-width: none;
       height: 100%;
       background: var(--bg-raised);
-      border-right: 1px solid var(--border);
+      border-right: 1px solid var(--border-strong);
+      box-shadow: 4px 0 20px rgba(0, 0, 0, 0.22);
       display: flex;
-      flex-direction: row;
+      flex-direction: column;
       padding: 0;
       gap: 0;
       overflow: hidden;
@@ -1767,17 +1774,18 @@
       background: #ffffff;
     }
     .drawer-rail {
-      width: 48px;
+      width: var(--drawer-rail-w, 44px);
       flex-shrink: 0;
       background: var(--bg-overlay);
       border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 8px 0;
+      padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px));
       gap: 4px;
       overflow-y: auto;
       scrollbar-width: none;
+      z-index: 42;
     }
     .drawer-rail::-webkit-scrollbar { display: none; }
     .drawer-rail-group {
@@ -1830,7 +1838,7 @@
     .drawer-nav-btn.active::before {
       content: '';
       position: absolute;
-      left: -7px;
+      left: calc((var(--drawer-rail-w, 44px) - 34px) / -2);
       top: 7px;
       bottom: 7px;
       width: 3px;
@@ -1871,7 +1879,9 @@
     }
     .drawer-theme-ico { display: inline-flex; align-items: center; justify-content: center; }
     .drawer-theme-ico.hidden { display: none; }
-    .drawer-collapse-btn { display: none; }
+    .drawer-collapse-btn { display: inline-flex; }
+    .drawer-collapse-btn svg { transition: transform 150ms ease; }
+    body.drawer-panel-open .drawer-collapse-btn svg { transform: rotate(180deg); }
 
     /* Right Panel (Agent + Chat History + Compact Device Footer) */
     .drawer-main {
@@ -2283,16 +2293,19 @@
       }
       .sess-more { opacity: 1; }
       .sess-item { padding:5px 4px 5px 10px; }
-      .drawer-rail { width: 52px; }
-      .drawer-nav-btn, .drawer-tool-btn, .drawer-util-btn { width: 38px; height: 38px; }
     }
 
     @media (max-width:600px) {
-      .composer-box { border-radius: 18px; padding: 10px 10px 6px 12px; }
-      .composer-left .icon-btn, .composer-right .icon-btn, .voice-chat-btn { width: 34px; height: 34px; }
-      .send-btn, .stop-btn { width: 34px; height: 34px; }
-      .composer-agent-btn { max-width: 165px; padding: 0 6px; margin-left: 2px; font-size: 12px; }
+      .composer-wrap { padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+      .composer-box { border-radius: 16px; padding: 9px 9px 6px 10px; }
+      .composer-left .icon-btn, .composer-right .icon-btn, .voice-chat-btn { width: 32px; height: 32px; }
+      .send-btn, .stop-btn { width: 32px; height: 32px; }
+      .composer-agent-btn { max-width: 132px; padding: 0 6px; margin-left: 2px; font-size: 11.5px; }
       .composer-input { padding: 2px 2px 6px; font-size: 16px; }
+      .scroll-page { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+    }
+    @media (max-width:420px) {
+      .composer-agent-btn { max-width: 108px; }
     }
     .model-line[hidden] { display:none; }
     .modal-wrap {
@@ -2439,8 +2452,9 @@
       .scroll-page { max-width: 780px; margin: 0 auto; width: 100%; }
     }
 
-    /* PC / Wide Screen Docked Left Pane */
+    /* PC / Wide Screen Docked Left Panel (Activity Rail always docked; panel docks beside it) */
     @media (min-width: 960px) {
+      :root { --drawer-rail-w: 48px; }
       #drawerOverlay {
         position: static;
         inset: auto;
@@ -2449,7 +2463,7 @@
         display: none;
         flex-shrink: 0;
         height: 100%;
-        width: var(--left-pane-w, 296px);
+        width: calc(var(--left-pane-w, 296px) - var(--drawer-rail-w, 48px));
       }
       #drawerOverlay.dock-open {
         display: flex;
@@ -2459,6 +2473,7 @@
         max-width: none;
         height: 100%;
         border-right: none;
+        box-shadow: none;
       }
       body.sidebar-open .left-pane-resizer {
         display: flex;
@@ -2485,12 +2500,6 @@
       body.sidebar-open .left-pane-resizer:hover::after,
       body.sidebar-open .left-pane-resizer.dragging::after {
         background: #090d16;
-      }
-      body.sidebar-open .bottom-nav {
-        display: none;
-      }
-      .drawer-collapse-btn {
-        display: inline-flex;
       }
     }
 
@@ -2796,72 +2805,71 @@
   </header>
 
   <div class="app-body">
-    <!-- Left Sidebar Pane (Activity Rail + Sessions Panel; Docked on PC, Overlay Drawer on Mobile) -->
+    <!-- Permanent Left Activity Rail (Unified across Mobile, Foldable, Tablet & PC) -->
+    <div class="drawer-rail" id="drawerRail">
+      <nav class="drawer-rail-group" id="drawerNav">
+        <button type="button" class="drawer-nav-btn active" data-drawer-tab="agent" data-tab="agent" data-i18n-title="drawer_nav_agent" title="Agent" aria-label="Agent">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <button type="button" class="drawer-nav-btn" data-drawer-tab="programs" data-tab="programs" data-i18n-title="drawer_nav_programs" title="Programs" aria-label="Programs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+        </button>
+        <button type="button" class="drawer-nav-btn" data-drawer-tab="usb" data-tab="usb" data-i18n-title="drawer_nav_usb" title="USB/M5" aria-label="USB/M5">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+        </button>
+        <button type="button" class="drawer-nav-btn" data-drawer-tab="settings" data-tab="settings" data-i18n-title="drawer_nav_settings" title="Settings" aria-label="Settings">
+          <span class="drawer-nav-badge" id="drawerSettingsBadge"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </nav>
+
+      <div class="drawer-rail-div"></div>
+
+      <div class="drawer-rail-group" id="drawerToolsGrid">
+        <button type="button" class="drawer-tool-btn" data-drawer-tool="terminal" data-i18n-title="drawer_tool_term" title="Terminal" aria-label="Terminal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </button>
+        <button type="button" class="drawer-tool-btn" data-drawer-tool="linux_files" data-i18n-title="drawer_tool_files" title="Files" aria-label="Files">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <button type="button" class="drawer-tool-btn" data-drawer-tool="camera" data-i18n-title="drawer_tool_camera" title="Camera" aria-label="Camera">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </button>
+        <button type="button" class="drawer-tool-btn" data-drawer-tool="screen" data-i18n-title="drawer_tool_screen" title="Screen" aria-label="Screen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        </button>
+        <button type="button" class="drawer-tool-btn" data-drawer-tool="map" data-i18n-title="drawer_tool_map" title="Map" aria-label="Map">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        </button>
+        <button type="button" class="drawer-tool-btn" data-drawer-tool="port_launcher" data-i18n-title="drawer_tool_web" title="Web" aria-label="Web">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        </button>
+      </div>
+
+      <div class="drawer-rail-spacer"></div>
+
+      <div class="drawer-rail-group">
+        <button type="button" class="drawer-util-btn" id="btnDrawerVoice" data-i18n-title="voice_chat" title="Voice chat" aria-label="Voice chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+        </button>
+        <button type="button" class="drawer-util-btn" id="btnDrawerTheme" data-i18n-title="drawer_theme_title" title="Toggle Light / Dark theme" aria-label="Toggle theme">
+          <span class="drawer-theme-ico" id="drawerThemeSun">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </span>
+          <span class="drawer-theme-ico hidden" id="drawerThemeMoon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </span>
+        </button>
+        <button type="button" class="drawer-util-btn drawer-lang-btn" id="btnDrawerLang" data-i18n-title="drawer_lang_title" title="Switch Language (EN / JA)">EN</button>
+        <button type="button" class="drawer-util-btn drawer-collapse-btn" id="btnDrawerCollapse" data-i18n-title="drawer_expand_title" title="Expand sidebar" aria-label="Expand sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Chat History & Device Status Panel (Overlay beside rail on Mobile, Docked on PC) -->
     <div class="overlay" id="drawerOverlay">
       <aside class="drawer" id="drawerPanel">
-        <!-- Left Activity Rail: Primary Nav + Quick Tools + Utilities -->
-        <div class="drawer-rail" id="drawerRail">
-          <nav class="drawer-rail-group" id="drawerNav">
-            <button type="button" class="drawer-nav-btn active" data-drawer-tab="agent" data-i18n-title="drawer_nav_agent" title="Agent" aria-label="Agent">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            </button>
-            <button type="button" class="drawer-nav-btn" data-drawer-tab="programs" data-i18n-title="drawer_nav_programs" title="Programs" aria-label="Programs">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-            </button>
-            <button type="button" class="drawer-nav-btn" data-drawer-tab="usb" data-i18n-title="drawer_nav_usb" title="USB/M5" aria-label="USB/M5">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
-            </button>
-            <button type="button" class="drawer-nav-btn" data-drawer-tab="settings" data-i18n-title="drawer_nav_settings" title="Settings" aria-label="Settings">
-              <span class="drawer-nav-badge" id="drawerSettingsBadge"></span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            </button>
-          </nav>
-
-          <div class="drawer-rail-div"></div>
-
-          <div class="drawer-rail-group" id="drawerToolsGrid">
-            <button type="button" class="drawer-tool-btn" data-drawer-tool="terminal" data-i18n-title="drawer_tool_term" title="Terminal" aria-label="Terminal">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-            </button>
-            <button type="button" class="drawer-tool-btn" data-drawer-tool="linux_files" data-i18n-title="drawer_tool_files" title="Files" aria-label="Files">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-            </button>
-            <button type="button" class="drawer-tool-btn" data-drawer-tool="camera" data-i18n-title="drawer_tool_camera" title="Camera" aria-label="Camera">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-            </button>
-            <button type="button" class="drawer-tool-btn" data-drawer-tool="screen" data-i18n-title="drawer_tool_screen" title="Screen" aria-label="Screen">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            </button>
-            <button type="button" class="drawer-tool-btn" data-drawer-tool="map" data-i18n-title="drawer_tool_map" title="Map" aria-label="Map">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-            </button>
-            <button type="button" class="drawer-tool-btn" data-drawer-tool="port_launcher" data-i18n-title="drawer_tool_web" title="Web" aria-label="Web">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            </button>
-          </div>
-
-          <div class="drawer-rail-spacer"></div>
-
-          <div class="drawer-rail-group">
-            <button type="button" class="drawer-util-btn" id="btnDrawerVoice" data-i18n-title="voice_chat" title="Voice chat" aria-label="Voice chat">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
-            </button>
-            <button type="button" class="drawer-util-btn" id="btnDrawerTheme" data-i18n-title="drawer_theme_title" title="Toggle Light / Dark theme" aria-label="Toggle theme">
-              <span class="drawer-theme-ico" id="drawerThemeSun">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-              </span>
-              <span class="drawer-theme-ico hidden" id="drawerThemeMoon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-              </span>
-            </button>
-            <button type="button" class="drawer-util-btn drawer-lang-btn" id="btnDrawerLang" data-i18n-title="drawer_lang_title" title="Switch Language (EN / JA)">EN</button>
-            <button type="button" class="drawer-util-btn drawer-collapse-btn" id="btnDrawerCollapse" data-i18n-title="drawer_collapse_title" title="Collapse sidebar" aria-label="Collapse sidebar">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <!-- Right Panel: Dedicated to Agent + Chat History + Compact Device Status Footer -->
         <div class="drawer-main">
           <div class="drawer-main-head">
             <div class="drawer-head-row">
@@ -3141,27 +3149,6 @@
       <div class="scroll-page" id="settingsContent"></div>
     </section>
   </main>
-
-  <!-- Bottom Navigation -->
-  <nav class="bottom-nav">
-    <button class="nav-item active" data-tab="agent">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      <span>Agent</span>
-    </button>
-    <button class="nav-item" data-tab="programs">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-      <span>Programs</span>
-    </button>
-    <button class="nav-item" data-tab="usb">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
-      <span>USB/M5</span>
-    </button>
-    <button class="nav-item" data-tab="settings">
-      <span class="nav-badge" id="settingsBadge"></span>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      <span>Settings</span>
-    </button>
-  </nav>
     </div>
   </div>
 </div>
