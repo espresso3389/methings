@@ -601,6 +601,10 @@ class DebugBridgeServer(
                         .toString(2)
                 }
 
+                method == "GET" && path == "/agent/info" -> {
+                    200 to buildAgentInfoJson().toString(2)
+                }
+
                 method == "GET" && path == "/tools" -> {
                     val arr = JSONArray()
                     for (t in app.toolRegistry.specs) {
@@ -2448,6 +2452,62 @@ class DebugBridgeServer(
         }
         sb.append("\"/></svg>")
         return sb.toString()
+    }
+
+    private fun buildAgentInfoJson(): JSONObject {
+        val t = app.termuxBootstrap.status.value
+        val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val perms = JSONObject().apply {
+            put("accessibility", AgentAccessibilityService.instance.value != null)
+            put("notifications", AgentNotificationListener.instance.value != null)
+            put("battery", pm.isIgnoringBatteryOptimizations(app.packageName))
+            put(
+                "post_notifications",
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                } else true
+            )
+            put("camera", ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            put("microphone", app.toolRegistry.audioRecorderController.hasPermission())
+            put("bluetooth", app.toolRegistry.bleController.hasPermissions())
+            put("media_images", app.toolRegistry.mediaClipboardController.hasMediaImagesPermission())
+            put("location", ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            put("overlay", Settings.canDrawOverlays(app))
+        }
+        val linux = JSONObject().apply {
+            put("backend", t.backend.id)
+            put("linux_ready", t.linuxReady)
+            put("selected_cli", t.selectedCli.id)
+            put("authenticated_clis", JSONArray(t.authenticatedClis.map { it.id }))
+        }
+        val endpoints = JSONObject().apply {
+            put("GET /agent/info", "This self-describing device & API overview")
+            put("GET /status", "Current device, agent, and USB status")
+            put("GET /tools", "Full list of native device tools with JSON parameter schemas")
+            put("POST /tool", "Invoke a native tool: {\"name\": \"<tool_name>\", \"arguments\": {...}}")
+            put("GET /entries?last=50", "Recent chat timeline entries for the active session")
+            put("POST /chat", "Send a prompt to the on-device agent: {\"prompt\": \"...\", \"wait\": true}")
+            put("GET /sessions", "List chat sessions")
+            put("POST /mcp", "MCP JSON-RPC 2.0 endpoint (initialize, tools/list, tools/call)")
+        }
+        val toolNames = JSONArray()
+        for (spec in app.toolRegistry.specs) {
+            toolNames.put(spec.name)
+        }
+        return JSONObject().apply {
+            put("product", "me.things")
+            put("summary", "Android agentic device environment. Call GET /tools for full parameter schemas and POST /tool to invoke device capabilities.")
+            put("device_name", getDeviceName())
+            put("app_version", BuildConfig.VERSION_NAME)
+            put("app_version_code", BuildConfig.VERSION_CODE)
+            put("android_sdk", Build.VERSION.SDK_INT)
+            put("status", buildStatusJson())
+            put("linux", linux)
+            put("permissions", perms)
+            put("endpoints", endpoints)
+            put("tools_count", toolNames.length())
+            put("tool_names", toolNames)
+        }
     }
 
     private fun buildStatusJson(): JSONObject {

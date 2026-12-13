@@ -117,6 +117,28 @@ export default {
       });
     }
 
+    if (request.method === "GET" && path === "/e2ee-agent.md") {
+      return new Response(renderE2eeAgentGuideMd(url.origin, "<sid>"), {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          ...corsHeaders(),
+        },
+      });
+    }
+
+    if (request.method === "GET" && path === "/llms.txt") {
+      return new Response(renderLlmsTxt(url.origin), {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          ...corsHeaders(),
+        },
+      });
+    }
+
     if (request.method === "GET" && path === "/latest.json") {
       return handleLatestJson(env);
     }
@@ -1034,9 +1056,33 @@ async function handleRelayRoute(request, url, env) {
     return Response.redirect(`${url.origin}/r/${sid}/`, 302);
   }
   const subPath = slashIdx === -1 ? "/" : (rest.slice(slashIdx) || "/");
+  // Agent-readable E2EE protocol & device API guide (no Durable Object hit)
+  if (request.method === "GET" && subPath === "/agent.md") {
+    return new Response(renderE2eeAgentGuideMd(url.origin, sid), {
+      status: 200,
+      headers: {
+        "content-type": "text/markdown; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        ...corsHeaders(),
+      },
+    });
+  }
   // Static E2EE browser loader (no Durable Object hit needed)
   if (request.method === "GET" && subPath === "/") {
-    return new Response(renderE2eeLoaderHtml(sid), {
+    const accept = (request.headers.get("accept") || "").toLowerCase();
+    if ((accept.includes("text/markdown") || accept.includes("text/plain")) && !accept.includes("text/html")) {
+      return new Response(renderE2eeAgentGuideMd(url.origin, sid), {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+          ...corsHeaders(),
+        },
+      });
+    }
+    return new Response(renderE2eeLoaderHtml(sid, url.origin), {
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",
@@ -1064,13 +1110,158 @@ async function handleRelayRoute(request, url, env) {
   }
 }
 
-function renderE2eeLoaderHtml(sid) {
+function renderLlmsTxt(origin) {
+  return `# me.things
+
+> Android 14+ agentic device environment with local HTTP/MCP APIs, Linux environment, hardware tools (camera, USB, BLE, sensors, voice, UI automation), and Zero-Knowledge E2EE Remote Relay.
+
+- [E2EE Remote Relay Agent Guide](${origin}/e2ee-agent.md): How AI agents and CLI scripts decrypt and call device APIs through a \`${origin}/r/<sid>/#k=...&t=...\` E2EE relay URL.
+- [Homepage](${origin}/): Overview and Android APK download.
+- [GitHub Repository](https://github.com/espresso3389/methings): Source code and API documentation (\`user/docs/api/\`).
+`;
+}
+
+function renderE2eeAgentGuideMd(origin, sid) {
+  const safeSid = sid || "<sid>";
+  const endpoint = `${origin}/r/${safeSid}/e2ee`;
+  return `# me.things Zero-Knowledge E2EE Remote Relay — Agent Guide
+
+You have been given a **me.things E2EE Remote Relay URL** for a live Android device running **me.things**:
+
+\`${origin}/r/${safeSid}/#k=<base64url_32bytes>&t=<appToken>\`
+
+The relay server (\`${origin}\`) is **zero-knowledge**: it never sees the decryption key (\`k\`), app token (\`t\`), or plaintext payloads because \`#fragment\` is never sent over HTTP. Every request and response is encrypted end-to-end with **AES-256-GCM** between you and the Android device.
+
+---
+
+## 1. Protocol Specification
+
+- **Session ID (\`sid\`)**: path segment after \`/r/\` (for this URL: \`${safeSid}\`).
+- **Key (\`k\`)**: \`k\` query param inside URL \`#fragment\`, base64url-decoded (add \`=\` padding if needed) -> **32 bytes** (AES-256-GCM).
+- **App Token (\`t\`)**: \`t\` query param inside URL \`#fragment\` -> include as \`"authorization": "Bearer <t>"\` inside the encrypted request \`headers\`.
+- **AAD**: UTF-8 bytes of \`sid\` (\`"${safeSid}"\`).
+- **Cipher**: AES-256-GCM, 12-byte random IV, 128-bit (16-byte) auth tag appended to ciphertext.
+- **HTTP Transport**: \`POST ${endpoint}\` with \`Content-Type: application/json\`, body \`{"iv":"<b64>","ct":"<b64>"}\`.
+- **Plaintext Request JSON**:
+  \`\`\`json
+  {"method":"GET","path":"/agent/info","query":"","headers":{"authorization":"Bearer <t>"},"body_b64":""}
+  \`\`\`
+- **Plaintext Response JSON** (decrypted from response \`{"iv":"<b64>","ct":"<b64>"}\`):
+  \`\`\`json
+  {"status":200,"headers":{"content-type":"application/json"},"body_b64":"<b64>"}
+  \`\`\`
+
+---
+
+## 2. Minimal Zero-Dependency Node.js 18+ Client
+
+\`\`\`js
+import crypto from "node:crypto";
+
+export async function e2eeCall(relayUrl, method, pathAndQuery, bodyObj = null) {
+  const u = new URL(relayUrl);
+  const sid = u.pathname.split("/").filter(Boolean)[1];
+  const hp = new URLSearchParams(u.hash.replace(/^#/, ""));
+  const key = Buffer.from(hp.get("k"), "base64url");
+  const token = hp.get("t") || "";
+  const [path, query = ""] = pathAndQuery.split("?");
+
+  const headers = token ? { authorization: "Bearer " + token } : {};
+  let body_b64 = "";
+  if (bodyObj !== null && method !== "GET" && method !== "HEAD") {
+    headers["content-type"] = "application/json";
+    body_b64 = Buffer.from(typeof bodyObj === "string" ? bodyObj : JSON.stringify(bodyObj)).toString("base64");
+  }
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(sid, "utf8"));
+  const plain = Buffer.from(JSON.stringify({ method, path, query, headers, body_b64 }), "utf8");
+  const ct = Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+
+  const res = await fetch(\`\${u.origin}/r/\${sid}/e2ee\`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ iv: iv.toString("base64"), ct: ct.toString("base64") }),
+  });
+  const env = await res.json();
+  if (!res.ok || env.error) throw new Error(env.error || \`HTTP \${res.status}\`);
+
+  const rIv = Buffer.from(env.iv, "base64");
+  const rCt = Buffer.from(env.ct, "base64");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, rIv);
+  decipher.setAAD(Buffer.from(sid, "utf8"));
+  decipher.setAuthTag(rCt.subarray(rCt.length - 16));
+  const pt = Buffer.concat([decipher.update(rCt.subarray(0, rCt.length - 16)), decipher.final()]);
+  const out = JSON.parse(pt.toString("utf8"));
+  const text = Buffer.from(out.body_b64 || "", "base64").toString("utf8");
+  return { status: out.status, headers: out.headers, text, json: () => JSON.parse(text) };
+}
+\`\`\`
+
+## 3. Minimal Python Client (\`cryptography\`)
+
+\`\`\`python
+import base64, json, os, urllib.parse, urllib.request
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def e2ee_call(relay_url: str, method: str, path_and_query: str, body=None):
+    u = urllib.parse.urlparse(relay_url)
+    sid = [p for p in u.path.split("/") if p][1]
+    hp = urllib.parse.parse_qs(u.fragment)
+    k = hp["k"][0]
+    key = base64.urlsafe_b64decode(k + "=" * (-len(k) % 4))
+    token = hp.get("t", [""])[0]
+    path, _, query = path_and_query.partition("?")
+    headers = {"authorization": f"Bearer {token}"} if token else {}
+    body_b64 = ""
+    if body is not None and method not in ("GET", "HEAD"):
+        headers["content-type"] = "application/json"
+        raw = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        body_b64 = base64.b64encode(raw).decode()
+    aes = AESGCM(key)
+    iv = os.urandom(12)
+    ct = aes.encrypt(iv, json.dumps({"method": method, "path": path, "query": query, "headers": headers, "body_b64": body_b64}).encode(), sid.encode())
+    req = urllib.request.Request(f"{u.scheme}://{u.netloc}/r/{sid}/e2ee", data=json.dumps({"iv": base64.b64encode(iv).decode(), "ct": base64.b64encode(ct).decode()}).encode(), headers={"content-type": "application/json"})
+    env = json.loads(urllib.request.urlopen(req, timeout=60).read())
+    pt = aes.decrypt(base64.b64decode(env["iv"]), base64.b64decode(env["ct"]), sid.encode())
+    out = json.loads(pt)
+    return out["status"], base64.b64decode(out.get("body_b64", "")).decode("utf-8", "replace")
+\`\`\`
+
+## 4. Browser Agent Shortcut
+
+If you have the relay URL open in a browser, the top window exposes \`window.__mtE2eeFetch(path, init)\` (and inside \`#appFrame\`, \`fetch(path, init)\` is already hooked for relative paths like \`/agent/info\`).
+
+---
+
+## 5. First Steps & Device APIs (Inside E2EE)
+
+Start by discovering the device and its available tools:
+
+1. \`GET /agent/info\` — Self-describing overview: device name, status, granted permissions, endpoints, and list of registered \`tool_names\`.
+2. \`GET /tools\` — Full list of native device tools with descriptions and JSON parameter schemas.
+3. \`POST /tool\` — Invoke any native device tool directly:
+   \`{"name": "<tool_name>", "arguments": {...}}\`
+4. \`GET /status\` — Live device, agent, and USB status.
+5. \`GET /entries?last=50\` — Read recent chat history.
+6. \`POST /chat\` — Send a prompt to the on-device agent:
+   \`{"prompt": "Check battery and take a photo", "wait": true}\`
+7. \`POST /mcp\` — Standard MCP JSON-RPC 2.0 endpoint (\`tools/list\`, \`tools/call\`).
+
+Note: Respect rate limits and avoid tight polling loops over the relay.
+`;
+}
+
+function renderE2eeLoaderHtml(sid, origin = "https://methings.org") {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
 <meta name="referrer" content="no-referrer" />
+<meta name="description" content="me.things Zero-Knowledge E2EE Remote Relay. AI agents &amp; CLI clients: read ${origin}/r/${sid}/agent.md or ${origin}/e2ee-agent.md for the AES-256-GCM protocol and device APIs (GET /agent/info, GET /tools, POST /tool, POST /chat, POST /mcp)." />
+<link rel="alternate" type="text/markdown" href="/r/${sid}/agent.md" title="me.things E2EE Agent Guide" />
 <title>me.things E2EE Remote</title>
 <style>
   html,body{margin:0;padding:0;width:100%;height:100%;background:#0b0e14;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
@@ -1082,6 +1273,15 @@ function renderE2eeLoaderHtml(sid) {
 </style>
 </head>
 <body>
+<noscript>
+  <main style="padding:24px;max-width:720px;margin:0 auto;font-family:monospace;white-space:pre-wrap">
+me.things Zero-Knowledge E2EE Remote Relay (session: ${sid})
+- Full AI Agent &amp; CLI guide (Markdown): ${origin}/r/${sid}/agent.md (or ${origin}/e2ee-agent.md)
+- Protocol: AES-256-GCM (key = base64url #k, AAD = UTF-8("${sid}"), 12B IV, 16B tag) -> POST ${origin}/r/${sid}/e2ee {"iv","ct"}
+- Plaintext request: {"method":"GET","path":"/agent/info","query":"","headers":{"authorization":"Bearer <t>"},"body_b64":""}
+- Start with: GET /agent/info, GET /tools, POST /tool, POST /chat, POST /mcp
+  </main>
+</noscript>
 <div id="boot">
   <span class="badge">Zero-Knowledge E2EE · AES-256-GCM</span>
   <div id="bootMsg" class="msg">Connecting encrypted channel to device...</div>
