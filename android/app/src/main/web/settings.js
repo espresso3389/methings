@@ -835,7 +835,7 @@
           ${peerNoticeText ? `<div style="margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:12px;${peerNoticeIsErr ? 'background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:var(--red)' : 'background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:var(--green)'}">${esc(peerNoticeText)}</div>` : ''}
           <div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
             <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnPeerScanQr">📷 ${esc(tr('meme_scan_qr'))}</button>
-            <button class="btn emerald grow" style="padding:7px 10px;font-size:12px" id="btnPeerShowInvite">QR ${esc(tr('meme_show_qr'))}</button>
+            <button class="btn emerald grow" style="padding:7px 10px;font-size:12px" id="btnPeerShowInvite"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg> ${esc(tr('meme_show_qr'))}</button>
             <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnPeerPasteCode">${esc(tr('meme_paste_code'))}</button>
             <input type="file" accept="image/*" capture="environment" id="peerQrPhotoInput" style="display:none" />
           </div>

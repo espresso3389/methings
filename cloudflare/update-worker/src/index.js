@@ -160,8 +160,31 @@ export default {
       return handleRelayRoute(request, url, env);
     }
 
-    if (request.method === "GET" && (path === "/m/pair" || path === "/m/pair/")) {
-      return new Response(renderPeerPairHandoffHtml(url.origin), {
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/.well-known/assetlinks.json") {
+      const assetLinks = [
+        {
+          relation: ["delegate_permission/common.handle_all_urls"],
+          target: {
+            namespace: "android_app",
+            package_name: "jp.espresso3389.methings.v2",
+            sha256_cert_fingerprints: [
+              "15:4C:02:4B:13:74:C2:DA:55:B3:DF:A4:FD:7D:57:B9:A0:5A:44:ED:46:97:7B:4C:0B:B1:04:71:E0:CD:62:4F",
+            ],
+          },
+        },
+      ];
+      return new Response(request.method === "HEAD" ? null : JSON.stringify(assetLinks, null, 2), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          ...corsHeaders(),
+        },
+      });
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && (path === "/m/pair" || path === "/m/pair/")) {
+      return new Response(request.method === "HEAD" ? null : renderPeerPairHandoffHtml(url.origin), {
         status: 200,
         headers: {
           "content-type": "text/html; charset=utf-8",

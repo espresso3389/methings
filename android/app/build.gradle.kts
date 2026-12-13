@@ -11,13 +11,19 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 240
-        versionName = "2.0.0-alpha240"
+        versionCode = 241
+        versionName = "2.0.0-alpha241"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters += setOf("arm64-v8a")
+            val abis = (findProperty("abiFilters") as? String)
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: setOf("arm64-v8a")
+            abiFilters += abis
         }
     }
 
