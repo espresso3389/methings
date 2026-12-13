@@ -507,6 +507,7 @@
       drawer_adb_off: 'ADB Off',
       drawer_relay_ok: 'Relay',
       drawer_lan_ok: 'LAN',
+      drawer_device_details_title: 'Toggle device status details',
     },
     ja: {
       map_btn_title: '部屋マップ（SLAM & 写真ピン）',
@@ -1003,6 +1004,7 @@
       drawer_adb_off: 'ADB 未接続',
       drawer_relay_ok: 'Relay',
       drawer_lan_ok: 'LAN',
+      drawer_device_details_title: 'デバイス状態の詳細を開閉',
     },
   };
   function tr(key, vars) {

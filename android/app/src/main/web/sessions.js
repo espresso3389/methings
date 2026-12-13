@@ -172,7 +172,6 @@
       const model = session.model || tr('default_model');
       return `${heading}<div class="sess-item ${session.active ? 'active' : ''}">
         <button class="sess-main" data-session="${i}">
-          ${cli ? `<img width="24" height="24" src="${cli.icon}" alt="">` : ''}
           <span class="sess-info">
             <span class="sess-title">${esc(session.title === 'New Chat' ? tr('new_chat_title') : session.title)}</span>
             <small>${cli ? esc(cli.short + ' · ' + model) : esc(new Date(session.updated_at_ms).toLocaleDateString())}</small>
@@ -186,10 +185,12 @@
     list.querySelectorAll('[data-actions]').forEach(b => b.onclick = () => sessionMenu(data.sessions[b.dataset.actions]));
   }
   function syncDrawerFooterControls() {
-    const themeBtn = $('btnDrawerTheme');
-    if (themeBtn) {
-      const resolved = resolveTheme(uiPrefsState.theme);
-      themeBtn.textContent = resolved === 'light' ? '☀️' : '🌙';
+    const resolved = resolveTheme(uiPrefsState.theme);
+    const sunIco = $('drawerThemeSun');
+    const moonIco = $('drawerThemeMoon');
+    if (sunIco && moonIco) {
+      sunIco.classList.toggle('hidden', resolved !== 'light');
+      moonIco.classList.toggle('hidden', resolved === 'light');
     }
     const langBtn = $('btnDrawerLang');
     if (langBtn) {
@@ -265,9 +266,13 @@
     if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
 
     const chips = [];
+    const summaryParts = [];
     if (bat && typeof bat.level_pct === 'number' && bat.level_pct >= 0) {
-      const cls = bat.charging ? 'ok' : (bat.level_pct <= 15 ? 'danger' : (bat.level_pct <= 25 ? 'warn' : ''));
-      chips.push(`<span class="drawer-chip ${cls}">${bat.charging ? '⚡' : '🔋'} ${bat.level_pct}%</span>`);
+      const cls = bat.charging ? 'ok' : (bat.level_pct <= 15 ? 'danger' : (bat.level_pct <= 25 ? 'warn' : 'ok'));
+      const batText = `${bat.level_pct}%${bat.charging ? '+' : ''}`;
+      chips.push(`<span class="drawer-chip ${cls}"><span class="drawer-chip-dot"></span>${esc(batText)}</span>`);
+      const sumCls = cls === 'danger' ? 'drawer-sum-danger' : (cls === 'warn' ? 'drawer-sum-warn' : '');
+      summaryParts.push(`<span${sumCls ? ` class="${sumCls}"` : ''}>${esc(batText)}</span>`);
     }
     if (net) {
       const netLabel = !net.connected
@@ -279,22 +284,35 @@
           : tr('drawer_net_wifi'));
       const netCls = net.connected ? 'ok' : 'warn';
       const netTip = net.lan_ip ? ` title="${esc(net.lan_ip)}"` : '';
-      chips.push(`<span class="drawer-chip ${netCls}"${netTip}>${net.connected ? '📶' : '⚠'} ${esc(netLabel)}</span>`);
+      chips.push(`<span class="drawer-chip ${netCls}"${netTip}><span class="drawer-chip-dot"></span>${esc(netLabel)}</span>`);
+      if (!net.connected) {
+        summaryParts.push(`<span class="drawer-sum-warn">${esc(netLabel)}</span>`);
+      }
     }
     const linuxReady = !!(t.linux_ready || t.base_ubuntu_ready);
     const linuxLabel = t.backend === 'linux_terminal' ? 'AVF' : tr(linuxReady ? 'drawer_linux_ok' : 'drawer_linux_off');
-    chips.push(`<button type="button" class="drawer-chip clickable ${linuxReady ? 'ok' : 'warn'}" data-drawer-chip-nav="settings">🐧 ${esc(linuxLabel)}</button>`);
+    chips.push(`<button type="button" class="drawer-chip clickable ${linuxReady ? 'ok' : 'warn'}" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(linuxLabel)}</button>`);
+    summaryParts.push(`<span${linuxReady ? '' : ' class="drawer-sum-warn"'}>${esc(linuxLabel)}</span>`);
     if (adb) {
       const adbOk = !!adb.ready;
-      chips.push(`<button type="button" class="drawer-chip clickable ${adbOk ? 'ok' : ''}" data-drawer-chip-nav="settings">${esc(tr(adbOk ? 'drawer_adb_ok' : 'drawer_adb_off'))}</button>`);
+      chips.push(`<button type="button" class="drawer-chip clickable ${adbOk ? 'ok' : ''}" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(tr(adbOk ? 'drawer_adb_ok' : 'drawer_adb_off'))}</button>`);
     }
     if (rl?.connected) {
-      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-nav="settings">🌐 ${esc(tr('drawer_relay_ok'))}</button>`);
+      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(tr('drawer_relay_ok'))}</button>`);
+      summaryParts.push(`<span class="drawer-sum-cyan">${esc(tr('drawer_relay_ok'))}</span>`);
     } else if (rem?.enabled) {
-      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-nav="settings">🌐 ${esc(tr('drawer_lan_ok'))}</button>`);
+      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(tr('drawer_lan_ok'))}</button>`);
+      summaryParts.push(`<span class="drawer-sum-cyan">${esc(tr('drawer_lan_ok'))}</span>`);
     }
     if (slam?.running) {
-      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-tool="map">🗺 SLAM</button>`);
+      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-tool="map"><span class="drawer-chip-dot"></span>SLAM</button>`);
+      summaryParts.push(`<span class="drawer-sum-cyan">SLAM</span>`);
+    }
+    const summaryEl = $('drawerStatusSummary');
+    if (summaryEl) {
+      summaryEl.innerHTML = summaryParts.length
+        ? summaryParts.join('<span class="drawer-sum-sep">·</span>')
+        : esc((st.status.device_name || '').trim() || 'me.things');
     }
     const chipsWrap = $('drawerStatusChips');
     if (chipsWrap) {
@@ -367,6 +385,13 @@
     }
   });
   $('btnDrawerCollapse')?.addEventListener('click', () => setSidebarDockedOpen(false));
+  $('btnDrawerStatusToggle')?.addEventListener('click', () => {
+    const card = $('drawerStatusCard');
+    const btn = $('btnDrawerStatusToggle');
+    if (!card) return;
+    const expanded = card.classList.toggle('expanded');
+    if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  });
   $('btnDrawerStop')?.addEventListener('click', () => {
     api('/cancel', { method: 'POST' }).catch(() => {});
   });

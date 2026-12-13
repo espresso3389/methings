@@ -492,6 +492,13 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   // Live status info & agent bar populated
   assert.equal(get('drawerDevName').textContent, 'Pixel-Test');
   assert.equal(get('drawerDevVer').textContent, 'v2.5.0');
+  assert.match(get('drawerStatusSummary').textContent, /82%/);
+  assert.match(get('drawerStatusSummary').textContent, /Relay/);
+  assert.equal(get('drawerStatusCard').classList.contains('expanded'), false);
+  get('btnDrawerStatusToggle').click();
+  await tick();
+  assert.equal(get('drawerStatusCard').classList.contains('expanded'), true);
+  assert.equal(get('btnDrawerStatusToggle').getAttribute('aria-expanded'), 'true');
   assert.match(get('drawerStatusChips').textContent, /82%/);
   assert.match(get('drawerStatusChips').textContent, /Wi-Fi/);
   assert.match(get('drawerStatusChips').textContent, /ADB/);
