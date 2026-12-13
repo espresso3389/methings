@@ -172,24 +172,31 @@
     showMentionPopup('@');
     chatInput.focus();
   });
-  $('fileInput').addEventListener('change', (e) => {
+  function attachFile(file) {
     const id = draftId;
-    const file = e.target.files?.[0];
     if (!file) return;
     const MAX_BYTES = 25 * 1024 * 1024;
     if (file.size > MAX_BYTES) {
       alert(currentLang() === 'ja'
         ? `ファイルサイズが大きすぎます（上限 25 MB / 選択: ${(file.size / 1048576).toFixed(1)} MB）`
         : `File is too large (max 25 MB / selected: ${(file.size / 1048576).toFixed(1)} MB)`);
-      e.target.value = '';
       return;
     }
     const mime = (file.type || '').toLowerCase();
     const fname = file.name || 'file';
+    const isImage = mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(fname);
     const isTextExt = /\.(txt|md|json|csv|py|js|ts|tsx|jsx|kt|java|html|htm|css|xml|yaml|yml|toml|sh|log|c|cpp|h|hpp|rs|go|sql)$/i.test(fname);
     const isAudio = mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname);
     const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname);
-    if (mime.startsWith('image/')) {
+    const attachAsBinary = () => {
+      const kind = isAudio ? 'audio' : (isVideo ? 'video' : 'file');
+      const icon = isAudio ? '🎵' : (isVideo ? '🎬' : '📎');
+      const sz = file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      pendingAttachment = { name: fname, file, mime: mime || 'application/octet-stream', kind, size: file.size };
+      $('attachName').textContent = `${icon} ${fname} (${sz})`;
+      $('attachPreview').classList.add('visible'); syncComposerHasDraft();
+    };
+    if (isImage) {
       const reader = new FileReader();
       reader.onload = () => {
         if (id !== draftId) return;
@@ -209,6 +216,10 @@
           $('attachName').textContent = `🖼 ${jpgName} (${canvas.width}×${canvas.height})`;
           $('attachPreview').classList.add('visible'); syncComposerHasDraft();
         };
+        img.onerror = () => {
+          if (id !== draftId) return;
+          attachAsBinary();
+        };
         img.src = String(reader.result || '');
       };
       reader.readAsDataURL(file);
@@ -222,14 +233,65 @@
       };
       reader.readAsText(file);
     } else {
-      const kind = isAudio ? 'audio' : (isVideo ? 'video' : 'file');
-      const icon = isAudio ? '🎵' : (isVideo ? '🎬' : '📎');
-      const sz = file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-      pendingAttachment = { name: fname, file, mime: mime || 'application/octet-stream', kind, size: file.size };
-      $('attachName').textContent = `${icon} ${fname} (${sz})`;
-      $('attachPreview').classList.add('visible'); syncComposerHasDraft();
+      attachAsBinary();
     }
+  }
+  $('fileInput').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) attachFile(file);
     e.target.value = '';
+  });
+  function hasDraggedFiles(e) {
+    const dt = e.dataTransfer;
+    if (!dt) return false;
+    if (dt.types && Array.from(dt.types).includes('Files')) return true;
+    return !!(dt.files && dt.files.length > 0);
+  }
+  const dropHost = $('page-agent') || $('composerBox');
+  const composerBoxEl = $('composerBox');
+  let dragDepth = 0;
+  function clearDragHighlight() {
+    dragDepth = 0;
+    composerBoxEl?.classList.remove('drag-over');
+  }
+  if (dropHost && composerBoxEl) {
+    dropHost.addEventListener('dragenter', (e) => {
+      if (!hasDraggedFiles(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      composerBoxEl.classList.add('drag-over');
+    });
+    dropHost.addEventListener('dragover', (e) => {
+      if (!hasDraggedFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      composerBoxEl.classList.add('drag-over');
+    });
+    dropHost.addEventListener('dragleave', (e) => {
+      if (dragDepth <= 0) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) composerBoxEl.classList.remove('drag-over');
+    });
+    dropHost.addEventListener('drop', (e) => {
+      if (!hasDraggedFiles(e)) return;
+      e.preventDefault();
+      clearDragHighlight();
+      const files = e.dataTransfer?.files;
+      if (!files || !files.length) return;
+      attachFile(files[0]);
+      if (files.length > 1) {
+        $('chatNotice').textContent = tr('drop_single_note', { name: files[0].name || 'file' });
+      }
+      chatInput.focus();
+    });
+    window.addEventListener('dragend', clearDragHighlight);
+  }
+  chatInput.addEventListener('paste', (e) => {
+    const files = e.clipboardData?.files;
+    if (files && files.length > 0) {
+      e.preventDefault();
+      attachFile(files[0]);
+    }
   });
   $('btnClearAttach').addEventListener('click', () => {
     pendingAttachment = null;
@@ -268,14 +330,35 @@
       } else if (attachment?.file) {
         const att = attachment;
         $('attachName').textContent = tr('uploading', { name: att.name });
-        const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(att.mime || 'application/octet-stream')}`;
-        const upRes = await fetch(upUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': att.mime || 'application/octet-stream' },
-          body: att.file,
-        });
-        const upJson = await upRes.json();
-        if (!upJson.ok) throw new Error('upload');
+        const rawBytes = new Uint8Array(await att.file.arrayBuffer());
+        const mimeType = att.mime || 'application/octet-stream';
+        const CHUNK_BYTES = 384 * 1024;
+        let upJson = null;
+        if (window.__mtE2eeRemote && rawBytes.byteLength > CHUNK_BYTES) {
+          const totalChunks = Math.ceil(rawBytes.byteLength / CHUNK_BYTES);
+          const uploadId = `u${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+          for (let i = 0; i < totalChunks; i++) {
+            $('attachName').textContent = `${tr('uploading', { name: att.name })} (${i + 1}/${totalChunks})`;
+            const slice = rawBytes.subarray(i * CHUNK_BYTES, Math.min(rawBytes.byteLength, (i + 1) * CHUNK_BYTES));
+            const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${i}&total_chunks=${totalChunks}`;
+            const upRes = await fetch(upUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': mimeType },
+              body: slice,
+            });
+            upJson = await upRes.json();
+            if (!upJson.ok) throw new Error('upload');
+          }
+        } else {
+          const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}`;
+          const upRes = await fetch(upUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': mimeType },
+            body: rawBytes,
+          });
+          upJson = await upRes.json();
+          if (!upJson.ok) throw new Error('upload');
+        }
         const meta = {
           url: upJson.url,
           filename: upJson.filename,

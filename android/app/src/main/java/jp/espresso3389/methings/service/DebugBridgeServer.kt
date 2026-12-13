@@ -335,17 +335,54 @@ class DebugBridgeServer(
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .ifBlank { "file.bin" }
         val dir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+        val uploadId = (query["upload_id"] ?: "").replace(Regex("[^A-Za-z0-9_-]"), "").take(48)
+        val totalChunks = query["total_chunks"]?.toIntOrNull() ?: 1
+        val chunkIndex = query["chunk_index"]?.toIntOrNull() ?: 0
+        val isChunked = uploadId.isNotEmpty() && totalChunks > 1
+        if (isChunked && (totalChunks > 128 || chunkIndex < 0 || chunkIndex >= totalChunks)) {
+            return jsonResp(400, JSONObject().put("ok", false).put("error", "Invalid chunk parameters").toString())
+        }
+
         val id = java.util.UUID.randomUUID().toString().take(8)
         val storedName = "${id}_$rawName"
         val outFile = File(dir, storedName)
+        val writeTarget = if (isChunked) File(dir, ".part_$uploadId") else outFile
+        if (isChunked && chunkIndex > 0) {
+            if (!writeTarget.exists()) {
+                return jsonResp(400, JSONObject().put("ok", false).put("error", "Missing initial upload chunk").toString())
+            }
+            if (writeTarget.length() + contentLength.toLong() > maxBytes.toLong()) {
+                runCatching { writeTarget.delete() }
+                return jsonResp(413, JSONObject().put("ok", false).put("error", "File too large (max 25 MB)").toString())
+            }
+        }
         var remaining = contentLength
         val buf = ByteArray(16 * 1024)
-        outFile.outputStream().use { fos ->
+        java.io.FileOutputStream(writeTarget, isChunked && chunkIndex > 0).use { fos ->
             while (remaining > 0) {
                 val n = input.read(buf, 0, minOf(buf.size, remaining))
                 if (n <= 0) break
                 fos.write(buf, 0, n)
                 remaining -= n
+            }
+        }
+        if (isChunked && chunkIndex < totalChunks - 1) {
+            return jsonResp(
+                200,
+                JSONObject().apply {
+                    put("ok", true)
+                    put("partial", true)
+                    put("upload_id", uploadId)
+                    put("chunk_index", chunkIndex)
+                    put("total_chunks", totalChunks)
+                    put("received_bytes", writeTarget.length())
+                }.toString()
+            )
+        }
+        if (isChunked) {
+            if (!writeTarget.renameTo(outFile)) {
+                writeTarget.copyTo(outFile, overwrite = true)
+                runCatching { writeTarget.delete() }
             }
         }
         val mime = (query["mime"]?.takeIf { it.isNotBlank() }

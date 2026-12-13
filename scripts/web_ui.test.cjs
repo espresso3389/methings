@@ -651,7 +651,7 @@ test('OTA waiting_blockers UI displays active hardware blockers and triggers for
       detail: 'Video Recording',
       blockers: [{ id: 'camera_record_video', label: 'Video Recording', detail: 'camera_record_video' }],
     },
-    termux: { selected_cli: 'antigravity', authenticated_clis: ['antigravity'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
   };
   const dom = new JSDOM(page, {
     url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
@@ -689,4 +689,95 @@ test('OTA waiting_blockers UI displays active hardware blockers and triggers for
   cancelBtn.click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/app_update/reset' && c.method === 'POST'));
+});
+
+test('chat composer accepts dropped binary files and uploads Uint8Array chunks over E2EE relay', async t => {
+  const uploads = [];
+  const chats = [];
+  const state = {
+    status: { active_session_id: 'drop1', running: false, app_version: '2.0.0-alpha238' },
+    permissions: {},
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.__mtE2eeRemote = true;
+      Object.defineProperty(w.document, 'hidden', { get: () => false, configurable: true });
+      w.setInterval = () => {};
+      w.setTimeout = () => 1;
+      w.clearTimeout = () => {};
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        if (url.startsWith('/ui/state')) return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'drop1', entries: [] }) };
+        if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'drop1', title: 'Drop', active: true }] }) };
+        if (url.startsWith('/ui/upload?')) {
+          assert.ok(ArrayBuffer.isView(opts?.body), 'upload body must be an ArrayBufferView (Uint8Array), not a cross-realm File');
+          uploads.push({ url, bytes: Buffer.from(opts.body.buffer, opts.body.byteOffset, opts.body.byteLength) });
+          const u = new URL(url, 'http://127.0.0.1:33390');
+          const idx = Number(u.searchParams.get('chunk_index') || 0);
+          const total = Number(u.searchParams.get('total_chunks') || 1);
+          if (idx < total - 1) return { json: async () => ({ ok: true, partial: true }) };
+          return {
+            json: async () => ({
+              ok: true,
+              url: '/files/abc_test.zip',
+              filename: u.searchParams.get('filename'),
+              mime_type: u.searchParams.get('mime'),
+              size_bytes: uploads.reduce((sum, x) => sum + x.bytes.length, 0),
+              kind: 'file',
+              local_path: '/cache/shared_files/abc_test.zip',
+            }),
+          };
+        }
+        if (url === '/chat') {
+          chats.push(JSON.parse(opts.body));
+          return { json: async () => ({ ok: true }) };
+        }
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const w = dom.window;
+  const doc = w.document;
+  const composerBox = doc.getElementById('composerBox');
+  const payload = new Uint8Array(500 * 1024);
+  for (let i = 0; i < payload.length; i++) payload[i] = i & 0xff;
+  const fakeFile = {
+    name: 'aquestalk-esp32.zip',
+    type: 'application/x-zip-compressed',
+    size: payload.byteLength,
+    arrayBuffer: async () => payload.buffer.slice(0),
+  };
+
+  const dragEnter = new w.Event('dragenter', { bubbles: true, cancelable: true });
+  dragEnter.dataTransfer = { types: ['Files'], files: [fakeFile] };
+  composerBox.dispatchEvent(dragEnter);
+  assert.equal(composerBox.classList.contains('drag-over'), true);
+
+  const dropEv = new w.Event('drop', { bubbles: true, cancelable: true });
+  dropEv.dataTransfer = { types: ['Files'], files: [fakeFile] };
+  composerBox.dispatchEvent(dropEv);
+  await tick();
+  assert.equal(composerBox.classList.contains('drag-over'), false);
+  assert.equal(doc.getElementById('attachPreview').classList.contains('visible'), true);
+  assert.match(doc.getElementById('attachName').textContent, /aquestalk-esp32\.zip/);
+
+  doc.getElementById('btnSend').click();
+  await tick();
+  await tick();
+  await tick();
+
+  assert.equal(uploads.length, 2, '500 KB file over E2EE relay should split into 2 chunks');
+  assert.match(uploads[0].url, /chunk_index=0&total_chunks=2/);
+  assert.match(uploads[1].url, /chunk_index=1&total_chunks=2/);
+  const combined = Buffer.concat(uploads.map((u) => u.bytes));
+  assert.equal(combined.length, payload.byteLength);
+  assert.equal(Buffer.compare(combined, Buffer.from(payload)), 0);
+  assert.equal(chats.length, 1);
+  assert.match(chats[0].prompt, /\[\[MEDIA_ATTACHMENT:.*aquestalk-esp32\.zip/);
 });

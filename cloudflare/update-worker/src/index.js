@@ -1489,7 +1489,7 @@ me.things Zero-Knowledge E2EE Remote Relay (session: ${sid})
     const u = new URL(urlStr, 'http://local.methings');
     const headers = {};
     if (init && init.headers) {
-      if (init.headers instanceof Headers) {
+      if (typeof init.headers.forEach === 'function' && typeof init.headers.get === 'function') {
         init.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
       } else if (Array.isArray(init.headers)) {
         init.headers.forEach(([k, v]) => { headers[String(k).toLowerCase()] = String(v); });
@@ -1502,13 +1502,14 @@ me.things Zero-Knowledge E2EE Remote Relay (session: ${sid})
     }
     let bodyB64 = '';
     if (init && init.body != null && method !== 'GET' && method !== 'HEAD') {
+      const bodyTag = Object.prototype.toString.call(init.body);
       if (typeof init.body === 'string') {
         bodyB64 = bytesToB64(new TextEncoder().encode(init.body));
-      } else if (init.body instanceof ArrayBuffer) {
+      } else if (bodyTag === '[object ArrayBuffer]') {
         bodyB64 = bytesToB64(new Uint8Array(init.body));
       } else if (ArrayBuffer.isView(init.body)) {
         bodyB64 = bytesToB64(new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength));
-      } else if (init.body instanceof Blob) {
+      } else if (typeof init.body.arrayBuffer === 'function') {
         bodyB64 = bytesToB64(new Uint8Array(await init.body.arrayBuffer()));
       } else {
         bodyB64 = bytesToB64(new TextEncoder().encode(String(init.body)));
