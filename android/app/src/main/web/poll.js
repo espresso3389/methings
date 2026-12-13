@@ -133,15 +133,22 @@
         lastDrawerSessionId = st.status.active_session_id;
         if (prevSid && isDrawerVisible()) {
           renderDrawerSessions($('sessionSearchInput')?.value || '');
+        } else if (prevSid) {
+          refreshActiveSessionMeta();
         }
       }
       const dot = $('statusDot');
-      dot.classList.toggle('busy', running);
-      dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';
-      dot.style.boxShadow = (!running && !agentReady) ? '0 0 8px rgba(245, 158, 11, 0.7)' : '';
-      $('statusLabel').textContent = running
-        ? (st.status.status_text || tr('running_dots'))
-        : (agentReady ? tr('ready_label') : tr('setup_needed'));
+      if (dot) {
+        dot.classList.toggle('busy', running);
+        dot.style.background = (!running && !agentReady) ? 'var(--amber)' : '';
+        dot.style.boxShadow = (!running && !agentReady) ? '0 0 8px rgba(245, 158, 11, 0.7)' : '';
+      }
+      const statusLbl = $('statusLabel');
+      if (statusLbl) {
+        statusLbl.textContent = running
+          ? (st.status.status_text || tr('running_dots'))
+          : (agentReady ? tr('ready_label') : tr('setup_needed'));
+      }
       const devName = (st.status?.device_name || st.ui_prefs?.device_name || '').trim();
       if (devName) {
         const chip = $('deviceNameChip');

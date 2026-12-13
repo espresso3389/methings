@@ -3,6 +3,7 @@
   let drawerRequest = 0;
   let lastDrawerInfoSig = '';
   let lastDrawerSessionId = '';
+  let activeSessionMeta = null;
   const WIDE_SIDEBAR_MQ = '(min-width: 960px)';
   let sidebarDockedOpen = (() => {
     try {
@@ -27,15 +28,48 @@
     return !!$('drawerOverlay')?.classList.contains('open');
   }
 
+  function syncActiveChatTitle(session) {
+    if (session) activeSessionMeta = session;
+    const titleEl = $('chatTitleText');
+    const btn = $('chatTitleBtn');
+    if (!titleEl) return;
+    const raw = activeSessionMeta?.title;
+    const label = (!raw || raw === 'New Chat') ? tr('new_chat_title') : raw;
+    titleEl.textContent = label;
+    if (btn) btn.style.visibility = activeTab === 'agent' ? 'visible' : 'hidden';
+  }
+
+  async function refreshActiveSessionMeta() {
+    try {
+      const data = await api('/sessions');
+      if (!Array.isArray(data?.sessions)) return;
+      const activeId = uiState?.status?.active_session_id;
+      const found = data.sessions.find((s) => s.active || (activeId && s.id === activeId)) || data.sessions[0] || null;
+      if (found) syncActiveChatTitle(found);
+      const countEl = $('drawerSessionCount');
+      if (countEl) {
+        countEl.textContent = String(data.sessions.length);
+        countEl.style.display = data.sessions.length ? 'inline-flex' : 'none';
+      }
+    } catch (_) {}
+  }
+
+  function closeStatusPopover() {
+    const card = $('drawerStatusCard');
+    const btn = $('btnDrawerStatusToggle');
+    card?.classList.remove('expanded');
+    btn?.setAttribute('aria-expanded', 'false');
+  }
+
   function syncDrawerPanelIndicators(open) {
     const isOpen = !!open;
     document.body.classList.toggle('drawer-panel-open', isOpen);
-    $('btnDrawer')?.classList.toggle('active', isOpen);
-    const collapseBtn = $('btnDrawerCollapse');
-    if (collapseBtn) {
+    const btn = $('btnDrawer');
+    if (btn) {
+      btn.classList.toggle('active', isOpen);
       const label = tr(isOpen ? 'drawer_collapse_title' : 'drawer_expand_title');
-      collapseBtn.title = label;
-      collapseBtn.setAttribute('aria-label', label);
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
     }
   }
 
@@ -56,11 +90,16 @@
       syncDrawerPanelIndicators(sidebarDockedOpen);
       if (refreshIfOpen && sidebarDockedOpen) {
         renderDrawerSessions($('sessionSearchInput')?.value || '');
+      } else if (refreshIfOpen) {
+        refreshActiveSessionMeta();
       }
     } else {
       ov.classList.remove('dock-open');
       document.body.classList.remove('sidebar-open');
       syncDrawerPanelIndicators(ov.classList.contains('open'));
+      if (refreshIfOpen && !ov.classList.contains('open')) {
+        refreshActiveSessionMeta();
+      }
     }
   }
 
@@ -82,13 +121,13 @@
     return time >= start ? 'week' : 'earlier';
   }
 
-  async function changeSession(path, body, method) {
+  async function changeSession(path, body, method, opts = {}) {
     try {
       await checkedApi(path, body, method);
-      closeDrawerIfOverlay();
+      if (!opts.keepDrawerOpen) closeDrawerIfOverlay();
       lastEntriesSig = null;
       await pollOnce();
-      if (isWideViewport() && sidebarDockedOpen) {
+      if (isDrawerVisible()) {
         renderDrawerSessions($('sessionSearchInput')?.value || '');
       }
       return true;
@@ -115,12 +154,12 @@
       try {
         await checkedApi('/sessions/rename', { id: session.id, title: name });
         closeModal();
-        renderDrawerSessions();
+        renderDrawerSessions($('sessionSearchInput')?.value || '');
       } catch (err) { alert(failureText(err)); }
     };
     $('sessionDelete').onclick = async () => {
       if (!confirmDelete(title)) return;
-      if (await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE')) {
+      if (await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE', { keepDrawerOpen: true })) {
         forgetSession(session.id);
         closeModal();
       }
@@ -174,6 +213,9 @@
       countEl.textContent = String(data.sessions.length);
       countEl.style.display = data.sessions.length ? 'inline-flex' : 'none';
     }
+    const activeId = uiState?.status?.active_session_id;
+    const activeSess = data.sessions.find((s) => s.active || (activeId && s.id === activeId)) || data.sessions[0] || null;
+    if (activeSess) syncActiveChatTitle(activeSess);
     let previous = '';
     list.innerHTML = data.sessions.map((session, i) => {
       const group = sessionGroup(session.updated_at_ms);
@@ -236,7 +278,9 @@
     const totalUpd = cliUpdCount + (appHasUpd ? 1 : 0);
     const missing = [p.accessibility, p.notifications, p.camera, p.location, p.battery, p.post_notifications, p.overlay, (t.base_ubuntu_ready && authedList.length > 0)].filter(x => !x).length;
 
+    const isWeb = !bridge();
     const sig = JSON.stringify({
+      isWeb,
       dev: st.status.device_name || '',
       ver: st.status.app_version || '',
       running,
@@ -244,8 +288,8 @@
       cli: effCliId,
       model,
       authed: authedList.includes(effCliId),
-      bat: bat ? [bat.level_pct, bat.charging] : null,
-      net: net ? [net.connected, net.transport, net.lan_ip] : null,
+      bat: isWeb && bat ? [bat.level_pct, bat.charging] : null,
+      net: isWeb && net ? [net.connected, net.transport, net.lan_ip] : null,
       linux: [t.backend, !!(t.linux_ready || t.base_ubuntu_ready)],
       adb: adb ? [!!adb.ready, !!adb.enabled] : null,
       rl: rl ? !!rl.connected : false,
@@ -258,8 +302,11 @@
     if (sig === lastDrawerInfoSig) return;
     lastDrawerInfoSig = sig;
 
+    const devNameStr = (st.status.device_name || '').trim();
     const devNameEl = $('drawerDevName');
-    if (devNameEl) devNameEl.textContent = (st.status.device_name || '').trim() || 'me.things';
+    if (devNameEl) devNameEl.textContent = devNameStr || 'me.things';
+    const brandDevEl = $('drawerBrandDev');
+    if (brandDevEl) brandDevEl.textContent = devNameStr;
     const devVerEl = $('drawerDevVer');
     if (devVerEl) devVerEl.textContent = st.status.app_version ? `v${st.status.app_version}` : '';
     const dot = $('drawerStatusDot');
@@ -270,22 +317,25 @@
     const pill = $('drawerStatePill');
     const stopBtn = $('btnDrawerStop');
     if (pill) {
-      pill.style.display = running ? 'none' : 'inline-flex';
-      pill.className = 'pill ' + (agentReady ? 'ok' : 'warn');
-      pill.textContent = agentReady ? tr('ready_label') : tr('setup_needed');
+      pill.style.display = 'inline-flex';
+      pill.className = 'pill ' + (running ? 'info' : (agentReady ? 'ok' : 'warn'));
+      pill.textContent = running ? (st.status.status_text || tr('running_dots')) : (agentReady ? tr('ready_label') : tr('setup_needed'));
     }
     if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
 
     const chips = [];
-    const summaryParts = [];
-    if (bat && typeof bat.level_pct === 'number' && bat.level_pct >= 0) {
+    const icons = [];
+    const makeRow = (tag, cls, attrs, label, val) =>
+      `<${tag}${tag === 'button' ? ' type="button"' : ''} class="drawer-chip ${cls}"${attrs}><span class="drawer-chip-left"><span class="drawer-chip-dot"></span><span>${esc(label)}</span></span><span class="drawer-chip-val">${esc(val)}</span></${tag}>`;
+
+    if (isWeb && bat && typeof bat.level_pct === 'number' && bat.level_pct >= 0) {
       const cls = bat.charging ? 'ok' : (bat.level_pct <= 15 ? 'danger' : (bat.level_pct <= 25 ? 'warn' : 'ok'));
-      const batText = `${bat.level_pct}%${bat.charging ? '+' : ''}`;
-      chips.push(`<span class="drawer-chip ${cls}"><span class="drawer-chip-dot"></span>${esc(batText)}</span>`);
-      const sumCls = cls === 'danger' ? 'drawer-sum-danger' : (cls === 'warn' ? 'drawer-sum-warn' : '');
-      summaryParts.push(`<span${sumCls ? ` class="${sumCls}"` : ''}>${esc(batText)}</span>`);
+      const batShort = `${bat.level_pct}%${bat.charging ? '+' : ''}`;
+      const batVal = bat.charging ? `${bat.level_pct}% ${tr('drawer_charging')}` : `${bat.level_pct}%`;
+      chips.push(makeRow('div', cls, '', tr('drawer_row_battery'), batVal));
+      icons.push(`<span class="st-ico ${cls}" title="${esc(batVal)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="6" width="18" height="12" rx="2"/><line x1="23" y1="13" x2="23" y2="11"/>${bat.charging ? '<polyline points="11 9 8 12 12 12 9 15"/>' : ''}</svg><span class="st-pct">${esc(batShort)}</span></span>`);
     }
-    if (net) {
+    if (isWeb && net) {
       const netLabel = !net.connected
         ? tr('drawer_net_off')
         : (net.transport === 'wifi' ? tr('drawer_net_wifi')
@@ -294,48 +344,55 @@
           : net.transport === 'vpn' ? tr('drawer_net_vpn')
           : tr('drawer_net_wifi'));
       const netCls = net.connected ? 'ok' : 'warn';
-      const netTip = net.lan_ip ? ` title="${esc(net.lan_ip)}"` : '';
-      chips.push(`<span class="drawer-chip ${netCls}"${netTip}><span class="drawer-chip-dot"></span>${esc(netLabel)}</span>`);
-      if (!net.connected) {
-        summaryParts.push(`<span class="drawer-sum-warn">${esc(netLabel)}</span>`);
-      }
+      const netTip = net.lan_ip ? `${netLabel} (${net.lan_ip})` : netLabel;
+      chips.push(makeRow('div', netCls, ` title="${esc(netTip)}"`, tr('drawer_row_network'), netLabel));
+      icons.unshift(`<span class="st-ico ${netCls}" title="${esc(netTip)}">${net.connected
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>'
+      }</span>`);
     }
     const linuxReady = !!(t.linux_ready || t.base_ubuntu_ready);
-    const linuxLabel = t.backend === 'linux_terminal' ? 'AVF' : tr(linuxReady ? 'drawer_linux_ok' : 'drawer_linux_off');
-    chips.push(`<button type="button" class="drawer-chip clickable ${linuxReady ? 'ok' : 'warn'}" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(linuxLabel)}</button>`);
-    summaryParts.push(`<span${linuxReady ? '' : ' class="drawer-sum-warn"'}>${esc(linuxLabel)}</span>`);
+    const linuxVal = t.backend === 'linux_terminal' ? 'AVF' : tr(linuxReady ? 'drawer_state_on' : 'drawer_state_off');
+    const linuxTitle = t.backend === 'linux_terminal' ? 'AVF' : tr(linuxReady ? 'drawer_linux_ok' : 'drawer_linux_off');
+    chips.push(makeRow('button', `clickable ${linuxReady ? 'ok' : 'warn'}`, ' data-drawer-chip-nav="settings"', tr('drawer_row_linux'), linuxVal));
     if (adb) {
       const adbOk = !!adb.ready;
-      chips.push(`<button type="button" class="drawer-chip clickable ${adbOk ? 'ok' : ''}" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(tr(adbOk ? 'drawer_adb_ok' : 'drawer_adb_off'))}</button>`);
+      const adbTitle = tr(adbOk ? 'drawer_adb_ok' : 'drawer_adb_off');
+      const adbVal = adbOk ? tr('drawer_state_connected') : tr('drawer_adb_off').replace(/^ADB\s*/i, '') || tr('drawer_state_off');
+      chips.push(makeRow('button', `clickable ${adbOk ? 'ok' : 'dim'}`, ' data-drawer-chip-nav="settings"', tr('drawer_row_adb'), adbVal));
+      icons.unshift(`<span class="st-ico ${adbOk ? 'ok' : 'dim'}" title="${esc(adbTitle)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>`);
     }
+    icons.unshift(`<span class="st-ico ${linuxReady ? 'ok' : 'warn'}" title="${esc(linuxTitle)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>`);
     if (rl?.connected) {
-      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(tr('drawer_relay_ok'))}</button>`);
-      summaryParts.push(`<span class="drawer-sum-cyan">${esc(tr('drawer_relay_ok'))}</span>`);
+      const lbl = tr('drawer_relay_ok');
+      chips.push(makeRow('button', 'clickable info', ' data-drawer-chip-nav="settings"', tr('drawer_row_remote'), lbl));
+      icons.unshift(`<span class="st-ico cyan" title="${esc(lbl)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>`);
     } else if (rem?.enabled) {
-      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-nav="settings"><span class="drawer-chip-dot"></span>${esc(tr('drawer_lan_ok'))}</button>`);
-      summaryParts.push(`<span class="drawer-sum-cyan">${esc(tr('drawer_lan_ok'))}</span>`);
+      const lbl = tr('drawer_lan_ok');
+      chips.push(makeRow('button', 'clickable info', ' data-drawer-chip-nav="settings"', tr('drawer_row_remote'), lbl));
+      icons.unshift(`<span class="st-ico cyan" title="${esc(lbl)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>`);
     }
     if (slam?.running) {
-      chips.push(`<button type="button" class="drawer-chip clickable info" data-drawer-chip-tool="map"><span class="drawer-chip-dot"></span>SLAM</button>`);
-      summaryParts.push(`<span class="drawer-sum-cyan">SLAM</span>`);
+      chips.push(makeRow('button', 'clickable info', ' data-drawer-chip-tool="map"', tr('drawer_row_slam'), tr('drawer_state_on')));
+      icons.unshift(`<span class="st-ico cyan" title="SLAM"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg></span>`);
     }
     const summaryEl = $('drawerStatusSummary');
     if (summaryEl) {
-      summaryEl.innerHTML = summaryParts.length
-        ? summaryParts.join('<span class="drawer-sum-sep">·</span>')
-        : esc((st.status.device_name || '').trim() || 'me.things');
+      summaryEl.innerHTML = icons.join('');
     }
     const chipsWrap = $('drawerStatusChips');
     if (chipsWrap) {
       chipsWrap.innerHTML = chips.join('');
       chipsWrap.querySelectorAll('[data-drawer-chip-nav]').forEach((el) => {
         el.onclick = () => {
+          closeStatusPopover();
           switchTab(el.dataset.drawerChipNav);
           closeDrawerIfOverlay();
         };
       });
       chipsWrap.querySelectorAll('[data-drawer-chip-tool]').forEach((el) => {
         el.onclick = () => {
+          closeStatusPopover();
           if (activeTab !== 'agent') switchTab('agent');
           openToolTab(el.dataset.drawerChipTool);
           closeDrawerIfOverlay();
@@ -396,17 +453,31 @@
     }
   });
   $('btnDrawerCollapse')?.addEventListener('click', openDrawer);
-  $('btnDrawerStatusToggle')?.addEventListener('click', () => {
+  $('chatTitleBtn')?.addEventListener('click', () => {
+    if (activeSessionMeta) sessionMenu(activeSessionMeta);
+  });
+  $('btnDrawerStatusToggle')?.addEventListener('click', (e) => {
+    e.stopPropagation();
     const card = $('drawerStatusCard');
     const btn = $('btnDrawerStatusToggle');
     if (!card) return;
     const expanded = card.classList.toggle('expanded');
     if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   });
+  document.addEventListener('click', (e) => {
+    const card = $('drawerStatusCard');
+    const btn = $('btnDrawerStatusToggle');
+    if (!card || !card.classList.contains('expanded')) return;
+    if (!card.contains(e.target) && !btn?.contains(e.target)) closeStatusPopover();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeStatusPopover();
+  });
   $('btnDrawerStop')?.addEventListener('click', () => {
     api('/cancel', { method: 'POST' }).catch(() => {});
   });
   $('btnDrawerUpdates')?.addEventListener('click', () => {
+    closeStatusPopover();
     if (uiState) renderQuickUpdatesModal(uiState);
     closeDrawerIfOverlay();
   });
@@ -450,6 +521,7 @@
     if (uiState) syncDrawerInfo(uiState);
     else syncDrawerFooterControls();
     syncDrawerLayout(false);
+    syncActiveChatTitle();
   });
   $('btnDrawerVoice')?.addEventListener('click', () => {
     $('btnVoiceChat')?.click();
@@ -462,9 +534,9 @@
     });
   } catch (_) {}
   for (const id of ['btnDrawerNew', 'btnNewChat']) {
-    $(id).addEventListener('click', () => changeSession('/sessions/new'));
+    $(id)?.addEventListener('click', () => changeSession('/sessions/new'));
   }
-  $('btnClearChat').addEventListener('click', () => {
+  $('btnClearChat')?.addEventListener('click', () => {
     openModal(`
       <h3>${esc(tr('clear_chat_h3'))}</h3>
       <p class="muted">${esc(tr('clear_chat_desc'))}</p>

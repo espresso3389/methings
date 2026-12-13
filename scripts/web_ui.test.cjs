@@ -150,13 +150,20 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   confirmAction = true;
   await click('sessionDelete');
   assert.equal(sessions.length, 1);
-  assert.equal(get('drawerOverlay').classList.contains('open'), false);
-  await click('btnDrawerCollapse');
+  // Deleting a session keeps mobile drawer open and refreshes the list in place
   assert.equal(get('drawerOverlay').classList.contains('open'), true);
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
-  await click('btnDrawerCollapse');
+  assert.equal(w.document.querySelectorAll('[data-session]').length, 1);
+  assert.equal(w.document.querySelector('.topbar'), null);
+  assert.equal(get('btnToolsMenu'), null);
+  assert.equal(get('btnClearChat'), null);
+  await click('btnDrawer');
   assert.equal(get('drawerOverlay').classList.contains('open'), false);
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), false);
+  await click('btnDrawer');
+  assert.equal(get('drawerOverlay').classList.contains('open'), true);
+  await click('btnDrawer');
+  assert.equal(get('drawerOverlay').classList.contains('open'), false);
   await click('btnVoiceChat');
   assert.equal(get('speechLocal').checked, true);
   assert.equal(get('speechVoice').options.length, 2);
@@ -496,11 +503,15 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('drawerSessionCount').textContent, '2');
   assert.equal(w.document.querySelectorAll('[data-session]').length, 2);
 
-  // Live status info & agent bar populated
+  // Live status info, brand, active chat title & agent bar populated (Web shows battery & Wi-Fi)
+  assert.equal(w.document.querySelector('.topbar'), null);
+  assert.equal(get('drawerBrandDev').textContent, 'Pixel-Test');
+  assert.equal(get('chatTitleText').textContent, 'First Thread');
   assert.equal(get('drawerDevName').textContent, 'Pixel-Test');
   assert.equal(get('drawerDevVer').textContent, 'v2.5.0');
   assert.match(get('drawerStatusSummary').textContent, /82%/);
-  assert.match(get('drawerStatusSummary').textContent, /Relay/);
+  assert.ok(get('drawerStatusSummary').querySelector('[title*="Relay"]'));
+  assert.ok(get('drawerStatusSummary').querySelector('[title*="Wi-Fi"]'));
   assert.equal(get('drawerStatusCard').classList.contains('expanded'), false);
   get('btnDrawerStatusToggle').click();
   await tick();
@@ -513,11 +524,26 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('drawerAgentName').textContent, 'Claude');
   assert.equal(get('drawerAgentModel').textContent, 'claude-sonnet-4-5');
 
-  // Switching session keeps docked pane open on wide viewport
+  // Inside Android WebView (MethingsBridge present), battery & Wi-Fi are omitted
+  w.MethingsBridge = {};
+  state.battery.level_pct = 81;
+  w.document.getElementById('btnDrawerLang').click();
+  await tick();
+  w.document.getElementById('btnDrawerLang').click();
+  await tick();
+  assert.doesNotMatch(get('drawerStatusSummary').textContent, /81%/);
+  assert.equal(get('drawerStatusSummary').querySelector('[title*="Wi-Fi"]'), null);
+  assert.doesNotMatch(get('drawerStatusChips').textContent, /81%/);
+  assert.doesNotMatch(get('drawerStatusChips').textContent, /Wi-Fi/);
+  assert.match(get('drawerStatusChips').textContent, /Relay/);
+  delete w.MethingsBridge;
+
+  // Switching session keeps docked pane open on wide viewport and updates chat title
   w.document.querySelector('[data-session="1"]').click();
   await tick();
   await tick();
   assert.equal(state.status.active_session_id, 's2');
+  assert.equal(get('chatTitleText').textContent, 'Second Thread');
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
 
   // Quick tool launches right workspace pane and highlights tool button
@@ -546,30 +572,24 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.ok(get('drawerRail'));
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
 
-  // Collapse to rail-only & reopen via rail toggle / active agent icon / btnDrawer
-  get('btnDrawerCollapse').click();
+  // Collapse to rail-only & reopen via rail toggle / active agent icon
+  get('btnDrawer').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
   assert.equal(w.document.body.classList.contains('sidebar-open'), false);
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), false);
-  assert.match(get('btnDrawerCollapse').title, /Expand/i);
-  get('btnDrawerCollapse').click();
+  assert.match(get('btnDrawer').title, /Expand/i);
+  get('btnDrawer').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
-  assert.match(get('btnDrawerCollapse').title, /Collapse/i);
+  assert.match(get('btnDrawer').title, /Collapse/i);
   w.document.querySelector('[data-drawer-tab="agent"]').click();
   await tick();
-  get('btnDrawerCollapse').click();
-  await tick();
-  assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
-  w.document.querySelector('[data-drawer-tab="agent"]').click();
-  await tick();
-  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
   get('btnDrawer').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
-  get('btnDrawer').click();
+  w.document.querySelector('[data-drawer-tab="agent"]').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
   assert.deepEqual(errors, []);

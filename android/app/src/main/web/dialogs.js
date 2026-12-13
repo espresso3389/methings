@@ -175,7 +175,10 @@
     $('page-' + tab).classList.add('active');
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
     document.querySelectorAll('.drawer-nav-btn').forEach((n) => n.classList.toggle('active', n.dataset.drawerTab === tab));
-    $('chatTopActions').style.display = tab === 'agent' ? 'flex' : 'none';
+    const topAct = $('chatTopActions');
+    if (topAct) topAct.style.display = tab === 'agent' ? 'flex' : 'none';
+    const titleBtn = $('chatTitleBtn');
+    if (titleBtn) titleBtn.style.visibility = tab === 'agent' ? 'visible' : 'hidden';
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {

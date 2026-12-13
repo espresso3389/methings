@@ -331,33 +331,55 @@
       min-height: 0;
     }
 
-    /* TopBar */
-    .topbar {
+    /* Main Content Borderless Top Strip (Chat Title + Status Icon Cluster) */
+    .main-top-strip {
       flex-shrink: 0;
-      height: 54px;
-      padding: 0 10px 0 8px;
-      background: var(--bg-raised);
-      border-bottom: 1px solid var(--border);
+      height: 40px;
+      padding: 0 10px 0 14px;
+      background: transparent;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      position: relative;
+      z-index: 20;
     }
-    .topbar-left {
+    .chat-title-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 4px 8px;
+      margin-left: -8px;
+      border-radius: 7px;
+      cursor: pointer;
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .chat-title-btn span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chat-title-btn:hover {
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .main-top-right {
       display: flex;
       align-items: center;
       gap: 6px;
-      min-width: 0;
-    }
-    .brand-title {
-      font-weight: 700;
-      font-size: 16.5px;
-      letter-spacing: -0.3px;
-      white-space: nowrap;
+      flex-shrink: 0;
+      margin-left: auto;
     }
     .status-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: var(--green);
       flex-shrink: 0;
@@ -368,26 +390,16 @@
       animation: pulse 1.2s ease-in-out infinite;
     }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
-    .status-label {
-      font-size: 11.5px;
-      color: var(--ink-secondary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 140px;
-    }
-    .topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
     .update-badge-btn {
       position: relative;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
       border-color: rgba(245, 158, 11, 0.55) !important;
       background: rgba(245, 158, 11, 0.10) !important;
       color: var(--amber) !important;
     }
+    .update-badge-btn svg { width: 14px; height: 14px; }
     .update-badge-btn.updating {
       border-color: rgba(34, 211, 238, 0.6) !important;
       background: rgba(34, 211, 238, 0.12) !important;
@@ -397,21 +409,87 @@
       position: absolute;
       top: -3px;
       right: -3px;
-      min-width: 16px;
-      height: 16px;
-      padding: 0 4px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 3px;
       border-radius: 999px;
       background: var(--amber);
       color: #0b0f17;
-      font-size: 10px;
+      font-size: 9.5px;
       font-weight: 800;
-      line-height: 16px;
+      line-height: 15px;
       text-align: center;
       box-shadow: 0 1px 4px rgba(0,0,0,0.35);
     }
     .update-badge-btn.updating .update-count-dot {
       background: var(--cyan);
     }
+    .status-cluster-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .status-cluster-btn:hover,
+    .status-cluster-btn[aria-expanded="true"] {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--ink);
+    }
+    .status-icons-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .st-ico {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      color: var(--ink-secondary);
+    }
+    .st-ico svg { width: 13.5px; height: 13.5px; flex-shrink: 0; }
+    .st-ico.ok { color: var(--ink-secondary); }
+    .st-ico.cyan { color: var(--cyan); }
+    .st-ico.warn { color: var(--amber); }
+    .st-ico.danger { color: var(--red); }
+    .st-ico.dim { opacity: 0.35; }
+    .st-pct {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+    }
+    /* Floating Device Status Popover */
+    .status-popover {
+      position: absolute;
+      top: 42px;
+      right: 10px;
+      z-index: 35;
+      width: min(260px, calc(100vw - 64px));
+      padding: 10px 11px;
+      border-radius: 12px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    body[data-theme="light"] .status-popover {
+      background: #ffffff;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+    }
+    .status-popover.expanded { display: flex; }
 
     .icon-btn {
       width: 36px;
@@ -1826,7 +1904,8 @@
     .drawer-util-btn svg { width: 15px; height: 15px; }
     .drawer-nav-btn:hover,
     .drawer-tool-btn:hover,
-    .drawer-util-btn:hover {
+    .drawer-util-btn:hover,
+    .drawer-util-btn.active {
       background: var(--surface-hover);
       color: var(--ink);
     }
@@ -1894,18 +1973,56 @@
       overflow: hidden;
     }
     .drawer-main-head {
-      padding: 10px 10px 8px;
+      padding: 0;
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 7px;
       flex-shrink: 0;
+    }
+    .drawer-brand-row {
+      height: 40px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .drawer-brand-left {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+    .drawer-brand-logo {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: -0.35px;
+      color: var(--ink);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .drawer-brand-dev {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .drawer-sub-head {
+      padding: 8px 8px 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
     .drawer-head-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
+      padding: 0 2px;
     }
     .drawer-head-title-wrap {
       display: flex;
@@ -1914,9 +2031,10 @@
       min-width: 0;
     }
     .drawer-head-title {
-      font-size: 12.5px;
+      font-size: 11px;
       font-weight: 700;
-      color: var(--ink);
+      color: var(--ink-muted);
+      letter-spacing: 0.02em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -2064,7 +2182,7 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
-      padding-right: 2px;
+      padding: 0 2px calc(10px + env(safe-area-inset-bottom, 0px)) 0;
     }
     .drawer-list .section-label {
       font-size: 10.5px;
@@ -2077,22 +2195,13 @@
     }
     .drawer-list .section-label:first-child { padding-top: 2px; }
 
-    /* Compact Expandable Device Status Footer */
-    .drawer-status-card {
-      border-top: 1px solid var(--border);
-      background: var(--bg-raised);
-      padding: 6px 8px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      flex-shrink: 0;
-    }
+    /* Popover Device Status Details */
     .drawer-update-bar {
       display: none;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 4px 8px;
+      padding: 5px 8px;
       border-radius: 7px;
       border: 1px solid rgba(245, 158, 11, 0.4);
       background: var(--amber-soft);
@@ -2104,17 +2213,6 @@
       text-align: left;
     }
     .drawer-update-bar.visible { display: flex; }
-    .drawer-status-details {
-      display: none;
-      flex-direction: column;
-      gap: 6px;
-      padding: 8px;
-      border-radius: 8px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-    }
-    .drawer-status-card.expanded .drawer-status-details { display: flex; }
-    .drawer-status-card.expanded .drawer-status-chev { transform: rotate(180deg); }
     .drawer-status-top {
       display: flex;
       align-items: center;
@@ -2124,13 +2222,13 @@
     }
     .drawer-dev-meta {
       display: flex;
-      align-items: baseline;
-      gap: 6px;
+      flex-direction: column;
       min-width: 0;
       flex: 1;
+      line-height: 1.25;
     }
     .drawer-dev-name {
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 700;
       color: var(--ink);
       overflow: hidden;
@@ -2145,84 +2243,64 @@
     }
     .drawer-status-chips {
       display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
+      flex-direction: column;
+      gap: 2px;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
     }
     .drawer-chip {
-      display: inline-flex;
+      display: flex;
       align-items: center;
-      gap: 4px;
-      padding: 2px 6px;
-      border-radius: 6px;
-      font-size: 10.5px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      background: var(--bg-raised);
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 5px 6px;
+      border-radius: 7px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      border: 0;
+      background: transparent;
       color: var(--ink-secondary);
-      white-space: nowrap;
+      text-align: left;
       line-height: 1.35;
       cursor: default;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .drawer-chip-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .drawer-chip-val {
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      color: var(--ink);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .drawer-chip-dot {
-      width: 6px;
-      height: 6px;
+      width: 6.5px;
+      height: 6.5px;
       border-radius: 50%;
       background: var(--ink-muted);
       flex-shrink: 0;
     }
     .drawer-chip.clickable { cursor: pointer; }
-    .drawer-chip.clickable:hover { border-color: var(--cyan); color: var(--ink); }
+    .drawer-chip.clickable:hover { background: var(--surface); color: var(--ink); }
     .drawer-chip.ok .drawer-chip-dot { background: var(--green); }
-    .drawer-chip.info { color: var(--cyan); }
     .drawer-chip.info .drawer-chip-dot { background: var(--cyan); }
-    .drawer-chip.warn { color: var(--amber); border-color: rgba(245, 158, 11, 0.35); }
+    .drawer-chip.info .drawer-chip-val { color: var(--cyan); }
     .drawer-chip.warn .drawer-chip-dot { background: var(--amber); }
-    .drawer-chip.danger { color: var(--red); border-color: rgba(239, 68, 68, 0.4); }
+    .drawer-chip.warn .drawer-chip-val { color: var(--amber); }
     .drawer-chip.danger .drawer-chip-dot { background: var(--red); }
-
-    .drawer-status-bar-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-    }
-    .drawer-status-toggle {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 6px;
-      border: 0;
-      border-radius: 7px;
-      background: transparent;
-      color: var(--ink-secondary);
-      font-family: inherit;
-      font-size: 11px;
-      cursor: pointer;
-      text-align: left;
-      transition: background 110ms ease, color 110ms ease;
-    }
-    .drawer-status-toggle:hover {
-      background: var(--surface);
-      color: var(--ink);
-    }
-    .drawer-status-summary {
-      flex: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      display: flex;
-      align-items: center;
-      gap: 5px;
-    }
-    .drawer-sum-sep { opacity: 0.35; }
-    .drawer-sum-cyan { color: var(--cyan); font-weight: 600; }
-    .drawer-sum-warn { color: var(--amber); font-weight: 600; }
-    .drawer-sum-danger { color: var(--red); font-weight: 600; }
+    .drawer-chip.danger .drawer-chip-val { color: var(--red); }
+    .drawer-chip.dim .drawer-chip-val { color: var(--ink-muted); }
     .drawer-stop-btn {
-      padding: 2px 8px;
+      height: 26px;
+      padding: 0 9px;
       font-size: 10.5px;
       border-color: rgba(239, 68, 68, 0.5);
       color: var(--red);
@@ -2776,37 +2854,17 @@
 </head>
 <body>
 <div class="app-shell">
-  <!-- TopBar -->
-  <header class="topbar">
-    <div class="topbar-left">
-      <button class="icon-btn ghost" id="btnDrawer" data-i18n-title="drawer_toggle_title" title="Toggle Sidebar / Sessions">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
-      </button>
-      <span class="brand-title">me.things</span>
-      <span id="deviceNameChip" style="display:none;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--cyan-soft);color:var(--cyan);border:1px solid rgba(34,211,238,0.3);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
-      <span class="status-dot" id="statusDot"></span>
-      <span class="status-label" id="statusLabel">READY</span>
-    </div>
-    <div class="topbar-actions" id="chatTopActions">
-      <button class="icon-btn update-badge-btn" id="btnTopUpdate" style="display:none" title="Updates available">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
-        <span class="update-count-dot" id="topUpdateCount">1</span>
-      </button>
-      <button class="icon-btn" id="btnToolsMenu" title="Tools (Terminal, Files, Web Preview, Camera, Screen, Map)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-      </button>
-      <button class="icon-btn" id="btnNewChat" data-i18n-title="new_chat_title" title="New Chat">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
-      <button class="icon-btn" id="btnClearChat" data-i18n-title="clear_chat_title" title="Clear Chat History">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-      </button>
-    </div>
-  </header>
-
   <div class="app-body">
-    <!-- Permanent Left Activity Rail (Unified across Mobile, Foldable, Tablet & PC) -->
+    <!-- Permanent Full-Height Left Activity Rail (Unified across Mobile, Foldable, Tablet & PC) -->
     <div class="drawer-rail" id="drawerRail">
+      <div class="drawer-rail-group">
+        <button type="button" class="drawer-util-btn" id="btnDrawer" data-i18n-title="drawer_toggle_title" title="Toggle Sidebar / Sessions" aria-label="Toggle Sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+      </div>
+
+      <div class="drawer-rail-div"></div>
+
       <nav class="drawer-rail-group" id="drawerNav">
         <button type="button" class="drawer-nav-btn active" data-drawer-tab="agent" data-tab="agent" data-i18n-title="drawer_nav_agent" title="Agent" aria-label="Agent">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -2861,32 +2919,37 @@
           </span>
         </button>
         <button type="button" class="drawer-util-btn drawer-lang-btn" id="btnDrawerLang" data-i18n-title="drawer_lang_title" title="Switch Language (EN / JA)">EN</button>
-        <button type="button" class="drawer-util-btn drawer-collapse-btn" id="btnDrawerCollapse" data-i18n-title="drawer_expand_title" title="Expand sidebar" aria-label="Expand sidebar">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
-        </button>
       </div>
     </div>
 
-    <!-- Chat History & Device Status Panel (Overlay beside rail on Mobile, Docked on PC) -->
+    <!-- Pure Full-Height Chat History Drawer (Overlay beside rail on Mobile, Docked on PC) -->
     <div class="overlay" id="drawerOverlay">
       <aside class="drawer" id="drawerPanel">
         <div class="drawer-main">
           <div class="drawer-main-head">
-            <div class="drawer-head-row">
-              <div class="drawer-head-title-wrap">
-                <span class="drawer-head-title" data-i18n="sessions_title">Chat History</span>
-                <span class="drawer-count-pill" id="drawerSessionCount" style="display:none">0</span>
+            <div class="drawer-brand-row">
+              <div class="drawer-brand-left">
+                <span class="drawer-brand-logo">me.things</span>
+                <span class="drawer-brand-dev" id="drawerBrandDev"></span>
               </div>
               <button type="button" class="drawer-new-btn" id="btnDrawerNew" data-i18n="new_btn">＋ New</button>
             </div>
-            <button type="button" class="drawer-agent-btn" id="btnDrawerAgent" data-i18n-title="agent_picker_title" title="Switch Agent / Model">
-              <img id="drawerAgentIcon" src="/icons/agy.png" alt="agent" />
-              <span class="drawer-agent-info">
-                <span class="drawer-agent-name" id="drawerAgentName">Agent</span>
-                <span class="drawer-agent-model" id="drawerAgentModel">Default model</span>
-              </span>
-              <svg class="drawer-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-            </button>
+            <div class="drawer-sub-head">
+              <button type="button" class="drawer-agent-btn" id="btnDrawerAgent" data-i18n-title="agent_picker_title" title="Switch Agent / Model">
+                <img id="drawerAgentIcon" src="/icons/agy.png" alt="agent" />
+                <span class="drawer-agent-info">
+                  <span class="drawer-agent-name" id="drawerAgentName">Agent</span>
+                  <span class="drawer-agent-model" id="drawerAgentModel">Default model</span>
+                </span>
+                <svg class="drawer-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="drawer-head-row">
+                <div class="drawer-head-title-wrap">
+                  <span class="drawer-head-title" data-i18n="sessions_title">Chat History</span>
+                  <span class="drawer-count-pill" id="drawerSessionCount" style="display:none">0</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="drawer-sessions-wrap">
@@ -2896,37 +2959,43 @@
             </div>
             <div class="drawer-list" id="sessionsList"></div>
           </div>
-
-          <!-- Compact Expandable Device Status Footer -->
-          <div class="drawer-status-card" id="drawerStatusCard">
-            <button type="button" class="drawer-update-bar" id="btnDrawerUpdates">
-              <span id="drawerUpdatesText"></span>
-              <span>→</span>
-            </button>
-            <div class="drawer-status-details" id="drawerStatusDetails">
-              <div class="drawer-status-top">
-                <div class="drawer-dev-meta">
-                  <span class="drawer-dev-name" id="drawerDevName">me.things</span>
-                  <span class="drawer-dev-ver" id="drawerDevVer"></span>
-                </div>
-                <span class="pill ok" id="drawerStatePill">Ready</span>
-              </div>
-              <div class="drawer-status-chips" id="drawerStatusChips"></div>
-            </div>
-            <div class="drawer-status-bar-row">
-              <button type="button" class="drawer-status-toggle" id="btnDrawerStatusToggle" aria-expanded="false" data-i18n-title="drawer_device_details_title" title="Toggle device status details">
-                <span class="status-dot" id="drawerStatusDot"></span>
-                <span class="drawer-status-summary" id="drawerStatusSummary">me.things</span>
-                <svg class="drawer-chevron drawer-status-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
-              </button>
-              <button type="button" class="btn outline drawer-stop-btn" id="btnDrawerStop" style="display:none" data-i18n="stop">Stop</button>
-            </div>
-          </div>
         </div>
       </aside>
     </div>
     <div class="left-pane-resizer" id="leftPaneResizer" data-i18n-title="drawer_resizer_title" title="Drag to resize sidebar (double-click to reset)"></div>
     <div class="app-main">
+      <!-- Borderless Whisper Top Strip: Active Chat Title (left) + Status Icon Cluster (right) -->
+      <header class="main-top-strip" id="mainTopStrip">
+        <button type="button" class="chat-title-btn" id="chatTitleBtn" data-i18n-title="actions" title="Actions">
+          <span id="chatTitleText"></span>
+        </button>
+        <div class="main-top-right">
+          <button class="icon-btn update-badge-btn" id="btnTopUpdate" style="display:none" title="Updates available">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+            <span class="update-count-dot" id="topUpdateCount">1</span>
+          </button>
+          <button type="button" class="btn outline drawer-stop-btn" id="btnDrawerStop" style="display:none" data-i18n="stop">Stop</button>
+          <button type="button" class="status-cluster-btn" id="btnDrawerStatusToggle" aria-expanded="false" data-i18n-title="drawer_device_details_title" title="Toggle device status details">
+            <span class="status-dot" id="drawerStatusDot"></span>
+            <span class="status-icons-row" id="drawerStatusSummary"></span>
+          </button>
+        </div>
+        <!-- Floating Device Status Details Popover -->
+        <div class="status-popover" id="drawerStatusCard">
+          <div class="drawer-status-top">
+            <div class="drawer-dev-meta">
+              <span class="drawer-dev-name" id="drawerDevName">me.things</span>
+              <span class="drawer-dev-ver" id="drawerDevVer"></span>
+            </div>
+            <span class="pill ok" id="drawerStatePill">Ready</span>
+          </div>
+          <div class="drawer-status-chips" id="drawerStatusChips"></div>
+          <button type="button" class="drawer-update-bar" id="btnDrawerUpdates">
+            <span id="drawerUpdatesText"></span>
+            <span>→</span>
+          </button>
+        </div>
+      </header>
   <main class="pages">
     <!-- TAB 0: AGENT CHAT -->
     <section class="page active" id="page-agent">
