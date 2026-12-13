@@ -2,13 +2,18 @@
  * Cloudflare Worker + Workers KV (chunked) release host for me.things v2.
  *
  * Routes:
- *   GET  /                       -> Mobile-friendly download & release notes page
- *   GET  /install.ps1            -> Windows PowerShell ADB auto-installer
- *   GET  /install.sh             -> macOS / Linux ADB auto-installer
- *   GET  /latest.json            -> Update manifest for the Android in-app updater
- *   GET  /releases/<filename>    -> Streams chunked APK from Workers KV
- *   PUT  /admin/publish-chunk    -> Uploads a single binary chunk (?filename=...&index=0)
- *   POST /admin/publish-commit   -> Finalizes release metadata & updates latest.json
+ *   GET  /                            -> Mobile-friendly download & release notes page
+ *   GET  /architecture.svg            -> System architecture SVG diagram
+ *   GET  /install.ps1                 -> Windows PowerShell ADB auto-installer
+ *   GET  /install.sh                  -> macOS / Linux ADB auto-installer
+ *   GET  /latest.json                 -> Update manifest for the Android in-app updater
+ *   GET  /releases/<filename>         -> Streams chunked APK from Workers KV
+ *   GET  /.well-known/assetlinks.json -> Verified Android App Links for me.me QR pairing
+ *   GET  /m/pair                      -> me.me QR App Link fallback page
+ *   *    /r/<sid>/*                   -> Zero-Knowledge E2EE Remote Relay (DO Hibernation)
+ *   GET  /e2ee-agent.md, /llms.txt    -> Agent-readable E2EE protocol & project overview
+ *   PUT  /admin/publish-chunk         -> Uploads a single binary chunk (?filename=...&index=0)
+ *   POST /admin/publish-commit        -> Finalizes release metadata & updates latest.json
  */
 
 import { DurableObject } from "cloudflare:workers";
@@ -427,7 +432,7 @@ function renderLandingHtml(manifest, origin) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain. Built-in Wireless ADB, Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat, docked xterm.js Linux Terminal + 'me' CLI, ESP32 flashing, 117+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
+  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain. me.me multi-device E2EE mesh (same-LAN direct + relay), Zero-Knowledge E2EE Remote Web UI, agent-surviving Wireless ADB OTA, hands-free Voice Chat, docked xterm.js Linux Terminal + 'me' CLI, Arduino/ESP32/RP2040 flashing, 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
   <meta name="theme-color" content="#070a10" />
   <link rel="canonical" href="${escapeHtml(origin)}/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-icon-192.png" />
@@ -435,7 +440,7 @@ function renderLandingHtml(manifest, origin) {
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="me.things" />
   <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
-  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Web UI, built-in xterm.js Linux Terminal + 'me' CLI, Wireless ADB Self-OTA, ESP32 flashing, BLE/device MCP tools &amp; ARCore SLAM." />
+  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with me.me multi-device E2EE mesh, Zero-Knowledge E2EE Remote Web UI, docked xterm.js Linux Terminal + 'me' CLI, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing, 150+ MCP tools &amp; ARCore SLAM." />
   <meta property="og:url" content="${escapeHtml(origin)}/" />
   <meta property="og:image" content="${escapeHtml(origin)}/ogp.png" />
   <meta property="og:image:type" content="image/png" />
@@ -444,7 +449,7 @@ function renderLandingHtml(manifest, origin) {
   <meta property="og:image:alt" content="me.things v2 — Antigravity, Claude Code, Codex &amp; AICore on Android" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
-  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Web UI, built-in xterm.js Linux Terminal + 'me' CLI, Wireless ADB Self-OTA, ESP32 flashing &amp; ARCore SLAM." />
+  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with me.me multi-device E2EE mesh, Zero-Knowledge E2EE Remote Web UI, docked xterm.js Linux Terminal + 'me' CLI, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing &amp; ARCore SLAM." />
   <meta name="twitter:image" content="${escapeHtml(origin)}/ogp.png" />
   <style>
     :root {
@@ -849,7 +854,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="eyebrow">Android 14+ · 16KB Aligned · Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
-        Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat (Web &amp; Android), docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, Arduino / MicroPython / USB Ethernet (CDC-ECM) support, 120+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
+        <code>me.me</code> multi-device E2EE mesh (same-LAN direct + relay), Zero-Knowledge E2EE Remote Web UI, agent-surviving Wireless ADB OTA, hands-free Voice Chat, docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -908,7 +913,7 @@ function renderLandingHtml(manifest, origin) {
           </div>
           <div class="phone-cap">
             <strong>On-Device Control Center</strong>
-            <span>E2EE Remote Relay &amp; LAN, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
+            <span>E2EE Remote Relay &amp; LAN, <code>me.me</code> Device Mesh, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
           </div>
         </div>
       </div>
@@ -930,32 +935,32 @@ function renderLandingHtml(manifest, origin) {
       <div class="feat">
         <span class="feat-icon">🔐</span>
         <h3>Zero-Knowledge E2EE Remote Web UI</h3>
-        <p>Access your phone from any PC or tablet browser over <code>AES-256-GCM</code> relay — keys stay strictly in the URL <code>#fragment</code>. Persists across restarts &amp; OTA, with custom Device Name, TTL presets up to Unlimited, and LAN QR pairing.</p>
+        <p>Access your phone from any PC or tablet browser over <code>AES-256-GCM</code> relay (Durable Objects WebSocket Hibernation) — keys stay strictly in the URL <code>#fragment</code>. Supports chunked 25 MB drag-and-drop uploads, custom Device Name, TTL presets up to Unlimited, and LAN QR pairing.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">💻</span>
-        <h3>Unified Workspace &amp; <code>me</code> CLI</h3>
-        <p>Docked side-by-side tools via the <code>⊞</code> menu: interactive <code>xterm.js</code> Terminal, Linux File Browser/Editor (incl. <code>.ino</code>/C++), E2EE Local Port Preview (<code>/proxy/&lt;port&gt;/</code>), Camera, Android Screen remote tap/swipe, and <code>me</code> CLI.</p>
+        <h3>Activity Rail, Workspace &amp; <code>me</code> CLI</h3>
+        <p>Permanent activity rail across mobile &amp; desktop, resizable docked sidebar, and on-demand right-pane tabs: interactive <code>xterm.js</code> Terminal, Linux File Browser/Editor (incl. <code>.ino</code>/C++), E2EE Local Port Preview (<code>/proxy/&lt;port&gt;/</code>), Camera, Android Screen remote tap/swipe, and <code>me</code> CLI.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">⚡</span>
-        <h3>Built-in Wireless ADB &amp; Locked-Screen OTA</h3>
-        <p>Standalone on-device <code>uid=2000</code> Wireless ADB auto-reconnects on startup &amp; Wi-Fi return, powering SHA-256 verified silent self-updates that revive automatically even while locked.</p>
+        <h3>Agent-Surviving OTA &amp; Wireless ADB</h3>
+        <p>Standalone on-device <code>uid=2000</code> Wireless ADB powers SHA-256 silent self-updates that revive even while locked. External Linux CLI agents stay alive across APK restarts, while active hardware tasks safely defer updates with an optional Force Interrupt override.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🔌</span>
-        <h3>Arduino, MicroPython &amp; USB Ethernet</h3>
-        <p>USB-Serial (<code>CP210x</code>, <code>CH34x</code>, <code>FTDI</code>, <code>CDC-ACM</code>), MicroPython Raw REPL, isolated RFC2217 bridge for flashing Arduino / ESP32 firmware from the phone, plus a rootless userspace USB Ethernet (CDC-ECM) VPN bridge for RP2040 / TinyUSB devices.</p>
+        <h3>Arduino, MicroPython, RP2040 &amp; USB Ethernet</h3>
+        <p>USB-Serial (<code>CP210x</code>, <code>CH34x</code>, <code>FTDI</code>, <code>CDC-ACM</code>), MicroPython Raw REPL, isolated RFC2217 bridge for Arduino / ESP32 flashing, native <b>RP2040 / RP2350 PICOBOOT UF2</b> flashing, plus a rootless userspace USB Ethernet (CDC-ECM) VPN bridge.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">📱</span>
-        <h3>117+ MCP Tools, Video/Audio &amp; Triggers</h3>
-        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/read/write, Accessibility gestures, and persistent event triggers.</p>
+        <h3>150+ MCP Tools, Video/Audio &amp; Triggers</h3>
+        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/read/write, Accessibility gestures, <code>peer_*</code> multi-device tools, and persistent event triggers.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🎙️</span>
         <h3>Hands-Free Voice Chat &amp; Modern Composer</h3>
-        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed, inline live bar), with per-chat agent/model memory, live model discovery, 25 MB attachments, Mermaid, and fullscreen AI HTML apps.</p>
+        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed, inline live bar), with <code>@</code> mention autocomplete, drag-and-drop 25 MB uploads, per-chat agent/model memory, live model discovery, Mermaid, and fullscreen AI HTML apps.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🗺️</span>
@@ -967,6 +972,18 @@ function renderLandingHtml(manifest, origin) {
         <h3>Linux Terminal (AVF), Termux &amp; QuickJS</h3>
         <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu, plus ES2023+ QuickJS scripts with Bitmap CV and optional offline Gemini Nano via Android AICore.</p>
       </div>
+    </section>
+
+    <section class="card card-hi" id="meme">
+      <div class="sec-kicker">Multi-Device Cooperation · Same-LAN Direct + E2EE Relay</div>
+      <h2><code>me.me</code> — Private Multi-Device E2EE Mesh</h2>
+      <p class="meta">Pair multiple Android phones running <b>me.things v2</b> to collaborate across devices, capture remote photos, share files, or coordinate multi-phone agent workflows — with zero central trust.</p>
+      <ol class="steps">
+        <li><b>Stock-Camera QR + 6-Digit SAS Approval:</b> Tap <b>Show Pairing QR</b> on one phone and scan it with the other phone's stock Camera app (verified Android App Links). Both screens show an identical 6-digit verification code; closing the QR immediately revokes the one-time invite.</li>
+        <li><b>Per-Device Scopes &amp; Live Receive Switch:</b> Choose <code>Chat only</code>, <code>Safe</code> (default — camera, sensors, chat &amp; read-only tools), or <code>Full</code> at approval time or anytime via a unified toggle, and pause incoming calls or revoke keys in one tap.</li>
+        <li><b>Same-LAN Direct + Automatic Relay Fallback:</b> Discovers paired phones on the same Wi-Fi via mDNS/NSD for low-latency local E2EE HTTP (zero relay quota), falling back seamlessly to the Zero-Knowledge E2EE Relay anywhere else.</li>
+        <li><b><code>@handle</code> Mentions &amp; Auto-Synced Profiles:</b> Type <code>@pixel9a take a photo</code> in Chat for direct peer routing with inline reply photos, or let your local agent call <code>peer_tool</code> / <code>peer_chat</code> / <code>peer_file_send</code>. Display name and <code>@handle</code> edits sync automatically across paired phones.</li>
+      </ol>
     </section>
 
     <section class="card">
@@ -996,7 +1013,7 @@ echo <span class="c-str">"hello"</span> | <span class="c-cmd">me clip</span>    
     <section class="card" id="architecture">
       <div class="sec-kicker">Self-Contained On-Device Stack</div>
       <h2>System Architecture</h2>
-      <p class="meta">Runs completely self-contained on an unrooted Android 14+ phone (16KB page-size aligned), coordinating Built-in Wireless ADB, Android Linux Terminal (AVF) or Termux Ubuntu, Zero-Knowledge E2EE Remote Relay, and USB-C OTG hardware. Click the diagram to zoom.</p>
+      <p class="meta">Runs completely self-contained on an unrooted Android 14+ phone (16KB page-size aligned), coordinating Built-in Wireless ADB, Android Linux Terminal (AVF) or Termux Ubuntu, Zero-Knowledge E2EE Remote Relay &amp; <code>me.me</code> Same-LAN Direct Mesh, and USB-C OTG hardware. Click the diagram to zoom.</p>
       <div class="arch-wrap" onclick="openLb('/architecture.svg', false)" title="Click to enlarge">
         <img src="/architecture.svg" alt="me.things v2 System Architecture" loading="lazy" />
       </div>
@@ -1177,10 +1194,10 @@ async function handleRelayRoute(request, url, env) {
 function renderLlmsTxt(origin) {
   return `# me.things
 
-> Android 14+ agentic device environment with local HTTP/MCP APIs, Linux environment, hardware tools (camera, USB, BLE, sensors, voice, UI automation), and Zero-Knowledge E2EE Remote Relay.
+> Android 14+ agentic device environment with 150+ local HTTP/MCP APIs, Linux Terminal (AVF) & Termux environment, hardware tools (camera, USB-Serial, Arduino/ESP32/RP2040 UF2, USB Ethernet, BLE, sensors, voice, ARCore SLAM, UI automation), me.me multi-device E2EE mesh (same-LAN direct + relay), and Zero-Knowledge E2EE Remote Relay.
 
 - [E2EE Remote Relay Agent Guide](${origin}/e2ee-agent.md): How AI agents and CLI scripts decrypt and call device APIs through a \`${origin}/r/<sid>/#k=...&t=...\` E2EE relay URL.
-- [Homepage](${origin}/): Overview and Android APK download.
+- [Homepage](${origin}/): Overview, architecture, and Android APK download.
 - [GitHub Repository](https://github.com/espresso3389/methings): Source code and API documentation (\`user/docs/api/\`).
 `;
 }
