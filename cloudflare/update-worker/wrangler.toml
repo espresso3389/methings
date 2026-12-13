@@ -14,7 +14,7 @@ command = "node sync-scripts.mjs"
 
 [[rules]]
 type = "Text"
-globs = ["**/*.ps1", "**/*.sh"]
+globs = ["**/*.ps1", "**/*.sh", "**/*.svg"]
 fallthrough = true
 
 [[rules]]

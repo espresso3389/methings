@@ -14,6 +14,7 @@
 import { DurableObject } from "cloudflare:workers";
 import installPs1 from "./generated/install.ps1";
 import installSh from "./generated/install.sh";
+import architectureSvg from "./generated/architecture.svg";
 import ogpPng from "./assets/ogp.png";
 import iconAgy from "./assets/icons/agy.png";
 import iconClaude from "./assets/icons/claude.png";
@@ -92,6 +93,17 @@ export default {
         headers: {
           "content-type": "image/svg+xml; charset=utf-8",
           "cache-control": "public, max-age=86400",
+        },
+      });
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/architecture.svg") {
+      return new Response(request.method === "HEAD" ? null : architectureSvg, {
+        status: 200,
+        headers: {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "cache-control": "public, max-age=86400",
+          ...corsHeaders(),
         },
       });
     }
@@ -742,6 +754,14 @@ function renderLandingHtml(manifest, origin) {
     .card-hi { border-color: var(--border-hi); box-shadow: 0 14px 40px rgba(6, 182, 212, 0.12); }
     .sec-kicker { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 4px; }
     .card h2, .card h3 { margin: 0 0 8px; font-size: 1.15rem; letter-spacing: -0.015em; }
+    .arch-wrap {
+      margin-top: 12px; border-radius: 14px; overflow: hidden;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      background: #070b14; cursor: zoom-in;
+      transition: border-color .16s ease, box-shadow .16s ease;
+    }
+    .arch-wrap:hover { border-color: rgba(34, 211, 238, 0.5); box-shadow: 0 12px 32px rgba(6, 182, 212, 0.14); }
+    .arch-wrap img { display: block; width: 100%; height: auto; }
     .meta { color: var(--muted); font-size: 0.88rem; line-height: 1.6; margin: 0 0 14px; }
 
     /* Terminal Tabs */
@@ -970,6 +990,15 @@ git diff | <span class="c-cmd">me chat</span> <span class="c-str">"Summarize the
 <span class="c-cmd">me tool</span> device_volume_set stream=music level=40 <span class="c-dim"># call any MCP tool</span>
 <span class="c-cmd">me notify</span> -t <span class="c-str">"Build"</span> <span class="c-str">"Compilation finished!"</span>    <span class="c-dim"># Android notification</span>
 echo <span class="c-str">"hello"</span> | <span class="c-cmd">me clip</span>                          <span class="c-dim"># sync Android clipboard</span></pre>
+      </div>
+    </section>
+
+    <section class="card" id="architecture">
+      <div class="sec-kicker">Self-Contained On-Device Stack</div>
+      <h2>System Architecture</h2>
+      <p class="meta">Runs completely self-contained on an unrooted Android 14+ phone (16KB page-size aligned), coordinating Built-in Wireless ADB, Android Linux Terminal (AVF) or Termux Ubuntu, Zero-Knowledge E2EE Remote Relay, and USB-C OTG hardware. Click the diagram to zoom.</p>
+      <div class="arch-wrap" onclick="openLb('/architecture.svg', false)" title="Click to enlarge">
+        <img src="/architecture.svg" alt="me.things v2 System Architecture" loading="lazy" />
       </div>
     </section>
 

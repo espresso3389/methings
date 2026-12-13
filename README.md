@@ -106,52 +106,9 @@ me photo out.jpg                              # Capture device camera photo
 
 **me.things v2** runs completely self-contained on an unrooted Android 14+ phone (with full 16KB ELF page-size alignment), coordinating **Built-in Wireless ADB**, **Android Linux Terminal (AVF) or Termux (Ubuntu proot)**, **Zero-Knowledge E2EE Remote Relay**, and **USB-C OTG hardware**:
 
-```mermaid
-flowchart TB
-  subgraph External["Remote & Cloud"]
-    Remote["PC / Tablet Browser\n(Zero-Knowledge E2EE or LAN)"]
-    Relay["https://methings.org\n(Cloudflare Worker + Durable Objects E2EE Relay + KV OTA)"]
-  end
-
-  subgraph Phone["Android 14+ Device (Unrooted · 16KB Aligned)"]
-    subgraph Linux["Android Linux Terminal (AVF VM) or Termux (Ubuntu)"]
-      Runner["AVF runner.py\n(PTY / FS / VM Port Proxy / RFC2217 Proxy)"]
-      CLIs["Agent CLIs + 'me' CLI\n(Antigravity / Claude Code / Codex)"]
-      Toolchains["Dev Toolchains\n(arduino-cli / esptool / Node / Python)"]
-    end
-
-    subgraph App["me.things v2 App"]
-      Bridge["DebugBridgeServer & MCP\n(127.0.0.1:33390)"]
-      RelayCli["E2EE Relay Client\n(AES-256-GCM WebSocket)"]
-      Runtime["ToolRegistry (117+ Tools) + QuickJS + AICore\n(Camera/Video/Audio/BLE/Triggers/HTML Apps)"]
-      SLAM["ARCore 6-DoF SLAM\n+ MiniSlamEngine (2D Grid / Submaps)"]
-      USBHost["Android USB Host\n(usb-serial / MicroPython / RFC2217 :33396)"]
-      LocalADB["Built-in Wireless ADB Client\n(SPAKE2 + TLS 1.3 · uid=2000)"]
-    end
-
-    ADBD["Android Wireless Debugging\n(local adbd)"]
-  end
-
-  HW["USB-C OTG Hardware\n(Arduino / MicroPython / ESP32 / RP2040 / Sensors)"]
-
-  Remote <-->|"AES-256-GCM E2EE\n(key only in #fragment)"| Relay
-  Relay <-->|"Opaque Encrypted Envelopes"| RelayCli
-  RelayCli <--> Bridge
-  Remote <-.->|"LAN HTTP + QR Token"| Bridge
-
-  Bridge <-->|"PTY / FS / /proxy/<port>"| Runner
-  CLIs <-->|"Local MCP over HTTP\n(127.0.0.1:33394 -> 33390)"| Bridge
-  Toolchains <-->|"RFC2217 Bridge\n127.0.0.1:33397 -> :33396"| USBHost
-  Bridge <--> Runtime
-  Runtime --> SLAM
-  Runtime --> USBHost
-  Runtime --> LocalADB
-  USBHost <-->|"USB-C Serial / Flash\n1+ Mbps"| HW
-
-  LocalADB <-->|"Loopback TLS ADB"| ADBD
-  Relay -->|"SHA-256 Verified APK"| App
-  ADBD -.->|"setsid pm install -r ;\nam start (Locked-Screen Self-OTA)"| App
-```
+<p align="center">
+  <img src="docs/architecture.svg" alt="me.things v2 System Architecture" width="900" />
+</p>
 
 ### Repository Layout
 
