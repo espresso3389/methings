@@ -851,7 +851,7 @@ function renderLandingHtml(manifest, origin) {
     </nav>
 
     <header class="hero">
-      <div class="eyebrow">Android 14+ · 16KB Aligned · Autonomous AI Agent</div>
+      <div class="eyebrow">Android 14+ · Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
         Zero-Knowledge E2EE Remote Access from any browser, <code>me.me</code> multi-device E2EE mesh, agent-surviving Wireless ADB OTA, hands-free Voice Chat, Linux Terminal &amp; <code>me</code> CLI, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
@@ -1013,7 +1013,7 @@ echo <span class="c-str">"hello"</span> | <span class="c-cmd">me clip</span>    
     <section class="card" id="architecture">
       <div class="sec-kicker">Self-Contained On-Device Stack</div>
       <h2>System Architecture</h2>
-      <p class="meta">Runs completely self-contained on an unrooted Android 14+ phone (16KB page-size aligned), coordinating Built-in Wireless ADB, Android Linux Terminal (AVF) or Termux Ubuntu, Zero-Knowledge E2EE Remote Relay &amp; <code>me.me</code> Same-LAN Direct Mesh, and USB-C OTG hardware. Click the diagram to zoom.</p>
+      <p class="meta">Runs completely self-contained on an unrooted Android 14+ phone, coordinating Built-in Wireless ADB, Android Linux Terminal (AVF) or Termux Ubuntu, Zero-Knowledge E2EE Remote Relay &amp; <code>me.me</code> Same-LAN Direct Mesh, and USB-C OTG hardware. Click the diagram to zoom.</p>
       <div class="arch-wrap" onclick="openLb('/architecture.svg', false)" title="Click to enlarge">
         <img src="/architecture.svg" alt="me.things v2 System Architecture" loading="lazy" />
       </div>

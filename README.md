@@ -6,7 +6,7 @@
 
 [![Website](https://img.shields.io/badge/Website-methings.org-22d3ee?style=for-the-badge&logo=cloudflare&logoColor=white)](https://methings.org/)
 [![Download APK](https://img.shields.io/badge/Download-Latest%20APK-2563eb?style=for-the-badge&logo=android&logoColor=white)](https://methings.org/)
-[![Platform](https://img.shields.io/badge/Android-14%2B%20(16KB%20Ready)-34d399?style=for-the-badge&logo=android&logoColor=white)](#quick-start)
+[![Platform](https://img.shields.io/badge/Android-14%2B-34d399?style=for-the-badge&logo=android&logoColor=white)](#quick-start)
 [![Kotlin](https://img.shields.io/badge/Kotlin-JVM%20%2F%20Android-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)](#build-from-source)
 
 [Download & Releases](https://methings.org/) · [Quick Start](#quick-start) · [Capabilities](#key-capabilities) · [`me.me` Device Mesh](#meme-multi-device-e2ee-mesh) · [`me` CLI](#me-terminal-cli) · [Architecture](#architecture) · [Build from Source](#build-from-source)
@@ -118,7 +118,7 @@ me photo out.jpg                              # Capture device camera photo
 
 ## Architecture
 
-**me.things v2** runs completely self-contained on an unrooted Android 14+ phone (16KB page-size aligned), coordinating **Built-in Wireless ADB**, **Android Linux Terminal (AVF) or Termux (Ubuntu)**, **Zero-Knowledge E2EE Remote Access & `me.me` Device Mesh**, and **USB-C OTG hardware**:
+**me.things v2** runs completely self-contained on an unrooted Android 14+ phone, coordinating **Built-in Wireless ADB**, **Android Linux Terminal (AVF) or Termux (Ubuntu)**, **Zero-Knowledge E2EE Remote Access & `me.me` Device Mesh**, and **USB-C OTG hardware**:
 
 <p align="center">
   <img src="docs/architecture.svg" alt="me.things v2 System Architecture" width="900" />
