@@ -31,14 +31,50 @@ import javax.crypto.spec.SecretKeySpec
  *   128-bit auth tag, AAD = sessionId). Tampered or unauthenticated packets are rejected on-device.
  * - Automatically expires after `ttlMinutes` (default 30 min) or immediately when turned OFF.
  */
+data class RelayPeerAuth(
+    val keyBytes: ByteArray,
+    val peerId: String,
+    val peerName: String,
+    val scope: String,
+    val isInvite: Boolean = false,
+)
+
 class RemoteRelayController(private val context: Context) {
 
     companion object {
-        private const val RELAY_BASE_HTTPS = "https://methings.org"
+        const val RELAY_BASE_HTTPS = "https://methings.org"
         private const val RELAY_BASE_WSS = "wss://methings.org"
         private const val LOCAL_BASE = "http://127.0.0.1:33390"
         private const val MAX_BODY_BYTES = 8 * 1024 * 1024
         private val HEX = "0123456789abcdef".toCharArray()
+
+        internal fun decryptEnvelope(sid: String, keyBytes: ByteArray, ivB64: String, ctB64: String): JSONObject {
+            val iv = Base64.decode(ivB64, Base64.DEFAULT)
+            val ct = Base64.decode(ctB64, Base64.DEFAULT)
+            require(iv.size == 12 && ct.size >= 16) { "invalid_iv_or_ct" }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
+            val pt = cipher.doFinal(ct)
+            return JSONObject(String(pt, StandardCharsets.UTF_8))
+        }
+
+        internal fun encryptEnvelope(
+            rng: SecureRandom,
+            sid: String,
+            keyBytes: ByteArray,
+            payload: JSONObject,
+        ): Pair<String, String> {
+            val iv = ByteArray(12)
+            rng.nextBytes(iv)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
+            val ct = cipher.doFinal(payload.toString().toByteArray(StandardCharsets.UTF_8))
+            val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+            val ctB64 = Base64.encodeToString(ct, Base64.NO_WRAP)
+            return ivB64 to ctB64
+        }
     }
 
     private val lock = Any()
@@ -64,6 +100,7 @@ class RemoteRelayController(private val context: Context) {
     }
 
     @Volatile private var enabled: Boolean = false
+    @Volatile private var peerStandbyNeeded: Boolean = false
     @Volatile private var connected: Boolean = false
     @Volatile private var sessionId: String = ""
     @Volatile private var deviceKey: String = ""
@@ -73,6 +110,12 @@ class RemoteRelayController(private val context: Context) {
     @Volatile private var statusText: String = ""
     @Volatile private var errorText: String = ""
     private val reqCount = AtomicInteger(0)
+
+    @Volatile var peerKeyResolver: ((kid: String) -> RelayPeerAuth?)? = null
+    @Volatile var localAuthTokenProvider: (() -> String)? = null
+    @Volatile var onPeerRequestAudited: ((peerId: String, peerName: String, method: String, path: String, status: Int) -> Unit)? = null
+
+    private val wsDesired: Boolean get() = enabled || peerStandbyNeeded
 
     private var activeWs: WebSocket? = null
     private var heartbeatTask: ScheduledFuture<*>? = null
@@ -98,93 +141,120 @@ class RemoteRelayController(private val context: Context) {
         return raw to b64Url
     }
 
-    private fun decryptEnvelope(sid: String, keyBytes: ByteArray, ivB64: String, ctB64: String): JSONObject {
-        val iv = Base64.decode(ivB64, Base64.DEFAULT)
-        val ct = Base64.decode(ctB64, Base64.DEFAULT)
-        require(iv.size == 12 && ct.size >= 16) { "invalid_iv_or_ct" }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
-        cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
-        val pt = cipher.doFinal(ct)
-        return JSONObject(String(pt, StandardCharsets.UTF_8))
-    }
+    private fun decryptEnvelope(sid: String, keyBytes: ByteArray, ivB64: String, ctB64: String): JSONObject =
+        Companion.decryptEnvelope(sid, keyBytes, ivB64, ctB64)
 
-    private fun encryptEnvelope(sid: String, keyBytes: ByteArray, payload: JSONObject): Pair<String, String> {
-        val iv = ByteArray(12)
-        rng.nextBytes(iv)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
-        cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
-        val ct = cipher.doFinal(payload.toString().toByteArray(StandardCharsets.UTF_8))
-        val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
-        val ctB64 = Base64.encodeToString(ct, Base64.NO_WRAP)
-        return ivB64 to ctB64
-    }
+    private fun encryptEnvelope(sid: String, keyBytes: ByteArray, payload: JSONObject): Pair<String, String> =
+        Companion.encryptEnvelope(rng, sid, keyBytes, payload)
 
     fun isEnabled(): Boolean = enabled
     fun isConnected(): Boolean = enabled && connected
+    fun isMeshConnected(): Boolean = wsDesired && connected
+    fun getMeshError(): String = errorText
+
+    private fun ensureIdentityLocked() {
+        if (sessionId.isEmpty()) {
+            sessionId = prefs.getString("session_id", "")?.trim().orEmpty().ifEmpty { randomHex(16) }
+        }
+        if (deviceKey.isEmpty()) {
+            deviceKey = prefs.getString("device_key", "")?.trim().orEmpty().ifEmpty { randomHex(32) }
+        }
+    }
+
+    fun ensureMeshSessionId(): String {
+        synchronized(lock) {
+            ensureIdentityLocked()
+            saveStateLocked()
+            return sessionId
+        }
+    }
+
+    fun setPeerStandbyNeeded(needed: Boolean) {
+        synchronized(lock) {
+            peerStandbyNeeded = needed
+            if (needed) {
+                ensureIdentityLocked()
+                saveStateLocked()
+                if (activeWs == null) {
+                    errorText = ""
+                    if (!enabled) statusText = "Peer Mesh 待機接続中..."
+                    connectLocked()
+                }
+                ensureHeartbeatLocked()
+            } else if (!enabled) {
+                closeSocketLocked()
+                statusText = ""
+                errorText = ""
+            }
+        }
+    }
+
+    private fun ensureHeartbeatLocked() {
+        if (heartbeatTask == null || heartbeatTask?.isCancelled == true) {
+            heartbeatTask = exec.scheduleWithFixedDelay({
+                runCatching { tickHeartbeat() }
+            }, 20L, 20L, TimeUnit.SECONDS)
+        }
+    }
 
     fun start(ttlMinutes: Int = 30): JSONObject {
         val unlimited = ttlMinutes <= 0
         val clampedTtl = if (unlimited) 0 else ttlMinutes.coerceIn(5, 1440)
         synchronized(lock) {
-            stopLocked(clearKeys = true)
-            sessionId = randomHex(16)
-            deviceKey = randomHex(32)
+            ensureIdentityLocked()
             val (rawKey, b64Key) = generateE2eeKey()
             e2eeKeyBytes = rawKey
             e2eeKeyB64Url = b64Key
             expiresAtMs = if (unlimited) 0L else System.currentTimeMillis() + clampedTtl * 60_000L
             enabled = true
-            connected = false
             reqCount.set(0)
             errorText = ""
-            statusText = "methings.org (E2EE) へ接続中..."
-            connectLocked()
+            if (activeWs == null) {
+                connected = false
+                statusText = "methings.org (E2EE) へ接続中..."
+                connectLocked()
+            } else if (connected) {
+                statusText = "E2EE 接続中 (AES-256-GCM)"
+            }
             saveStateLocked()
-            heartbeatTask = exec.scheduleWithFixedDelay({
-                runCatching { tickHeartbeat() }
-            }, 20L, 20L, TimeUnit.SECONDS)
+            ensureHeartbeatLocked()
         }
         return getStatusJson()
     }
 
     fun restoreIfActive() {
         synchronized(lock) {
-            if (enabled) return
-            if (!prefs.getBoolean("enabled", false)) return
             val savedSid = prefs.getString("session_id", "")?.trim().orEmpty()
             val savedDk = prefs.getString("device_key", "")?.trim().orEmpty()
-            val savedKeyB64 = prefs.getString("e2ee_key", "")?.trim().orEmpty()
-            val savedExp = prefs.getLong("expires_at_ms", 0L)
-            if (savedSid.isEmpty() || savedDk.isEmpty() || savedKeyB64.isEmpty()) {
-                clearSavedStateLocked()
-                return
+            if (savedSid.isNotEmpty() && savedDk.isNotEmpty()) {
+                sessionId = savedSid
+                deviceKey = savedDk
             }
-            if (savedExp > 0L && System.currentTimeMillis() >= savedExp) {
-                clearSavedStateLocked()
-                return
+            if (!enabled && prefs.getBoolean("enabled", false)) {
+                val savedKeyB64 = prefs.getString("e2ee_key", "")?.trim().orEmpty()
+                val savedExp = prefs.getLong("expires_at_ms", 0L)
+                val expired = savedExp > 0L && System.currentTimeMillis() >= savedExp
+                val rawKey = if (!expired && savedKeyB64.isNotEmpty()) {
+                    runCatching {
+                        Base64.decode(savedKeyB64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                    }.getOrNull()?.takeIf { it.size == 32 }
+                } else null
+                if (rawKey != null && sessionId.isNotEmpty() && deviceKey.isNotEmpty()) {
+                    e2eeKeyBytes = rawKey
+                    e2eeKeyB64Url = savedKeyB64
+                    expiresAtMs = savedExp
+                    enabled = true
+                    statusText = "methings.org (E2EE) へ再接続中..."
+                } else {
+                    clearBrowserStateLocked()
+                }
             }
-            val rawKey = runCatching {
-                Base64.decode(savedKeyB64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-            }.getOrNull()
-            if (rawKey == null || rawKey.size != 32) {
-                clearSavedStateLocked()
-                return
+            if (wsDesired && sessionId.isNotEmpty() && deviceKey.isNotEmpty() && activeWs == null) {
+                connected = false
+                errorText = ""
+                connectLocked()
+                ensureHeartbeatLocked()
             }
-            sessionId = savedSid
-            deviceKey = savedDk
-            e2eeKeyBytes = rawKey
-            e2eeKeyB64Url = savedKeyB64
-            expiresAtMs = savedExp
-            enabled = true
-            connected = false
-            errorText = ""
-            statusText = "methings.org (E2EE) へ再接続中..."
-            connectLocked()
-            heartbeatTask = exec.scheduleWithFixedDelay({
-                runCatching { tickHeartbeat() }
-            }, 20L, 20L, TimeUnit.SECONDS)
         }
     }
 
@@ -198,8 +268,12 @@ class RemoteRelayController(private val context: Context) {
             .commit()
     }
 
-    private fun clearSavedStateLocked() {
-        prefs.edit().clear().commit()
+    private fun clearBrowserStateLocked() {
+        enabled = false
+        e2eeKeyBytes = null
+        e2eeKeyB64Url = ""
+        expiresAtMs = 0L
+        saveStateLocked()
     }
 
     fun extend(addMinutes: Int = 60, setUnlimited: Boolean = false): JSONObject {
@@ -218,15 +292,17 @@ class RemoteRelayController(private val context: Context) {
 
     fun stop(): JSONObject {
         synchronized(lock) {
-            stopLocked(clearKeys = true)
-            statusText = ""
-            errorText = ""
+            clearBrowserStateLocked()
+            if (!peerStandbyNeeded) {
+                closeSocketLocked()
+                statusText = ""
+                errorText = ""
+            }
         }
         return getStatusJson()
     }
 
-    private fun stopLocked(clearKeys: Boolean) {
-        enabled = false
+    private fun closeSocketLocked() {
         connected = false
         heartbeatTask?.cancel(false)
         heartbeatTask = null
@@ -235,23 +311,17 @@ class RemoteRelayController(private val context: Context) {
         reconnectAttempt = 0
         runCatching { activeWs?.close(1000, "stopped") }
         activeWs = null
-        if (clearKeys) {
-            sessionId = ""
-            deviceKey = ""
-            e2eeKeyBytes = null
-            e2eeKeyB64Url = ""
-            expiresAtMs = 0L
-            clearSavedStateLocked()
-        }
     }
 
     private fun tickHeartbeat() {
         val now = System.currentTimeMillis()
         synchronized(lock) {
-            if (!enabled) return
-            if (expiresAtMs > 0L && now >= expiresAtMs) {
-                stopLocked(clearKeys = true)
-                statusText = "有効期限切れのため自動切断しました。"
+            if (enabled && expiresAtMs > 0L && now >= expiresAtMs) {
+                clearBrowserStateLocked()
+                if (!peerStandbyNeeded) {
+                    closeSocketLocked()
+                    statusText = "有効期限切れのため自動切断しました。"
+                }
                 return
             }
             // OkHttp pingInterval(20s) handles WebSocket protocol-level keepalive
@@ -260,7 +330,7 @@ class RemoteRelayController(private val context: Context) {
     }
 
     private fun connectLocked() {
-        if (!enabled || sessionId.isEmpty()) return
+        if (!wsDesired || sessionId.isEmpty()) return
         // Notice: e2eeKey is NEVER sent to Cloudflare Worker; only deviceKey for uplink auth.
         val wsUrl = "$RELAY_BASE_WSS/r/$sessionId/ws?dk=$deviceKey"
         val req = Request.Builder().url(wsUrl).build()
@@ -268,7 +338,7 @@ class RemoteRelayController(private val context: Context) {
         activeWs = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(lock) {
-                    if (!enabled || sessionId != mySid) {
+                    if (!wsDesired || sessionId != mySid) {
                         webSocket.close(1000, "stale")
                         return
                     }
@@ -309,13 +379,16 @@ class RemoteRelayController(private val context: Context) {
 
     private fun onSocketDown(sid: String, err: String, serverError: Boolean = false) {
         synchronized(lock) {
-            if (!enabled || sessionId != sid) return
+            if (!wsDesired || sessionId != sid) return
             connected = false
             activeWs = null
-            if (expiresAtMs > 0L && System.currentTimeMillis() >= expiresAtMs) {
-                stopLocked(clearKeys = true)
-                statusText = "有効期限切れのため自動切断しました。"
-                return
+            if (enabled && expiresAtMs > 0L && System.currentTimeMillis() >= expiresAtMs) {
+                clearBrowserStateLocked()
+                if (!peerStandbyNeeded) {
+                    closeSocketLocked()
+                    statusText = "有効期限切れのため自動切断しました。"
+                    return
+                }
             }
             val attempt = reconnectAttempt++
             val delaySec = if (serverError) {
@@ -328,7 +401,7 @@ class RemoteRelayController(private val context: Context) {
             reconnectTask?.cancel(false)
             reconnectTask = exec.schedule({
                 synchronized(lock) {
-                    if (enabled && sessionId == sid && activeWs == null) {
+                    if (wsDesired && sessionId == sid && activeWs == null) {
                         connectLocked()
                     }
                 }
@@ -342,10 +415,17 @@ class RemoteRelayController(private val context: Context) {
         val id = msg.optString("id", "")
         if (id.isEmpty()) return
 
-        val keyBytes = e2eeKeyBytes
+        val kid = msg.optString("kid", "").trim()
+        val peerAuth: RelayPeerAuth? = if (kid.isNotEmpty()) peerKeyResolver?.invoke(kid) else null
+        val keyBytes = if (kid.isNotEmpty()) {
+            peerAuth?.keyBytes
+        } else {
+            if (enabled) e2eeKeyBytes else null
+        }
         if (keyBytes == null || sessionId != sid) {
+            val errCode = if (kid.isNotEmpty()) "unknown_peer_key" else "session_closed"
             runCatching {
-                ws.send(JSONObject().put("type", "e2ee_err").put("id", id).put("status", 403).put("error", "session_closed").toString())
+                ws.send(JSONObject().put("type", "e2ee_err").put("id", id).put("status", 403).put("error", errCode).toString())
             }
             return
         }
@@ -364,6 +444,22 @@ class RemoteRelayController(private val context: Context) {
         val method = plainReq.optString("method", "GET").uppercase()
         val path = plainReq.optString("path", "/").let { if (it.startsWith("/")) it else "/$it" }
         val query = plainReq.optString("query", "")
+
+        // Strictly confine one-time invite keys to POST /peers/handshake only
+        if (peerAuth?.isInvite == true && !(method == "POST" && path == "/peers/handshake")) {
+            val errBody = JSONObject().put("ok", false).put("error", "invite_path_forbidden").toString()
+            val forbiddenRes = JSONObject().apply {
+                put("status", 403)
+                put("headers", JSONObject().put("content-type", "application/json; charset=utf-8"))
+                put("body_b64", Base64.encodeToString(errBody.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            }
+            runCatching {
+                val (ivB64, ctB64) = encryptEnvelope(sid, keyBytes, forbiddenRes)
+                ws.send(JSONObject().put("type", "e2ee_res").put("id", id).put("iv", ivB64).put("ct", ctB64).toString())
+            }
+            return
+        }
+
         val targetUrl = if (query.isNotEmpty()) "$LOCAL_BASE$path?$query" else "$LOCAL_BASE$path"
 
         val plainRes = try {
@@ -374,11 +470,24 @@ class RemoteRelayController(private val context: Context) {
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val v = hdrObj.optString(k, "")
-                    if (k.equals("host", true) || k.equals("content-length", true) || k.equals("connection", true) || k.equals("x-methings-remote-relay", true)) continue
+                    if (k.equals("host", true) || k.equals("content-length", true) || k.equals("connection", true) ||
+                        k.equals("x-methings-remote-relay", true) || k.startsWith("x-methings-peer-", ignoreCase = true)
+                    ) continue
+                    if (peerAuth != null && k.equals("authorization", true)) continue
                     if (v.isNotEmpty()) reqBuilder.header(k, v)
                 }
             }
             reqBuilder.header("X-Methings-Remote-Relay", "1")
+            if (peerAuth != null) {
+                reqBuilder.header("X-Methings-Peer-Id", peerAuth.peerId)
+                reqBuilder.header("X-Methings-Peer-Name", peerAuth.peerName)
+                reqBuilder.header("X-Methings-Peer-Scope", peerAuth.scope)
+                reqBuilder.header("X-Methings-Peer-Kid", kid)
+                val localTok = localAuthTokenProvider?.invoke().orEmpty()
+                if (localTok.isNotEmpty()) {
+                    reqBuilder.header("Authorization", "Bearer $localTok")
+                }
+            }
             val bodyB64 = plainReq.optString("body_b64", "")
             val ct = hdrObj?.optString("content-type", "")?.takeIf { it.isNotBlank() }
             if (method == "GET" || method == "HEAD") {
@@ -389,6 +498,9 @@ class RemoteRelayController(private val context: Context) {
             }
 
             localClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (peerAuth != null && !peerAuth.isInvite) {
+                    runCatching { onPeerRequestAudited?.invoke(peerAuth.peerId, peerAuth.peerName, method, path, resp.code) }
+                }
                 val rawBytes = resp.body?.bytes() ?: ByteArray(0)
                 val outBytes = if (rawBytes.size > MAX_BODY_BYTES) rawBytes.copyOf(MAX_BODY_BYTES) else rawBytes
                 val outHeaders = JSONObject()
@@ -443,6 +555,7 @@ class RemoteRelayController(private val context: Context) {
         return JSONObject().apply {
             put("enabled", enabled)
             put("connected", enabled && connected)
+            put("mesh_connected", peerStandbyNeeded && connected)
             put("e2ee", true)
             put("unlimited", enabled && expiresAtMs == 0L)
             put("session_id", sessionId)

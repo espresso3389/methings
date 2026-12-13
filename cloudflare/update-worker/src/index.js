@@ -160,6 +160,17 @@ export default {
       return handleRelayRoute(request, url, env);
     }
 
+    if (request.method === "GET" && (path === "/m/pair" || path === "/m/pair/")) {
+      return new Response(renderPeerPairHandoffHtml(url.origin), {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+        },
+      });
+    }
+
     return jsonResponse({ error: "not_found" }, 404);
   },
 };
@@ -1660,6 +1671,84 @@ me.things Zero-Knowledge E2EE Remote Relay (session: ${sid})
 </html>`;
 }
 
+function renderPeerPairHandoffHtml(origin) {
+  return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<title>me.me — Pair Device | me.things</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:#0b0e14;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .card{width:min(420px,100%);background:#131926;border:1px solid rgba(148,163,184,0.22);border-radius:18px;padding:24px 20px;display:flex;flex-direction:column;gap:14px;text-align:center;box-shadow:0 14px 40px rgba(0,0,0,0.4)}
+  .badge{display:inline-flex;align-self:center;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;color:#22d3ee;background:rgba(34,211,238,0.12);border:1px solid rgba(34,211,238,0.3)}
+  h1{margin:0;font-size:20px;line-height:1.3}
+  p{margin:0;font-size:13px;line-height:1.6;color:#94a3b8}
+  .dev{font-size:15px;font-weight:700;color:#f8fafc;padding:10px 12px;border-radius:12px;background:#0b101b;border:1px solid rgba(148,163,184,0.18)}
+  .btn{display:flex;align-items:center;justify-content:center;width:100%;padding:12px 16px;border-radius:12px;border:1px solid transparent;font:inherit;font-size:14px;font-weight:700;text-decoration:none;cursor:pointer}
+  .btn.primary{background:#22d3ee;color:#04131d}
+  .btn.outline{background:transparent;border-color:rgba(148,163,184,0.35);color:#e2e8f0}
+  .err{color:#fca5a5;font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="badge">me.me · Zero-Knowledge E2EE Pairing</span>
+  <h1 id="title">me.things でペアリング</h1>
+  <div class="dev" id="devBox" style="display:none"></div>
+  <p id="desc">暗号鍵はブラウザ内（URL の # 以降）のみで処理され、サーバーへは送信されません。</p>
+  <a id="btnOpenApp" class="btn primary" href="#">me.things アプリで開く</a>
+  <button id="btnCopy" class="btn outline" type="button">招待リンクをコピー</button>
+  <a class="btn outline" href="${origin}/">me.things を入手 / 公式サイト</a>
+  <div id="errBox" class="err" style="display:none"></div>
+</div>
+<script>
+(function () {
+  const hash = (location.hash || '').replace(/^#/, '');
+  const query = (location.search || '').replace(/^\\?/, '');
+  const rawParams = hash || query;
+  const sp = new URLSearchParams(rawParams);
+  const sid = sp.get('sid') || '';
+  const kid = sp.get('kid') || '';
+  const k = sp.get('k') || '';
+  const devName = sp.get('name') || '';
+  const devModel = sp.get('model') || '';
+  const devBox = document.getElementById('devBox');
+  const btnOpen = document.getElementById('btnOpenApp');
+  const btnCopy = document.getElementById('btnCopy');
+  const errBox = document.getElementById('errBox');
+
+  if (!sid || !kid || !k) {
+    errBox.style.display = 'block';
+    errBox.textContent = 'ペアリング情報が不足しています。相手の端末で QR コードを再表示してください。';
+    btnOpen.style.display = 'none';
+    return;
+  }
+  if (devName) {
+    devBox.style.display = 'block';
+    devBox.textContent = devModel && devModel !== devName ? (devName + ' (' + devModel + ')') : devName;
+  }
+  const intentUrl = 'intent://methings.org/m/pair?' + rawParams + '#Intent;scheme=https;package=jp.espresso3389.methings.v2;end';
+  const isAndroid = /Android/i.test(navigator.userAgent || '');
+  btnOpen.href = isAndroid ? intentUrl : location.href;
+  btnCopy.addEventListener('click', function () {
+    navigator.clipboard && navigator.clipboard.writeText(location.href).catch(function () {});
+    btnCopy.textContent = '✓ コピーしました';
+    setTimeout(function () { btnCopy.textContent = '招待リンクをコピー'; }, 1600);
+  });
+  if (isAndroid) {
+    setTimeout(function () {
+      try { location.href = intentUrl; } catch (_) {}
+    }, 150);
+  }
+})();
+</script>
+</body>
+</html>`;
+}
+
 export class RelaySession {
   constructor(state, env) {
     this.state = state;
@@ -1786,12 +1875,16 @@ export class RelaySession {
         }, 60_000);
         this.pending.set(reqId, { clientWs: server, cid, timer });
         try {
-          this.deviceWs.send(JSON.stringify({
+          const reqPayload = {
             type: "e2ee_req",
             id: reqId,
             iv: msg.iv,
             ct: msg.ct,
-          }));
+          };
+          if (typeof msg.kid === "string" && msg.kid.length > 0 && msg.kid.length <= 64) {
+            reqPayload.kid = msg.kid;
+          }
+          this.deviceWs.send(JSON.stringify(reqPayload));
         } catch (e) {
           clearTimeout(timer);
           this.pending.delete(reqId);
@@ -1842,12 +1935,16 @@ export class RelaySession {
           }, 60_000);
           this.pending.set(reqId, { resolve, reject, timer });
           try {
-            this.deviceWs.send(JSON.stringify({
+            const reqPayload = {
               type: "e2ee_req",
               id: reqId,
               iv: envBody.iv,
               ct: envBody.ct,
-            }));
+            };
+            if (typeof envBody.kid === "string" && envBody.kid.length > 0 && envBody.kid.length <= 64) {
+              reqPayload.kid = envBody.kid;
+            }
+            this.deviceWs.send(JSON.stringify(reqPayload));
           } catch (e) {
             clearTimeout(timer);
             this.pending.delete(reqId);

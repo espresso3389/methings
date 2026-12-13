@@ -127,3 +127,9 @@
   syncDrawerFooterControls();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   startPollLoop();
+  try {
+    const pendingPair = bridge()?.consumePendingPairUri?.();
+    if (pendingPair) {
+      setTimeout(() => { window.__onPeerQrScanned?.(pendingPair); }, 450);
+    }
+  } catch (_) {}

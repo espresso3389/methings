@@ -83,6 +83,7 @@ class DebugBridgeServer(
         raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").take(48).ifBlank { "app_${System.currentTimeMillis() % 100000}" }
 
     init {
+        app.remoteRelayController.localAuthTokenProvider = { accessToken }
         app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
         app.toolRegistry.appActionHandler = { action, args -> handleAppAction(action, args) }
         app.toolRegistry.localBaseUrlProvider = {
@@ -172,6 +173,7 @@ class DebugBridgeServer(
         if (!running.compareAndSet(false, true)) return
         startAcceptLoop()
         app.remoteRelayController.restoreIfActive()
+        app.peerMeshController.syncStandby()
         app.toolRegistry.localAdbController.startAutoReconnect()
     }
 
@@ -228,6 +230,10 @@ class DebugBridgeServer(
             var rangeHeader = ""
             var contentTypeHeader = ""
             var proxiedRemote = false
+            var peerIdHeader = ""
+            var peerScopeHeader = ""
+            var peerKidHeader = ""
+            val fromLoopback = sock.inetAddress?.isLoopbackAddress == true
             for (line in lines.drop(1)) {
                 val idx = line.indexOf(':')
                 if (idx > 0) {
@@ -240,11 +246,14 @@ class DebugBridgeServer(
                         "range" -> rangeHeader = v
                         "content-type" -> contentTypeHeader = v
                         "x-forwarded-for", "tailscale-user-login", "x-methings-remote-relay" -> proxiedRemote = true
+                        "x-methings-peer-id" -> if (fromLoopback) peerIdHeader = v
+                        "x-methings-peer-scope" -> if (fromLoopback) peerScopeHeader = v
+                        "x-methings-peer-kid" -> if (fromLoopback) peerKidHeader = v
                     }
                 }
             }
 
-            val isLocal = (sock.inetAddress?.isLoopbackAddress == true) && !proxiedRemote
+            val isLocal = fromLoopback && !proxiedRemote
             val tok = accessToken
             val qTok = query["token"]
             val cookieTok = cookieHeader.split(';').map { it.trim() }
@@ -253,6 +262,9 @@ class DebugBridgeServer(
             val authed = isLocal || qTok == tok || cookieTok == tok || bearerTok == tok
             val shouldSetCookie = !isLocal && qTok == tok && cookieTok != tok
 
+            val peerDeniedEarly = peerIdHeader.isNotEmpty() && peerScopeHeader != "invite" && path != "/tool" &&
+                !jp.espresso3389.methings.device.PeerMeshController.isPeerRequestAllowed(peerScopeHeader, method, path)
+
             val resp = if (!authed) {
                 if (method == "GET" && (path == "/" || path == "/index.html")) {
                     val html = """<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>me.things Remote</title><style>body{background:#0b0d14;color:#e5e7eb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}form{background:#141824;border:1px solid #263043;border-radius:14px;padding:24px;width:min(340px,90vw);display:flex;flex-direction:column;gap:12px}h2{margin:0;font-size:18px}input{padding:10px 12px;border-radius:9px;border:1px solid #334155;background:#0b0f18;color:#fff;font-size:15px}button{padding:10px;border-radius:9px;border:none;background:#6366f1;color:#fff;font-weight:700;font-size:14px;cursor:pointer}</style></head><body><form method="GET" action="/"><h2>me.things リモート認証</h2><input name="token" placeholder="アクセストークンを入力" autofocus required /><button type="submit">接続する</button></form></body></html>"""
@@ -260,6 +272,8 @@ class DebugBridgeServer(
                 } else {
                     jsonResp(401, JSONObject().put("error", "unauthorized").toString())
                 }
+            } else if (peerDeniedEarly) {
+                jsonResp(403, JSONObject().put("ok", false).put("error", "peer_scope_denied").put("scope", peerScopeHeader).toString())
             } else if (!isLocal && method == "POST" && (path == "/ui/relay/extend" || path == "/ui/relay/start")) {
                 jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Remote Relay can only be started or extended directly on the device.").toString())
             } else if (method == "POST" && path == "/ui/upload") {
@@ -279,7 +293,15 @@ class DebugBridgeServer(
                     }
                     String(buf, 0, read, StandardCharsets.UTF_8)
                 } else ""
-                route(method, path, query, bodyStr, rangeHeader)
+                val peerToolDenied = if (peerIdHeader.isNotEmpty() && peerScopeHeader != "invite" && method == "POST" && path == "/tool") {
+                    val tName = runCatching { JSONObject(bodyStr).optString("name", "") }.getOrDefault("")
+                    !jp.espresso3389.methings.device.PeerMeshController.isPeerRequestAllowed(peerScopeHeader, method, path, tName)
+                } else false
+                if (peerToolDenied) {
+                    jsonResp(403, JSONObject().put("ok", false).put("error", "peer_scope_denied").put("scope", peerScopeHeader).toString())
+                } else {
+                    route(method, path, query, bodyStr, rangeHeader, peerIdHeader, peerKidHeader)
+                }
             }
             val statusText = when (resp.status) {
                 200 -> "OK"
@@ -448,7 +470,15 @@ class DebugBridgeServer(
     private fun jsonResp(status: Int, json: String) =
         HttpResp(status, "application/json; charset=utf-8", json.toByteArray(StandardCharsets.UTF_8))
 
-    private fun route(method: String, path: String, query: Map<String, String>, body: String, rangeHeader: String = ""): HttpResp {
+    private fun route(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        body: String,
+        rangeHeader: String = "",
+        peerId: String = "",
+        peerKid: String = "",
+    ): HttpResp {
         return try {
             when {
                 method == "GET" && (path == "/" || path == "/index.html") -> {
@@ -494,6 +524,9 @@ class DebugBridgeServer(
                     val targetUrl = when (query["target"]) {
                         "relay" -> app.remoteRelayController.getStatusJson(accessToken).optString("url", "")
                             .ifBlank { getRemoteUrl() ?: "http://127.0.0.1:$port/" }
+                        "peer_invite" -> app.peerMeshController.getActiveInvite()?.uri
+                            ?.ifBlank { "https://methings.org/m/pair#expired=1" }
+                            ?: "https://methings.org/m/pair#expired=1"
                         else -> getRemoteUrl() ?: "http://127.0.0.1:$port/"
                     }
                     val svg = renderQrSvg(targetUrl)
@@ -576,7 +609,7 @@ class DebugBridgeServer(
                 }
 
                 else -> {
-                    val (status, respJson) = routeJson(method, path, query, body)
+                    val (status, respJson) = routeJson(method, path, query, body, peerId, peerKid)
                     jsonResp(status, respJson)
                 }
             }
@@ -593,7 +626,14 @@ class DebugBridgeServer(
     private fun conflict(reason: String = "session_busy") =
         409 to JSONObject().put("ok", false).put("error", reason).toString()
 
-    private fun routeJson(method: String, path: String, query: Map<String, String>, body: String): Pair<Int, String> {
+    private fun routeJson(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        body: String,
+        peerId: String = "",
+        peerKid: String = "",
+    ): Pair<Int, String> {
         return try {
             when {
                 method == "GET" && path == "/status" -> 200 to buildStatusJson().toString(2)
@@ -1296,6 +1336,158 @@ class DebugBridgeServer(
                     200 to app.remoteRelayController.getStatusJson(accessToken).toString()
                 }
 
+                // === me.me (Peer Mesh) protocol & UI endpoints ===
+                method == "POST" && path == "/peers/handshake" -> {
+                    val req = runCatching { JSONObject(body) }.getOrElse {
+                        return 400 to JSONObject().put("ok", false).put("error", "invalid_json").toString()
+                    }
+                    if (peerKid.isBlank()) {
+                        403 to JSONObject().put("ok", false).put("error", "missing_invite_kid").toString()
+                    } else {
+                        app.peerMeshController.handleIncomingHandshake(peerKid, req).fold(
+                            onSuccess = { 200 to it.toString() },
+                            onFailure = { 403 to JSONObject().put("ok", false).put("error", it.message ?: "handshake_failed").toString() },
+                        )
+                    }
+                }
+
+                method == "GET" && path == "/peers/ping" -> {
+                    val bat = buildBatteryJson()
+                    val tSt = app.termuxBootstrap.status.value
+                    200 to JSONObject().apply {
+                        put("ok", true)
+                        put("device_id", app.peerMeshController.getLocalDeviceId())
+                        put("device_name", app.peerMeshController.getLocalDisplayName())
+                        put("model", android.os.Build.MODEL ?: "Android")
+                        put("app_version", jp.espresso3389.methings.BuildConfig.VERSION_NAME)
+                        put("battery_pct", bat.optInt("level", -1).takeIf { it >= 0 } ?: JSONObject.NULL)
+                        put("charging", bat.optBoolean("charging", false))
+                        put("running", app.agentRunner.isRunning.value)
+                        put("active_cli", tSt.selectedCli.id)
+                    }.toString()
+                }
+
+                method == "POST" && path == "/peers/unpair" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    val targetId = peerId.ifBlank { req?.optString("device_id", "").orEmpty() }
+                    val removed = if (targetId.isNotBlank()) app.peerMeshController.handleRemoteUnpair(targetId) else false
+                    200 to JSONObject().put("ok", true).put("removed", removed).toString()
+                }
+
+                method == "GET" && path == "/ui/peers/audit" -> {
+                    200 to JSONObject().put("ok", true).put("entries", app.peerMeshController.getAuditJson()).toString()
+                }
+
+                method == "POST" && path == "/ui/peers/invite" -> {
+                    app.peerMeshController.createInvite()
+                    200 to app.peerMeshController.getStatusJson().toString()
+                }
+
+                method == "POST" && path == "/ui/peers/invite/cancel" -> {
+                    app.peerMeshController.cancelInvite()
+                    200 to app.peerMeshController.getStatusJson().toString()
+                }
+
+                method == "POST" && path == "/ui/peers/pair" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val uri = req?.optString("uri", "").orEmpty().trim()
+                    val customName = req?.optString("name", "").orEmpty().trim().takeIf { it.isNotEmpty() }
+                    app.peerMeshController.pairFromUri(uri, customName).fold(
+                        onSuccess = { p ->
+                            200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                        },
+                        onFailure = { ex ->
+                            400 to JSONObject().put("ok", false).put("error", ex.message ?: "pair_failed").toString()
+                        },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/scan_image" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val b64 = req?.optString("image_base64", "").orEmpty().trim()
+                    val customName = req?.optString("name", "").orEmpty().trim().takeIf { it.isNotEmpty() }
+                    val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                    val decoded = if (bytes != null) jp.espresso3389.methings.device.PeerMeshController.decodeQrFromImageBytes(bytes) else null
+                    if (decoded.isNullOrBlank()) {
+                        400 to JSONObject().put("ok", false).put("error", "qr_not_found").toString()
+                    } else {
+                        app.peerMeshController.pairFromUri(decoded, customName).fold(
+                            onSuccess = { p ->
+                                200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                            },
+                            onFailure = { ex ->
+                                400 to JSONObject().put("ok", false).put("error", ex.message ?: "pair_failed").toString()
+                            },
+                        )
+                    }
+                }
+
+                method == "POST" && path == "/ui/peers/rename" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val id = req?.optString("id", "").orEmpty().trim()
+                    val name = req?.optString("name", "").orEmpty().trim()
+                    app.peerMeshController.renamePeer(id, name).fold(
+                        onSuccess = { p ->
+                            200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                        },
+                        onFailure = { ex ->
+                            400 to JSONObject().put("ok", false).put("error", ex.message ?: "rename_failed").toString()
+                        },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/scope" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val id = req?.optString("id", "").orEmpty().trim()
+                    val scope = req?.optString("scope", "").orEmpty().trim()
+                    app.peerMeshController.updatePeerScope(id, scope).fold(
+                        onSuccess = { p ->
+                            200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                        },
+                        onFailure = { ex ->
+                            400 to JSONObject().put("ok", false).put("error", ex.message ?: "scope_failed").toString()
+                        },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/remove" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val id = req?.optString("id", "").orEmpty().trim()
+                    app.peerMeshController.removePeer(id, notifyRemote = true).fold(
+                        onSuccess = { p ->
+                            200 to JSONObject().put("ok", true).put("removed", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                        },
+                        onFailure = { ex ->
+                            400 to JSONObject().put("ok", false).put("error", ex.message ?: "remove_failed").toString()
+                        },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/standby" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val en = req?.optBoolean("enabled", true) ?: true
+                    200 to app.peerMeshController.setStandbyEnabled(en).toString()
+                }
+
+                method == "POST" && path == "/ui/peers/ping" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val id = req?.optString("id", "").orEmpty().ifBlank { req?.optString("peer", "").orEmpty() }.trim()
+                    app.peerMeshController.pingPeer(id).fold(
+                        onSuccess = { 200 to it.toString() },
+                        onFailure = { ex -> 502 to JSONObject().put("ok", false).put("error", ex.message ?: "ping_failed").toString() },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/snap" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val id = req?.optString("id", "").orEmpty().ifBlank { req?.optString("peer", "").orEmpty() }.trim()
+                    val lens = req?.optString("lens", "back").orEmpty().ifBlank { "back" }
+                    app.peerMeshController.callPeerTool(id, "camera_capture", JSONObject().put("lens", lens), timeoutSec = 30).fold(
+                        onSuccess = { 200 to it.toString() },
+                        onFailure = { ex -> 502 to JSONObject().put("ok", false).put("error", ex.message ?: "snap_failed").toString() },
+                    )
+                }
+
                 method == "POST" && path == "/ui/term/open" -> {
                     app.termuxBootstrap.avfTermRequest("POST", "/pty/open", body.ifBlank { "{}" })
                 }
@@ -1875,6 +2067,7 @@ class DebugBridgeServer(
             put("slam", ar.toJson())
             put("remote", buildRemoteJson())
             put("relay", app.remoteRelayController.getStatusJson(accessToken))
+            put("peers", app.peerMeshController.getStatusJson())
             put("adb", app.toolRegistry.localAdbController.getStatusJson())
             put("aicore", app.toolRegistry.aiCoreController.getStatusJson())
             put("auto_blocker", buildAutoBlockerJson())
@@ -2382,7 +2575,7 @@ class DebugBridgeServer(
                 }
 
                 "show_settings_card" -> {
-                    val validCards = setOf("appearance", "remote", "adb", "cli", "aicore", "permissions", "ota")
+                    val validCards = setOf("appearance", "remote", "peers", "adb", "cli", "aicore", "permissions", "ota")
                     val card = args.optString("card", "").trim().lowercase()
                     if (card !in validCards) {
                         return JSONObject().put("ok", false).put("error", "Unknown card '$card'. Valid: ${validCards.joinToString(",")}")

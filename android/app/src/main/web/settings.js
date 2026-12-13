@@ -4,6 +4,42 @@
   let aiCoreTestOutput = '';
   let appUpdateInfo = null;
   let appUpdateAutoChecked = false;
+  let peerNoticeText = '';
+  let peerNoticeIsErr = false;
+  let peerInviteModalActive = false;
+
+  async function submitPeerPairUri(uri, customName = '') {
+    if (!uri) return;
+    peerNoticeIsErr = false;
+    peerNoticeText = tr('meme_pairing');
+    lastSettingsSig = '';
+    if (uiState) renderSettings(uiState, true);
+    try {
+      const res = await api('/ui/peers/pair', {
+        method: 'POST',
+        body: JSON.stringify({ uri, name: customName || '' }),
+      });
+      if (res && res.ok) {
+        peerNoticeIsErr = false;
+        peerNoticeText = tr('meme_paired_ok', { name: res.peer?.name || 'Device' });
+      } else {
+        peerNoticeIsErr = true;
+        peerNoticeText = res?.error || 'Pairing failed';
+      }
+    } catch (e) {
+      peerNoticeIsErr = true;
+      peerNoticeText = e.message || 'Pairing failed';
+    }
+    lastSettingsSig = '';
+    pollOnce();
+  }
+  window.__onPeerQrScanned = (uri) => {
+    if (!uri) return;
+    if (typeof switchTab === 'function' && activeTab !== 'settings') {
+      switchTab('settings');
+    }
+    submitPeerPairUri(uri);
+  };
 
   function renderSettingsCardComponent(cardId, st) {
     if (!st) return '';
@@ -17,13 +53,21 @@
   function renderSettings(st, force = false) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const pm = st.peers || { local_device_name: '', standby_enabled: true, mesh_connected: false, mesh_error: '', peer_count: 0, peers: [], active_invite: null, just_paired_name: '' };
+    if (peerInviteModalActive && pm.just_paired_name) {
+      peerInviteModalActive = false;
+      peerNoticeIsErr = false;
+      peerNoticeText = tr('meme_paired_ok', { name: pm.just_paired_name });
+      closeModal();
+    }
     const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
     const ota = st.app_update || { phase: 'idle', busy: false, target_version: '', downloaded_bytes: 0, total_bytes: 0, percent: 0, detail: '', method: '', error: '' };
     const up = uiPrefsState;
     const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const pmSig = { standby: !!pm.standby_enabled, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
     lastSettingsSig = sig;
@@ -33,6 +77,7 @@
     wrap.innerHTML = [
       cards.appearance,
       cards.remote,
+      cards.peers,
       cards.adb,
       cards.cli,
       cards.aicore,
@@ -46,6 +91,7 @@
   function buildSettingsCards(st) {
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
+    const pm = st.peers || { local_device_name: st.status?.device_name || 'Android', standby_enabled: true, mesh_connected: false, mesh_error: '', peer_count: 0, peers: [], active_invite: null, just_paired_name: '' };
     const adb = st.adb || { paired: false, connected: false, enabled: true, ready: false, discovered_pairing_port: 0, last_error: null };
     const ac = st.aicore || { status: 'UNAVAILABLE', available: false, downloadable: false, downloading: false };
     const ab = st.auto_blocker || { present: false, enabled: false };
@@ -749,9 +795,91 @@
         `;
     })();
 
+    const peersCardHtml = (() => {
+      const list = Array.isArray(pm.peers) ? pm.peers : [];
+      const standbyOn = pm.standby_enabled !== false;
+      let pillCls = 'info';
+      let pillTxt = tr('meme_no_devices');
+      if (!standbyOn) {
+        pillCls = 'warn';
+        pillTxt = tr('meme_standby_off');
+      } else if (list.length > 0) {
+        if (pm.mesh_connected) {
+          pillCls = 'ok';
+          pillTxt = tr('meme_devices_count', { n: list.length });
+        } else {
+          pillCls = 'info';
+          pillTxt = tr('meme_connecting');
+        }
+      }
+      const scopes = [
+        { id: 'full', label: tr('meme_scope_full') },
+        { id: 'safe', label: tr('meme_scope_safe') },
+        { id: 'chat_only', label: tr('meme_scope_chat') },
+      ];
+      return `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="section-label">me.me · Device Mesh (E2EE)</div>
+              <div class="card-title">${esc(tr('meme_title'))}</div>
+            </div>
+            <span class="pill ${pillCls}">${esc(pillTxt)}</span>
+          </div>
+          <p class="muted" style="margin:0 0 8px 0;font-size:12px">${esc(tr('meme_desc'))}</p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:8px;flex-wrap:wrap">
+            <span style="font-size:12px;color:var(--ink-secondary)">${esc(tr('meme_this_device'))}: <strong style="color:var(--ink)">${esc(pm.local_device_name || st.status?.device_name || 'Android')}</strong></span>
+            <button class="btn ${standbyOn ? 'cyan' : 'outline'}" style="padding:4px 10px;font-size:11px" id="btnPeerStandbyToggle">${esc(standbyOn ? tr('meme_standby_on') : tr('meme_standby_off'))}</button>
+          </div>
+          ${pm.mesh_error ? `<div class="ota-err-box" style="margin-bottom:8px">${esc(pm.mesh_error)}</div>` : ''}
+          ${peerNoticeText ? `<div style="margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:12px;${peerNoticeIsErr ? 'background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:var(--red)' : 'background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:var(--green)'}">${esc(peerNoticeText)}</div>` : ''}
+          <div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
+            <button class="btn cyan grow" style="padding:7px 10px;font-size:12px" id="btnPeerScanQr">📷 ${esc(tr('meme_scan_qr'))}</button>
+            <button class="btn emerald grow" style="padding:7px 10px;font-size:12px" id="btnPeerShowInvite">QR ${esc(tr('meme_show_qr'))}</button>
+            <button class="btn outline" style="padding:7px 10px;font-size:12px" id="btnPeerPasteCode">${esc(tr('meme_paste_code'))}</button>
+            <input type="file" accept="image/*" capture="environment" id="peerQrPhotoInput" style="display:none" />
+          </div>
+          ${list.length ? `
+            <div style="display:flex;flex-direction:column;gap:8px">
+              ${list.map((peer) => {
+                const dotColor = peer.online === true ? 'var(--green)' : (peer.online === false ? 'var(--red)' : 'var(--ink-muted)');
+                const metaParts = [];
+                if (peer.model && peer.model !== peer.name) metaParts.push(peer.model);
+                if (typeof peer.battery_pct === 'number') metaParts.push(`🔋 ${peer.battery_pct}%`);
+                if (peer.app_version) metaParts.push(`v${peer.app_version}`);
+                return `
+                  <div class="peer-item" data-peer-card="${esc(peer.id)}" style="padding:10px;border-radius:11px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                      <div style="min-width:0;flex:1">
+                        <div style="display:flex;align-items:center;gap:6px">
+                          <span style="width:8px;height:8px;border-radius:50%;background:${dotColor};flex-shrink:0"></span>
+                          <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(peer.name)}</strong>
+                        </div>
+                        ${metaParts.length ? `<div class="muted" style="font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(metaParts.join(' · '))}</div>` : ''}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
+                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-snap="${esc(peer.id)}" title="${esc(tr('meme_snap_title'))}">📷</button>
+                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-ping="${esc(peer.id)}" title="${esc(tr('meme_ping_title'))}">📡</button>
+                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px" data-peer-rename="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" title="${esc(tr('meme_rename_btn'))}">✎</button>
+                        <button class="icon-btn" style="width:30px;height:30px;font-size:13px;color:var(--red)" data-peer-remove="${esc(peer.id)}" data-peer-name="${esc(peer.name)}" title="${esc(tr('meme_remove_btn'))}">🗑</button>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:4px">
+                      ${scopes.map((sc) => `<button type="button" class="btn ${(peer.scope || 'full') === sc.id ? 'cyan' : 'outline'}" data-peer-scope="${esc(peer.id)}" data-scope-val="${sc.id}" style="padding:4px 8px;font-size:11px;flex:1">${esc(sc.label)}</button>`).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    })();
+
     return {
       appearance: langCardHtml,
       remote: remoteCardHtml,
+      peers: peersCardHtml,
       adb: adbCardHtml,
       cli: cliCardHtml,
       aicore: aiCoreCardHtml,
@@ -955,6 +1083,191 @@
         setTimeout(() => { if (q('btnCopyRemoteUrl')) q('btnCopyRemoteUrl').textContent = tr('copy_url'); }, 1500);
       }
     };
+
+    // Bind me.me (Peer Mesh) actions
+    if (q('btnPeerStandbyToggle')) q('btnPeerStandbyToggle').onclick = async () => {
+      const curOn = st.peers?.standby_enabled !== false;
+      q('btnPeerStandbyToggle').disabled = true;
+      await api('/ui/peers/standby', { method: 'POST', body: JSON.stringify({ enabled: !curOn }) }).catch(() => {});
+      refreshViews();
+    };
+    if (q('btnPeerScanQr')) q('btnPeerScanQr').onclick = () => {
+      if (bridge()?.scanPeerQr) {
+        bridge().scanPeerQr();
+      } else {
+        q('peerQrPhotoInput')?.click();
+      }
+    };
+    if (q('peerQrPhotoInput')) q('peerQrPhotoInput').onchange = (ev) => {
+      const f = ev.target.files?.[0];
+      ev.target.value = '';
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = async () => {
+        const b64 = String(rd.result || '').split(',')[1] || '';
+        peerNoticeIsErr = false;
+        peerNoticeText = tr('meme_pairing');
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
+        try {
+          const res = await api('/ui/peers/scan_image', { method: 'POST', body: JSON.stringify({ image_base64: b64 }) });
+          if (res?.ok) {
+            peerNoticeIsErr = false;
+            peerNoticeText = tr('meme_paired_ok', { name: res.peer?.name || 'Device' });
+          } else {
+            peerNoticeIsErr = true;
+            peerNoticeText = res?.error || 'QR scan failed';
+          }
+        } catch (e) {
+          peerNoticeIsErr = true;
+          peerNoticeText = e.message || 'QR scan failed';
+        }
+        refreshViews();
+      };
+      rd.readAsDataURL(f);
+    };
+    if (q('btnPeerShowInvite')) q('btnPeerShowInvite').onclick = async () => {
+      q('btnPeerShowInvite').disabled = true;
+      try {
+        const stPeers = await api('/ui/peers/invite', { method: 'POST', body: '{}' });
+        const inv = stPeers?.active_invite;
+        if (!inv || !inv.uri) {
+          peerNoticeIsErr = true;
+          peerNoticeText = 'Could not create invite QR';
+          refreshViews();
+          return;
+        }
+        peerInviteModalActive = true;
+        openModal(`
+          <h3>${esc(tr('meme_invite_title'))}</h3>
+          <p class="muted" style="font-size:12px;margin:0 0 8px 0">${esc(tr('meme_invite_desc'))}</p>
+          <div class="qr-box">
+            <img class="qr-img" style="width:230px;height:230px" src="/ui/remote_qr.svg?target=peer_invite&kid=${encodeURIComponent(inv.kid)}" alt="me.me QR" />
+            <div class="url-box" style="font-size:10.5px">${esc(inv.uri)}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn cyan grow" id="btnCopyPeerInvite">${esc(tr('meme_copy_code'))}</button>
+            <button class="btn outline" id="btnClosePeerInvite">${esc(tr('close'))}</button>
+          </div>
+        `);
+        $('btnCopyPeerInvite').onclick = () => {
+          navigator.clipboard?.writeText(inv.uri).catch(() => {});
+          $('btnCopyPeerInvite').textContent = tr('meme_copied_code');
+          setTimeout(() => { if ($('btnCopyPeerInvite')) $('btnCopyPeerInvite').textContent = tr('meme_copy_code'); }, 1500);
+        };
+        $('btnClosePeerInvite').onclick = () => {
+          peerInviteModalActive = false;
+          closeModal();
+        };
+      } finally {
+        if (q('btnPeerShowInvite')) q('btnPeerShowInvite').disabled = false;
+      }
+      refreshViews();
+    };
+    if (q('btnPeerPasteCode')) q('btnPeerPasteCode').onclick = () => {
+      openModal(`
+        <h3>${esc(tr('meme_paste_title'))}</h3>
+        <input class="field" id="inpPeerUri" placeholder="${esc(tr('meme_paste_ph'))}" autocomplete="off" spellcheck="false" />
+        <input class="field" id="inpPeerCustomName" placeholder="${esc(tr('meme_custom_name_ph'))}" autocomplete="off" />
+        <div class="btn-row">
+          <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+          <button class="btn cyan grow" id="btnPeerPasteSubmit">${esc(tr('meme_pair_btn'))}</button>
+        </div>
+      `);
+      $('btnPeerPasteSubmit').onclick = () => {
+        const uri = ($('inpPeerUri')?.value || '').trim();
+        const nm = ($('inpPeerCustomName')?.value || '').trim();
+        if (!uri) return;
+        closeModal();
+        submitPeerPairUri(uri, nm);
+      };
+    };
+    wrap.querySelectorAll('[data-peer-rename]').forEach((b) => {
+      b.onclick = () => {
+        const pid = b.dataset.peerRename;
+        const curName = b.dataset.peerName || '';
+        openModal(`
+          <h3>${esc(tr('meme_rename_title'))}</h3>
+          <input class="field" id="inpPeerRename" value="${esc(curName)}" placeholder="${esc(tr('meme_rename_ph'))}" />
+          <div class="btn-row">
+            <button class="btn outline grow" onclick="window._closeModal()">${esc(tr('cancel'))}</button>
+            <button class="btn cyan grow" id="btnPeerRenameSave">${esc(tr('save'))}</button>
+          </div>
+        `);
+        $('btnPeerRenameSave').onclick = async () => {
+          const nextName = ($('inpPeerRename')?.value || '').trim();
+          if (!nextName) return;
+          closeModal();
+          await api('/ui/peers/rename', { method: 'POST', body: JSON.stringify({ id: pid, name: nextName }) }).catch(() => {});
+          refreshViews();
+        };
+      };
+    });
+    wrap.querySelectorAll('[data-peer-remove]').forEach((b) => {
+      b.onclick = async () => {
+        const pid = b.dataset.peerRemove;
+        const pname = b.dataset.peerName || pid;
+        if (!confirm(tr('meme_remove_confirm', { name: pname }))) return;
+        b.disabled = true;
+        await api('/ui/peers/remove', { method: 'POST', body: JSON.stringify({ id: pid }) }).catch(() => {});
+        peerNoticeText = '';
+        refreshViews();
+      };
+    });
+    wrap.querySelectorAll('[data-peer-scope]').forEach((b) => {
+      b.onclick = async () => {
+        const pid = b.dataset.peerScope;
+        const sc = b.dataset.scopeVal;
+        b.disabled = true;
+        await api('/ui/peers/scope', { method: 'POST', body: JSON.stringify({ id: pid, scope: sc }) }).catch(() => {});
+        refreshViews();
+      };
+    });
+    wrap.querySelectorAll('[data-peer-ping]').forEach((b) => {
+      b.onclick = async () => {
+        const pid = b.dataset.peerPing;
+        b.disabled = true;
+        try {
+          const res = await api('/ui/peers/ping', { method: 'POST', body: JSON.stringify({ id: pid }) });
+          if (res?.ok) {
+            peerNoticeIsErr = false;
+            const bat = typeof res.battery_pct === 'number' ? ` · 🔋 ${res.battery_pct}%` : '';
+            peerNoticeText = `✓ ${res.peer_name || pid}: ${res.latency_ms || 0}ms${bat}`;
+          } else {
+            peerNoticeIsErr = true;
+            peerNoticeText = `${pid}: ${res?.error || 'offline'}`;
+          }
+        } catch (e) {
+          peerNoticeIsErr = true;
+          peerNoticeText = e.message || 'ping failed';
+        }
+        refreshViews();
+      };
+    });
+    wrap.querySelectorAll('[data-peer-snap]').forEach((b) => {
+      b.onclick = async () => {
+        const pid = b.dataset.peerSnap;
+        b.disabled = true;
+        peerNoticeIsErr = false;
+        peerNoticeText = `📷 ${tr('processing')}`;
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
+        try {
+          const res = await api('/ui/peers/snap', { method: 'POST', body: JSON.stringify({ id: pid }) });
+          if (res?.ok && res.image_base64_jpeg) {
+            peerNoticeText = `📷 ${res.peer_name || pid}`;
+            showLightbox(`data:image/jpeg;base64,${res.image_base64_jpeg}`);
+          } else {
+            peerNoticeIsErr = true;
+            peerNoticeText = res?.error || 'Remote camera capture failed';
+          }
+        } catch (e) {
+          peerNoticeIsErr = true;
+          peerNoticeText = e.message || 'Remote camera capture failed';
+        }
+        refreshViews();
+      };
+    });
 
     // Bind Built-in Wireless ADB actions
     for (const id of ['btnAdbAutoBlocker', 'btnUpdateAutoBlocker']) {

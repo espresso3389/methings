@@ -88,6 +88,7 @@ class ToolRegistry(
     val mediaClipboardController = MediaClipboardController(context)
     val bleController = BleController(context)
     @Volatile var triggerEngine: TriggerEngine? = null
+    @Volatile var peerMeshController: jp.espresso3389.methings.device.PeerMeshController? = null
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
     @Volatile var appActionHandler: ((action: String, args: JSONObject) -> JSONObject)? = null
     private val appUpdater = AppUpdater(context)
@@ -580,9 +581,9 @@ class ToolRegistry(
         ),
         tool(
             "show_settings_card",
-            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'remote' (E2EE relay & LAN), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
+            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'remote' (E2EE relay & LAN), 'peers' (me.me paired devices & QR pairing), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
             obj(
-                "card" to prop("string", "Card id: 'appearance', 'remote', 'adb', 'cli', 'aicore', 'permissions', or 'ota'."),
+                "card" to prop("string", "Card id: 'appearance', 'remote', 'peers', 'adb', 'cli', 'aicore', 'permissions', or 'ota'."),
                 "reason" to prop("string", "Optional short note shown above the inline card."),
             ),
             listOf("card"),
@@ -1413,6 +1414,55 @@ class ToolRegistry(
                 "ms" to prop("integer", "Milliseconds to sleep (max 30000)."),
             ),
             required = listOf("ms"),
+        ),
+        tool(
+            "peer_list",
+            "List paired me.me devices (names, IDs, models, permission scopes, and online status). Use check_online=true to live-ping all paired devices.",
+            obj(
+                "check_online" to prop("boolean", "If true, live-ping each paired device over E2EE relay. Default false."),
+            ),
+        ),
+        tool(
+            "peer_status",
+            "Live-ping a paired me.me device by name or ID and retrieve its status (battery, charging, app version, running agent, latency).",
+            obj(
+                "peer" to prop("string", "Paired device name (e.g. 'Pixel 11 Pro') or ID."),
+            ),
+            required = listOf("peer"),
+        ),
+        tool(
+            "peer_tool",
+            "Directly execute any native me.things tool on a paired me.me device without LLM latency (e.g. camera_capture to take and receive a photo, sensor_read, tts_speak, location_get, serial_write, usb_list, ar_slam_state). Photos returned by the remote tool are delivered directly in the tool response.",
+            obj(
+                "peer" to prop("string", "Paired device name or ID."),
+                "tool" to prop("string", "Tool name to execute on the paired device (e.g. 'camera_capture', 'tts_speak', 'sensor_read')."),
+                "arguments" to prop("object", "JSON arguments object for the remote tool."),
+                "timeout_sec" to prop("integer", "Timeout in seconds (5-180, default 60)."),
+            ),
+            required = listOf("peer", "tool"),
+        ),
+        tool(
+            "peer_chat",
+            "Send a message/task to a paired me.me device's AI agent and optionally wait for its reply.",
+            obj(
+                "peer" to prop("string", "Paired device name or ID."),
+                "prompt" to prop("string", "Prompt or instruction to send to the paired device's agent."),
+                "wait" to prop("boolean", "Wait for the paired agent to finish and return its reply. Default true."),
+                "timeout_sec" to prop("integer", "Wait timeout in seconds (5-180, default 90)."),
+                "interrupt" to prop("boolean", "Interrupt any currently running turn on the paired device. Default false."),
+            ),
+            required = listOf("peer", "prompt"),
+        ),
+        tool(
+            "peer_file_send",
+            "Send a local file (photo, firmware, log, archive up to 25 MB) directly to a paired me.me device over E2EE relay.",
+            obj(
+                "peer" to prop("string", "Paired device name or ID."),
+                "path" to prop("string", "Absolute local path of the file to send."),
+                "filename" to prop("string", "Optional override filename on the receiving device."),
+                "mime_type" to prop("string", "Optional MIME type."),
+            ),
+            required = listOf("peer", "path"),
         ),
     )
 
@@ -3248,6 +3298,100 @@ class ToolRegistry(
                     val ms = args.getLong("ms").coerceIn(0L, 30_000L)
                     delay(ms)
                     ok(call, JSONObject().put("slept_ms", ms).toString())
+                }
+
+                "peer_list" -> {
+                    val mesh = peerMeshController ?: return err(call, "me.me peer mesh unavailable")
+                    val checkOnline = args.optBoolean("check_online", false)
+                    val out = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (checkOnline) {
+                            for (p in mesh.listPeers()) {
+                                mesh.pingPeer(p.id)
+                            }
+                        }
+                        mesh.getStatusJson()
+                    }
+                    ok(call, out.toString(2))
+                }
+
+                "peer_status" -> {
+                    val mesh = peerMeshController ?: return err(call, "me.me peer mesh unavailable")
+                    val peerRef = args.optString("peer", "").trim()
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        mesh.pingPeer(peerRef)
+                    }
+                    res.fold(
+                        onSuccess = { ok(call, it.toString(2)) },
+                        onFailure = { err(call, it.message ?: "peer_status failed") },
+                    )
+                }
+
+                "peer_tool" -> {
+                    val mesh = peerMeshController ?: return err(call, "me.me peer mesh unavailable")
+                    val peerRef = args.optString("peer", "").trim()
+                    val remoteTool = args.optString("tool", "").trim()
+                    val remoteArgs = args.optJSONObject("arguments") ?: JSONObject()
+                    val timeoutSec = args.optInt("timeout_sec", 60).coerceIn(5, 180)
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        mesh.callPeerTool(peerRef, remoteTool, remoteArgs, timeoutSec)
+                    }
+                    res.fold(
+                        onSuccess = { obj ->
+                            val imgB64 = obj.optString("image_base64_jpeg", "").trim().takeIf { it.isNotEmpty() }
+                            var localSavedPath: String? = null
+                            if (imgB64 != null) {
+                                runCatching {
+                                    val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+                                    val outFile = File(dir, "peer_${System.currentTimeMillis()}.jpg")
+                                    outFile.writeBytes(android.util.Base64.decode(imgB64, android.util.Base64.DEFAULT))
+                                    localSavedPath = outFile.absolutePath
+                                }
+                                obj.remove("image_base64_jpeg")
+                            }
+                            if (localSavedPath != null) obj.put("local_saved_path", localSavedPath)
+                            val isErr = !obj.optBoolean("ok", true)
+                            ToolResult(
+                                toolCallId = call.id,
+                                toolName = call.name,
+                                text = obj.toString(2),
+                                imageBase64Jpeg = imgB64,
+                                isError = isErr,
+                            )
+                        },
+                        onFailure = { err(call, it.message ?: "peer_tool failed") },
+                    )
+                }
+
+                "peer_chat" -> {
+                    val mesh = peerMeshController ?: return err(call, "me.me peer mesh unavailable")
+                    val peerRef = args.optString("peer", "").trim()
+                    val prompt = args.optString("prompt", "").trim()
+                    val wait = args.optBoolean("wait", true)
+                    val timeoutSec = args.optInt("timeout_sec", 90).coerceIn(5, 180)
+                    val interrupt = args.optBoolean("interrupt", false)
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        mesh.callPeerChat(peerRef, prompt, wait, timeoutSec, interrupt)
+                    }
+                    res.fold(
+                        onSuccess = { ok(call, it.toString(2)) },
+                        onFailure = { err(call, it.message ?: "peer_chat failed") },
+                    )
+                }
+
+                "peer_file_send" -> {
+                    val mesh = peerMeshController ?: return err(call, "me.me peer mesh unavailable")
+                    val peerRef = args.optString("peer", "").trim()
+                    val path = args.optString("path", "").trim()
+                    val f = File(path)
+                    val fn = args.optString("filename", "").trim().ifEmpty { f.name }
+                    val mime = args.optString("mime_type", "").trim().ifEmpty { guessAttachmentMime(fn) }
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        mesh.sendFileToPeer(peerRef, f, fn, mime)
+                    }
+                    res.fold(
+                        onSuccess = { ok(call, it.toString(2)) },
+                        onFailure = { err(call, it.message ?: "peer_file_send failed") },
+                    )
                 }
 
                 else -> err(call, "Unknown tool: ${call.name}")

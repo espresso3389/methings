@@ -8,6 +8,7 @@ import jp.espresso3389.methings.agent.SessionStore
 import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.device.CameraController
+import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.program.ProgramEngine
@@ -47,6 +48,8 @@ class MethingsApp : Application() {
         private set
     lateinit var remoteRelayController: RemoteRelayController
         private set
+    lateinit var peerMeshController: PeerMeshController
+        private set
     lateinit var triggerEngine: TriggerEngine
         private set
 
@@ -72,6 +75,15 @@ class MethingsApp : Application() {
         )
         termuxBootstrap = TermuxBootstrapManager(this)
         remoteRelayController = RemoteRelayController(this)
+        peerMeshController = PeerMeshController(
+            context = this,
+            relay = remoteRelayController,
+            localNameProvider = {
+                val p = getSharedPreferences("methings_ui_prefs", MODE_PRIVATE)
+                p.getString("device_name", "")?.trim().orEmpty().ifEmpty { android.os.Build.MODEL ?: "Android" }
+            },
+        )
+        toolRegistry.peerMeshController = peerMeshController
         toolRegistry.fastVisionFallback = { prompt, imgB64 ->
             termuxBootstrap.runFastVisionCheck(prompt, imgB64) ?: ""
         }

@@ -20,6 +20,7 @@
       uiState.aicore?.available, uiState.aicore?.downloading, uiState.aicore?.error,
       uiState.auto_blocker?.enabled,
       hasSettingsCards ? uiState.termux : null,
+      hasSettingsCards ? uiState.peers : null,
       hasSettingsCards ? uiState.app_update : null,
       hasSettingsCards ? uiState.ui_prefs : null,
       hasSettingsCards ? appUpdateInfo : null,

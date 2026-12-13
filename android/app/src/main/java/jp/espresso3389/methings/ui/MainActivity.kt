@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var webViewRef: WebView? = null
     private var adbRecovery: Job? = null
+    @Volatile private var pendingPairUri: String? = null
 
     private val requestRuntimePermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -71,6 +72,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val scanQrLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            if (res.resultCode == RESULT_OK) {
+                val text = res.data?.getStringExtra(QrScanActivity.EXTRA_QR_TEXT).orEmpty().trim()
+                if (text.isNotEmpty()) {
+                    val quoted = org.json.JSONObject.quote(text)
+                    webViewRef?.post {
+                        webViewRef?.evaluateJavascript(
+                            "(function(){try{window.__onPeerQrScanned&&window.__onPeerQrScanned($quoted);}catch(e){}})()",
+                            null,
+                        )
+                    }
+                }
+            }
+        }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +100,7 @@ class MainActivity : ComponentActivity() {
             requestRuntimePermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
         AgentForegroundService.start(this)
+        handleIncomingPairIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -171,6 +189,31 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingPairIntent(intent)
+    }
+
+    private fun handleIncomingPairIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val raw = intent.dataString?.trim().orEmpty()
+        if (raw.isEmpty()) return
+        if (!raw.contains("https://methings.org/m/pair")) return
+        pendingPairUri = raw
+        val wv = webViewRef ?: return
+        val quoted = org.json.JSONObject.quote(raw)
+        wv.post {
+            wv.evaluateJavascript(
+                "(function(){try{if(window.__onPeerQrScanned){window.__onPeerQrScanned($quoted);return 'ok';}}catch(e){}return '';})()",
+            ) { res ->
+                if (res == "\"ok\"") {
+                    pendingPairUri = null
+                }
             }
         }
     }
@@ -315,6 +358,20 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        }
+
+        @JavascriptInterface
+        fun scanPeerQr() = runOnUiThread {
+            runCatching {
+                scanQrLauncher.launch(Intent(this@MainActivity, QrScanActivity::class.java))
+            }
+        }
+
+        @JavascriptInterface
+        fun consumePendingPairUri(): String {
+            val u = pendingPairUri ?: return ""
+            pendingPairUri = null
+            return u
         }
 
         @JavascriptInterface

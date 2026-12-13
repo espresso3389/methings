@@ -791,3 +791,85 @@ test('chat composer accepts dropped binary files and uploads Uint8Array chunks o
   assert.equal(chats.length, 1);
   assert.match(chats[0].prompt, /\[\[MEDIA_ATTACHMENT:.*aquestalk-esp32\.zip/);
 });
+
+test('me.me settings card lists paired devices by name and supports QR invite, rename, scope, snap, and delete', async t => {
+  const calls = [];
+  const state = {
+    status: { active_session_id: 'pm1', running: false, app_version: '2.0.0-alpha240', device_name: 'Pixel 11 Pro' },
+    permissions: {},
+    peers: {
+      local_device_id: 'd_local',
+      local_device_name: 'Pixel 11 Pro',
+      standby_enabled: true,
+      mesh_connected: true,
+      mesh_error: '',
+      peer_count: 1,
+      peers: [{ id: 'd_fold8', name: 'espressoZ Fold8', model: 'SM-F966', scope: 'full', online: true, battery_pct: 91 }],
+      active_invite: null,
+    },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => {};
+      w.confirm = () => true;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        calls.push({ url, method: opts?.method || 'GET', body: opts?.body ? JSON.parse(opts.body) : null });
+        if (url === '/ui/state') return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'pm1', entries: [] }) };
+        if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'pm1', title: 'PM', active: true }] }) };
+        if (url === '/ui/peers/invite') {
+          return { json: async () => ({ ...state.peers, active_invite: { kid: 'inv_1234', uri: 'https://methings.org/m/pair#v=1&sid=abc&kid=inv_1234&k=aaa&id=d_local' } }) };
+        }
+        if (url === '/ui/peers/snap') {
+          return { json: async () => ({ ok: true, peer_name: 'espressoZ Fold8', image_base64_jpeg: 'AAAA' }) };
+        }
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+
+  assert.match(doc.getElementById('settingsContent').textContent, /me\.me/);
+  assert.match(doc.getElementById('settingsContent').textContent, /espressoZ Fold8/);
+
+  // Show QR Invite modal
+  doc.getElementById('btnPeerShowInvite').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/invite'));
+  assert.match(doc.getElementById('modalBox').innerHTML, /target=peer_invite/);
+  doc.getElementById('btnClosePeerInvite').click();
+  await tick();
+
+  // Remote camera snap opens lightbox
+  doc.querySelector('[data-peer-snap="d_fold8"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/snap' && c.body?.id === 'd_fold8'));
+  assert.equal(doc.getElementById('lightbox').classList.contains('open'), true);
+  doc.getElementById('lightbox').click();
+
+  // Scope toggle
+  doc.querySelector('[data-peer-scope="d_fold8"][data-scope-val="safe"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/scope' && c.body?.id === 'd_fold8' && c.body?.scope === 'safe'));
+
+  // Rename device
+  doc.querySelector('[data-peer-rename="d_fold8"]').click();
+  await tick();
+  doc.getElementById('inpPeerRename').value = 'Desk Cam';
+  doc.getElementById('btnPeerRenameSave').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/rename' && c.body?.id === 'd_fold8' && c.body?.name === 'Desk Cam'));
+
+  // Delete device
+  doc.querySelector('[data-peer-remove="d_fold8"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/remove' && c.body?.id === 'd_fold8'));
+});

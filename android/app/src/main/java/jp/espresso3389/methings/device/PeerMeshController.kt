@@ -1,0 +1,1042 @@
+package jp.espresso3389.methings.device
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.Build
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+data class PairedPeer(
+    val id: String,
+    val name: String,
+    val model: String = "",
+    val relaySid: String,
+    val outgoingKid: String,
+    val outgoingKeyB64: String,
+    val incomingKid: String,
+    val incomingKeyB64: String,
+    val scope: String = PeerMeshController.SCOPE_FULL, // full | safe | chat_only
+    val pairedAtMs: Long = System.currentTimeMillis(),
+    val lastSeenMs: Long = 0L,
+    val lastOnline: Boolean? = null,
+    val lastBatteryPct: Int? = null,
+    val lastAppVersion: String = "",
+) {
+    fun toPublicJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("model", model)
+        put("scope", scope)
+        put("paired_at_ms", pairedAtMs)
+        put("last_seen_ms", lastSeenMs)
+        if (lastOnline != null) put("online", lastOnline)
+        if (lastBatteryPct != null) put("battery_pct", lastBatteryPct)
+        if (lastAppVersion.isNotEmpty()) put("app_version", lastAppVersion)
+    }
+
+    internal fun toStorageJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("model", model)
+        put("relaySid", relaySid)
+        put("outgoingKid", outgoingKid)
+        put("outgoingKeyB64", outgoingKeyB64)
+        put("incomingKid", incomingKid)
+        put("incomingKeyB64", incomingKeyB64)
+        put("scope", scope)
+        put("pairedAtMs", pairedAtMs)
+        put("lastSeenMs", lastSeenMs)
+        if (lastAppVersion.isNotEmpty()) put("lastAppVersion", lastAppVersion)
+    }
+
+    companion object {
+        internal fun fromStorageJson(o: JSONObject): PairedPeer? {
+            val id = o.optString("id", "").trim()
+            val name = o.optString("name", "").trim()
+            val relaySid = o.optString("relaySid", "").trim()
+            val outKid = o.optString("outgoingKid", "").trim()
+            val outKey = o.optString("outgoingKeyB64", "").trim()
+            val inKid = o.optString("incomingKid", "").trim()
+            val inKey = o.optString("incomingKeyB64", "").trim()
+            if (id.isEmpty() || name.isEmpty() || relaySid.isEmpty() || outKid.isEmpty() || outKey.isEmpty() || inKid.isEmpty() || inKey.isEmpty()) {
+                return null
+            }
+            val scope = o.optString("scope", PeerMeshController.SCOPE_FULL).let {
+                if (it in PeerMeshController.VALID_SCOPES) it else PeerMeshController.SCOPE_FULL
+            }
+            return PairedPeer(
+                id = id,
+                name = name,
+                model = o.optString("model", ""),
+                relaySid = relaySid,
+                outgoingKid = outKid,
+                outgoingKeyB64 = outKey,
+                incomingKid = inKid,
+                incomingKeyB64 = inKey,
+                scope = scope,
+                pairedAtMs = o.optLong("pairedAtMs", 0L),
+                lastSeenMs = o.optLong("lastSeenMs", 0L),
+                lastAppVersion = o.optString("lastAppVersion", ""),
+            )
+        }
+    }
+}
+
+data class PeerInvite(
+    val kid: String,
+    val keyB64Url: String,
+    val keyBytes: ByteArray,
+    val relaySid: String,
+    val uri: String,
+    val createdAtMs: Long,
+    val expiresAtMs: Long,
+)
+
+data class ParsedPairInvite(
+    val relaySid: String,
+    val kid: String,
+    val keyBytes: ByteArray,
+    val remoteDeviceId: String,
+    val remoteName: String,
+    val remoteModel: String,
+)
+
+data class PeerRpcResponse(
+    val status: Int,
+    val headers: JSONObject,
+    val bodyBytes: ByteArray,
+) {
+    val bodyText: String get() = String(bodyBytes, StandardCharsets.UTF_8)
+}
+
+data class PeerAuditEntry(
+    val tsMs: Long,
+    val peerId: String,
+    val peerName: String,
+    val method: String,
+    val path: String,
+    val status: Int,
+)
+
+/**
+ * Multi-device Peer Mesh controller built on top of the zero-knowledge E2EE relay.
+ *
+ * - Each paired device has an independent 256-bit AES-GCM key (`kid`), multiplexed over
+ *   the single persistent RelaySession WebSocket without touching browser remote sessions.
+ * - One QR scan performs a mutual authenticated E2EE handshake, exchanging independent
+ *   per-direction keys and device names.
+ * - Devices are addressable by user-editable name (case-insensitive / normalized) or ID,
+ *   and can be renamed, scope-limited, or deleted (revoked) individually at any time.
+ */
+class PeerMeshController internal constructor(
+    private val storeFile: File,
+    private val localModel: String,
+    private val localNameProvider: () -> String,
+    private val ensureRelaySid: () -> String,
+    private val onStandbyChanged: (Boolean) -> Unit,
+    private val isMeshConnectedProvider: () -> Boolean,
+    private val meshErrorProvider: () -> String,
+    private val e2eeTransport: ((relaySid: String, kid: String, keyBytes: ByteArray, plainReq: JSONObject, timeoutSec: Int) -> PeerRpcResponse)? = null,
+) {
+    constructor(
+        context: Context,
+        relay: RemoteRelayController,
+        localNameProvider: () -> String,
+    ) : this(
+        storeFile = File(context.filesDir, "peers_mesh.json"),
+        localModel = listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
+            .ifBlank { Build.MODEL ?: "Android" },
+        localNameProvider = localNameProvider,
+        ensureRelaySid = { relay.ensureMeshSessionId() },
+        onStandbyChanged = { needed -> relay.setPeerStandbyNeeded(needed) },
+        isMeshConnectedProvider = { relay.isMeshConnected() },
+        meshErrorProvider = { relay.getMeshError() },
+    ) {
+        relay.peerKeyResolver = { kid -> resolveIncomingKey(kid) }
+        relay.onPeerRequestAudited = { peerId, peerName, method, path, status ->
+            recordAudit(peerId, peerName, method, path, status)
+        }
+    }
+
+    companion object {
+        const val SCOPE_FULL = "full"
+        const val SCOPE_SAFE = "safe"
+        const val SCOPE_CHAT_ONLY = "chat_only"
+        val VALID_SCOPES = setOf(SCOPE_FULL, SCOPE_SAFE, SCOPE_CHAT_ONLY)
+
+        private const val INVITE_TTL_MS = 5L * 60L * 1000L
+        private const val CHUNK_BYTES = 384 * 1024
+        private val HEX = "0123456789abcdef".toCharArray()
+
+        private val SAFE_TOOL_PREFIXES = listOf(
+            "camera_", "sensor_", "location_", "audio_", "tts_", "battery_",
+            "notify_", "status", "device_info", "screen_capture", "slam_state",
+            "slam_map", "ar_slam_state", "file_read", "file_list", "attachment_",
+            "memory_list", "memory_get", "peer_list", "peer_status",
+        )
+
+        private val BLOCKED_PEER_PATHS = listOf(
+            "/ui/relay/", "/ui/remote/", "/ui/peers/invite", "/ui/peers/pair",
+            "/ui/peers/remove", "/ui/peers/rename", "/ui/peers/scope",
+            "/ui/peers/standby", "/ui/app_update/", "/ui/adb/pair", "/ui/adb/config",
+        )
+
+        fun normalizeName(raw: String): String =
+            raw.lowercase().replace(Regex("[^a-z0-9\\p{L}\\p{N}]"), "")
+
+        fun parsePairInviteUri(rawInput: String): Result<ParsedPairInvite> {
+            val trimmed = rawInput.trim()
+            val startIdx = trimmed.indexOf("https://methings.org/m/pair")
+            if (startIdx < 0) {
+                return Result.failure(IllegalArgumentException("Not a valid me.me pairing link"))
+            }
+            val uriStr = trimmed.substring(startIdx).lineSequence().first().trim()
+            val queryStr = when {
+                uriStr.startsWith("https://methings.org/m/pair#") -> uriStr.substringAfter("https://methings.org/m/pair#", "")
+                uriStr.startsWith("https://methings.org/m/pair/#") -> uriStr.substringAfter("https://methings.org/m/pair/#", "")
+                uriStr.startsWith("https://methings.org/m/pair?") -> uriStr.substringAfter("https://methings.org/m/pair?", "").substringBefore('#')
+                else -> return Result.failure(IllegalArgumentException("Not a valid me.me pairing link"))
+            }
+            val params = mutableMapOf<String, String>()
+            for (part in queryStr.split('&')) {
+                if (part.isBlank()) continue
+                val eq = part.indexOf('=')
+                if (eq <= 0) continue
+                val k = runCatching { URLDecoder.decode(part.substring(0, eq), "UTF-8") }.getOrDefault("")
+                val v = runCatching { URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrDefault("")
+                if (k.isNotEmpty()) params[k] = v
+            }
+            val ver = params["v"] ?: ""
+            val sid = params["sid"]?.trim().orEmpty()
+            val kid = params["kid"]?.trim().orEmpty()
+            val kStr = params["k"]?.trim().orEmpty()
+            val id = params["id"]?.trim().orEmpty()
+            val name = params["name"]?.trim().orEmpty().ifEmpty { "Device" }
+            val model = params["model"]?.trim().orEmpty()
+            if (ver != "1" || sid.length < 8 || !kid.startsWith("inv_") || kStr.isEmpty() || id.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Incomplete pairing code"))
+            }
+            val keyBytes = runCatching { Base64.getUrlDecoder().decode(kStr) }.getOrNull()
+            if (keyBytes == null || keyBytes.size != 32) {
+                return Result.failure(IllegalArgumentException("Invalid pairing encryption key"))
+            }
+            return Result.success(
+                ParsedPairInvite(
+                    relaySid = sid,
+                    kid = kid,
+                    keyBytes = keyBytes,
+                    remoteDeviceId = id,
+                    remoteName = name,
+                    remoteModel = model,
+                )
+            )
+        }
+
+        fun isPeerRequestAllowed(scope: String, method: String, path: String, toolName: String? = null): Boolean {
+            if (path == "/peers/ping" || path == "/peers/unpair") return true
+            if (BLOCKED_PEER_PATHS.any { path.startsWith(it) }) return false
+            return when (scope) {
+                SCOPE_FULL -> true
+                SCOPE_CHAT_ONLY -> {
+                    path == "/agent/info" || path == "/chat" || path == "/entries" ||
+                        path == "/ui/upload" || path.startsWith("/files/") || path == "/entry/image"
+                }
+                SCOPE_SAFE -> {
+                    when {
+                        path == "/tool" -> {
+                            val t = (toolName ?: "").lowercase()
+                            t.isNotEmpty() && SAFE_TOOL_PREFIXES.any { t.startsWith(it) }
+                        }
+                        path == "/mcp" -> false
+                        else -> {
+                            path == "/agent/info" || path == "/tools" || path == "/chat" || path == "/entries" ||
+                                path == "/ui/upload" || path.startsWith("/files/") || path == "/entry/image"
+                        }
+                    }
+                }
+                else -> false
+            }
+        }
+
+        fun encryptEnvelope(rng: SecureRandom, sid: String, keyBytes: ByteArray, payload: JSONObject): Pair<String, String> {
+            val iv = ByteArray(12)
+            rng.nextBytes(iv)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
+            val ct = cipher.doFinal(payload.toString().toByteArray(StandardCharsets.UTF_8))
+            return Base64.getEncoder().encodeToString(iv) to Base64.getEncoder().encodeToString(ct)
+        }
+
+        fun decryptEnvelope(sid: String, keyBytes: ByteArray, ivB64: String, ctB64: String): JSONObject {
+            val iv = Base64.getDecoder().decode(ivB64)
+            val ct = Base64.getDecoder().decode(ctB64)
+            require(iv.size == 12 && ct.size >= 16) { "invalid_iv_or_ct" }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(sid.toByteArray(StandardCharsets.UTF_8))
+            val pt = cipher.doFinal(ct)
+            return JSONObject(String(pt, StandardCharsets.UTF_8))
+        }
+
+        fun decodeQrFromImageBytes(imageBytes: ByteArray): String? {
+            if (imageBytes.isEmpty()) return null
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, opts)
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+            var sample = 1
+            while (opts.outWidth / sample > 1400 || opts.outHeight / sample > 1400) sample *= 2
+            val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decOpts) ?: return null
+            return try {
+                val w = bmp.width
+                val h = bmp.height
+                val pixels = IntArray(w * h)
+                bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                val source = RGBLuminanceSource(w, h, pixels)
+                val bitmap = BinaryBitmap(HybridBinarizer(source))
+                val hints = mapOf(DecodeHintType.TRY_HARDER to true)
+                QRCodeReader().decode(bitmap, hints).text
+            } catch (_: Exception) {
+                null
+            } finally {
+                bmp.recycle()
+            }
+        }
+    }
+
+    private val lock = Any()
+    private val rng = SecureRandom()
+    private val peers = LinkedHashMap<String, PairedPeer>()
+    private val auditLog = ArrayDeque<PeerAuditEntry>()
+
+    private var localDeviceId: String = ""
+    @Volatile private var standbyEnabled: Boolean = true
+    @Volatile private var activeInvite: PeerInvite? = null
+    @Volatile private var lastPairedEvent: Pair<String, Long>? = null // peerName to tsMs
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(95, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    init {
+        loadFromDisk()
+    }
+
+    private fun randomHex(len: Int): String {
+        val bytes = ByteArray((len + 1) / 2)
+        rng.nextBytes(bytes)
+        val sb = StringBuilder(len)
+        for (b in bytes) {
+            val v = b.toInt() and 0xff
+            sb.append(HEX[v ushr 4])
+            if (sb.length < len) sb.append(HEX[v and 0x0f])
+        }
+        return sb.toString()
+    }
+
+    private fun generateKey32(): Pair<ByteArray, String> {
+        val raw = ByteArray(32)
+        rng.nextBytes(raw)
+        val b64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
+        return raw to b64Url
+    }
+
+    private fun loadFromDisk() {
+        synchronized(lock) {
+            if (storeFile.exists()) {
+                runCatching {
+                    val root = JSONObject(storeFile.readText(StandardCharsets.UTF_8))
+                    localDeviceId = root.optString("localDeviceId", "").trim()
+                    standbyEnabled = root.optBoolean("standbyEnabled", true)
+                    val arr = root.optJSONArray("peers")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val p = PairedPeer.fromStorageJson(arr.getJSONObject(i)) ?: continue
+                            peers[p.id] = p
+                        }
+                    }
+                }
+            }
+            if (localDeviceId.isEmpty()) {
+                localDeviceId = "d_${randomHex(10)}"
+                saveToDiskLocked()
+            }
+        }
+    }
+
+    private fun saveToDiskLocked() {
+        val root = JSONObject().apply {
+            put("schema", "methings.peers.v1")
+            put("localDeviceId", localDeviceId)
+            put("standbyEnabled", standbyEnabled)
+            put("peers", JSONArray().apply {
+                for (p in peers.values) put(p.toStorageJson())
+            })
+        }
+        storeFile.parentFile?.mkdirs()
+        val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
+        try {
+            tmp.outputStream().use {
+                it.write(root.toString(2).toByteArray(StandardCharsets.UTF_8))
+                it.fd.sync()
+            }
+            Files.move(tmp.toPath(), storeFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun getLocalDeviceId(): String = synchronized(lock) { localDeviceId }
+
+    fun getLocalDisplayName(): String = localNameProvider().trim().ifEmpty { localModel }
+
+    fun isStandbyEnabled(): Boolean = standbyEnabled
+
+    fun syncStandby() {
+        val needed = synchronized(lock) {
+            pruneExpiredInviteLocked()
+            val hasInvite = activeInvite != null
+            hasInvite || (standbyEnabled && peers.isNotEmpty())
+        }
+        onStandbyChanged(needed)
+    }
+
+    fun setStandbyEnabled(enabled: Boolean): JSONObject {
+        synchronized(lock) {
+            standbyEnabled = enabled
+            saveToDiskLocked()
+        }
+        syncStandby()
+        return getStatusJson()
+    }
+
+    private fun pruneExpiredInviteLocked() {
+        val inv = activeInvite ?: return
+        if (System.currentTimeMillis() >= inv.expiresAtMs) {
+            activeInvite = null
+        }
+    }
+
+    private fun ensureUniqueNameLocked(desiredRaw: String, excludeId: String? = null): String {
+        val base = desiredRaw.trim().take(48).ifEmpty { "Device" }
+        val existing = peers.values.filter { it.id != excludeId }.map { it.name.lowercase() }.toSet()
+        if (base.lowercase() !in existing) return base
+        var n = 2
+        while (true) {
+            val cand = "$base ($n)"
+            if (cand.lowercase() !in existing) return cand
+            n++
+        }
+    }
+
+    fun listPeers(): List<PairedPeer> = synchronized(lock) { peers.values.toList() }
+
+    fun resolvePeer(query: String): Result<PairedPeer> {
+        val q = query.trim()
+        if (q.isEmpty()) return Result.failure(IllegalArgumentException("Peer name or ID is required"))
+        val all = listPeers()
+        if (all.isEmpty()) {
+            return Result.failure(IllegalStateException("No paired devices yet. Pair a device in Settings -> Paired Devices."))
+        }
+        // 1. Exact ID match
+        all.firstOrNull { it.id.equals(q, ignoreCase = true) }?.let { return Result.success(it) }
+        // 2. Exact name match
+        all.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return Result.success(it) }
+        // 3. Normalized exact match
+        val normQ = normalizeName(q)
+        if (normQ.isNotEmpty()) {
+            val normMatches = all.filter { normalizeName(it.name) == normQ }
+            if (normMatches.size == 1) return Result.success(normMatches.first())
+            // 4. Unambiguous prefix / contains match
+            val subMatches = all.filter {
+                normalizeName(it.name).contains(normQ) || normalizeName(it.model).contains(normQ)
+            }
+            if (subMatches.size == 1) return Result.success(subMatches.first())
+            if (subMatches.size > 1) {
+                val names = subMatches.joinToString(", ") { it.name }
+                return Result.failure(IllegalArgumentException("Ambiguous device name '$q' (matches: $names). Use a more specific name."))
+            }
+        }
+        val avail = all.joinToString(", ") { it.name }
+        return Result.failure(IllegalArgumentException("Paired device '$q' not found (paired devices: $avail)"))
+    }
+
+    fun renamePeer(idOrName: String, newNameRaw: String): Result<PairedPeer> {
+        val clean = newNameRaw.trim().take(48)
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Device name cannot be empty"))
+        synchronized(lock) {
+            val target = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+            val unique = ensureUniqueNameLocked(clean, excludeId = target.id)
+            val updated = target.copy(name = unique)
+            peers[target.id] = updated
+            saveToDiskLocked()
+            return Result.success(updated)
+        }
+    }
+
+    fun updatePeerScope(idOrName: String, scopeRaw: String): Result<PairedPeer> {
+        val scope = scopeRaw.trim().lowercase()
+        if (scope !in VALID_SCOPES) {
+            return Result.failure(IllegalArgumentException("Invalid scope '$scopeRaw' (expected: full, safe, chat_only)"))
+        }
+        synchronized(lock) {
+            val target = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+            val updated = target.copy(scope = scope)
+            peers[target.id] = updated
+            saveToDiskLocked()
+            return Result.success(updated)
+        }
+    }
+
+    fun removePeer(idOrName: String, notifyRemote: Boolean = true): Result<PairedPeer> {
+        val removed = synchronized(lock) {
+            val target = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+            peers.remove(target.id)
+            saveToDiskLocked()
+            target
+        }
+        syncStandby()
+        if (notifyRemote) {
+            // Best-effort remote notification so the other device knows pairing was removed
+            Thread {
+                runCatching {
+                    val body = JSONObject().put("device_id", getLocalDeviceId()).toString()
+                    callPeerRaw(removed, "POST", "/peers/unpair", "", body.toByteArray(StandardCharsets.UTF_8), "application/json", timeoutSec = 5)
+                }
+            }.start()
+        }
+        return Result.success(removed)
+    }
+
+    fun handleRemoteUnpair(peerId: String): Boolean {
+        val removed = synchronized(lock) {
+            val existed = peers.remove(peerId) != null
+            if (existed) saveToDiskLocked()
+            existed
+        }
+        if (removed) syncStandby()
+        return removed
+    }
+
+    fun resolveIncomingKey(kid: String): RelayPeerAuth? {
+        synchronized(lock) {
+            pruneExpiredInviteLocked()
+            val inv = activeInvite
+            if (inv != null && inv.kid == kid) {
+                return RelayPeerAuth(
+                    keyBytes = inv.keyBytes,
+                    peerId = "invite",
+                    peerName = "pairing_invite",
+                    scope = "invite",
+                    isInvite = true,
+                )
+            }
+            if (!standbyEnabled) return null
+            val peer = peers.values.firstOrNull { it.incomingKid == kid } ?: return null
+            val keyBytes = runCatching { Base64.getUrlDecoder().decode(peer.incomingKeyB64) }.getOrNull()
+                ?.takeIf { it.size == 32 } ?: return null
+            return RelayPeerAuth(
+                keyBytes = keyBytes,
+                peerId = peer.id,
+                peerName = peer.name,
+                scope = peer.scope,
+                isInvite = false,
+            )
+        }
+    }
+
+    fun createInvite(ttlMs: Long = INVITE_TTL_MS): PeerInvite {
+        val sid = ensureRelaySid()
+        val (keyBytes, keyB64Url) = generateKey32()
+        val kid = "inv_${randomHex(8)}"
+        val now = System.currentTimeMillis()
+        val nameEnc = URLEncoder.encode(getLocalDisplayName(), "UTF-8")
+        val modelEnc = URLEncoder.encode(localModel, "UTF-8")
+        val devId = getLocalDeviceId()
+        val uri = "${RemoteRelayController.RELAY_BASE_HTTPS}/m/pair#v=1&sid=$sid&kid=$kid&k=$keyB64Url&id=$devId&name=$nameEnc&model=$modelEnc"
+        val invite = PeerInvite(
+            kid = kid,
+            keyB64Url = keyB64Url,
+            keyBytes = keyBytes,
+            relaySid = sid,
+            uri = uri,
+            createdAtMs = now,
+            expiresAtMs = now + ttlMs.coerceIn(30_000L, 15 * 60_000L),
+        )
+        synchronized(lock) {
+            activeInvite = invite
+            lastPairedEvent = null
+        }
+        syncStandby()
+        return invite
+    }
+
+    fun getActiveInvite(): PeerInvite? = synchronized(lock) {
+        pruneExpiredInviteLocked()
+        activeInvite
+    }
+
+    fun cancelInvite() {
+        synchronized(lock) {
+            activeInvite = null
+        }
+        syncStandby()
+    }
+
+    fun handleIncomingHandshake(inviteKid: String, body: JSONObject): Result<JSONObject> {
+        val now = System.currentTimeMillis()
+        val mySid = ensureRelaySid()
+        synchronized(lock) {
+            pruneExpiredInviteLocked()
+            val inv = activeInvite
+            if (inv == null || inv.kid != inviteKid) {
+                return Result.failure(IllegalStateException("Pairing invite has expired or was already used"))
+            }
+            val remoteId = body.optString("device_id", "").trim()
+            val remoteName = body.optString("name", "").trim().ifEmpty { "Device" }
+            val remoteModel = body.optString("model", "").trim()
+            val remoteSid = body.optString("relay_sid", "").trim()
+            val outKeyB64 = body.optString("key_for_peer", "").trim()
+            val outKid = body.optString("kid_for_peer", "").trim()
+            if (remoteId.isEmpty() || remoteSid.length < 8 || outKeyB64.isEmpty() || outKid.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Invalid handshake payload"))
+            }
+            if (remoteId == localDeviceId) {
+                return Result.failure(IllegalArgumentException("Cannot pair a device with itself"))
+            }
+            val decodedOutKey = runCatching { Base64.getUrlDecoder().decode(outKeyB64) }.getOrNull()
+            if (decodedOutKey == null || decodedOutKey.size != 32) {
+                return Result.failure(IllegalArgumentException("Invalid peer key"))
+            }
+
+            val (_, myKeyForRemoteB64) = generateKey32()
+            val myKidForRemote = "peer_${remoteId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24)}"
+            val existing = peers[remoteId]
+            val finalName = existing?.name ?: ensureUniqueNameLocked(remoteName, excludeId = remoteId)
+            val peer = PairedPeer(
+                id = remoteId,
+                name = finalName,
+                model = remoteModel,
+                relaySid = remoteSid,
+                outgoingKid = outKid,
+                outgoingKeyB64 = outKeyB64,
+                incomingKid = myKidForRemote,
+                incomingKeyB64 = myKeyForRemoteB64,
+                scope = existing?.scope ?: SCOPE_FULL,
+                pairedAtMs = now,
+                lastSeenMs = now,
+                lastOnline = true,
+            )
+            peers[remoteId] = peer
+            activeInvite = null // One-time invite consumed
+            lastPairedEvent = finalName to now
+            standbyEnabled = true
+            saveToDiskLocked()
+
+            val resp = JSONObject().apply {
+                put("ok", true)
+                put("device_id", localDeviceId)
+                put("name", getLocalDisplayName())
+                put("model", localModel)
+                put("relay_sid", mySid)
+                put("key_for_peer", myKeyForRemoteB64)
+                put("kid_for_peer", myKidForRemote)
+            }
+            syncStandby()
+            return Result.success(resp)
+        }
+    }
+
+    fun pairFromUri(rawUri: String, customName: String? = null): Result<PairedPeer> {
+        val parsed = parsePairInviteUri(rawUri).getOrElse { return Result.failure(it) }
+        val myId = getLocalDeviceId()
+        if (parsed.remoteDeviceId == myId) {
+            return Result.failure(IllegalArgumentException("Cannot pair a device with itself"))
+        }
+        val mySid = ensureRelaySid()
+        synchronized(lock) {
+            standbyEnabled = true
+            saveToDiskLocked()
+        }
+        syncStandby()
+
+        val (_, myKeyForRemoteB64) = generateKey32()
+        val myKidForRemote = "peer_${parsed.remoteDeviceId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24)}"
+        val reqBody = JSONObject().apply {
+            put("device_id", myId)
+            put("name", getLocalDisplayName())
+            put("model", localModel)
+            put("relay_sid", mySid)
+            put("key_for_peer", myKeyForRemoteB64)
+            put("kid_for_peer", myKidForRemote)
+        }
+        val rpc = runCatching {
+            sendE2eeHttp(
+                relaySid = parsed.relaySid,
+                kid = parsed.kid,
+                keyBytes = parsed.keyBytes,
+                method = "POST",
+                path = "/peers/handshake",
+                query = "",
+                bodyBytes = reqBody.toString().toByteArray(StandardCharsets.UTF_8),
+                contentType = "application/json",
+                timeoutSec = 20,
+            )
+        }.getOrElse { return Result.failure(it) }
+
+        if (rpc.status !in 200..299) {
+            val errMsg = runCatching { JSONObject(rpc.bodyText).optString("error") }.getOrDefault("").ifEmpty { "Handshake failed (HTTP ${rpc.status})" }
+            return Result.failure(IllegalStateException(errMsg))
+        }
+        val resp = runCatching { JSONObject(rpc.bodyText) }.getOrElse {
+            return Result.failure(IllegalStateException("Invalid handshake response"))
+        }
+        if (!resp.optBoolean("ok", false)) {
+            return Result.failure(IllegalStateException(resp.optString("error", "Handshake rejected")))
+        }
+        val remoteId = resp.optString("device_id", parsed.remoteDeviceId).trim().ifEmpty { parsed.remoteDeviceId }
+        val remoteName = customName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: resp.optString("name", parsed.remoteName).trim().ifEmpty { parsed.remoteName }
+        val remoteModel = resp.optString("model", parsed.remoteModel).trim()
+        val remoteSid = resp.optString("relay_sid", parsed.relaySid).trim().ifEmpty { parsed.relaySid }
+        val outKeyB64 = resp.optString("key_for_peer", "").trim()
+        val outKid = resp.optString("kid_for_peer", "").trim()
+        if (outKeyB64.isEmpty() || outKid.isEmpty()) {
+            return Result.failure(IllegalStateException("Peer did not return credentials"))
+        }
+        val now = System.currentTimeMillis()
+        val peer = synchronized(lock) {
+            val existing = peers[remoteId]
+            val finalName = customName?.trim()?.takeIf { it.isNotEmpty() }?.let { ensureUniqueNameLocked(it, excludeId = remoteId) }
+                ?: existing?.name
+                ?: ensureUniqueNameLocked(remoteName, excludeId = remoteId)
+            val saved = PairedPeer(
+                id = remoteId,
+                name = finalName,
+                model = remoteModel,
+                relaySid = remoteSid,
+                outgoingKid = outKid,
+                outgoingKeyB64 = outKeyB64,
+                incomingKid = myKidForRemote,
+                incomingKeyB64 = myKeyForRemoteB64,
+                scope = existing?.scope ?: SCOPE_FULL,
+                pairedAtMs = now,
+                lastSeenMs = now,
+                lastOnline = true,
+            )
+            peers[remoteId] = saved
+            saveToDiskLocked()
+            saved
+        }
+        syncStandby()
+        return Result.success(peer)
+    }
+
+    private fun sendE2eeHttp(
+        relaySid: String,
+        kid: String,
+        keyBytes: ByteArray,
+        method: String,
+        path: String,
+        query: String,
+        bodyBytes: ByteArray? = null,
+        contentType: String? = null,
+        timeoutSec: Int = 60,
+    ): PeerRpcResponse {
+        val hdrs = JSONObject()
+        if (!contentType.isNullOrBlank()) hdrs.put("content-type", contentType)
+        val plainReq = JSONObject().apply {
+            put("method", method.uppercase())
+            put("path", if (path.startsWith("/")) path else "/$path")
+            put("query", query)
+            put("headers", hdrs)
+            put("body_b64", if (bodyBytes != null && bodyBytes.isNotEmpty()) Base64.getEncoder().encodeToString(bodyBytes) else "")
+        }
+        val customTransport = e2eeTransport
+        if (customTransport != null) {
+            return customTransport(relaySid, kid, keyBytes, plainReq, timeoutSec)
+        }
+        val (ivB64, ctB64) = encryptEnvelope(rng, relaySid, keyBytes, plainReq)
+        val envJson = JSONObject().apply {
+            put("kid", kid)
+            put("iv", ivB64)
+            put("ct", ctB64)
+        }.toString()
+        val client = if (timeoutSec <= 90) httpClient else httpClient.newBuilder()
+            .readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
+            .build()
+        val req = Request.Builder()
+            .url("${RemoteRelayController.RELAY_BASE_HTTPS}/r/$relaySid/e2ee")
+            .post(envJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            val env = runCatching { JSONObject(raw) }.getOrNull()
+            if (!resp.isSuccessful || env == null || env.has("error")) {
+                val err = env?.optString("error").orEmpty().ifEmpty { "Relay HTTP ${resp.code}" }
+                throw IllegalStateException(err)
+            }
+            val dec = decryptEnvelope(relaySid, keyBytes, env.optString("iv", ""), env.optString("ct", ""))
+            val outBytes = Base64.getDecoder().decode(dec.optString("body_b64", ""))
+            return PeerRpcResponse(
+                status = dec.optInt("status", 200),
+                headers = dec.optJSONObject("headers") ?: JSONObject(),
+                bodyBytes = outBytes,
+            )
+        }
+    }
+
+    private fun callPeerRaw(
+        peer: PairedPeer,
+        method: String,
+        path: String,
+        query: String = "",
+        bodyBytes: ByteArray? = null,
+        contentType: String? = null,
+        timeoutSec: Int = 60,
+    ): PeerRpcResponse {
+        val keyBytes = Base64.getUrlDecoder().decode(peer.outgoingKeyB64)
+        return try {
+            val res = sendE2eeHttp(peer.relaySid, peer.outgoingKid, keyBytes, method, path, query, bodyBytes, contentType, timeoutSec)
+            updatePeerPresence(peer.id, online = true)
+            res
+        } catch (e: Exception) {
+            updatePeerPresence(peer.id, online = false)
+            throw e
+        }
+    }
+
+    private fun updatePeerPresence(peerId: String, online: Boolean, batteryPct: Int? = null, appVersion: String? = null) {
+        synchronized(lock) {
+            val cur = peers[peerId] ?: return
+            peers[peerId] = cur.copy(
+                lastOnline = online,
+                lastSeenMs = if (online) System.currentTimeMillis() else cur.lastSeenMs,
+                lastBatteryPct = batteryPct ?: cur.lastBatteryPct,
+                lastAppVersion = appVersion?.takeIf { it.isNotBlank() } ?: cur.lastAppVersion,
+            )
+        }
+    }
+
+    fun pingPeer(idOrName: String): Result<JSONObject> {
+        val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+        val t0 = System.currentTimeMillis()
+        return runCatching {
+            val res = callPeerRaw(peer, "GET", "/peers/ping", timeoutSec = 15)
+            val elapsed = System.currentTimeMillis() - t0
+            if (res.status !in 200..299) {
+                throw IllegalStateException("HTTP ${res.status}: ${res.bodyText.take(200)}")
+            }
+            val j = JSONObject(res.bodyText)
+            val bat = if (j.has("battery_pct") && !j.isNull("battery_pct")) j.optInt("battery_pct") else null
+            val ver = j.optString("app_version", "")
+            updatePeerPresence(peer.id, online = true, batteryPct = bat, appVersion = ver)
+            j.put("peer_id", peer.id)
+            j.put("peer_name", peer.name)
+            j.put("online", true)
+            j.put("latency_ms", elapsed)
+            j
+        }
+    }
+
+    fun callPeerTool(idOrName: String, toolName: String, arguments: JSONObject = JSONObject(), timeoutSec: Int = 60): Result<JSONObject> {
+        val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+        val cleanTool = toolName.trim()
+        if (cleanTool.isEmpty()) return Result.failure(IllegalArgumentException("tool name is required"))
+        val reqBody = JSONObject().apply {
+            put("name", cleanTool)
+            put("arguments", arguments)
+        }
+        return runCatching {
+            val res = callPeerRaw(
+                peer = peer,
+                method = "POST",
+                path = "/tool",
+                bodyBytes = reqBody.toString().toByteArray(StandardCharsets.UTF_8),
+                contentType = "application/json",
+                timeoutSec = timeoutSec,
+            )
+            val parsed = runCatching { JSONObject(res.bodyText) }.getOrElse {
+                JSONObject().put("ok", false).put("error", res.bodyText.take(400))
+            }
+            if (res.status !in 200..299) {
+                val err = parsed.optString("error", "Remote tool failed (HTTP ${res.status})")
+                throw IllegalStateException(err)
+            }
+            parsed.put("peer_id", peer.id)
+            parsed.put("peer_name", peer.name)
+            parsed
+        }
+    }
+
+    fun callPeerChat(
+        idOrName: String,
+        prompt: String,
+        wait: Boolean = true,
+        timeoutSec: Int = 90,
+        interrupt: Boolean = false,
+    ): Result<JSONObject> {
+        val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) return Result.failure(IllegalArgumentException("prompt is required"))
+        val clampedTimeoutSec = timeoutSec.coerceIn(5, 180)
+        val reqBody = JSONObject().apply {
+            put("prompt", cleanPrompt)
+            put("sender", "@peer:${getLocalDisplayName()}")
+            put("wait", wait)
+            put("timeout_ms", clampedTimeoutSec * 1000L)
+            put("interrupt", interrupt)
+        }
+        return runCatching {
+            val res = callPeerRaw(
+                peer = peer,
+                method = "POST",
+                path = "/chat",
+                bodyBytes = reqBody.toString().toByteArray(StandardCharsets.UTF_8),
+                contentType = "application/json",
+                timeoutSec = if (wait) clampedTimeoutSec + 15 else 25,
+            )
+            val parsed = runCatching { JSONObject(res.bodyText) }.getOrElse {
+                JSONObject().put("ok", false).put("error", res.bodyText.take(400))
+            }
+            if (res.status !in 200..299) {
+                throw IllegalStateException(parsed.optString("error", "Remote chat failed (HTTP ${res.status})"))
+            }
+            parsed.put("peer_id", peer.id)
+            parsed.put("peer_name", peer.name)
+            parsed
+        }
+    }
+
+    fun sendFileToPeer(
+        idOrName: String,
+        file: File,
+        filename: String = file.name,
+        mime: String = "application/octet-stream",
+    ): Result<JSONObject> {
+        val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+        if (!file.exists() || !file.isFile) {
+            return Result.failure(IllegalArgumentException("File not found: ${file.absolutePath}"))
+        }
+        val maxBytes = 25 * 1024 * 1024L
+        if (file.length() <= 0L) return Result.failure(IllegalArgumentException("File is empty"))
+        if (file.length() > maxBytes) return Result.failure(IllegalArgumentException("File too large (max 25 MB)"))
+
+        return runCatching {
+            val bytes = file.readBytes()
+            val encName = URLEncoder.encode(filename.ifBlank { file.name }, "UTF-8")
+            val encMime = URLEncoder.encode(mime.ifBlank { "application/octet-stream" }, "UTF-8")
+            var lastJson: JSONObject? = null
+            if (bytes.size > CHUNK_BYTES) {
+                val totalChunks = (bytes.size + CHUNK_BYTES - 1) / CHUNK_BYTES
+                val uploadId = "p_${randomHex(10)}"
+                for (i in 0 until totalChunks) {
+                    val start = i * CHUNK_BYTES
+                    val end = minOf(bytes.size, start + CHUNK_BYTES)
+                    val slice = bytes.copyOfRange(start, end)
+                    val q = "filename=$encName&mime=$encMime&upload_id=$uploadId&chunk_index=$i&total_chunks=$totalChunks"
+                    val res = callPeerRaw(peer, "POST", "/ui/upload", q, slice, mime, timeoutSec = 45)
+                    val j = JSONObject(res.bodyText)
+                    if (res.status !in 200..299 || !j.optBoolean("ok", false)) {
+                        throw IllegalStateException(j.optString("error", "Chunk upload failed ($i/$totalChunks)"))
+                    }
+                    lastJson = j
+                }
+            } else {
+                val q = "filename=$encName&mime=$encMime"
+                val res = callPeerRaw(peer, "POST", "/ui/upload", q, bytes, mime, timeoutSec = 45)
+                val j = JSONObject(res.bodyText)
+                if (res.status !in 200..299 || !j.optBoolean("ok", false)) {
+                    throw IllegalStateException(j.optString("error", "Upload failed (HTTP ${res.status})"))
+                }
+                lastJson = j
+            }
+            (lastJson ?: JSONObject()).apply {
+                put("peer_id", peer.id)
+                put("peer_name", peer.name)
+            }
+        }
+    }
+
+    fun recordAudit(peerId: String, peerName: String, method: String, path: String, status: Int) {
+        synchronized(auditLog) {
+            auditLog.addLast(PeerAuditEntry(System.currentTimeMillis(), peerId, peerName, method, path, status))
+            while (auditLog.size > 50) auditLog.removeFirst()
+        }
+    }
+
+    fun getStatusJson(): JSONObject = synchronized(lock) {
+        pruneExpiredInviteLocked()
+        val now = System.currentTimeMillis()
+        val inv = activeInvite
+        val recentPaired = lastPairedEvent?.takeIf { now - it.second < 15_000L }
+        JSONObject().apply {
+            put("local_device_id", localDeviceId)
+            put("local_device_name", getLocalDisplayName())
+            put("local_model", localModel)
+            put("standby_enabled", standbyEnabled)
+            put("mesh_connected", isMeshConnectedProvider())
+            put("mesh_error", meshErrorProvider())
+            put("peer_count", peers.size)
+            put("peers", JSONArray().apply {
+                for (p in peers.values) put(p.toPublicJson())
+            })
+            if (inv != null) {
+                put("active_invite", JSONObject().apply {
+                    put("kid", inv.kid)
+                    put("uri", inv.uri)
+                    put("expires_at_ms", inv.expiresAtMs)
+                    put("remaining_sec", ((inv.expiresAtMs - now) / 1000L).coerceAtLeast(0L))
+                })
+            } else {
+                put("active_invite", JSONObject.NULL)
+            }
+            if (recentPaired != null) {
+                put("just_paired_name", recentPaired.first)
+                put("just_paired_at_ms", recentPaired.second)
+            }
+        }
+    }
+
+    fun getAuditJson(): JSONArray = synchronized(auditLog) {
+        JSONArray().apply {
+            for (e in auditLog.reversed()) {
+                put(JSONObject().apply {
+                    put("ts_ms", e.tsMs)
+                    put("peer_id", e.peerId)
+                    put("peer_name", e.peerName)
+                    put("method", e.method)
+                    put("path", e.path)
+                    put("status", e.status)
+                })
+            }
+        }
+    }
+}
