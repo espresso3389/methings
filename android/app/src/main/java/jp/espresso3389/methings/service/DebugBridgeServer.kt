@@ -1351,6 +1351,20 @@ class DebugBridgeServer(
                     }
                 }
 
+                method == "POST" && path == "/peers/handshake_status" -> {
+                    val req = runCatching { JSONObject(body) }.getOrElse {
+                        return 400 to JSONObject().put("ok", false).put("error", "invalid_json").toString()
+                    }
+                    if (peerKid.isBlank()) {
+                        403 to JSONObject().put("ok", false).put("error", "missing_invite_kid").toString()
+                    } else {
+                        app.peerMeshController.handleIncomingHandshakeStatus(peerKid, req).fold(
+                            onSuccess = { 200 to it.toString() },
+                            onFailure = { 403 to JSONObject().put("ok", false).put("error", it.message ?: "status_failed").toString() },
+                        )
+                    }
+                }
+
                 method == "GET" && path == "/peers/ping" -> {
                     val bat = buildBatteryJson()
                     val tSt = app.termuxBootstrap.status.value
@@ -1389,38 +1403,53 @@ class DebugBridgeServer(
                     200 to app.peerMeshController.getStatusJson().toString()
                 }
 
+                method == "POST" && path == "/ui/peers/approve" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val requestId = req?.optString("request_id", "").orEmpty().trim()
+                    val scope = req?.optString("scope", jp.espresso3389.methings.device.PeerMeshController.SCOPE_SAFE).orEmpty().trim()
+                    app.peerMeshController.approvePendingPairing(requestId, scope).fold(
+                        onSuccess = { p ->
+                            200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                        },
+                        onFailure = { ex ->
+                            400 to JSONObject().put("ok", false).put("error", ex.message ?: "approve_failed").toString()
+                        },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/reject" -> {
+                    val req = runCatching { JSONObject(body) }.getOrNull()
+                    val requestId = req?.optString("request_id", "").orEmpty().trim()
+                    val ok = app.peerMeshController.rejectPendingPairing(requestId)
+                    200 to JSONObject().put("ok", ok).put("peers", app.peerMeshController.getStatusJson()).toString()
+                }
+
+                method == "POST" && path == "/ui/peers/pair/cancel" -> {
+                    app.peerMeshController.cancelOutgoingPairing()
+                    200 to JSONObject().put("ok", true).put("peers", app.peerMeshController.getStatusJson()).toString()
+                }
+
                 method == "POST" && path == "/ui/peers/pair" -> {
                     val req = runCatching { JSONObject(body) }.getOrNull()
                     val uri = req?.optString("uri", "").orEmpty().trim()
                     val customName = req?.optString("name", "").orEmpty().trim().takeIf { it.isNotEmpty() }
-                    app.peerMeshController.pairFromUri(uri, customName).fold(
-                        onSuccess = { p ->
-                            200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
+                    app.peerMeshController.initiatePairingFromUri(uri, customName).fold(
+                        onSuccess = { init ->
+                            val out = JSONObject()
+                                .put("ok", true)
+                                .put("pending", init.pending)
+                                .put("sas_code", init.sasCode)
+                                .put("request_id", init.requestId)
+                                .put("remote_name", init.remoteName)
+                                .put("remote_handle", init.remoteHandle)
+                                .put("peers", app.peerMeshController.getStatusJson())
+                            if (init.peer != null) out.put("peer", init.peer.toPublicJson())
+                            200 to out.toString()
                         },
                         onFailure = { ex ->
                             400 to JSONObject().put("ok", false).put("error", ex.message ?: "pair_failed").toString()
                         },
                     )
-                }
-
-                method == "POST" && path == "/ui/peers/scan_image" -> {
-                    val req = runCatching { JSONObject(body) }.getOrNull()
-                    val b64 = req?.optString("image_base64", "").orEmpty().trim()
-                    val customName = req?.optString("name", "").orEmpty().trim().takeIf { it.isNotEmpty() }
-                    val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
-                    val decoded = if (bytes != null) jp.espresso3389.methings.device.PeerMeshController.decodeQrFromImageBytes(bytes) else null
-                    if (decoded.isNullOrBlank()) {
-                        400 to JSONObject().put("ok", false).put("error", "qr_not_found").toString()
-                    } else {
-                        app.peerMeshController.pairFromUri(decoded, customName).fold(
-                            onSuccess = { p ->
-                                200 to JSONObject().put("ok", true).put("peer", p.toPublicJson()).put("peers", app.peerMeshController.getStatusJson()).toString()
-                            },
-                            onFailure = { ex ->
-                                400 to JSONObject().put("ok", false).put("error", ex.message ?: "pair_failed").toString()
-                            },
-                        )
-                    }
                 }
 
                 method == "POST" && path == "/ui/peers/identity" -> {

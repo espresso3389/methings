@@ -445,8 +445,8 @@ class RemoteRelayController(private val context: Context) {
         val path = plainReq.optString("path", "/").let { if (it.startsWith("/")) it else "/$it" }
         val query = plainReq.optString("query", "")
 
-        // Strictly confine one-time invite keys to POST /peers/handshake only
-        if (peerAuth?.isInvite == true && !(method == "POST" && path == "/peers/handshake")) {
+        // Strictly confine one-time invite keys to POST /peers/handshake and /peers/handshake_status only
+        if (peerAuth?.isInvite == true && !(method == "POST" && (path == "/peers/handshake" || path == "/peers/handshake_status"))) {
             val errBody = JSONObject().put("ok", false).put("error", "invite_path_forbidden").toString()
             val forbiddenRes = JSONObject().apply {
                 put("status", 403)

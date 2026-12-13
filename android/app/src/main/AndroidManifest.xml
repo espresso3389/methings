@@ -71,12 +71,6 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <activity
-            android:name=".ui.QrScanActivity"
-            android:exported="false"
-            android:screenOrientation="portrait"
-            android:theme="@style/Theme.Methings" />
-
         <service
             android:name=".service.AgentForegroundService"
             android:exported="false"

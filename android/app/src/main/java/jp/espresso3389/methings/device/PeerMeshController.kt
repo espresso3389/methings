@@ -20,9 +20,14 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -37,7 +42,7 @@ data class PairedPeer(
     val outgoingKeyB64: String,
     val incomingKid: String,
     val incomingKeyB64: String,
-    val scope: String = PeerMeshController.SCOPE_FULL, // full | safe | chat_only
+    val scope: String = PeerMeshController.SCOPE_SAFE, // full | safe | chat_only
     val pairedAtMs: Long = System.currentTimeMillis(),
     val lastSeenMs: Long = 0L,
     val lastOnline: Boolean? = null,
@@ -153,6 +158,55 @@ data class PeerAuditEntry(
     val status: Int,
 )
 
+data class PendingPeerApproval(
+    val requestId: String,
+    val inviteKid: String,
+    val inviteKeyBytes: ByteArray,
+    val remoteId: String,
+    val remoteName: String,
+    val remoteHandle: String,
+    val remoteModel: String,
+    val remoteSid: String,
+    val outKid: String,
+    val outKeyB64: String,
+    val sasCode: String,
+    val createdAtMs: Long,
+    val expiresAtMs: Long,
+)
+
+private data class ResolvedPeerApproval(
+    val requestId: String,
+    val inviteKid: String,
+    val inviteKeyBytes: ByteArray,
+    val approved: Boolean,
+    val responseJson: JSONObject,
+    val expiresAtMs: Long,
+)
+
+data class OutgoingPairingState(
+    val id: String,
+    val remoteName: String,
+    val remoteHandle: String,
+    val remoteModel: String,
+    val sasCode: String,
+    val status: String, // pending | approved | rejected | expired | cancelled | error
+    val error: String = "",
+    val createdAtMs: Long,
+    val expiresAtMs: Long,
+)
+
+data class PairingInitResult(
+    val pending: Boolean,
+    val sasCode: String = "",
+    val requestId: String = "",
+    val remoteName: String = "",
+    val remoteHandle: String = "",
+    val remoteModel: String = "",
+    val peer: PairedPeer? = null,
+    internal val completionLatch: CountDownLatch? = null,
+    internal val completionResult: AtomicReference<Result<PairedPeer>?>? = null,
+)
+
 /**
  * Multi-device Peer Mesh controller built on top of the zero-knowledge E2EE relay.
  *
@@ -172,6 +226,7 @@ class PeerMeshController internal constructor(
     private val isMeshConnectedProvider: () -> Boolean,
     private val meshErrorProvider: () -> String,
     private val e2eeTransport: ((relaySid: String, kid: String, keyBytes: ByteArray, plainReq: JSONObject, timeoutSec: Int) -> PeerRpcResponse)? = null,
+    private val pairingPollIntervalMs: Long = 1000L,
 ) {
     constructor(
         context: Context,
@@ -203,6 +258,9 @@ class PeerMeshController internal constructor(
         val VALID_SCOPES = setOf(SCOPE_FULL, SCOPE_SAFE, SCOPE_CHAT_ONLY)
 
         private const val INVITE_TTL_MS = 5L * 60L * 1000L
+        private const val APPROVAL_TTL_MS = 60L * 1000L
+        private const val RESOLVED_TTL_MS = 30L * 1000L
+        private const val OUTGOING_TERMINAL_TTL_MS = 12L * 1000L
         private const val CHUNK_BYTES = 384 * 1024
         private val HEX = "0123456789abcdef".toCharArray()
 
@@ -214,10 +272,31 @@ class PeerMeshController internal constructor(
         )
 
         private val BLOCKED_PEER_PATHS = listOf(
-            "/ui/relay/", "/ui/remote/", "/ui/peers/invite", "/ui/peers/pair",
-            "/ui/peers/remove", "/ui/peers/rename", "/ui/peers/scope",
-            "/ui/peers/standby", "/ui/peers/identity", "/ui/app_update/", "/ui/adb/pair", "/ui/adb/config",
+            "/ui/relay/", "/ui/remote/", "/ui/peers/", "/ui/app_update/", "/ui/adb/pair", "/ui/adb/config",
         )
+
+        fun computePairingSasCode(
+            inviteKeyBytes: ByteArray,
+            inviterDeviceId: String,
+            joinerDeviceId: String,
+            joinerReturnKid: String,
+        ): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update(inviteKeyBytes)
+            md.update("|".toByteArray(StandardCharsets.UTF_8))
+            md.update(inviterDeviceId.toByteArray(StandardCharsets.UTF_8))
+            md.update("|".toByteArray(StandardCharsets.UTF_8))
+            md.update(joinerDeviceId.toByteArray(StandardCharsets.UTF_8))
+            md.update("|".toByteArray(StandardCharsets.UTF_8))
+            md.update(joinerReturnKid.toByteArray(StandardCharsets.UTF_8))
+            val digest = md.digest()
+            val num = (((digest[0].toInt() and 0x7F) shl 24) or
+                ((digest[1].toInt() and 0xFF) shl 16) or
+                ((digest[2].toInt() and 0xFF) shl 8) or
+                (digest[3].toInt() and 0xFF)) % 1_000_000
+            val s = String.format(Locale.US, "%06d", num)
+            return "${s.substring(0, 3)}-${s.substring(3, 6)}"
+        }
 
         val RESERVED_HANDLES = setOf(
             "user", "dev", "pc", "ext", "agy", "claude", "codex", "all", "me", "system", "assistant",
@@ -372,6 +451,10 @@ class PeerMeshController internal constructor(
     private var localHandle: String = ""
     @Volatile private var standbyEnabled: Boolean = true
     @Volatile private var activeInvite: PeerInvite? = null
+    @Volatile private var pendingApproval: PendingPeerApproval? = null
+    @Volatile private var resolvedApproval: ResolvedPeerApproval? = null
+    @Volatile private var outgoingPairing: OutgoingPairingState? = null
+    @Volatile private var outgoingCancelFlag: AtomicBoolean? = null
     @Volatile private var lastPairedEvent: Pair<String, Long>? = null // peerName to tsMs
 
     private val httpClient = OkHttpClient.Builder()
@@ -513,8 +596,8 @@ class PeerMeshController internal constructor(
 
     fun syncStandby() {
         val needed = synchronized(lock) {
-            pruneExpiredInviteLocked()
-            val hasInvite = activeInvite != null
+            pruneExpiredPairingStateLocked()
+            val hasInvite = activeInvite != null || pendingApproval != null || resolvedApproval != null
             hasInvite || (standbyEnabled && peers.isNotEmpty())
         }
         onStandbyChanged(needed)
@@ -529,10 +612,15 @@ class PeerMeshController internal constructor(
         return getStatusJson()
     }
 
-    private fun pruneExpiredInviteLocked() {
-        val inv = activeInvite ?: return
-        if (System.currentTimeMillis() >= inv.expiresAtMs) {
-            activeInvite = null
+    private fun pruneExpiredPairingStateLocked() {
+        val now = System.currentTimeMillis()
+        activeInvite?.let { if (now >= it.expiresAtMs) activeInvite = null }
+        pendingApproval?.let { if (now >= it.expiresAtMs) pendingApproval = null }
+        resolvedApproval?.let { if (now >= it.expiresAtMs) resolvedApproval = null }
+        outgoingPairing?.let {
+            if (it.status != "pending" && now >= it.expiresAtMs) {
+                outgoingPairing = null
+            }
         }
     }
 
@@ -671,13 +759,33 @@ class PeerMeshController internal constructor(
 
     fun resolveIncomingKey(kid: String): RelayPeerAuth? {
         synchronized(lock) {
-            pruneExpiredInviteLocked()
+            pruneExpiredPairingStateLocked()
             val inv = activeInvite
             if (inv != null && inv.kid == kid) {
                 return RelayPeerAuth(
                     keyBytes = inv.keyBytes,
                     peerId = "invite",
                     peerName = "pairing_invite",
+                    scope = "invite",
+                    isInvite = true,
+                )
+            }
+            val pend = pendingApproval
+            if (pend != null && pend.inviteKid == kid) {
+                return RelayPeerAuth(
+                    keyBytes = pend.inviteKeyBytes,
+                    peerId = "invite",
+                    peerName = "pairing_approval",
+                    scope = "invite",
+                    isInvite = true,
+                )
+            }
+            val res = resolvedApproval
+            if (res != null && res.inviteKid == kid) {
+                return RelayPeerAuth(
+                    keyBytes = res.inviteKeyBytes,
+                    peerId = "invite",
+                    peerName = "pairing_approval",
                     scope = "invite",
                     isInvite = true,
                 )
@@ -724,8 +832,18 @@ class PeerMeshController internal constructor(
     }
 
     fun getActiveInvite(): PeerInvite? = synchronized(lock) {
-        pruneExpiredInviteLocked()
+        pruneExpiredPairingStateLocked()
         activeInvite
+    }
+
+    fun getPendingApproval(): PendingPeerApproval? = synchronized(lock) {
+        pruneExpiredPairingStateLocked()
+        pendingApproval
+    }
+
+    fun getOutgoingPairing(): OutgoingPairingState? = synchronized(lock) {
+        pruneExpiredPairingStateLocked()
+        outgoingPairing
     }
 
     fun cancelInvite() {
@@ -735,14 +853,25 @@ class PeerMeshController internal constructor(
         syncStandby()
     }
 
+    fun cancelOutgoingPairing() {
+        synchronized(lock) {
+            outgoingCancelFlag?.set(true)
+            outgoingCancelFlag = null
+            outgoingPairing = null
+        }
+        syncStandby()
+    }
+
     fun handleIncomingHandshake(inviteKid: String, body: JSONObject): Result<JSONObject> {
         val now = System.currentTimeMillis()
-        val mySid = ensureRelaySid()
         synchronized(lock) {
-            pruneExpiredInviteLocked()
+            pruneExpiredPairingStateLocked()
             val inv = activeInvite
             if (inv == null || inv.kid != inviteKid) {
                 return Result.failure(IllegalStateException("Pairing invite has expired or was already used"))
+            }
+            if (pendingApproval != null) {
+                return Result.failure(IllegalStateException("Another pairing request is awaiting approval"))
             }
             val remoteId = body.optString("device_id", "").trim()
             val remoteName = body.optString("name", "").trim().ifEmpty { "Device" }
@@ -762,34 +891,107 @@ class PeerMeshController internal constructor(
                 return Result.failure(IllegalArgumentException("Invalid peer key"))
             }
 
+            val reqId = "req_${randomHex(10)}"
+            val sasCode = computePairingSasCode(inv.keyBytes, localDeviceId, remoteId, outKid)
+            val previewHandle = sanitizeHandle(remoteHandleRaw, fallbackId = remoteId)
+            pendingApproval = PendingPeerApproval(
+                requestId = reqId,
+                inviteKid = inv.kid,
+                inviteKeyBytes = inv.keyBytes,
+                remoteId = remoteId,
+                remoteName = remoteName,
+                remoteHandle = previewHandle,
+                remoteModel = remoteModel,
+                remoteSid = remoteSid,
+                outKid = outKid,
+                outKeyB64 = outKeyB64,
+                sasCode = sasCode,
+                createdAtMs = now,
+                expiresAtMs = now + APPROVAL_TTL_MS,
+            )
+            // Consume activeInvite immediately so no second device can submit another handshake
+            activeInvite = null
+            resolvedApproval = null
+
+            val resp = JSONObject().apply {
+                put("ok", true)
+                put("status", "pending")
+                put("request_id", reqId)
+                put("sas_code", sasCode)
+                put("expires_in_sec", (APPROVAL_TTL_MS / 1000L).toInt())
+            }
+            syncStandby()
+            return Result.success(resp)
+        }
+    }
+
+    fun handleIncomingHandshakeStatus(inviteKid: String, body: JSONObject): Result<JSONObject> {
+        val reqId = body.optString("request_id", "").trim()
+        if (reqId.isEmpty()) return Result.failure(IllegalArgumentException("request_id is required"))
+        var needStandbySync = false
+        val out = synchronized(lock) {
+            pruneExpiredPairingStateLocked()
+            val res = resolvedApproval
+            if (res != null && res.inviteKid == inviteKid && res.requestId == reqId) {
+                resolvedApproval = null // One-time delivery
+                needStandbySync = true
+                return@synchronized Result.success(res.responseJson)
+            }
+            val pend = pendingApproval
+            if (pend != null && pend.inviteKid == inviteKid && pend.requestId == reqId) {
+                val remSec = ((pend.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                return@synchronized Result.success(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("status", "pending")
+                        .put("remaining_sec", remSec)
+                )
+            }
+            Result.success(JSONObject().put("ok", true).put("status", "expired"))
+        }
+        if (needStandbySync) syncStandby()
+        return out
+    }
+
+    fun approvePendingPairing(requestId: String = "", requestedScope: String = SCOPE_SAFE): Result<PairedPeer> {
+        val now = System.currentTimeMillis()
+        val mySid = ensureRelaySid()
+        val peer = synchronized(lock) {
+            pruneExpiredPairingStateLocked()
+            val pend = pendingApproval
+                ?: return Result.failure(IllegalStateException("No pending pairing request (it may have expired)"))
+            if (requestId.isNotBlank() && pend.requestId != requestId.trim()) {
+                return Result.failure(IllegalArgumentException("Pairing request mismatch"))
+            }
+            val finalScope = requestedScope.trim().lowercase().takeIf { it in VALID_SCOPES } ?: SCOPE_SAFE
             val (_, myKeyForRemoteB64) = generateKey32()
-            val myKidForRemote = "peer_${remoteId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24)}"
-            val existing = peers[remoteId]
-            val finalName = existing?.name ?: ensureUniqueNameLocked(remoteName, excludeId = remoteId)
-            val finalHandle = existing?.effectiveHandle ?: ensureUniqueHandleLocked(remoteHandleRaw, excludeId = remoteId)
-            val peer = PairedPeer(
-                id = remoteId,
+            val myKidForRemote = "peer_${pend.remoteId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24)}"
+            val existing = peers[pend.remoteId]
+            val finalName = existing?.name ?: ensureUniqueNameLocked(pend.remoteName, excludeId = pend.remoteId)
+            val finalHandle = existing?.effectiveHandle ?: ensureUniqueHandleLocked(pend.remoteHandle, excludeId = pend.remoteId)
+            val saved = PairedPeer(
+                id = pend.remoteId,
                 name = finalName,
                 handle = finalHandle,
-                model = remoteModel,
-                relaySid = remoteSid,
-                outgoingKid = outKid,
-                outgoingKeyB64 = outKeyB64,
+                model = pend.remoteModel,
+                relaySid = pend.remoteSid,
+                outgoingKid = pend.outKid,
+                outgoingKeyB64 = pend.outKeyB64,
                 incomingKid = myKidForRemote,
                 incomingKeyB64 = myKeyForRemoteB64,
-                scope = existing?.scope ?: SCOPE_FULL,
+                scope = finalScope,
                 pairedAtMs = now,
                 lastSeenMs = now,
                 lastOnline = true,
             )
-            peers[remoteId] = peer
-            activeInvite = null // One-time invite consumed
+            peers[pend.remoteId] = saved
             lastPairedEvent = finalName to now
             standbyEnabled = true
             saveToDiskLocked()
 
             val resp = JSONObject().apply {
                 put("ok", true)
+                put("status", "approved")
                 put("device_id", localDeviceId)
                 put("name", getLocalDisplayName())
                 put("handle", getLocalHandle())
@@ -798,12 +1000,43 @@ class PeerMeshController internal constructor(
                 put("key_for_peer", myKeyForRemoteB64)
                 put("kid_for_peer", myKidForRemote)
             }
-            syncStandby()
-            return Result.success(resp)
+            resolvedApproval = ResolvedPeerApproval(
+                requestId = pend.requestId,
+                inviteKid = pend.inviteKid,
+                inviteKeyBytes = pend.inviteKeyBytes,
+                approved = true,
+                responseJson = resp,
+                expiresAtMs = now + RESOLVED_TTL_MS,
+            )
+            pendingApproval = null
+            saved
         }
+        syncStandby()
+        return Result.success(peer)
     }
 
-    fun pairFromUri(rawUri: String, customName: String? = null): Result<PairedPeer> {
+    fun rejectPendingPairing(requestId: String = ""): Boolean {
+        val now = System.currentTimeMillis()
+        val rejected = synchronized(lock) {
+            pruneExpiredPairingStateLocked()
+            val pend = pendingApproval ?: return@synchronized false
+            if (requestId.isNotBlank() && pend.requestId != requestId.trim()) return@synchronized false
+            resolvedApproval = ResolvedPeerApproval(
+                requestId = pend.requestId,
+                inviteKid = pend.inviteKid,
+                inviteKeyBytes = pend.inviteKeyBytes,
+                approved = false,
+                responseJson = JSONObject().put("ok", true).put("status", "rejected"),
+                expiresAtMs = now + RESOLVED_TTL_MS,
+            )
+            pendingApproval = null
+            true
+        }
+        syncStandby()
+        return rejected
+    }
+
+    fun initiatePairingFromUri(rawUri: String, customName: String? = null): Result<PairingInitResult> {
         val parsed = parsePairInviteUri(rawUri).getOrElse { return Result.failure(it) }
         val myId = getLocalDeviceId()
         if (parsed.remoteDeviceId == myId) {
@@ -818,6 +1051,7 @@ class PeerMeshController internal constructor(
 
         val (_, myKeyForRemoteB64) = generateKey32()
         val myKidForRemote = "peer_${parsed.remoteDeviceId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24)}"
+        val expectedSas = computePairingSasCode(parsed.keyBytes, parsed.remoteDeviceId, myId, myKidForRemote)
         val reqBody = JSONObject().apply {
             put("device_id", myId)
             put("name", getLocalDisplayName())
@@ -851,6 +1085,158 @@ class PeerMeshController internal constructor(
         if (!resp.optBoolean("ok", false)) {
             return Result.failure(IllegalStateException(resp.optString("error", "Handshake rejected")))
         }
+
+        // Legacy immediate handshake response (alpha240/241 peer)
+        if (resp.optString("status", "") != "pending" && resp.optString("key_for_peer", "").isNotBlank()) {
+            val peer = finalizeOutgoingPairing(parsed, customName, myKidForRemote, myKeyForRemoteB64, resp)
+                .getOrElse { return Result.failure(it) }
+            return Result.success(
+                PairingInitResult(
+                    pending = false,
+                    sasCode = expectedSas,
+                    remoteName = peer.name,
+                    remoteHandle = peer.effectiveHandle,
+                    remoteModel = peer.model,
+                    peer = peer,
+                )
+            )
+        }
+
+        val reqId = resp.optString("request_id", "").trim()
+        val remoteSas = resp.optString("sas_code", "").trim()
+        if (reqId.isEmpty() || (remoteSas.isNotEmpty() && remoteSas != expectedSas)) {
+            return Result.failure(IllegalStateException("Verification code mismatch"))
+        }
+        val expiresInSec = resp.optInt("expires_in_sec", 60).coerceIn(15, 120)
+        val now = System.currentTimeMillis()
+        val cancelFlag = AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        val resultRef = AtomicReference<Result<PairedPeer>?>(null)
+
+        synchronized(lock) {
+            outgoingCancelFlag?.set(true)
+            outgoingCancelFlag = cancelFlag
+            outgoingPairing = OutgoingPairingState(
+                id = reqId,
+                remoteName = customName?.trim()?.takeIf { it.isNotEmpty() } ?: parsed.remoteName,
+                remoteHandle = parsed.remoteHandle,
+                remoteModel = parsed.remoteModel,
+                sasCode = expectedSas,
+                status = "pending",
+                createdAtMs = now,
+                expiresAtMs = now + expiresInSec * 1000L,
+            )
+        }
+
+        val pollThread = Thread({
+            val deadline = now + (expiresInSec + 5) * 1000L
+            var terminal: Result<PairedPeer>? = null
+            var termStatus = "expired"
+            var termErr = "Approval timed out"
+            try {
+                while (!cancelFlag.get() && System.currentTimeMillis() < deadline) {
+                    val statusReq = JSONObject().put("request_id", reqId)
+                    val pollRes = runCatching {
+                        sendE2eeHttp(
+                            relaySid = parsed.relaySid,
+                            kid = parsed.kid,
+                            keyBytes = parsed.keyBytes,
+                            method = "POST",
+                            path = "/peers/handshake_status",
+                            query = "",
+                            bodyBytes = statusReq.toString().toByteArray(StandardCharsets.UTF_8),
+                            contentType = "application/json",
+                            timeoutSec = 15,
+                        )
+                    }.getOrNull()
+
+                    if (pollRes != null && pollRes.status in 200..299) {
+                        val j = runCatching { JSONObject(pollRes.bodyText) }.getOrNull()
+                        when (j?.optString("status", "")) {
+                            "approved" -> {
+                                val finalized = finalizeOutgoingPairing(parsed, customName, myKidForRemote, myKeyForRemoteB64, j)
+                                terminal = finalized
+                                termStatus = if (finalized.isSuccess) "approved" else "error"
+                                termErr = finalized.exceptionOrNull()?.message.orEmpty()
+                                break
+                            }
+                            "rejected" -> {
+                                terminal = Result.failure(IllegalStateException("Pairing was rejected on the remote device"))
+                                termStatus = "rejected"
+                                termErr = "Pairing was rejected on the remote device"
+                                break
+                            }
+                            "expired" -> {
+                                terminal = Result.failure(IllegalStateException("Pairing request expired"))
+                                termStatus = "expired"
+                                termErr = "Pairing request expired"
+                                break
+                            }
+                        }
+                    } else if (pollRes != null && pollRes.status == 403) {
+                        terminal = Result.failure(IllegalStateException("Pairing request expired or was cancelled"))
+                        termStatus = "expired"
+                        termErr = "Pairing request expired or was cancelled"
+                        break
+                    }
+                    try {
+                        Thread.sleep(pairingPollIntervalMs.coerceIn(5L, 2000L))
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+                if (cancelFlag.get() && terminal == null) {
+                    terminal = Result.failure(IllegalStateException("Pairing cancelled"))
+                    termStatus = "cancelled"
+                    termErr = "Pairing cancelled"
+                }
+                val finalRes = terminal ?: Result.failure(IllegalStateException(termErr))
+                resultRef.set(finalRes)
+                synchronized(lock) {
+                    if (outgoingPairing?.id == reqId) {
+                        if (finalRes.isSuccess) {
+                            outgoingPairing = null
+                        } else if (termStatus == "cancelled") {
+                            outgoingPairing = null
+                        } else {
+                            val cur = outgoingPairing!!
+                            outgoingPairing = cur.copy(
+                                status = termStatus,
+                                error = termErr,
+                                expiresAtMs = System.currentTimeMillis() + OUTGOING_TERMINAL_TTL_MS,
+                            )
+                        }
+                    }
+                    if (outgoingCancelFlag === cancelFlag) outgoingCancelFlag = null
+                }
+            } finally {
+                latch.countDown()
+            }
+        }, "meme-pair-poll")
+        pollThread.isDaemon = true
+        pollThread.start()
+
+        return Result.success(
+            PairingInitResult(
+                pending = true,
+                sasCode = expectedSas,
+                requestId = reqId,
+                remoteName = customName?.trim()?.takeIf { it.isNotEmpty() } ?: parsed.remoteName,
+                remoteHandle = parsed.remoteHandle,
+                remoteModel = parsed.remoteModel,
+                completionLatch = latch,
+                completionResult = resultRef,
+            )
+        )
+    }
+
+    private fun finalizeOutgoingPairing(
+        parsed: ParsedPairInvite,
+        customName: String?,
+        myKidForRemote: String,
+        myKeyForRemoteB64: String,
+        resp: JSONObject,
+    ): Result<PairedPeer> {
         val remoteId = resp.optString("device_id", parsed.remoteDeviceId).trim().ifEmpty { parsed.remoteDeviceId }
         val remoteName = customName?.trim()?.takeIf { it.isNotEmpty() }
             ?: resp.optString("name", parsed.remoteName).trim().ifEmpty { parsed.remoteName }
@@ -879,17 +1265,30 @@ class PeerMeshController internal constructor(
                 outgoingKeyB64 = outKeyB64,
                 incomingKid = myKidForRemote,
                 incomingKeyB64 = myKeyForRemoteB64,
-                scope = existing?.scope ?: SCOPE_FULL,
+                scope = existing?.scope ?: SCOPE_SAFE,
                 pairedAtMs = now,
                 lastSeenMs = now,
                 lastOnline = true,
             )
             peers[remoteId] = saved
+            lastPairedEvent = finalName to now
             saveToDiskLocked()
             saved
         }
         syncStandby()
         return Result.success(peer)
+    }
+
+    fun pairFromUri(rawUri: String, customName: String? = null, timeoutSec: Int = 70): Result<PairedPeer> {
+        val init = initiatePairingFromUri(rawUri, customName).getOrElse { return Result.failure(it) }
+        if (!init.pending && init.peer != null) return Result.success(init.peer)
+        val latch = init.completionLatch ?: return Result.failure(IllegalStateException("Pairing failed to start"))
+        val done = runCatching { latch.await(timeoutSec.toLong(), TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!done) {
+            cancelOutgoingPairing()
+            return Result.failure(IllegalStateException("Approval timed out"))
+        }
+        return init.completionResult?.get() ?: Result.failure(IllegalStateException("Pairing failed"))
     }
 
     private fun sendE2eeHttp(
@@ -1135,9 +1534,11 @@ class PeerMeshController internal constructor(
     }
 
     fun getStatusJson(): JSONObject = synchronized(lock) {
-        pruneExpiredInviteLocked()
+        pruneExpiredPairingStateLocked()
         val now = System.currentTimeMillis()
         val inv = activeInvite
+        val pend = pendingApproval
+        val out = outgoingPairing
         val recentPaired = lastPairedEvent?.takeIf { now - it.second < 15_000L }
         JSONObject().apply {
             put("local_device_id", localDeviceId)
@@ -1160,6 +1561,33 @@ class PeerMeshController internal constructor(
                 })
             } else {
                 put("active_invite", JSONObject.NULL)
+            }
+            if (pend != null) {
+                put("pending_approval", JSONObject().apply {
+                    put("request_id", pend.requestId)
+                    put("name", pend.remoteName)
+                    put("handle", pend.remoteHandle)
+                    put("model", pend.remoteModel)
+                    put("sas_code", pend.sasCode)
+                    put("default_scope", SCOPE_SAFE)
+                    put("remaining_sec", ((pend.expiresAtMs - now) / 1000L).coerceAtLeast(0L))
+                })
+            } else {
+                put("pending_approval", JSONObject.NULL)
+            }
+            if (out != null) {
+                put("outgoing_pairing", JSONObject().apply {
+                    put("id", out.id)
+                    put("name", out.remoteName)
+                    put("handle", out.remoteHandle)
+                    put("model", out.remoteModel)
+                    put("sas_code", out.sasCode)
+                    put("status", out.status)
+                    put("error", out.error)
+                    put("remaining_sec", ((out.expiresAtMs - now) / 1000L).coerceAtLeast(0L))
+                })
+            } else {
+                put("outgoing_pairing", JSONObject.NULL)
             }
             if (recentPaired != null) {
                 put("just_paired_name", recentPaired.first)

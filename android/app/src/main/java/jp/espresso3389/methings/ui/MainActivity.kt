@@ -72,22 +72,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-    private val scanQrLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-            if (res.resultCode == RESULT_OK) {
-                val text = res.data?.getStringExtra(QrScanActivity.EXTRA_QR_TEXT).orEmpty().trim()
-                if (text.isNotEmpty()) {
-                    val quoted = org.json.JSONObject.quote(text)
-                    webViewRef?.post {
-                        webViewRef?.evaluateJavascript(
-                            "(function(){try{window.__onPeerQrScanned&&window.__onPeerQrScanned($quoted);}catch(e){}})()",
-                            null,
-                        )
-                    }
-                }
-            }
-        }
-
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -358,13 +342,6 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        }
-
-        @JavascriptInterface
-        fun scanPeerQr() = runOnUiThread {
-            runCatching {
-                scanQrLauncher.launch(Intent(this@MainActivity, QrScanActivity::class.java))
-            }
         }
 
         @JavascriptInterface

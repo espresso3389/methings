@@ -127,6 +127,7 @@
       const agentReady = isAgentReady(st);
       syncVoiceUi(st);
       syncTopUpdateUi(st);
+      if (typeof syncPeerPairingModals === 'function') syncPeerPairingModals(st);
       syncDrawerInfo(st);
       if (st.status.active_session_id && st.status.active_session_id !== lastDrawerSessionId) {
         const prevSid = lastDrawerSessionId;

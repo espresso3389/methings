@@ -1,13 +1,20 @@
   /* Modal helpers */
   let quickUpdatesModalOpen = false;
-  function openModal(html) {
+  let onModalCloseCb = null;
+  function openModal(html, onClose = null) {
     quickUpdatesModalOpen = false;
+    onModalCloseCb = typeof onClose === 'function' ? onClose : null;
     $('modalBox').innerHTML = html;
     $('modalWrap').classList.add('open');
   }
-  function closeModal() {
+  function closeModal(skipCallback = false) {
     quickUpdatesModalOpen = false;
     $('modalWrap').classList.remove('open');
+    const cb = onModalCloseCb;
+    onModalCloseCb = null;
+    if (!skipCallback && cb) {
+      try { cb(); } catch (_) {}
+    }
   }
   $('modalWrap').addEventListener('click', (e) => {
     if (e.target === $('modalWrap')) closeModal();

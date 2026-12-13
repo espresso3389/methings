@@ -47,13 +47,19 @@ class PeerMeshControllerTest {
                     ?: return@PeerMeshController PeerRpcResponse(403, JSONObject(), """{"ok":false,"error":"unknown_peer_key"}""".toByteArray())
                 assertTrue(auth.isInvite)
                 assertTrue(auth.keyBytes.contentEquals(keyBytes))
+                val path = plainReq.optString("path", "")
                 val body = String(Base64.getDecoder().decode(plainReq.optString("body_b64", "")), StandardCharsets.UTF_8)
-                val handshakeRes = deviceA.handleIncomingHandshake(kid, JSONObject(body))
-                handshakeRes.fold(
+                val res = when (path) {
+                    "/peers/handshake" -> deviceA.handleIncomingHandshake(kid, JSONObject(body))
+                    "/peers/handshake_status" -> deviceA.handleIncomingHandshakeStatus(kid, JSONObject(body))
+                    else -> Result.failure(IllegalStateException("forbidden_path"))
+                }
+                res.fold(
                     onSuccess = { PeerRpcResponse(200, JSONObject(), it.toString().toByteArray(StandardCharsets.UTF_8)) },
                     onFailure = { PeerRpcResponse(403, JSONObject(), JSONObject().put("ok", false).put("error", it.message).toString().toByteArray()) },
                 )
             },
+            pairingPollIntervalMs = 10L,
         )
 
         val invite = deviceA.createInvite()
@@ -65,15 +71,30 @@ class PeerMeshControllerTest {
         assertEquals(invite.kid, PeerMeshController.parsePairInviteUri(handoffUri).getOrThrow().kid)
         assertTrue(PeerMeshController.parsePairInviteUri("methings://pair?v=1&sid=abc").isFailure)
 
-        // Device B scans A's QR URI and completes bidirectional handshake
-        val pairedAOnB = deviceB.pairFromUri(invite.uri).getOrThrow()
+        // Device B scans A's QR URI -> enters pending approval with matching 6-digit SAS code
+        val init = deviceB.initiatePairingFromUri(invite.uri).getOrThrow()
+        assertTrue(init.pending)
+        assertTrue(init.sasCode.matches(Regex("""\d{3}-\d{3}""")))
+        val pend = deviceA.getPendingApproval()
+        assertNotNull(pend)
+        assertEquals(init.sasCode, pend!!.sasCode)
+        // Neither device has paired yet, and the QR invite is already consumed against second scans
+        assertTrue(deviceA.listPeers().isEmpty())
+        assertTrue(deviceB.listPeers().isEmpty())
+        assertNull(deviceA.getActiveInvite())
+
+        // Device A approves with default Safe scope -> both devices finalize pairing with independent keys
+        val approvedBOnA = deviceA.approvePendingPairing(pend.requestId).getOrThrow()
+        assertEquals(PeerMeshController.SCOPE_SAFE, approvedBOnA.scope)
+        assertTrue(init.completionLatch!!.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val pairedAOnB = init.completionResult!!.get()!!.getOrThrow()
         assertEquals("Pixel 11 Pro", pairedAOnB.name)
-        assertEquals(PeerMeshController.SCOPE_FULL, pairedAOnB.scope)
+        assertEquals(PeerMeshController.SCOPE_SAFE, pairedAOnB.scope)
         assertTrue(standbyB)
 
-        // One-time invite is consumed immediately and cannot be replayed
+        // One-time invite is fully consumed and cannot be replayed
         assertNull(deviceA.resolveIncomingKey(invite.kid))
-        assertTrue(deviceB.pairFromUri(invite.uri).isFailure)
+        assertTrue(deviceB.initiatePairingFromUri(invite.uri).isFailure)
 
         // Both devices now have each other with independent keys and exchanged @handles
         assertEquals("pixel11pro", deviceA.getLocalHandle())
@@ -132,6 +153,54 @@ class PeerMeshControllerTest {
         assertNull(reopenedA.resolveIncomingKey(peerBOnA.incomingKid))
         assertTrue(reopenedA.listPeers().isEmpty())
         assertFalse(standbyA)
+    }
+
+    @Test
+    fun rejectingPendingApprovalPreventsPairingOnBothDevices() {
+        lateinit var deviceA: PeerMeshController
+        deviceA = PeerMeshController(
+            storeFile = File(temp.root, "rej_a.json"),
+            localModel = "Pixel 11 Pro",
+            localNameProvider = { "Pixel 11 Pro" },
+            ensureRelaySid = { "sid_rej_a_0001" },
+            onStandbyChanged = {},
+            isMeshConnectedProvider = { true },
+            meshErrorProvider = { "" },
+        )
+        val deviceB = PeerMeshController(
+            storeFile = File(temp.root, "rej_b.json"),
+            localModel = "Pixel 9a",
+            localNameProvider = { "Pixel 9a" },
+            ensureRelaySid = { "sid_rej_b_0002" },
+            onStandbyChanged = {},
+            isMeshConnectedProvider = { true },
+            meshErrorProvider = { "" },
+            e2eeTransport = { _, kid, _, plainReq, _ ->
+                val auth = deviceA.resolveIncomingKey(kid)
+                    ?: return@PeerMeshController PeerRpcResponse(403, JSONObject(), """{"ok":false,"error":"unknown_peer_key"}""".toByteArray())
+                val path = plainReq.optString("path", "")
+                val body = String(Base64.getDecoder().decode(plainReq.optString("body_b64", "")), StandardCharsets.UTF_8)
+                val res = when (path) {
+                    "/peers/handshake" -> deviceA.handleIncomingHandshake(kid, JSONObject(body))
+                    "/peers/handshake_status" -> deviceA.handleIncomingHandshakeStatus(kid, JSONObject(body))
+                    else -> Result.failure(IllegalStateException("forbidden"))
+                }
+                res.fold(
+                    onSuccess = { PeerRpcResponse(200, JSONObject(), it.toString().toByteArray(StandardCharsets.UTF_8)) },
+                    onFailure = { PeerRpcResponse(403, JSONObject(), JSONObject().put("ok", false).put("error", it.message).toString().toByteArray()) },
+                )
+            },
+            pairingPollIntervalMs = 10L,
+        )
+
+        val inv = deviceA.createInvite()
+        val init = deviceB.initiatePairingFromUri(inv.uri).getOrThrow()
+        assertTrue(init.pending)
+        assertTrue(deviceA.rejectPendingPairing(init.requestId))
+        assertTrue(init.completionLatch!!.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(init.completionResult!!.get()!!.isFailure)
+        assertTrue(deviceA.listPeers().isEmpty())
+        assertTrue(deviceB.listPeers().isEmpty())
     }
 
     @Test

@@ -877,13 +877,39 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/identity' && c.body?.handle === 'main_pixel' && c.body?.device_name === 'Main Pixel'));
 
-  // Show QR Invite modal
+  // Only Show QR button is exposed (no in-app scan or link-paste UI)
+  assert.equal(doc.getElementById('btnPeerScanQr'), null);
+  assert.equal(doc.getElementById('btnPeerPasteCode'), null);
+
+  // Show QR Invite modal (no raw link or copy button; closing revokes invite)
   doc.getElementById('btnPeerShowInvite').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/invite'));
   assert.match(doc.getElementById('modalBox').innerHTML, /target=peer_invite/);
+  assert.equal(doc.getElementById('btnCopyPeerInvite'), null);
   doc.getElementById('btnClosePeerInvite').click();
   await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/invite/cancel'));
+
+  // Incoming pending approval pops up global modal with 6-digit SAS code & Safe default
+  state.peers.pending_approval = {
+    request_id: 'req_99',
+    name: 'Pixel 9a',
+    handle: 'pixel9a',
+    model: 'Google Pixel 9a',
+    sas_code: '482-917',
+    default_scope: 'safe',
+    remaining_sec: 55,
+  };
+  doc.getElementById('btnPeerStandbyToggle').click();
+  await tick();
+  await tick();
+  assert.equal(doc.getElementById('peerApprovalSas')?.textContent, '482-917');
+  assert.ok(doc.querySelector('[data-approve-scope="safe"]')?.classList.contains('cyan'));
+  state.peers.pending_approval = null;
+  doc.getElementById('btnPeerApprove').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/peers/approve' && c.body?.request_id === 'req_99' && c.body?.scope === 'safe'));
 
   // Remote camera snap opens lightbox
   doc.querySelector('[data-peer-snap="d_fold8"]').click();
