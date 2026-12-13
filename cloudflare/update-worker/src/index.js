@@ -794,7 +794,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="eyebrow">Android 14+ · 16KB Aligned · Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
-        Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat (Web &amp; Android), docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, on-device ESP32/M5Stack flashing, 117+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
+        Zero-Knowledge E2EE Remote Web UI, hands-free Voice Chat (Web &amp; Android), docked <code>xterm.js</code> Linux Terminal &amp; <code>me</code> CLI, built-in Wireless ADB Self-OTA, Arduino / MicroPython / USB Ethernet (CDC-ECM) support, 120+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -889,8 +889,8 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">🔌</span>
-        <h3>USB-Serial, MicroPython &amp; ESP32 Flashing</h3>
-        <p>Direct M5Stack / ESP32 serial, 20Hz PID driving, MicroPython REPL, plus an isolated RFC2217 bridge (Termux &amp; Android Linux Terminal AVF) to compile &amp; flash C++ firmware at 1+ Mbps straight from the phone.</p>
+        <h3>Arduino, MicroPython &amp; USB Ethernet</h3>
+        <p>USB-Serial (<code>CP210x</code>, <code>CH34x</code>, <code>FTDI</code>, <code>CDC-ACM</code>), MicroPython Raw REPL, isolated RFC2217 bridge for flashing Arduino / ESP32 firmware from the phone, plus a rootless userspace USB Ethernet (CDC-ECM) VPN bridge for RP2040 / TinyUSB devices.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">📱</span>

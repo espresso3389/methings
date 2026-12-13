@@ -1,4 +1,4 @@
-  /* USB / M5 Tab */
+  /* USB Hardware Tab */
   let usbOutput = tr('usb_init_out');
   async function renderUsb() {
     const wrap = $('usbContent');
@@ -13,7 +13,7 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="section-label">USB Serial / M5Stack</div>
+            <div class="section-label">USB Serial (Arduino / MicroPython / MCU)</div>
             <div class="card-title">${esc(tr('usb_title'))}</div>
           </div>
           <span class="pill ${isOpen ? 'ok' : 'warn'}">${isOpen ? 'OPEN' : esc(tr('detected_n', { n: count }))}</span>

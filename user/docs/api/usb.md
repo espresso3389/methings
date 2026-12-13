@@ -19,7 +19,7 @@ Antigravity, Claude Code and Codex share these MCP tools for inspecting and cont
 - `serial_write({"data":"help","encoding":"utf8","append_newline":true})` writes UTF-8, hex, or base64 bytes to the open serial port.
 - `serial_read({"timeout_ms":1000,"until":"\n","max_bytes":16384})` reads incoming or buffered bytes.
 - `serial_set_signals({"dtr":false,"rts":false})` updates DTR/RTS modem control lines.
-- `serial_reset({"mode":"normal"})` pulses DTR/RTS (`normal` or `bootloader`) for ESP32 / M5Stack boards.
+- `serial_reset({"mode":"normal"})` pulses DTR/RTS (`normal` or `bootloader`) for ESP32 and compatible Arduino boards.
 - `serial_close({})` closes the active USB-Serial port and stops any running RFC2217 bridge.
 - `usb_serial_bridge_start({"device_id":1002,"baud_rate":115200})` starts a local RFC2217 TCP-to-USB-Serial bridge (`rfc2217://127.0.0.1:<port>`) for `esptool.py`, `arduino-cli`, and `mpremote`. On Android Linux Terminal (AVF), the returned port is proxied into the VM automatically.
 - `usb_serial_bridge_stop({})` stops the RFC2217 bridge.

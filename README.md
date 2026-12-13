@@ -21,7 +21,7 @@
 
 ---
 
-**me.things v2** is a self-hosted, standalone Android 14+ agent environment (16KB page-size aligned for Android 15–17) that unifies **Built-in Standalone Wireless ADB**, a **4-step In-App Easy Setup Wizard**, **Zero-Knowledge E2EE Remote Web UI**, a **docked `xterm.js` Linux Terminal + `me` CLI**, **Linux VM File Browser / Editor & E2EE Local Port Preview**, **native Camera Photo/Video & Microphone Recording**, **BLE / Media / Device Control / Event Triggers**, **Interactive Fullscreen AI HTML Apps**, **ARCore 6-DoF SLAM**, **USB-Serial / MicroPython / on-device ESP32 & M5Stack flashing**, and **QuickJS + Android AICore** inside a single Android app.
+**me.things v2** is a self-hosted, standalone Android 14+ agent environment (16KB page-size aligned for Android 15–17) that unifies **Built-in Standalone Wireless ADB**, a **4-step In-App Easy Setup Wizard**, **Zero-Knowledge E2EE Remote Web UI**, a **docked `xterm.js` Linux Terminal + `me` CLI**, **Linux VM File Browser / Editor & E2EE Local Port Preview**, **native Camera Photo/Video & Microphone Recording**, **BLE / Media / Device Control / Event Triggers**, **Interactive Fullscreen AI HTML Apps**, **ARCore 6-DoF SLAM**, **USB-Serial / MicroPython / Arduino flashing & rootless USB Ethernet (CDC-ECM)**, and **QuickJS + Android AICore** inside a single Android app.
 
 ---
 
@@ -69,7 +69,7 @@ curl -fsSL https://methings.org/install.sh | bash
 | **Hands-Free Voice Chat (Web & Android)** | Works seamlessly both in **PC browsers over E2EE Relay** (using browser mic & speaker) and **natively on Android** (on-device `SpeechRecognizer` + `TextToSpeech` with inline live status bar — no blocking popups). Supports independent speech language (`ja-JP` / `en-US`), up to **4.0×** playback speed, sentence-level streaming TTS, one-tap interrupt, and saved preferences. See [speech tools](user/docs/api/voice.md). |
 | **Modern Multimodal Chat & Dynamic Models** | Clean 2-row pill composer with integrated Agent + Model picker, **per-chat agent & model persistence**, **live model discovery** (Antigravity `agy models` & Codex `app-server` `model/list`), **PC browser CLI sign-in** (Device Code & localhost callback forwarding), fullscreen AI HTML apps (`ui_app_*`), 25 MB file attachments, inline audio/video & syntax-highlighted source previews (incl. `.ino`), Mermaid diagrams, timeline timestamps & tool durations, multi-thread search/rename, and per-browser Dark/Light themes. |
 | **Built-in Wireless ADB & Locked-Screen OTA** | Standalone on-device SPAKE2 + TLS 1.3 Wireless ADB client (`uid=2000`, `adb_exec`) with automatic reconnect on startup & Wi-Fi return. Powers SHA-256 verified silent self-updates (`setsid`-detached `pm install`) that revive automatically even while the screen is locked. |
-| **USB-Serial, MicroPython & ESP32 Flashing** | First-class `usb-serial-for-android` (`CP210x`, `CH34x/CH9102`, `FTDI`, ESP32 native `CDC-ACM`), MicroPython Raw REPL, 20Hz PID driving, and an isolated **RFC2217 serial bridge** (works in both Termux and Android Linux Terminal AVF VM) to compile & flash ESP32/M5Stack C++ firmware at 1+ Mbps straight from the phone. |
+| **USB-Serial, MicroPython, Arduino & USB Ethernet** | First-class `usb-serial-for-android` (`CP210x`, `CH34x/CH9102`, `FTDI`, native `CDC-ACM`), MicroPython Raw REPL, an isolated **RFC2217 serial bridge** (Termux & Android Linux Terminal AVF) to compile & flash Arduino/ESP32 firmware from the phone, plus a rootless **userspace USB Ethernet (CDC-ECM) VpnService bridge** (DHCPv4/ARP/subnet-only TUN) for TinyUSB/RP2040 network devices. |
 | **ARCore 6-DoF SLAM, QuickJS & AICore** | Real-time 2D occupancy grid, geo-tagged photo keyframes, correlative scan matching, deferred SE(2) submap merging, on-device ES2023+ QuickJS scripts with native Bitmap CV, and optional offline **Android AICore (Gemini Nano)** inference. |
 
 ---
@@ -132,7 +132,7 @@ flowchart TB
     ADBD["Android Wireless Debugging\n(local adbd)"]
   end
 
-  HW["USB-C OTG Hardware\n(M5Stack / ESP32 / Motor Drivers / Sensors)"]
+  HW["USB-C OTG Hardware\n(Arduino / MicroPython / ESP32 / RP2040 / Sensors)"]
 
   Remote <-->|"AES-256-GCM E2EE\n(key only in #fragment)"| Relay
   Relay <-->|"Opaque Encrypted Envelopes"| RelayCli
