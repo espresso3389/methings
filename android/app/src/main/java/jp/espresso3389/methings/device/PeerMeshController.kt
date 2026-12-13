@@ -49,6 +49,8 @@ data class PairedPeer(
     val lastBatteryPct: Int? = null,
     val lastAppVersion: String = "",
     val lastVia: String = "",
+    val customNameOverride: Boolean = false,
+    val customHandleOverride: Boolean = false,
 ) {
     val effectiveHandle: String
         get() = handle.ifBlank { PeerMeshController.sanitizeHandle(name, fallbackId = id) }
@@ -82,6 +84,8 @@ data class PairedPeer(
         put("pairedAtMs", pairedAtMs)
         put("lastSeenMs", lastSeenMs)
         if (lastAppVersion.isNotEmpty()) put("lastAppVersion", lastAppVersion)
+        if (customNameOverride) put("customNameOverride", true)
+        if (customHandleOverride) put("customHandleOverride", true)
     }
 
     companion object {
@@ -119,6 +123,8 @@ data class PairedPeer(
                 pairedAtMs = o.optLong("pairedAtMs", 0L),
                 lastSeenMs = o.optLong("lastSeenMs", 0L),
                 lastAppVersion = o.optString("lastAppVersion", ""),
+                customNameOverride = o.optBoolean("customNameOverride", false),
+                customHandleOverride = o.optBoolean("customHandleOverride", false),
             )
         }
     }
@@ -266,6 +272,9 @@ class PeerMeshController internal constructor(
         relay.onPeerRequestAudited = { peerId, peerName, method, path, status ->
             recordAudit(peerId, peerName, method, path, status)
         }
+        relay.onMeshConnected = {
+            broadcastLocalProfileToPeers(minIntervalMs = 30_000L, async = true)
+        }
         val lan = PeerLanTransport(
             context = context,
             ensureRelaySid = { relay.ensureMeshSessionId() },
@@ -400,7 +409,7 @@ class PeerMeshController internal constructor(
         }
 
         fun isPeerRequestAllowed(scope: String, method: String, path: String, toolName: String? = null): Boolean {
-            if (path == "/peers/ping" || path == "/peers/unpair") return true
+            if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
             if (BLOCKED_PEER_PATHS.any { path.startsWith(it) }) return false
             return when (scope) {
                 SCOPE_FULL -> true
@@ -487,6 +496,7 @@ class PeerMeshController internal constructor(
     @Volatile private var outgoingPairing: OutgoingPairingState? = null
     @Volatile private var outgoingCancelFlag: AtomicBoolean? = null
     @Volatile private var lastPairedEvent: Pair<String, Long>? = null // peerName to tsMs
+    @Volatile private var lastProfileBroadcastMs: Long = 0L
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -606,6 +616,7 @@ class PeerMeshController internal constructor(
             localHandle = cleaned
             saveToDiskLocked()
         }
+        broadcastLocalProfileToPeers(minIntervalMs = 0L, async = true)
         return Result.success(cleaned)
     }
 
@@ -693,7 +704,9 @@ class PeerMeshController internal constructor(
 
     private fun ensureUniqueHandleLocked(desiredRaw: String, excludeId: String? = null): String {
         val base = sanitizeHandle(desiredRaw, fallbackId = excludeId.orEmpty())
-        val existing = peers.values.filter { it.id != excludeId }.map { it.effectiveHandle.lowercase() }.toSet()
+        val existing = peers.values.filter { it.id != excludeId }.map { it.effectiveHandle.lowercase() }.toMutableSet()
+        val selfHandle = localHandle.trim().lowercase()
+        if (selfHandle.isNotEmpty()) existing.add(selfHandle)
         if (base !in existing) return base
         var n = 2
         while (true) {
@@ -761,10 +774,86 @@ class PeerMeshController internal constructor(
             } else {
                 target.effectiveHandle
             }
-            val updated = target.copy(name = uniqueName, handle = nextHandle)
+            val nameChanged = uniqueName != target.name
+            val handleChanged = !newHandleRaw.isNullOrBlank() && !nextHandle.equals(target.effectiveHandle, ignoreCase = true)
+            val updated = target.copy(
+                name = uniqueName,
+                handle = nextHandle,
+                customNameOverride = target.customNameOverride || nameChanged,
+                customHandleOverride = target.customHandleOverride || handleChanged,
+            )
             peers[target.id] = updated
             saveToDiskLocked()
             return Result.success(updated)
+        }
+    }
+
+    fun handleRemoteProfileUpdate(
+        peerId: String,
+        nameRaw: String,
+        handleRaw: String,
+        modelRaw: String = "",
+    ): PairedPeer? {
+        if (peerId.isBlank()) return null
+        synchronized(lock) {
+            val cur = peers[peerId] ?: return null
+            val cleanName = nameRaw.trim().take(48)
+            val nextName = if (!cur.customNameOverride && cleanName.isNotEmpty()) {
+                ensureUniqueNameLocked(cleanName, excludeId = cur.id)
+            } else {
+                cur.name
+            }
+            val cleanHandleRaw = handleRaw.trim()
+            val nextHandle = if (!cur.customHandleOverride && cleanHandleRaw.isNotEmpty()) {
+                ensureUniqueHandleLocked(cleanHandleRaw, excludeId = cur.id)
+            } else {
+                cur.effectiveHandle
+            }
+            val cleanModel = modelRaw.trim().take(64)
+            val nextModel = if (cleanModel.isNotEmpty()) cleanModel else cur.model
+            val changed = nextName != cur.name || nextHandle != cur.effectiveHandle || nextModel != cur.model
+            val updated = cur.copy(
+                name = nextName,
+                handle = nextHandle,
+                model = nextModel,
+                lastOnline = true,
+                lastSeenMs = System.currentTimeMillis(),
+            )
+            peers[cur.id] = updated
+            if (changed) saveToDiskLocked()
+            return updated
+        }
+    }
+
+    fun broadcastLocalProfileToPeers(minIntervalMs: Long = 0L, async: Boolean = true) {
+        val snapshot = listPeers()
+        if (snapshot.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (minIntervalMs > 0L && now - lastProfileBroadcastMs < minIntervalMs) return
+        lastProfileBroadcastMs = now
+        val payload = JSONObject().apply {
+            put("name", getLocalDisplayName())
+            put("handle", getLocalHandle())
+            put("model", localModel)
+        }.toString().toByteArray(StandardCharsets.UTF_8)
+        val task = Runnable {
+            for (peer in snapshot) {
+                runCatching {
+                    callPeerRaw(
+                        peer = peer,
+                        method = "POST",
+                        path = "/peers/profile",
+                        bodyBytes = payload,
+                        contentType = "application/json",
+                        timeoutSec = 10,
+                    )
+                }
+            }
+        }
+        if (async) {
+            Thread(task, "meme-profile-sync").apply { isDaemon = true }.start()
+        } else {
+            task.run()
         }
     }
 
@@ -1482,9 +1571,16 @@ class PeerMeshController internal constructor(
             val j = JSONObject(res.bodyText)
             val bat = if (j.has("battery_pct") && !j.isNull("battery_pct")) j.optInt("battery_pct") else null
             val ver = j.optString("app_version", "")
+            val updatedPeer = handleRemoteProfileUpdate(
+                peerId = peer.id,
+                nameRaw = j.optString("device_name", ""),
+                handleRaw = j.optString("handle", ""),
+                modelRaw = j.optString("model", ""),
+            ) ?: peer
             updatePeerPresence(peer.id, online = true, batteryPct = bat, appVersion = ver, via = res.via)
-            j.put("peer_id", peer.id)
-            j.put("peer_name", peer.name)
+            j.put("peer_id", updatedPeer.id)
+            j.put("peer_name", updatedPeer.name)
+            j.put("peer_handle", updatedPeer.effectiveHandle)
             j.put("online", true)
             j.put("via", res.via)
             j.put("latency_ms", elapsed)

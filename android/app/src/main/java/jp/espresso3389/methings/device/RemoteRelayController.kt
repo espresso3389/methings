@@ -122,6 +122,7 @@ class RemoteRelayController(private val context: Context) {
     @Volatile var peerKeyResolver: ((kid: String) -> RelayPeerAuth?)? = null
     @Volatile var localAuthTokenProvider: (() -> String)? = null
     @Volatile var onPeerRequestAudited: ((peerId: String, peerName: String, method: String, path: String, status: Int) -> Unit)? = null
+    @Volatile var onMeshConnected: (() -> Unit)? = null
 
     private val wsDesired: Boolean get() = enabled || peerStandbyNeeded
 
@@ -355,6 +356,7 @@ class RemoteRelayController(private val context: Context) {
                     errorText = ""
                     statusText = "E2EE 接続中 (AES-256-GCM)"
                 }
+                exec.execute { runCatching { onMeshConnected?.invoke() } }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {

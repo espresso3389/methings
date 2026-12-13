@@ -215,7 +215,89 @@ class PeerMeshControllerTest {
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "run_script"))
 
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/chat"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/peers/profile"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/tool", "camera_capture"))
+    }
+
+    @Test
+    fun profileUpdatesSyncToPeersAvoidCollisionsAndRespectLocalOverrides() {
+        var nameB = "Pixel 9a"
+        lateinit var deviceA: PeerMeshController
+        deviceA = PeerMeshController(
+            storeFile = File(temp.root, "prof_a.json"),
+            localModel = "Pixel 11 Pro",
+            localNameProvider = { "Pixel 11 Pro" },
+            ensureRelaySid = { "sid_prof_a_0001" },
+            onStandbyChanged = {},
+            isMeshConnectedProvider = { true },
+            meshErrorProvider = { "" },
+        )
+        val deviceB = PeerMeshController(
+            storeFile = File(temp.root, "prof_b.json"),
+            localModel = "Pixel 9a",
+            localNameProvider = { nameB },
+            ensureRelaySid = { "sid_prof_b_0002" },
+            onStandbyChanged = {},
+            isMeshConnectedProvider = { true },
+            meshErrorProvider = { "" },
+            e2eeTransport = { _, kid, _, plainReq, _ ->
+                val auth = deviceA.resolveIncomingKey(kid)
+                    ?: return@PeerMeshController PeerRpcResponse(403, JSONObject(), """{"ok":false,"error":"unknown_peer_key"}""".toByteArray())
+                val path = plainReq.optString("path", "")
+                val body = String(Base64.getDecoder().decode(plainReq.optString("body_b64", "")), StandardCharsets.UTF_8)
+                val res = when (path) {
+                    "/peers/handshake" -> deviceA.handleIncomingHandshake(kid, JSONObject(body))
+                    "/peers/handshake_status" -> deviceA.handleIncomingHandshakeStatus(kid, JSONObject(body))
+                    "/peers/profile" -> {
+                        val j = JSONObject(body)
+                        val updated = deviceA.handleRemoteProfileUpdate(
+                            peerId = auth.peerId,
+                            nameRaw = j.optString("name", ""),
+                            handleRaw = j.optString("handle", ""),
+                            modelRaw = j.optString("model", ""),
+                        )
+                        if (updated != null) Result.success(JSONObject().put("ok", true))
+                        else Result.failure(IllegalStateException("unknown_peer"))
+                    }
+                    else -> Result.failure(IllegalStateException("forbidden"))
+                }
+                res.fold(
+                    onSuccess = { PeerRpcResponse(200, JSONObject(), it.toString().toByteArray(StandardCharsets.UTF_8)) },
+                    onFailure = { PeerRpcResponse(403, JSONObject(), JSONObject().put("ok", false).put("error", it.message).toString().toByteArray()) },
+                )
+            },
+            pairingPollIntervalMs = 10L,
+        )
+
+        val inv = deviceA.createInvite()
+        val init = deviceB.initiatePairingFromUri(inv.uri).getOrThrow()
+        val approved = deviceA.approvePendingPairing(init.requestId).getOrThrow()
+        assertTrue(init.completionLatch!!.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(init.completionResult!!.get()!!.isSuccess)
+        assertEquals("pixel9a", approved.effectiveHandle)
+
+        // Device B changes its own display name + @handle and broadcasts -> Device A reflects both
+        nameB = "Living Room Cam"
+        deviceB.setLocalHandle("living_cam").getOrThrow()
+        deviceB.broadcastLocalProfileToPeers(minIntervalMs = 0L, async = false)
+        val afterSync = deviceA.resolvePeer(approved.id).getOrThrow()
+        assertEquals("Living Room Cam", afterSync.name)
+        assertEquals("living_cam", afterSync.effectiveHandle)
+
+        // Collision with Device A's own local @handle ("pixel11pro") -> disambiguated to pixel11pro2
+        deviceB.setLocalHandle("pixel11pro").getOrThrow()
+        deviceB.broadcastLocalProfileToPeers(minIntervalMs = 0L, async = false)
+        val afterCollision = deviceA.resolvePeer(approved.id).getOrThrow()
+        assertEquals("pixel11pro2", afterCollision.effectiveHandle)
+
+        // Once Device A explicitly overrides Device B's local nickname & @handle, remote updates do not clobber it
+        deviceA.renamePeer(approved.id, "Custom Desk", "desk_cam").getOrThrow()
+        nameB = "Bedroom Cam"
+        deviceB.setLocalHandle("bed_cam").getOrThrow()
+        deviceB.broadcastLocalProfileToPeers(minIntervalMs = 0L, async = false)
+        val afterOverride = deviceA.resolvePeer(approved.id).getOrThrow()
+        assertEquals("Custom Desk", afterOverride.name)
+        assertEquals("desk_cam", afterOverride.effectiveHandle)
     }
 
     @Test

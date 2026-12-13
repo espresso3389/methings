@@ -1382,6 +1382,25 @@ class DebugBridgeServer(
                     }.toString()
                 }
 
+                method == "POST" && path == "/peers/profile" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    if (peerId.isBlank()) {
+                        403 to JSONObject().put("ok", false).put("error", "peer_auth_required").toString()
+                    } else {
+                        val updated = app.peerMeshController.handleRemoteProfileUpdate(
+                            peerId = peerId,
+                            nameRaw = req?.optString("name", "").orEmpty(),
+                            handleRaw = req?.optString("handle", "").orEmpty(),
+                            modelRaw = req?.optString("model", "").orEmpty(),
+                        )
+                        if (updated != null) {
+                            200 to JSONObject().put("ok", true).put("peer", updated.toPublicJson()).toString()
+                        } else {
+                            404 to JSONObject().put("ok", false).put("error", "unknown_peer").toString()
+                        }
+                    }
+                }
+
                 method == "POST" && path == "/peers/unpair" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
                     val targetId = peerId.ifBlank { req?.optString("device_id", "").orEmpty() }
@@ -1474,6 +1493,9 @@ class DebugBridgeServer(
                             },
                         )
                     } else {
+                        if (devName.isNotEmpty()) {
+                            app.peerMeshController.broadcastLocalProfileToPeers(minIntervalMs = 0L, async = true)
+                        }
                         200 to JSONObject()
                             .put("ok", true)
                             .put("local_handle", app.peerMeshController.getLocalHandle())
@@ -1669,6 +1691,9 @@ class DebugBridgeServer(
                 method == "POST" && path == "/ui/prefs" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val updated = updateUiPrefs(req)
+                    if (req.has("device_name")) {
+                        app.peerMeshController.broadcastLocalProfileToPeers(minIntervalMs = 0L, async = true)
+                    }
                     200 to JSONObject().put("ok", true).put("ui_prefs", updated).toString()
                 }
 
