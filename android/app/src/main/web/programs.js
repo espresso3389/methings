@@ -82,6 +82,7 @@
           </div>
           <div class="btn-row">
             <button class="btn cyan grow" data-ashow="${esc(a.id)}">▶ ${esc(tr('app_launch'))}</button>
+            <button class="btn outline" data-asrc="${esc(a.id)}">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
             <button class="icon-btn" style="color:var(--red)" data-name="${esc(a.title || a.id)}" data-adel="${esc(a.id)}" title="${esc(tr('delete'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
@@ -145,6 +146,12 @@
     wrap.querySelectorAll('[data-ashow]').forEach((b) => b.onclick = async () => {
       await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: b.dataset.ashow, fullscreen: true }) });
       pollOnce();
+    });
+    wrap.querySelectorAll('[data-asrc]').forEach((b) => b.onclick = () => {
+      const appId = b.dataset.asrc;
+      if (!appId) return;
+      if (typeof switchTab === 'function') switchTab('agent');
+      if (typeof openSharedSource === 'function') openSharedSource(`/apps/${encodeURIComponent(appId)}`, `${appId}.html`);
     });
     wrap.querySelectorAll('[data-adel]').forEach((b) => b.onclick = async () => {
       if (!confirmDelete(b.dataset.name)) return;

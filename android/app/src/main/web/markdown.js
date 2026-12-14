@@ -1,4 +1,8 @@
   /* Offline single-pass syntax highlighter (C/C++/Arduino .ino, JS/TS/JSON, Python, Kotlin, Shell) */
+  function isMarkdownFile(filename) {
+    return /\.(md|markdown|mdown|mkd)$/i.test(String(filename || ''));
+  }
+
   function isSourceFile(filename, mime) {
     return /\.(ino|pde|arduino|c|cc|cpp|cxx|h|hh|hpp|hxx|s|asm|py|pyw|js|mjs|cjs|ts|tsx|jsx|kt|kts|java|dart|swift|rs|go|rb|php|lua|sh|bash|zsh|ps1|sql|html?|css|xml|svg|jsonl?|ya?ml|toml|ini|conf|txt|md|csv|tsv|log)$/i.test(filename)
       || /^(text\/|application\/(javascript|json|xml)(;|$))/.test(mime);

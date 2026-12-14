@@ -591,7 +591,7 @@ class ToolRegistry(
         // --- Interactive Fullscreen HTML Apps (Robot Face, Dashboards, Demos) ---
         tool(
             "ui_app_create",
-            "Create or update an interactive HTML/CSS/JS app (e.g. animated robot face, live sensor dashboard, controller UI) and optionally display it fullscreen inside me.things (both on the phone and remote browsers). The HTML automatically receives `window.methings`: `await methings.tool(name, args)` calls any MCP tool, `await methings.state()` reads `/ui/state`, `await methings.chat(prompt)` sends a chat prompt, and `methings.close()` exits fullscreen.",
+            "Create or update an interactive HTML/CSS/JS app (e.g. animated robot face, live sensor dashboard, controller UI) and display it fullscreen on the phone's WebView (remote browsers mirror and remotely tap the phone screen so hardware like USB-Serial/BLE/audio runs exclusively on the phone). The HTML automatically receives `window.methings`: `await methings.tool(name, args)` calls any MCP tool, `await methings.state()` reads `/ui/state`, `await methings.chat(prompt)` sends a chat prompt, and `methings.close()` exits fullscreen. To reach HTTP servers running inside Linux VM / Termux from an HTML app, prefer the same-origin `/proxy/<port>/...` path.",
             obj(
                 "id" to prop("string", "Short alphanumeric app id (e.g. 'robot_face', 'sensor_dash')."),
                 "title" to prop("string", "Display title of the app."),

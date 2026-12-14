@@ -168,6 +168,10 @@
       xtermPollGen++;
       stopCamLoop();
       stopScrLoop();
+      if (typeof stopAppMirrorLoop === 'function') stopAppMirrorLoop();
+      for (const t of wsTabs) {
+        if (t && t.kind === 'htmlapp' && t.appSig) dismissedDesktopAppSig = t.appSig;
+      }
       if (window.innerWidth < 900) {
         wsTabs.length = 0;
         activeWsTab = '';

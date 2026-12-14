@@ -277,6 +277,7 @@
       const ac = parseAppCard(e);
       if (ac) {
         const openLbl = currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen';
+        const srcLbl = tr('app_view_source');
         const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
         return card(`
           <div class="file-card">
@@ -285,7 +286,10 @@
               <div class="file-card-name">${esc(ac.title || ac.id)}</div>
               <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
             </div>
-            <button class="btn cyan" style="padding:6px 12px;font-size:12px" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
+            <div style="display:inline-flex;gap:6px;flex-shrink:0">
+              <button class="btn outline" style="padding:6px 10px;font-size:12px" data-view-app-src="${esc(ac.id)}" data-view-app-title="${esc(ac.title || ac.id)}">${esc(srcLbl)}</button>
+              <button class="btn cyan" style="padding:6px 12px;font-size:12px" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
+            </div>
           </div>
         `);
       }
@@ -407,6 +411,13 @@
         const kfLabel = kf ? ` (#${kf})` : '';
         const yawLabel = yaw ? `, yaw=${yaw}°` : '';
         sendPrompt(tr('return_photo_prompt', { kf: kfLabel, x, y, yaw: yawLabel }), { interrupt: true });
+      };
+    });
+    list.querySelectorAll('[data-view-app-src]').forEach((btn) => {
+      btn.onclick = () => {
+        const appId = btn.dataset.viewAppSrc;
+        if (!appId || typeof openSharedSource !== 'function') return;
+        openSharedSource(`/apps/${encodeURIComponent(appId)}`, `${appId}.html`);
       };
     });
     list.querySelectorAll('[data-launch-app]').forEach((btn) => {

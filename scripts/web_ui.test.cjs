@@ -944,11 +944,11 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   assert.equal(doc.getElementById('btnAppUpdInstall'), null);
 });
 
-test('HTML apps open in right preview pane on desktop (phone/fit toggle) and immersive fullscreen on Android', async t => {
-  // 1. Desktop wide viewport: opens in right-side workspace preview pane with 9:19.5 phone aspect by default
+test('HTML apps mirror phone screen in remote browsers (no duplicate execution) and run immersive fullscreen on Android', async t => {
+  // 1. Remote desktop browser: mirrors phone screen in right pane (NEVER runs duplicate HTML iframe!)
   const desktopCalls = [];
   const desktopState = {
-    status: { active_session_id: 'ha1', running: false, app_version: '2.0.0-alpha247' },
+    status: { active_session_id: 'ha1', running: false, app_version: '2.0.0-alpha249' },
     permissions: {},
     active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, updated_at_ms: 100, show_seq: 1 },
     termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
@@ -958,13 +958,21 @@ test('HTML apps open in right preview pane on desktop (phone/fit toggle) and imm
     url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
     beforeParse(w) {
       Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      Object.defineProperty(w.document, 'hidden', { value: false, configurable: true });
       w.setInterval = (fn) => { desktopPoll = fn; return 1; };
       w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
       w.fetch = async (url, opts) => {
-        desktopCalls.push({ url, method: opts?.method || 'GET' });
+        let body = null;
+        if (opts && typeof opts.body === 'string') {
+          try { body = JSON.parse(opts.body); } catch (_) { body = opts.body; }
+        }
+        desktopCalls.push({ url, method: opts?.method || 'GET', body });
         if (url === '/ui/state') return { ok: true, json: async () => structuredClone(desktopState) };
         if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'ha1', entries: [] }) };
         if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'ha1', title: 'HA', active: true }] }) };
+        if (url === '/tool' && body && body.name === 'screen_capture') {
+          return { ok: true, json: async () => ({ ok: true, image_base64_jpeg: 'AAAA' }) };
+        }
         if (url.startsWith('/apps/face')) return { ok: true, text: async () => '<html><head></head><body><h1>Face</h1></body></html>' };
         return { ok: true, json: async () => ({ ok: true }) };
       };
@@ -977,29 +985,32 @@ test('HTML apps open in right preview pane on desktop (phone/fit toggle) and imm
 
   const dDoc = dDom.window.document;
   assert.equal(dDoc.getElementById('appOverlay').style.display, 'none', 'desktop must not hijack full screen');
-  const frame = dDoc.getElementById('wsHtmlAppFrame');
-  assert.ok(frame, 'HTML app should open inside right-pane workspace preview');
-  assert.ok(frame.classList.contains('phone'), 'phone 9:19.5 aspect ratio should be default');
-  assert.match(frame.srcdoc, /window\.methings=/);
+  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null, 'remote browser must NOT run duplicate HTML app iframe');
+  assert.ok(!desktopCalls.some((c) => c.url.startsWith('/apps/face')), 'remote browser must not fetch HTML app source for duplicate execution');
+  const mirrorImg = dDoc.getElementById('wsAppMirrorImg');
+  assert.ok(mirrorImg, 'remote browser should open phone screen mirror in right pane');
+  assert.equal(mirrorImg.style.display, 'block');
+  assert.match(mirrorImg.src, /^data:image\/jpeg;base64,AAAA$/);
+  assert.ok(desktopCalls.some((c) => c.url === '/tool' && c.body?.name === 'screen_capture'));
 
-  // Switch aspect ratio to Fit
-  dDoc.querySelector('[data-app-aspect="fit"]').click();
+  // Clicking Back button sends screen_back
+  dDoc.getElementById('btnWsAppBack').click();
   await tick();
-  assert.ok(dDoc.getElementById('wsHtmlAppFrame').classList.contains('fit'));
+  assert.ok(desktopCalls.some((c) => c.url === '/tool' && c.body?.name === 'screen_back'));
 
-  // Closing the right-pane tab dismisses PC preview locally WITHOUT stopping the phone app
+  // Closing the right-pane tab dismisses PC mirror locally WITHOUT stopping the phone app
   dDoc.querySelector('[data-wsx="htmlapp:face"]').click();
   await tick();
-  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null);
+  assert.equal(dDoc.getElementById('wsAppMirrorImg'), null);
   assert.ok(!desktopCalls.some((c) => c.url === '/ui/apps/hide'), 'tab close should keep app running on phone');
 
-  // Next poll with the same show_seq does NOT reopen the dismissed preview tab
+  // Next poll with the same show_seq does NOT reopen the dismissed mirror tab
   desktopPoll();
   await tick();
   await tick();
-  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null, 'same show_seq must stay dismissed');
+  assert.equal(dDoc.getElementById('wsAppMirrorImg'), null, 'same show_seq must stay dismissed');
 
-  // Re-opening via new show_seq reopens preview tab, and clicking "Stop on phone" posts /ui/apps/hide
+  // Re-opening via new show_seq reopens mirror tab, and clicking "Stop on phone" posts /ui/apps/hide
   desktopState.active_app.show_seq = 2;
   desktopPoll();
   await tick();
@@ -1054,4 +1065,86 @@ test('HTML apps open in right preview pane on desktop (phone/fit toggle) and imm
   assert.equal(mDoc.getElementById('appOverlay').style.display, 'none');
   assert.deepEqual(immersiveHistory, [true, false]);
   assert.ok(mobileCalls.some((c) => c.url === '/ui/apps/hide' && c.method === 'POST'));
+});
+
+test('HTML app card Source button opens code viewer and Markdown files render rich preview with source toggle', async t => {
+  const calls = [];
+  const state = {
+    status: { active_session_id: 'md1', running: false, app_version: '2.0.0-alpha249' },
+    permissions: {},
+    active_app: null,
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const entries = [
+    {
+      id: 1,
+      role: 'TOOL',
+      title: '⚡ ui_app_create',
+      text: JSON.stringify({ ok: true, app_card: true, id: 'face', title: 'Robot Face', size_bytes: 2048 }),
+    },
+    {
+      id: 2,
+      role: 'TOOL',
+      title: '⚡ file_share',
+      text: JSON.stringify({
+        ok: true,
+        file_card: true,
+        filename: 'README.md',
+        url: '/files/README.md',
+        mime: 'text/markdown',
+        size_bytes: 64,
+      }),
+    },
+  ];
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        calls.push({ url, method: opts?.method || 'GET' });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'md1', entries }) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'md1', title: 'MD', active: true }] }) };
+        if (url === '/apps/face') return { ok: true, text: async () => '<!doctype html><html><body><h1>Hello</h1></body></html>' };
+        if (url === '/files/README.md') return { ok: true, text: async () => '# Guide\n\n**Bold** item\n\n1. First\n2. Second\n' };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+  // 1. Clicking "Source" on an HTML app card opens source code in workspace WITHOUT launching fullscreen
+  const srcBtn = doc.querySelector('[data-view-app-src="face"]');
+  assert.ok(srcBtn, 'HTML app card should offer a Source button');
+  srcBtn.click();
+  await tick();
+  await tick();
+  assert.ok(doc.getElementById('wsCodeBox'), 'HTML app source should open in code viewer');
+  assert.match(doc.getElementById('wsCodeBox').textContent, /<h1>Hello<\/h1>/);
+  assert.ok(!calls.some((c) => c.url === '/ui/apps/show'), 'viewing source must not launch app fullscreen');
+
+  // 2. Clicking a shared .md file opens rich rendered Markdown preview by default, with Source toggle
+  const mdBtn = doc.querySelector('[data-source-url="/files/README.md"]');
+  assert.ok(mdBtn, 'shared README.md card should be clickable');
+  mdBtn.click();
+  await tick();
+  await tick();
+  const mdBox = doc.getElementById('wsMdPreviewBox');
+  assert.ok(mdBox, 'Markdown file should default to rendered Preview');
+  assert.equal(mdBox.querySelector('h1')?.textContent, 'Guide');
+  assert.equal(mdBox.querySelector('strong')?.textContent, 'Bold');
+  assert.equal(mdBox.querySelectorAll('ol li').length, 2);
+
+  // Switch Markdown tab to raw Source mode
+  doc.getElementById('btnWsCodeMdSource').click();
+  await tick();
+  assert.equal(doc.getElementById('wsMdPreviewBox'), null);
+  assert.ok(doc.getElementById('wsCodeBox'));
+  assert.match(doc.getElementById('wsCodeBox').textContent, /# Guide/);
 });

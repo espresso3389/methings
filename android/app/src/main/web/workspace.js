@@ -100,6 +100,9 @@
 
     const prev = $('wsBodyPreview');
     const tab = wsTabs.find((t) => t.id === activeWsTab);
+    if (!tab || tab.kind !== 'htmlapp' || !mapOpen) {
+      if (typeof stopAppMirrorLoop === 'function') stopAppMirrorLoop();
+    }
     if (!tab || tab.toolId) {
       prev.classList.remove('active');
       if (activeWsTab === 'map') {
@@ -136,13 +139,18 @@
       };
     } else if (tab.kind === 'linux_edit') {
       const lang = tab.lang || guessCodeLang(tab.name || tab.path);
+      const isMd = typeof isMarkdownFile === 'function' && isMarkdownFile(tab.name || tab.path);
       const isEditing = !!tab.editing;
+      const mdMode = isMd ? (tab.viewMode === 'source' ? 'source' : 'preview') : 'source';
       prev.innerHTML = `
         <div class="card-header" style="gap:6px;flex-wrap:wrap">
           <span class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(tab.path || tab.title)}</span>
           <div style="display:inline-flex;gap:4px;flex-shrink:0;flex-wrap:wrap">
             <div class="ws-seg">
-              <button type="button" class="${!isEditing ? 'active' : ''}" id="btnWsLinuxView">👁 View</button>
+              ${isMd
+                ? `<button type="button" class="${!isEditing && mdMode === 'preview' ? 'active' : ''}" id="btnWsLinuxPreview">👁 ${esc(tr('md_preview'))}</button>
+                   <button type="button" class="${!isEditing && mdMode === 'source' ? 'active' : ''}" id="btnWsLinuxView">&lt;/&gt; ${esc(tr('md_source'))}</button>`
+                : `<button type="button" class="${!isEditing ? 'active' : ''}" id="btnWsLinuxView">👁 View</button>`}
               <button type="button" class="${isEditing ? 'active' : ''}" id="btnWsLinuxEdit">✎ Edit</button>
             </div>
             ${isEditing ? `<button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 ${esc(tr('save'))}</button>` : ''}
@@ -152,12 +160,25 @@
         </div>
         ${isEditing
           ? `<textarea class="ws-edit-area" id="wsLinuxEditor" spellcheck="false"></textarea>`
-          : `<div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', lang)}</div>`}
+          : (isMd && mdMode === 'preview')
+            ? `<div class="ws-md-preview md" id="wsMdPreviewBox">${renderMd(tab.content || '')}</div>`
+            : `<div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(tab.content || '', lang)}</div>`}
       `;
+      if (!isEditing && isMd && mdMode === 'preview' && typeof renderMermaidCards === 'function') {
+        renderMermaidCards($('wsMdPreviewBox'));
+      }
+      if ($('btnWsLinuxPreview')) $('btnWsLinuxPreview').onclick = () => {
+        const ed = $('wsLinuxEditor');
+        if (ed) tab.content = ed.value;
+        tab.editing = false;
+        tab.viewMode = 'preview';
+        renderWsActiveBody();
+      };
       $('btnWsLinuxView').onclick = () => {
         const ed = $('wsLinuxEditor');
         if (ed) tab.content = ed.value;
         tab.editing = false;
+        if (isMd) tab.viewMode = 'source';
         renderWsActiveBody();
       };
       $('btnWsLinuxEdit').onclick = () => {
@@ -201,52 +222,115 @@
         chatInput.focus();
       };
     } else if (tab.kind === 'htmlapp') {
-      const mode = htmlAppAspectMode === 'fit' ? 'fit' : 'phone';
       prev.innerHTML = `
         <div class="ws-app-bar">
-          <div class="seg-toggle" role="radiogroup" style="min-width:170px">
-            <button type="button" class="seg-toggle-btn ${mode === 'phone' ? 'active' : ''}" data-app-aspect="phone" aria-pressed="${mode === 'phone' ? 'true' : 'false'}">${esc(tr('app_aspect_phone'))}</button>
-            <button type="button" class="seg-toggle-btn ${mode === 'fit' ? 'active' : ''}" data-app-aspect="fit" aria-pressed="${mode === 'fit' ? 'true' : 'false'}">${esc(tr('app_aspect_fit'))}</button>
-          </div>
-          <div style="display:inline-flex;align-items:center;gap:6px">
-            <button type="button" class="refresh-circle-btn" id="btnWsAppReload" title="Reload" aria-label="Reload">
+          <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn ${appMirrorLive ? 'amber' : 'cyan'}" style="padding:5px 10px;font-size:11.5px" id="btnWsAppLive">${esc(appMirrorLive ? tr('app_mirror_live_on') : tr('app_mirror_live_off'))}</button>
+            <button type="button" class="refresh-circle-btn" id="btnWsAppMirrorSnap" title="${esc(tr('refresh'))}" aria-label="${esc(tr('refresh'))}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             </button>
-            <button type="button" class="btn outline" style="padding:5px 10px;font-size:11.5px;color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(tr('app_stop_on_phone'))}</button>
+            <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px" id="btnWsAppBack">◀ Back</button>
+            <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
           </div>
+          <button type="button" class="btn outline" style="padding:5px 10px;font-size:11.5px;color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(tr('app_stop_on_phone'))}</button>
         </div>
-        <div class="ws-app-stage ${mode}">
-          <iframe id="wsHtmlAppFrame" class="ws-app-frame ${mode}" allow="autoplay; microphone; camera"></iframe>
+        <div class="ws-live-stage" id="wsAppMirrorStage">
+          <img id="wsAppMirrorImg" style="display:none;cursor:pointer" alt="${esc(tab.appTitle || 'Phone screen')}" />
+          <span class="muted" id="wsAppMirrorHint" style="font-size:12px;padding:16px;text-align:center;line-height:1.5">${esc(tr('app_mirror_capturing'))}</span>
+        </div>
+        <div class="ws-live-footer">
+          <span class="muted" style="font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tr('app_mirror_hint'))}</span>
+          <span class="muted" id="wsAppMirrorMeta" style="font-family:var(--font-mono);font-size:11px;flex-shrink:0"></span>
         </div>
       `;
-      const fr = $('wsHtmlAppFrame');
-      if (fr) fr.srcdoc = tab.srcdoc || '';
-      prev.querySelectorAll('[data-app-aspect]').forEach((b) => {
-        b.onclick = () => {
-          htmlAppAspectMode = b.dataset.appAspect === 'fit' ? 'fit' : 'phone';
-          renderWsActiveBody();
-        };
-      });
-      if ($('btnWsAppReload')) $('btnWsAppReload').onclick = async () => {
-        const btn = $('btnWsAppReload');
-        if (btn) { btn.disabled = true; btn.classList.add('spinning'); }
+      if ($('btnWsAppLive')) $('btnWsAppLive').onclick = () => {
+        appMirrorLive = !appMirrorLive;
+        const b = $('btnWsAppLive');
+        if (b) {
+          b.textContent = appMirrorLive ? tr('app_mirror_live_on') : tr('app_mirror_live_off');
+          b.classList.toggle('amber', appMirrorLive);
+          b.classList.toggle('cyan', !appMirrorLive);
+        }
+        if (appMirrorLive) startAppMirrorLoop(0);
+        else stopAppMirrorLoop();
+      };
+      if ($('btnWsAppMirrorSnap')) $('btnWsAppMirrorSnap').onclick = () => {
+        captureAppMirrorFrame(true);
+      };
+      if ($('btnWsAppBack')) $('btnWsAppBack').onclick = async () => {
         try {
-          const fresh = await fetchHtmlAppSrcdoc({ url: tab.appUrl, updated_at_ms: Date.now() });
-          if (fresh != null) {
-            tab.srcdoc = fresh;
-            if ($('wsHtmlAppFrame')) $('wsHtmlAppFrame').srcdoc = fresh;
-          }
-        } catch (_) {
-        } finally {
-          if ($('btnWsAppReload')) {
-            $('btnWsAppReload').disabled = false;
-            $('btnWsAppReload').classList.remove('spinning');
-          }
+          await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_back', arguments: {} }) });
+        } catch (_) {}
+        setTimeout(() => captureAppMirrorFrame(false), 450);
+      };
+      if ($('btnWsAppSource')) $('btnWsAppSource').onclick = () => {
+        if (tab.appUrl && typeof openSharedSource === 'function') {
+          openSharedSource(tab.appUrl, `${tab.appId || 'app'}.html`);
         }
       };
       if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
         closeHtmlAppOverlay(true);
       };
+      const img = $('wsAppMirrorImg');
+      const stage = $('wsAppMirrorStage');
+      if (img && stage) {
+        let downPt = null;
+        img.addEventListener('pointerdown', (ev) => {
+          const rect = img.getBoundingClientRect();
+          if (rect.width < 10 || rect.height < 10) return;
+          downPt = {
+            x: (ev.clientX - rect.left) / rect.width,
+            y: (ev.clientY - rect.top) / rect.height,
+            cx: ev.clientX,
+            cy: ev.clientY,
+          };
+        });
+        img.addEventListener('pointerup', async (ev) => {
+          if (!downPt) return;
+          const rect = img.getBoundingClientRect();
+          const srect = stage.getBoundingClientRect();
+          const upX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+          const upY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+          const dist = Math.hypot(ev.clientX - downPt.cx, ev.clientY - downPt.cy);
+          const dot = document.createElement('div');
+          dot.className = 'ws-live-tap-dot';
+          dot.style.left = `${ev.clientX - srect.left}px`;
+          dot.style.top = `${ev.clientY - srect.top}px`;
+          stage.appendChild(dot);
+          setTimeout(() => dot.remove(), 500);
+          const natW = img.naturalWidth || 1080;
+          const natH = img.naturalHeight || 2400;
+          const startPt = downPt;
+          downPt = null;
+          try {
+            if (dist > 36) {
+              await api('/tool', {
+                method: 'POST',
+                body: JSON.stringify({
+                  name: 'screen_swipe',
+                  arguments: {
+                    x1: Math.round(startPt.x * natW), y1: Math.round(startPt.y * natH),
+                    x2: Math.round(upX * natW), y2: Math.round(upY * natH), duration_ms: 280,
+                  },
+                }),
+              });
+            } else {
+              await api('/tool', {
+                method: 'POST',
+                body: JSON.stringify({
+                  name: 'screen_tap',
+                  arguments: { x: Math.round(upX * natW), y: Math.round(upY * natH) },
+                }),
+              });
+            }
+          } catch (_) {}
+          setTimeout(() => captureAppMirrorFrame(false), 450);
+        });
+      }
+      const delay = tab.initialDelayMs || 0;
+      tab.initialDelayMs = 0;
+      if (appMirrorLive) startAppMirrorLoop(delay);
+      else captureAppMirrorFrame(false);
     } else if (tab.kind === 'port_preview') {
       const baseSrc = `/proxy/${tab.port}${tab.subPath || '/'}`;
       prev.innerHTML = `
@@ -270,11 +354,17 @@
     } else {
       const content = tab.content || '';
       const ready = !tab.loading && !tab.loadError;
+      const isMd = typeof isMarkdownFile === 'function' && isMarkdownFile(tab.title || tab.subtitle);
+      const mdMode = isMd ? (tab.viewMode === 'source' ? 'source' : 'preview') : 'source';
       // Avoid building thousands of highlighted DOM nodes for large generated files.
       const plain = content.length > 256 * 1024 || (content.match(/\n/g) || []).length > 4000;
       prev.innerHTML = `
         <div class="card-header" style="gap:6px">
           <span class="file-card-name" title="${esc(tab.subtitle || tab.title)}" style="flex:1;min-width:0">${esc(tab.subtitle || tab.title)}</span>
+          ${ready && isMd ? `<div class="ws-seg">
+            <button type="button" class="${mdMode === 'preview' ? 'active' : ''}" id="btnWsCodeMdPreview">👁 ${esc(tr('md_preview'))}</button>
+            <button type="button" class="${mdMode === 'source' ? 'active' : ''}" id="btnWsCodeMdSource">&lt;/&gt; ${esc(tr('md_source'))}</button>
+          </div>` : ''}
           ${ready ? `<button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsCopyCode">${esc(tr('copy'))}</button>` : ''}
           ${tab.sourceUrl ? `<a class="source-download" href="${esc(tab.sourceUrl)}" download="${esc(tab.title)}" title="${esc(tr('file_download'))}" aria-label="${esc(tr('file_download'))}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
@@ -283,10 +373,22 @@
         ${tab.loading ? `<p role="status" class="muted">${esc(tr('loading'))}</p>`
           : tab.loadError ? `<p role="alert" class="muted">${esc(tr('file_read_failed'))}</p>
             <button class="btn outline" id="retrySource">${esc(tr('retry_file'))}</button>`
+          : (isMd && mdMode === 'preview') ? `<div class="ws-md-preview md" id="wsMdPreviewBox">${renderMd(content)}</div>`
           : plain ? '<pre class="ws-code" id="wsCodeBox"></pre>'
           : `<div class="ws-code" id="wsCodeBox">${highlightCodeWithLines(content, tab.lang || 'js')}</div>`}
       `;
-      if (ready && plain) $('wsCodeBox').textContent = content;
+      if (ready && isMd && mdMode === 'preview' && typeof renderMermaidCards === 'function') {
+        renderMermaidCards($('wsMdPreviewBox'));
+      }
+      if ($('btnWsCodeMdPreview')) $('btnWsCodeMdPreview').onclick = () => {
+        tab.viewMode = 'preview';
+        renderWsActiveBody();
+      };
+      if ($('btnWsCodeMdSource')) $('btnWsCodeMdSource').onclick = () => {
+        tab.viewMode = 'source';
+        renderWsActiveBody();
+      };
+      if (ready && plain && !(isMd && mdMode === 'preview')) $('wsCodeBox').textContent = content;
       if ($('retrySource')) $('retrySource').onclick = () => openSharedSource(tab.sourceUrl, tab.title);
       const copy = $('btnWsCopyCode');
       if (copy) copy.onclick = async () => {
@@ -342,17 +444,23 @@
       }
     }
     activeWsTab = tabDef.id;
-    if (!mapOpen) setMapOpen(true);
-    renderWsTabs();
-    renderWsActiveBody();
+    if (!mapOpen) {
+      setMapOpen(true);
+    } else {
+      renderWsTabs();
+      renderWsActiveBody();
+    }
   }
 
   function closeWorkspaceTab(id, opts = {}) {
     const idx = wsTabs.findIndex((t) => t.id === id);
     if (idx < 0) return;
     const removed = wsTabs[idx];
-    if (removed && removed.kind === 'htmlapp' && !opts.fromServerSync && removed.appSig) {
-      dismissedDesktopAppSig = removed.appSig;
+    if (removed && removed.kind === 'htmlapp') {
+      if (typeof stopAppMirrorLoop === 'function') stopAppMirrorLoop();
+      if (!opts.fromServerSync && removed.appSig) {
+        dismissedDesktopAppSig = removed.appSig;
+      }
     }
     wsTabs.splice(idx, 1);
     if (!wsTabs.length) {
