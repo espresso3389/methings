@@ -581,7 +581,7 @@
           const ldelBtn = ev.target.closest('[data-ldel]');
           if (ldelBtn) {
             ev.stopPropagation();
-            if (!confirmDelete(ldelBtn.dataset.ldel)) return;
+            if (!(await confirmDelete(ldelBtn.dataset.ldel))) return;
             await api(`${base}/ui/linux/fs/delete`, { method: 'POST', body: JSON.stringify({ path: ldelBtn.dataset.ldel }) });
             loadLinuxFiles();
             return;
@@ -595,7 +595,7 @@
           }
           const r = await api(`${base}/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
           if (!r || !r.ok) {
-            alert(r?.error || tr('file_read_failed'));
+            await uiAlert(r?.error || tr('file_read_failed'));
             return;
           }
           if (r.binary) {
@@ -677,7 +677,7 @@
   $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadLinuxFiles(); } });
   $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadLinuxFiles(); });
   $('btnWsLinuxNew')?.addEventListener('click', async () => {
-    const fn = prompt(tr('file_name'), 'script.py');
+    const fn = await uiPrompt(tr('file_name'), 'script.py');
     if (!fn || !fn.trim()) return;
     const pBase = wsApiBase();
     const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
@@ -691,7 +691,7 @@
     const f = ev.target.files?.[0];
     ev.target.value = '';
     if (!f) return;
-    if (f.size > 10 * 1024 * 1024) { alert(tr('file_limit')); return; }
+    if (f.size > 10 * 1024 * 1024) { await uiAlert(tr('file_limit')); return; }
     const b64 = await new Promise((resolve, reject) => {
       const rd = new FileReader();
       rd.onload = () => resolve(String(rd.result || '').split(',')[1] || '');
@@ -702,12 +702,12 @@
     const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
     const full = `${base}/${f.name}`;
     const r = await api(`${pBase}/ui/linux/fs/write`, { method: 'POST', body: JSON.stringify({ path: full, data_b64: b64 }) });
-    if (!r?.ok) alert(r?.error || tr('upload_failed'));
+    if (!r?.ok) await uiAlert(r?.error || tr('upload_failed'));
     loadLinuxFiles();
   });
   const openPortPreviewTab = (portVal) => {
     const port = parseInt(String(portVal || '').trim(), 10);
-    if (!port || port < 1024 || port > 65535) { alert(tr('port_range')); return; }
+    if (!port || port < 1024 || port > 65535) { uiAlert(tr('port_range')); return; }
     const pBase = wsApiBase();
     const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
     openWorkspaceTab({

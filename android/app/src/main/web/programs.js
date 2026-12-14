@@ -153,7 +153,7 @@
       loadPrograms(true);
     });
     wrap.querySelectorAll('[data-tdel]').forEach((b) => b.onclick = async () => {
-      if (!confirmDelete(b.dataset.name)) return;
+      if (!(await confirmDelete(b.dataset.name))) return;
       await api(`${base}/ui/triggers?id=${encodeURIComponent(b.dataset.tdel)}`, { method: 'DELETE' });
       loadPrograms(true);
     });
@@ -178,7 +178,7 @@
       if (typeof openSharedSource === 'function') openSharedSource(`${base}/apps/${encodeURIComponent(appId)}`, `${appId}.html`);
     });
     wrap.querySelectorAll('[data-adel]').forEach((b) => b.onclick = async () => {
-      if (!confirmDelete(b.dataset.name)) return;
+      if (!(await confirmDelete(b.dataset.name))) return;
       await api(`${base}/ui/apps?id=${encodeURIComponent(b.dataset.adel)}`, { method: 'DELETE' });
       loadPrograms(true);
     });
@@ -219,10 +219,10 @@
       };
     };
     wrap.querySelectorAll('[data-prun]').forEach((b) => b.onclick = async () => { await api(`${base}/programs/run`, { method: 'POST', body: JSON.stringify({ id: b.dataset.prun }) }); loadPrograms(true); });
-    wrap.querySelectorAll('[data-pstop]').forEach((b) => b.onclick = async () => { if (!confirm(tr('stop_confirm'))) return; await api(`${base}/programs/stop`, { method: 'POST', body: JSON.stringify({ id: b.dataset.pstop }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-pstop]').forEach((b) => b.onclick = async () => { if (!(await uiConfirm(tr('stop_confirm'), { danger: true, okText: tr('stop') }))) return; await api(`${base}/programs/stop`, { method: 'POST', body: JSON.stringify({ id: b.dataset.pstop }) }); loadPrograms(true); });
     wrap.querySelectorAll('[data-ptog]').forEach((b) => b.onclick = async () => { await api(`${base}/programs/toggle`, { method: 'POST', body: JSON.stringify({ id: b.dataset.ptog, enabled: b.dataset.pen === 'true' }) }); loadPrograms(true); });
     wrap.querySelectorAll('[data-pdel]').forEach((b) => b.onclick = async () => {
-      if (!confirmDelete(b.dataset.name)) return;
+      if (!(await confirmDelete(b.dataset.name))) return;
       await api(`${base}/programs?id=${encodeURIComponent(b.dataset.pdel)}`, { method: 'DELETE' });
       loadPrograms(true);
     });

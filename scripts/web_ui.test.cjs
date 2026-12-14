@@ -33,8 +33,9 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
       w.setInterval = (fn, ms) => { if (ms === 750) poll = fn; };
       w.matchMedia = () => ({ matches: false, addEventListener() {} });
       w.navigator.clipboard = { writeText: async text => { copied = text; } };
-      w.confirm = () => confirmAction;
-      w.alert = message => errors.push(message);
+      w.confirm = () => { errors.push('native_confirm_called'); return false; };
+      w.alert = message => errors.push('native_alert_called:' + message);
+      w.prompt = () => { errors.push('native_prompt_called'); return null; };
       w.fetch = async (url, opts = {}) => {
         if (url === '/ui/adb/config') {
           state.adb.enabled = JSON.parse(opts.body).enabled;
@@ -137,18 +138,25 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   ];
   await poll();
   await click('retryTurn');
+  assert.equal(get('sysDialogWrap').classList.contains('open'), true);
+  await click('sysDlgCancel');
   assert.equal(sent.length, 2);
-  confirmAction = true;
   await click('retryTurn');
+  assert.equal(get('sysDialogWrap').classList.contains('open'), true);
+  await click('sysDlgOk');
   assert.equal(sent[2].prompt, 'retry this');
-  confirmAction = false;
   await click('btnDrawer');
   w.document.querySelector('[data-actions="1"]').click();
   assert.equal(get('sessionDelete').textContent, lang === 'ja' ? '削除' : 'Delete');
   await click('sessionDelete');
+  assert.equal(get('sysDialogWrap').classList.contains('open'), true);
+  // Underlying session modal remains open if delete confirmation is cancelled
+  await click('sysDlgCancel');
+  assert.equal(get('modalWrap').classList.contains('open'), true);
   assert.equal(sessions.length, 2);
-  confirmAction = true;
   await click('sessionDelete');
+  assert.equal(get('sysDialogWrap').classList.contains('open'), true);
+  await click('sysDlgOk');
   assert.equal(sessions.length, 1);
   // Deleting a session keeps mobile drawer open and refreshes the list in place
   assert.equal(get('drawerOverlay').classList.contains('open'), true);
@@ -285,7 +293,13 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   const links = [];
   let blockerOpens = 0, retries = 0, prompts = 0;
   Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });
-  w.confirm = () => { prompts++; return confirmAction; };
+  const answerSysConfirm = async (accept) => {
+    await tick();
+    if (!get('sysDialogWrap').classList.contains('open')) return false;
+    prompts++;
+    await click(accept ? 'sysDlgOk' : 'sysDlgCancel');
+    return true;
+  };
   w.MethingsBridge = {
     openAutoBlockerForAdb() { retries++; },
     openAutoBlockerSettings() { blockerOpens++; },
@@ -297,39 +311,43 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   w.document.querySelector('[data-tab="settings"]').click();
   await tick();
   assert.equal(get('btnAdbAutoBlocker'), null);
-  confirmAction = false;
   await click('btnAdbToggle');
+  await answerSysConfirm(false);
   await poll();
   assert.equal(connectAttempts, 1);
   assert.equal(prompts, 1);
   assert.equal(retries, 0);
-  confirmAction = true;
   unavailable = false;
   await click('btnAdbConnect');
+  assert.equal(get('sysDialogWrap').classList.contains('open'), false);
   unavailable = true;
   state.adb.wifi_connected = false;
   await click('btnAdbConnect');
+  assert.equal(get('sysDialogWrap').classList.contains('open'), false);
   assert.equal(prompts, 1);
   state.adb.wifi_connected = true;
   await click('btnAdbConnect');
+  await answerSysConfirm(true);
   assert.equal(retries, 1);
   assert.equal(prompts, 2);
   await click('btnAppUpdInstall');
   state.app_update = { phase: 'error', error: 'INSTALL_FAILED_VERSION_DOWNGRADE' };
   await poll();
+  assert.equal(get('sysDialogWrap').classList.contains('open'), false);
   assert.equal(blockerOpens, 0);
   await click('btnAppUpdInstall');
   state.app_update = { phase: 'error', error: 'INSTALL_FAILED_USER_RESTRICTED' };
   await poll();
   await poll();
+  await answerSysConfirm(true);
   assert.equal(installs, 2);
   assert.equal(blockerOpens, 1);
   assert.equal(prompts, 3);
   state.auto_blocker = { present: true, enabled: true };
   state.app_update = { phase: 'idle' };
-  confirmAction = false;
   await poll();
   await click('btnAppUpdInstall');
+  await answerSysConfirm(false);
   assert.equal(installs, 2);
   assert.equal(blockerOpens, 1);
   assert.equal(prompts, 4);
@@ -620,6 +638,10 @@ test('markdown ordered lists preserve numbering across blank lines, sub-bullets,
     'echo hi',
     '```',
     '4. Fourth item',
+    '',
+    '| Device | Spec |',
+    '| --- | --- |',
+    '| `@fold8` <br>(SM-F971Q) | Main <br/> Cover and literal `<br>` |',
   ].join('\n');
   const dom = new JSDOM(page, {
     url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
@@ -643,6 +665,11 @@ test('markdown ordered lists preserve numbering across blank lines, sub-bullets,
   assert.equal(ols[0].getAttribute('start'), null);
   assert.equal(ols[1].getAttribute('start'), '3');
   assert.equal(ols[2].getAttribute('start'), '4');
+  const cells = [...dom.window.document.querySelectorAll('#chatList .md td')];
+  assert.equal(cells.length, 2);
+  assert.equal(cells[0].querySelectorAll('br').length, 1, '<br> inside table cell should render as line break');
+  assert.equal(cells[1].querySelectorAll('br').length, 1, '<br/> outside inline code should render as line break');
+  assert.equal(cells[1].querySelector('code')?.textContent, '<br>', '`<br>` inside inline code must stay literal');
 });
 
 test('OTA waiting_blockers UI displays active hardware blockers and triggers force interrupt', async t => {
@@ -943,8 +970,11 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/rename' && c.body?.id === 'd_fold8' && c.body?.name === 'Desk Cam' && c.body?.handle === 'desk_cam'));
 
-  // Delete device
+  // Delete device (custom in-app confirm dialog, never browser confirm)
   doc.querySelector('[data-peer-remove="d_fold8"]').click();
+  await tick();
+  assert.equal(doc.getElementById('sysDialogWrap').classList.contains('open'), true);
+  doc.getElementById('sysDlgOk').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/peers/remove' && c.body?.id === 'd_fold8'));
 
@@ -952,6 +982,7 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   assert.ok(doc.getElementById('tCheckUpd')?.classList.contains('refresh-circle-btn'));
   assert.ok(doc.getElementById('btnAppUpdCheck')?.classList.contains('refresh-circle-btn'));
   assert.equal(doc.getElementById('btnAppUpdInstall'), null);
+  assert.doesNotMatch(doc.getElementById('btnRelayStart')?.textContent || '', /30\s*min|30分/);
 });
 
 test('HTML apps enforce exclusive single-host execution between phone and remote browser with proxy rewrite', async t => {
@@ -1782,8 +1813,9 @@ test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent sum
     beforeParse(w) {
       w.setInterval = () => 1;
       w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
-      w.confirm = () => true;
-      w.alert = () => {};
+      w.confirm = () => { throw new Error('native confirm must not be used'); };
+      w.alert = () => { throw new Error('native alert must not be used'); };
+      w.prompt = () => { throw new Error('native prompt must not be used'); };
       w.navigator.clipboard = { writeText: async (txt) => { copiedTexts.push(txt); } };
       w.fetch = async (url, opts) => {
         const body = opts?.body ? JSON.parse(opts.body) : null;
@@ -1942,6 +1974,10 @@ test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent sum
   assert.ok(calls.some((c) => c.url === '/ui/brain/memory' && c.method === 'POST' && c.body?.key === 'style'));
   doc.querySelector('[data-mem-del="pref"]').click();
   await tick();
+  assert.equal(doc.getElementById('sysDialogWrap').classList.contains('open'), true);
+  doc.getElementById('sysDlgOk').click();
+  await tick();
+  await tick();
   assert.ok(calls.some((c) => c.url === '/ui/brain/memory?key=pref' && c.method === 'DELETE'));
 
   // 8. Switch to remote Full peer (Fold8) and open Brain -> routes to /peer/d_fold8/ui/brain
@@ -1953,4 +1989,23 @@ test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent sum
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_fold8/ui/brain'));
   assert.equal(doc.getElementById('brainPromptInput').value, 'UI reviewer');
+
+  // 9. Custom uiAlert (invalid port) and uiPrompt (new Linux file) use #sysDialogWrap instead of browser dialogs
+  doc.getElementById('wsPortNumberInput').value = '80';
+  doc.getElementById('btnOpenPortPreview').click();
+  await tick();
+  assert.equal(doc.getElementById('sysDialogWrap').classList.contains('open'), true);
+  assert.equal(doc.getElementById('sysDlgCancel'), null);
+  doc.getElementById('sysDlgOk').click();
+  await tick();
+  assert.equal(doc.getElementById('sysDialogWrap').classList.contains('open'), false);
+
+  doc.getElementById('btnWsLinuxNew').click();
+  await tick();
+  assert.equal(doc.getElementById('sysDialogWrap').classList.contains('open'), true);
+  assert.equal(doc.getElementById('sysDlgInput').value, 'script.py');
+  doc.getElementById('sysDlgInput').value = 'hello.py';
+  doc.getElementById('sysDlgOk').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url.endsWith('/ui/linux/fs/write') && c.body?.path?.endsWith('/hello.py')));
 });

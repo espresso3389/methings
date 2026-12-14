@@ -1781,7 +1781,7 @@
       b.onclick = async () => {
         const pid = b.dataset.peerRemove;
         const pname = b.dataset.peerName || pid;
-        if (!confirm(tr('meme_remove_confirm', { name: pname }))) return;
+        if (!(await uiConfirm(tr('meme_remove_confirm', { name: pname }), { danger: true, okText: tr('delete') }))) return;
         b.disabled = true;
         await api('/ui/peers/remove', { method: 'POST', body: JSON.stringify({ id: pid }) }).catch(() => {});
         peerNoticeText = '';

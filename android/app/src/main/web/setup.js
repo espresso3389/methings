@@ -27,7 +27,7 @@
       if (!r.ok && ab?.present && adb?.enabled && adb.paired && adb.wifi_connected && !adb.ready
           && (r.wireless_debugging_unavailable || ab.enabled || ab.blocking_adb)
           && b?.openAutoBlockerForAdb && !document.hidden && !uiState.adb?.ready
-          && confirm(tr('ab_adb_confirm'))) {
+          && (await uiConfirm(tr('ab_adb_confirm')))) {
         b.openAutoBlockerForAdb();
       }
       return r;
@@ -44,7 +44,7 @@
   async function installAppFromUi() {
     const ab = uiState?.auto_blocker;
     if (bridge() && ab?.present && (ab.enabled || ab.blocking_unknown_apps)) {
-      if (confirm(tr('ab_update_confirm'))) openAutoBlockerUi();
+      if (await uiConfirm(tr('ab_update_confirm'))) openAutoBlockerUi();
       return;
     }
     const r = await api('/ui/app_update/install', { method: 'POST', body: '{}' });
@@ -54,8 +54,8 @@
   function checkInstallBlocker(st) {
     if (installStartedAtPoll === null || appliedPoll <= installStartedAtPoll || st.app_update?.busy) return;
     installStartedAtPoll = null;
-    if (blockedInstall(st.app_update) && !document.hidden && confirm(tr('ab_update_confirm'))) {
-      openAutoBlockerUi();
+    if (blockedInstall(st.app_update) && !document.hidden) {
+      uiConfirm(tr('ab_update_confirm')).then((ok) => { if (ok) openAutoBlockerUi(); });
     }
   }
 

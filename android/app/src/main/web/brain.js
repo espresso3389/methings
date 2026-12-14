@@ -154,7 +154,7 @@
 
     $('btnBrainMemAdd')?.addEventListener('click', () => openMemoryModal('', ''));
     $('btnBrainMemClear')?.addEventListener('click', async () => {
-      if (!confirm(tr('brain_mem_clear_confirm'))) return;
+      if (!(await uiConfirm(tr('brain_mem_clear_confirm'), { danger: true, okText: tr('clear') }))) return;
       await api(`${base}/ui/brain/memory/clear`, { method: 'POST', body: '{}' });
       loadBrain(true);
     });
@@ -167,7 +167,7 @@
     wrap.querySelectorAll('[data-mem-del]').forEach((b) => {
       b.onclick = async () => {
         const key = b.dataset.memDel;
-        if (!key || !confirmDelete(key)) return;
+        if (!key || !(await confirmDelete(key))) return;
         await api(`${base}/ui/brain/memory?key=${encodeURIComponent(key)}`, { method: 'DELETE' });
         loadBrain(true);
       };

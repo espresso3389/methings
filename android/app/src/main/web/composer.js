@@ -642,7 +642,7 @@
     if (!file) return;
     const MAX_BYTES = 25 * 1024 * 1024;
     if (file.size > MAX_BYTES) {
-      alert(currentLang() === 'ja'
+      uiAlert(currentLang() === 'ja'
         ? `ファイルサイズが大きすぎます（上限 25 MB / 選択: ${(file.size / 1048576).toFixed(1)} MB）`
         : `File is too large (max 25 MB / selected: ${(file.size / 1048576).toFixed(1)} MB)`);
       return;
@@ -918,7 +918,7 @@
     const text = (overrideText ?? original).trim();
     const captureNow = !!opts.captureNow;
     if (!text && !attachment && !quote && !summons.length && !captureNow) return;
-    if (opts.retry && isRunning) return alert(tr('session_busy'));
+    if (opts.retry && isRunning) return uiAlert(tr('session_busy'));
     sending = true;
     $('btnSend').disabled = true;
     $('chatNotice').textContent = '';

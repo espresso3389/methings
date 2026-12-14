@@ -96,12 +96,22 @@
       if (inUl) { html += '</ul>'; inUl = false; }
       if (inOl) { html += '</ol>'; inOl = false; }
     };
-    const inline = (s) => esc(s)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+    const inline = (s) => {
+      const codeSpans = [];
+      let out = esc(s).replace(/`([^`]+)`/g, (_, code) => {
+        const idx = codeSpans.length;
+        codeSpans.push(`<code>${code}</code>`);
+        return `\u0000IC${idx}\u0000`;
+      });
+      out = out
+        .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
+        .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+        .replace(/\u0000IC(\d+)\u0000/g, (_, i) => codeSpans[Number(i)]);
+      return out;
+    };
 
     const splitTableRow = (row) => {
       let s = row.trim();

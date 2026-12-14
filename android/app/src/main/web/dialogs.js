@@ -273,8 +273,93 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
+  /* Custom In-App System Dialogs (replaces browser alert / confirm / prompt) */
+  let sysDialogQueue = Promise.resolve();
+  function openSysDialog({ kind = 'alert', title = '', message = '', defaultValue = '', placeholder = '', okText = '', cancelText = '', danger = false }) {
+    const run = () => new Promise((resolve) => {
+      const wrap = $('sysDialogWrap');
+      const box = $('sysDialogBox');
+      if (!wrap || !box) {
+        resolve(kind === 'prompt' ? null : (kind === 'confirm' ? false : undefined));
+        return;
+      }
+      const okLabel = okText || (kind === 'alert' ? 'OK' : (danger ? tr('delete') : 'OK'));
+      const cancelLabel = cancelText || tr('cancel');
+      const okCls = danger ? 'btn danger grow' : 'btn primary grow';
+      const titleHtml = title ? `<h3 class="sys-dialog-title">${esc(title)}</h3>` : '';
+      const msgHtml = `<p class="sys-dialog-msg">${esc(String(message ?? ''))}</p>`;
+      const inputHtml = kind === 'prompt'
+        ? `<input class="field" id="sysDlgInput" value="${esc(String(defaultValue ?? ''))}" placeholder="${esc(String(placeholder ?? ''))}" autocomplete="off" />`
+        : '';
+      const btnsHtml = kind === 'alert'
+        ? `<div class="btn-row"><button type="button" class="btn primary grow" id="sysDlgOk">${esc(okLabel)}</button></div>`
+        : `<div class="btn-row">
+            <button type="button" class="btn outline grow" id="sysDlgCancel">${esc(cancelLabel)}</button>
+            <button type="button" class="${okCls}" id="sysDlgOk">${esc(okLabel)}</button>
+          </div>`;
+
+      box.innerHTML = `${titleHtml}${msgHtml}${inputHtml}${btnsHtml}`;
+      wrap.classList.add('open');
+
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        wrap.classList.remove('open');
+        box.innerHTML = '';
+        wrap.removeEventListener('click', onBackdrop);
+        document.removeEventListener('keydown', onKeyDown, true);
+        resolve(val);
+      };
+      const cancelVal = kind === 'prompt' ? null : (kind === 'confirm' ? false : undefined);
+      const confirmVal = () => (kind === 'prompt' ? ($('sysDlgInput')?.value ?? '') : (kind === 'confirm' ? true : undefined));
+
+      const onBackdrop = (ev) => {
+        if (ev.target === wrap) finish(cancelVal);
+      };
+      const onKeyDown = (ev) => {
+        if (!wrap.classList.contains('open')) return;
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(cancelVal);
+        } else if (ev.key === 'Enter' && !ev.isComposing) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(confirmVal());
+        }
+      };
+
+      wrap.addEventListener('click', onBackdrop);
+      document.addEventListener('keydown', onKeyDown, true);
+      $('sysDlgOk')?.addEventListener('click', () => finish(confirmVal()));
+      $('sysDlgCancel')?.addEventListener('click', () => finish(cancelVal));
+
+      const inp = $('sysDlgInput');
+      if (inp) {
+        inp.focus();
+        try { inp.select(); } catch (_) {}
+      } else {
+        $('sysDlgOk')?.focus();
+      }
+    });
+    const next = sysDialogQueue.then(run, run);
+    sysDialogQueue = next.then(() => {}, () => {});
+    return next;
+  }
+
+  function uiAlert(message, opts = {}) {
+    return openSysDialog({ ...opts, kind: 'alert', message });
+  }
+  function uiConfirm(message, opts = {}) {
+    return openSysDialog({ ...opts, kind: 'confirm', message });
+  }
+  function uiPrompt(message, defaultValue = '', opts = {}) {
+    return openSysDialog({ ...opts, kind: 'prompt', message, defaultValue });
+  }
+
   function confirmDelete(name) {
-    return confirm(tr('remove_item', { name }));
+    return uiConfirm(tr('remove_item', { name }), { danger: true, okText: tr('delete') });
   }
 
   function failureText(err) {

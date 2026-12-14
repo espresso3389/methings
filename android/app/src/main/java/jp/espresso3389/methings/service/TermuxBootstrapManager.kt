@@ -1390,7 +1390,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
               V=${'$'}(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
               add_v codex "${'$'}V"
             fi
-            if [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token" ]; then add_a agy; fi
+            if [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified" ] || [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null || ( [ -x "${'$'}HOME/.local/bin/agy" ] && "${'$'}HOME/.local/bin/agy" login --status >/dev/null 2>&1 ); then add_a agy; fi
             if [ -s "${'$'}HOME/.claude/.credentials.json" ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
             if [ -s "${'$'}HOME/.codex/auth.json" ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
@@ -2661,7 +2661,7 @@ EOF
             "timeout 240 script -qfc \"$targetCmd\" /dev/null < $fifo >/tmp/methings_auth_tty_${cli.id}.log 2>&1 || true"
         }
         val credCheck = when (cli) {
-            CliHarness.ANTIGRAVITY -> "(\"${'$'}HOME/.local/bin/agy\" login --status >/dev/null 2>&1 || [ -s \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ])"
+            CliHarness.ANTIGRAVITY -> "(\"${'$'}HOME/.local/bin/agy\" login --status >/dev/null 2>&1 || [ -s \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified\" ] || [ -s \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ])"
             CliHarness.CLAUDE -> "[ -s \"${'$'}HOME/.claude/.credentials.json\" ]"
             CliHarness.CODEX -> "[ -s \"${'$'}HOME/.codex/auth.json\" ]"
         }
@@ -2846,7 +2846,7 @@ EOF
             statusText = "${cli.displayName} からサインアウトしました",
         )
         val clearCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> "sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\" \"${'$'}HOME/.gemini/antigravity-cli/oauth\"* \"${'$'}HOME/.gemini/antigravity-cli/credentials\"* 2>/dev/null || true"
+            CliHarness.ANTIGRAVITY -> "(\"${'$'}HOME/.local/bin/agy\" logout >/dev/null 2>&1 || true); sed -i '/^export GEMINI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; rm -rf \"${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token\"* \"${'$'}HOME/.gemini/antigravity-cli/oauth\"* \"${'$'}HOME/.gemini/antigravity-cli/credentials\"* 2>/dev/null || true"
             CliHarness.CLAUDE -> "sed -i '/^export ANTHROPIC_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (claude auth logout 2>/dev/null || true); rm -rf \"${'$'}HOME/.claude/.credentials.json\" \"${'$'}HOME/.claude/auth\"* 2>/dev/null || true"
             CliHarness.CODEX -> "sed -i '/^export OPENAI_API_KEY=/d' ~/.methings_env 2>/dev/null || true; (codex logout 2>/dev/null || true); rm -rf \"${'$'}HOME/.codex/auth.json\" 2>/dev/null || true"
         }

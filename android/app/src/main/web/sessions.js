@@ -396,7 +396,7 @@
       }
       return true;
     } catch (err) {
-      alert(failureText(err));
+      await uiAlert(failureText(err));
       return false;
     }
   }
@@ -449,7 +449,7 @@
 
   async function deleteSessionDirectly(session, peer = null) {
     const title = (!session.title || session.title === 'New Chat') ? tr('new_chat_title') : session.title;
-    if (!confirmDelete(title)) return false;
+    if (!(await confirmDelete(title))) return false;
     const ok = await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE', {
       keepDrawerOpen: true,
       keepTab: true,
@@ -526,7 +526,7 @@
         } else {
           renderDrawerSessions($('sessionSearchInput')?.value || '');
         }
-      } catch (err) { alert(failureText(err)); }
+      } catch (err) { await uiAlert(failureText(err)); }
     };
     if ($('sessionDelete')) {
       $('sessionDelete').onclick = async () => {

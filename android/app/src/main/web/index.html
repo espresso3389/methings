@@ -2834,6 +2834,7 @@
     .btn.emerald { background: var(--green); color: #041a10; }
     .btn.cyan { background: var(--cyan); color: #04131d; }
     .btn.amber { background: var(--amber); color: #1a1202; }
+    .btn.danger { background: var(--red); color: #fff; }
     .btn.outline { background: transparent; border-color: var(--border-strong); color: var(--ink); }
     .btn.full { width: 100%; }
     .btn-row { display: flex; align-items: center; gap: 8px; }
@@ -3576,6 +3577,29 @@
       gap: 12px;
     }
     .modal h3 { font-size: 16px; font-weight: 700; }
+    .sys-dialog-wrap {
+      z-index: 120;
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+    .sys-dialog {
+      max-width: 360px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .sys-dialog-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0;
+    }
+    .sys-dialog-msg {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
     .picker-item {
       display: flex;
       align-items: center;
@@ -4457,6 +4481,11 @@
 <!-- Guided Easy Setup Wizard -->
 <div class="wizard-wrap" id="setupWizardWrap">
   <div class="wizard-sheet" id="setupWizardBox"></div>
+</div>
+
+<!-- Custom Alert / Confirm / Prompt Dialog (stacked above modals & wizard) -->
+<div class="modal-wrap sys-dialog-wrap" id="sysDialogWrap" role="dialog" aria-modal="true">
+  <div class="modal sys-dialog" id="sysDialogBox"></div>
 </div>
 
 <!-- Image Lightbox -->

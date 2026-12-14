@@ -455,11 +455,11 @@
       card.onclick = () => openSharedSource(card.dataset.sourceUrl, card.dataset.sourceName);
     });
 
-    if ($('retryTurn')) $('retryTurn').onclick = () => {
+    if ($('retryTurn')) $('retryTurn').onclick = async () => {
       if (sid !== draftId) return;
       const handle = lastUser.text.trim().match(/(?:^|\s)@(claude|codex|agy)\b/i);
       const agent = handle ? handle[1] : uiState.termux.selected_cli;
-      if (confirm(tr('retry_confirm', { agent }))) sendPrompt(lastUser.text, { retry: true });
+      if (await uiConfirm(tr('retry_confirm', { agent }))) sendPrompt(lastUser.text, { retry: true });
     };
 
     if (preservedMedia.size) {
@@ -544,7 +544,7 @@
           if (b && typeof b[m.bridgeFn] === 'function') {
             b[m.bridgeFn]();
           } else {
-            alert(tr('act_need_app_bridge'));
+            await uiAlert(tr('act_need_app_bridge'));
           }
           return;
         }
