@@ -585,9 +585,9 @@ class ToolRegistry(
         ),
         tool(
             "show_settings_card",
-            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'remote' (E2EE relay & LAN), 'peers' (me.me paired devices & QR pairing), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
+            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'remote' (E2EE relay & LAN), 'peers' (me.me paired devices & QR pairing), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'github' (GitHub CLI gh install/login & issue repo), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
             obj(
-                "card" to prop("string", "Card id: 'appearance', 'remote', 'peers', 'adb', 'cli', 'aicore', 'permissions', or 'ota'."),
+                "card" to prop("string", "Card id: 'appearance', 'remote', 'peers', 'adb', 'cli', 'github', 'aicore', 'permissions', or 'ota'."),
                 "reason" to prop("string", "Optional short note shown above the inline card."),
             ),
             listOf("card"),
@@ -1016,11 +1016,21 @@ class ToolRegistry(
         ),
         tool(
             "open_url",
-            "Open a URL or Android deep link in the default browser or handling app.",
+            "Open a URL or Android deep link. For http(s) URLs, defaults to an in-task Chrome Custom Tab (custom_tab=true) so Chrome login sessions/passkeys work seamlessly and calling app_bring_to_front automatically closes the tab with no leftover browser tabs. Set custom_tab=false for external browser launch; non-http(s) deep links always launch externally.",
             obj(
-                "url" to prop("string", "URL or URI to open (e.g. https://example.com)."),
+                "url" to prop("string", "URL or URI to open (e.g. https://github.com/login/device)."),
+                "custom_tab" to prop("boolean", "Use in-task Chrome Custom Tabs for http(s) URLs (default true). Set false to launch external browser."),
+                "mode" to prop("string", "Optional alias for custom_tab: 'custom_tab' or 'external'."),
             ),
             required = listOf("url"),
+        ),
+        tool(
+            "app_bring_to_front",
+            "Bring me.things back to the foreground and automatically close any in-task Chrome Custom Tab (ideal right after background OAuth / GitHub Device Flow login completes). Uses BAL-exempt CLEAR_TOP|SINGLE_TOP intent when overlay/accessibility is granted, Wireless ADB fallback if connected, or a 1-tap heads-up return notification.",
+            obj(
+                "reason" to prop("string", "Optional short message shown if falling back to a heads-up notification (e.g. 'GitHub login completed')."),
+                "notify_fallback" to prop("boolean", "Post a high-priority 1-tap return notification if BAL prevents direct focus return (default true)."),
+            ),
         ),
         tool(
             "camera_list",
@@ -2297,11 +2307,31 @@ class ToolRegistry(
 
                 "open_url" -> {
                     val url = args.getString("url").trim()
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val modeArg = args.optString("mode", "").trim().lowercase()
+                    val useCustomTab = when (modeArg) {
+                        "external" -> false
+                        "custom_tab" -> true
+                        else -> args.optBoolean("custom_tab", true)
                     }
-                    context.startActivity(intent)
-                    ok(call, JSONObject().put("opened", url).toString())
+                    val res = jp.espresso3389.methings.device.AppFocusBrowserHelper.openUrl(
+                        context = context,
+                        url = url,
+                        customTab = useCustomTab,
+                    )
+                    ok(call, res.toJson().toString())
+                }
+
+                "app_bring_to_front" -> {
+                    val reason = args.optString("reason", "").trim()
+                    val notifyFallback = args.optBoolean("notify_fallback", true)
+                    val res = jp.espresso3389.methings.device.AppFocusBrowserHelper.bringAppToForeground(
+                        context = context,
+                        localAdbController = localAdbController,
+                        reason = reason,
+                        notifyFallback = notifyFallback,
+                    )
+                    if (res.ok) ok(call, res.toJson().toString())
+                    else err(call, res.toJson().toString())
                 }
 
                 "camera_list" -> {

@@ -2026,3 +2026,136 @@ test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent sum
   await tick();
   assert.ok(calls.some((c) => c.url.endsWith('/ui/linux/fs/write') && c.body?.path?.endsWith('/hello.py')));
 });
+
+test('GitHub CLI (gh) Settings card and inline chat card support install, Device Flow code, config save, and sign-out', async t => {
+  const calls = [];
+  const state = {
+    status: { active_session_id: 'gh1', running: false, device_name: 'Fold8', app_version: '2.0.0-alpha261' },
+    permissions: {},
+    termux: {
+      backend: 'termux',
+      stage: 'READY',
+      linux_ready: true,
+      base_ubuntu_ready: true,
+      selected_cli: 'agy',
+      authenticated_clis: ['agy'],
+      selected_models: {},
+      model_refresh: {},
+      github: {
+        installed: false,
+        version: '',
+        authenticated: false,
+        username: '',
+        git_name: '',
+        git_email: '',
+        default_repo: 'espresso3389/methings',
+        installing: false,
+        authenticating: false,
+        device_code: null,
+        auth_url: null,
+        status_text: '',
+        error_text: null,
+      },
+    },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => 1;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.confirm = () => { throw new Error('native confirm must not be used'); };
+      w.alert = () => { throw new Error('native alert must not be used'); };
+      w.fetch = async (url, opts) => {
+        const body = opts?.body ? JSON.parse(opts.body) : null;
+        calls.push({ url, method: opts?.method || 'GET', body });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'gh1', title: 'GH', active: true }] }) };
+        if (url.startsWith('/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'gh1',
+              entries: [
+                {
+                  id: 1,
+                  role: 'TOOL',
+                  title: '⚡ show_settings_card',
+                  text: JSON.stringify({ ok: true, settings_card: true, card: 'github', reason: 'Sign in to file an issue' }),
+                  created_at_ms: Date.now(),
+                },
+              ],
+            }),
+          };
+        }
+        if (url === '/ui/github/install') {
+          state.termux.github.installed = true;
+          state.termux.github.version = '2.107.0';
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        if (url === '/ui/github/auth') {
+          state.termux.github.authenticating = true;
+          state.termux.github.device_code = 'ABCD-1234';
+          state.termux.github.auth_url = 'https://github.com/login/device';
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        if (url === '/ui/github/config') {
+          state.termux.github.default_repo = body.default_repo;
+          state.termux.github.git_name = body.git_name;
+          state.termux.github.git_email = body.git_email;
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        if (url === '/ui/github/signout') {
+          state.termux.github.authenticated = false;
+          state.termux.github.username = '';
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+
+  // 1. Inline show_settings_card("github") renders directly inside chat
+  assert.ok(doc.querySelector('[data-inline-card="github"] [data-sc="btnGhInstall"]'), 'expected inline GitHub install button in chat');
+
+  // 2. Open Settings -> install gh -> sign in -> see Device Flow code
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  doc.getElementById('btnGhInstall').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/github/install'));
+  assert.match(doc.getElementById('settingsContent').textContent, /v2\.107\.0/);
+
+  doc.getElementById('btnGhSignIn').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/github/auth'));
+  assert.equal(doc.getElementById('ghDeviceCodeText')?.textContent, 'ABCD-1234');
+
+  // 3. Simulate completed sign-in -> edit default repo & git identity -> save -> sign out via custom uiConfirm
+  state.termux.github.authenticating = false;
+  state.termux.github.authenticated = true;
+  state.termux.github.username = 'espresso3389';
+  state.termux.github.device_code = null;
+  doc.getElementById('btnGhCancelAuth').click();
+  await tick();
+  await tick();
+  assert.match(doc.getElementById('settingsContent').textContent, /@espresso3389/);
+  assert.equal(doc.getElementById('ghDefaultRepo').value, 'espresso3389/methings');
+  doc.getElementById('ghGitName').value = 'Takashi Kawasaki';
+  doc.getElementById('ghGitEmail').value = 'test@example.com';
+  doc.getElementById('btnGhSaveConfig').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/github/config' && c.body?.git_name === 'Takashi Kawasaki' && c.body?.default_repo === 'espresso3389/methings'));
+
+  doc.getElementById('btnGhSignOut').click();
+  await tick();
+  assert.equal(doc.getElementById('sysDialogWrap').classList.contains('open'), true);
+  doc.getElementById('sysDlgOk').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/github/signout'));
+});

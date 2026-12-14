@@ -447,16 +447,11 @@ class AgentRunner(
         }
         val effectiveSummons = if (summons.isNotEmpty()) summons else inlineSummons
 
-        // Smart @mention routing:
-        // - Messages explicitly addressed to external agents (@dev / @pc / @ext) without addressing an on-device CLI
-        //   are recorded and wake up waiting external listeners without unnecessarily firing the local CLI.
-        val targetsExternalOnly = effectiveSummons.isEmpty() &&
-            (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
-            !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")
-        val directPeerTarget = if (effectiveSummons.isEmpty() && !targetsExternalOnly && !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")) {
+        // Direct @<peer_handle> routing (when not using extended/all summons or explicit CLI override)
+        val directPeerTarget = if (effectiveSummons.isEmpty() && !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")) {
             toolRegistry.peerMeshController?.findDirectPeerMention(trimmed)
         } else null
-        val shouldTriggerCli = triggerCli ?: !targetsExternalOnly
+        val shouldTriggerCli = triggerCli ?: true
 
         val state = termuxBootstrap?.status?.value
         if (shouldTriggerCli && directPeerTarget == null && effectiveSummons.isEmpty() && state != null) {

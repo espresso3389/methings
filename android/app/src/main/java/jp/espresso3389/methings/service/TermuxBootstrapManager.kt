@@ -56,6 +56,22 @@ data class CliUpdateInfo(
     val hasUpdate: Boolean,
 )
 
+data class GitHubCliStatus(
+    val installed: Boolean = false,
+    val version: String = "",
+    val authenticated: Boolean = false,
+    val username: String = "",
+    val gitName: String = "",
+    val gitEmail: String = "",
+    val defaultRepo: String = "espresso3389/methings",
+    val installing: Boolean = false,
+    val authenticating: Boolean = false,
+    val deviceCode: String? = null,
+    val authUrl: String? = null,
+    val statusText: String = "",
+    val errorText: String? = null,
+)
+
 data class TermuxStatus(
     val backend: LinuxBackend = LinuxBackend.TERMUX,
     val linuxTerminalInstalled: Boolean = false,
@@ -90,6 +106,7 @@ data class TermuxStatus(
     val statusText: String = "",
     val errorText: String? = null,
     val downloadProgress: Int? = null,
+    val github: GitHubCliStatus = GitHubCliStatus(),
 ) {
     val linuxReady: Boolean
         get() = when (backend) {
@@ -140,8 +157,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-20"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-20 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-21"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-21 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -152,14 +169,13 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 - **Website & Releases**: `https://methings.org/` (`https://methings.org/latest.json`)
 - You can inspect source code, docs, or issues via `curl`, `git clone`, or GitHub REST API without authentication. Do not push or open issues/PRs unless the user explicitly asks and provides GitHub credentials (`gh auth login` / token).
 
-## Multi-Participant Chat & @Mentions
-- Messages arrive prefixed with `[From: @user]` (the human on Android) or `[From: @dev]` (the external PC developer agent).
-- Always be aware of who is speaking and address them clearly (`@user` or `@dev`).
-- If you discover an Android-side bug or want SLAM/app code tuned by the PC developer agent, include `@dev` in your message so `@dev` is notified!
+## Multi-Participant Chat & Issue Reporting
+- Messages arrive prefixed with `[From: @user]` (the human on Android) or `[From: @<peer_handle>]` (another paired `me.me` device).
+- Do NOT mention `@dev` (there is no external `@dev` listener). If the user asks to report a bug, propose a feature, or submit feedback for `me.things`, use GitHub Issues via `gh issue create` (see below).
 
 ## Core Rules (Speed & Efficiency First!)
 - **Zero-Friction Permissions & Features**: Call `device_capabilities_status` to check all Android permissions (`camera`, `accessibility`, `notifications`, `location`, `battery`, `post_notifications`, `overlay`, `install_packages`), Settings features (`remote_lan`, `remote_relay`, `wireless_adb`, `aicore`), and Samsung `auto_blocker`. If any required permission/feature is OFF (or `auto_blocker.enabled` is true on Galaxy), **call `request_user_action(target, reason)`** instead of telling the user to open Settings manually — it displays an inline 1-tap button directly in the chat!
-- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `peers`, `adb`, `cli`, `aicore`, `permissions`, `ota`), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and share files with source previews directly in chat (`chat_send_file`).
+- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `peers`, `adb`, `cli`, `github`, `aicore`, `permissions`, `ota`), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and share files with source previews directly in chat (`chat_send_file`).
 - **Multi-Device Coordination (`me.me`)**: Every `me.me` device has a unique `@handle` (e.g. `@pixel9a`, `@pixel11pro`), shown in `[me.me identity: ... | paired peers: ...]`. Incoming requests from another phone arrive as `[From: @<handle>]`. Call `peer_list` to discover paired devices, `peer_status(peer)` to check online/battery state, `peer_tool(peer, tool, arguments)` to directly invoke hardware on another phone without LLM latency (e.g. `camera_capture` returns the remote JPEG straight to you, `tts_speak`, `sensor_read`, `usb_list`, `serial_write`), `peer_chat(peer, prompt, wait)` to collaborate with another phone's agent, and `peer_file_send(peer, path)` to transfer files. Also works inside `run_script` via `await tool("peer_tool", ...)`!
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
 - **NEVER call `read_file` on images already returned by MCP tools!** Tools like `camera_capture`, `camera_stitch`, `robot_drive_leg`, `slam_map`, and `attachment_get` ALREADY deliver the JPEG image directly inside the MCP response. Calling `read_file` on `saved_path` wastes 20–45 seconds per turn!
@@ -168,6 +184,11 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - When the user attaches an image or file in chat, call `attachment_get` to inspect it directly!
   - NEVER ask the user to place files in `/root/workspace/`, NEVER write temp user files into `/root/workspace/`, and NEVER include `file:///` links in your replies.
 - **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
+- **Browser Auth & Auto-Return**: For OAuth / Device Flow sign-ins (e.g. `gh auth login`), use `clipboard_set` for the one-time code, `open_url(url, custom_tab=true)` to open an in-task Chrome Custom Tab, and call `app_bring_to_front(reason)` right after login succeeds so the Custom Tab auto-closes and returns seamlessly to chat!
+- **Filing GitHub Issues (`gh`)**: When the user asks to file a bug report, feature request, or issue against `me.things` (or another repo), check `gh auth status`. If `gh` is not installed or not signed in, call `show_settings_card("github")` so the user can install and sign in with 1 tap right in chat! Once signed in, create the issue with `gh issue create --repo <repo>` (default `espresso3389/methings` unless specified) using a clear, concise title & description — **NEVER include tokens, encryption keys, relay SIDs, private IPs, or personal data in public issues** — and append a safe origin footer at the bottom of the issue body so updates can be routed back to this device/session:
+  `<!-- methings-origin: {"handle":"<your_handle>","session_id":"<active_session_id>","app_version":"<app_version>"} -->`
+  `<sub>Reported via me.things (`@<your_handle>#<active_session_id>` · v<app_version>)</sub>`
+  Always share the created issue URL in your reply.
 
 ## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
 - **Native Android Layer (generic, real-time 20–100Hz)**:
@@ -235,6 +256,14 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         private const val KEY_SELECTED_CLI = "selected_cli"
         private const val KEY_SELECTED_MODEL_PREFIX = "selected_model_"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_cli_update_check_ms"
+        private const val KEY_GITHUB_DEFAULT_REPO = "github_default_repo"
+        private const val KEY_GITHUB_INSTALLED_PREFIX = "github_installed_"
+        private const val KEY_GITHUB_VERSION_PREFIX = "github_version_"
+        private const val KEY_GITHUB_AUTHED_PREFIX = "github_authed_"
+        private const val KEY_GITHUB_USER_PREFIX = "github_user_"
+        private const val KEY_GITHUB_GIT_NAME_PREFIX = "github_git_name_"
+        private const val KEY_GITHUB_GIT_EMAIL_PREFIX = "github_git_email_"
+        const val DEFAULT_GITHUB_ISSUE_REPO = "espresso3389/methings"
         private const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
         private const val CLI_JOB_STALE_TIMEOUT_MS = 5L * 60L * 1000L // 5 minutes without progress
 
@@ -267,6 +296,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     private var lastOpenedAtMs: Long = 0L
     @Volatile
     private var remoteAuthMode: Boolean = false
+    @Volatile
+    private var ghRemoteAuthMode: Boolean = false
     private var lastStateSyncMs: Long = 0L
 
     private val avfClient = OkHttpClient.Builder()
@@ -1393,8 +1424,21 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
             if [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified" ] || [ -s "${'$'}HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || grep -q '^export GEMINI_API_KEY=' ~/.methings_env 2>/dev/null || ( [ -x "${'$'}HOME/.local/bin/agy" ] && "${'$'}HOME/.local/bin/agy" login --status >/dev/null 2>&1 ); then add_a agy; fi
             if [ -s "${'$'}HOME/.claude/.credentials.json" ] || grep -q '^export ANTHROPIC_API_KEY=' ~/.methings_env 2>/dev/null; then add_a claude; fi
             if [ -s "${'$'}HOME/.codex/auth.json" ] || grep -q '^export OPENAI_API_KEY=' ~/.methings_env 2>/dev/null; then add_a codex; fi
+            GH_INST=false; GH_VER=""; GH_AUTH=false; GH_USER=""
+            if command -v gh >/dev/null 2>&1; then
+              GH_INST=true
+              GH_VER=${'$'}(gh --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+              GH_ST=${'$'}(gh auth status -h github.com 2>&1 || true)
+              if printf '%s' "${'$'}GH_ST" | grep -qiE 'Logged in to github\.com'; then
+                GH_AUTH=true
+                GH_USER=${'$'}(printf '%s\n' "${'$'}GH_ST" | sed -nE 's/.*account[[:space:]]+([A-Za-z0-9_-]+).*/\1/p' | head -n 1 || true)
+                [ -z "${'$'}GH_USER" ] && GH_USER=${'$'}(printf '%s\n' "${'$'}GH_ST" | sed -nE 's/.*as[[:space:]]+([A-Za-z0-9_-]+).*/\1/p' | head -n 1 || true)
+              fi
+            fi
+            GIT_NAME=${'$'}(git config --global --get user.name 2>/dev/null | tr '\r\n' ' ' | sed 's/["\\]//g' | cut -c1-80 || true)
+            GIT_EMAIL=${'$'}(git config --global --get user.email 2>/dev/null | tr '\r\n' ' ' | sed 's/["\\]//g' | cut -c1-120 || true)
             curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
-              -d "{\"event\":\"state_sync\",\"base\":true,\"installed\":[${'$'}INST],\"authed\":[${'$'}AUTH],\"versions\":{${'$'}VERS}}" >/dev/null 2>&1 || true
+              -d "{\"event\":\"state_sync\",\"base\":true,\"installed\":[${'$'}INST],\"authed\":[${'$'}AUTH],\"versions\":{${'$'}VERS},\"gh\":{\"installed\":${'$'}GH_INST,\"version\":\"${'$'}GH_VER\",\"authenticated\":${'$'}GH_AUTH,\"username\":\"${'$'}GH_USER\",\"git_name\":\"${'$'}GIT_NAME\",\"git_email\":\"${'$'}GIT_EMAIL\"}}" >/dev/null 2>&1 || true
         """.trimIndent()
         runLinuxBash(inner, _status.value.statusText, logName = "methings_sync.log", background = true)
     }
@@ -1420,6 +1464,16 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
                 if (m.isNotEmpty()) put(cli, m)
             }
         }
+        val bKey = savedBackend.id
+        val savedGh = GitHubCliStatus(
+            installed = prefs.getBoolean(KEY_GITHUB_INSTALLED_PREFIX + bKey, false),
+            version = prefs.getString(KEY_GITHUB_VERSION_PREFIX + bKey, "").orEmpty(),
+            authenticated = prefs.getBoolean(KEY_GITHUB_AUTHED_PREFIX + bKey, false),
+            username = prefs.getString(KEY_GITHUB_USER_PREFIX + bKey, "").orEmpty(),
+            gitName = prefs.getString(KEY_GITHUB_GIT_NAME_PREFIX + bKey, "").orEmpty(),
+            gitEmail = prefs.getString(KEY_GITHUB_GIT_EMAIL_PREFIX + bKey, "").orEmpty(),
+            defaultRepo = prefs.getString(KEY_GITHUB_DEFAULT_REPO, DEFAULT_GITHUB_ISSUE_REPO) ?: DEFAULT_GITHUB_ISSUE_REPO,
+        )
         return TermuxStatus(
             backend = savedBackend,
             linuxTerminalInstalled = isLinuxTerminalAvailable(),
@@ -1430,6 +1484,7 @@ echo "Returning to me.things automatically (tap Allow if a port-forward prompt a
             authenticatedClis = authClis,
             selectedCli = selected,
             selectedModels = savedModels,
+            github = savedGh,
         )
     }
 
@@ -1878,28 +1933,18 @@ PY
 
         Handler(Looper.getMainLooper()).post {
             runCatching {
-                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(browserIntent)
+                jp.espresso3389.methings.device.AppFocusBrowserHelper.openUrl(
+                    context = context,
+                    url = cleanUrl,
+                    customTab = true,
+                )
             }
         }
         return true
     }
 
     private fun bringAppToForeground() {
-        Handler(Looper.getMainLooper()).post {
-            runCatching {
-                val backIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                    )
-                }
-                if (backIntent != null) context.startActivity(backIntent)
-            }
-        }
+        jp.espresso3389.methings.device.AppFocusBrowserHelper.bringAppToForegroundAsync(context)
     }
 
     fun onProgressReport(json: JSONObject) {
@@ -1972,6 +2017,34 @@ PY
                     if (v.isNotEmpty()) verMap[cli] = v
                 }
             }
+            val ghObj = json.optJSONObject("gh")
+            val curGh = _status.value.github
+            val nextGh = if (ghObj != null) {
+                val ghInst = ghObj.optBoolean("installed", curGh.installed)
+                val ghVer = ghObj.optString("version", "").trim().ifEmpty { if (ghInst) curGh.version else "" }
+                val ghAuth = ghObj.optBoolean("authenticated", false)
+                val ghUser = ghObj.optString("username", "").trim()
+                val gitName = ghObj.optString("git_name", "").trim()
+                val gitEmail = ghObj.optString("git_email", "").trim()
+                val bKey = _status.value.backend.id
+                prefs.edit()
+                    .putBoolean(KEY_GITHUB_INSTALLED_PREFIX + bKey, ghInst)
+                    .putString(KEY_GITHUB_VERSION_PREFIX + bKey, ghVer)
+                    .putBoolean(KEY_GITHUB_AUTHED_PREFIX + bKey, ghAuth)
+                    .putString(KEY_GITHUB_USER_PREFIX + bKey, ghUser)
+                    .putString(KEY_GITHUB_GIT_NAME_PREFIX + bKey, gitName)
+                    .putString(KEY_GITHUB_GIT_EMAIL_PREFIX + bKey, gitEmail)
+                    .apply()
+                curGh.copy(
+                    installed = ghInst,
+                    version = ghVer,
+                    authenticated = ghAuth,
+                    username = ghUser,
+                    gitName = gitName,
+                    gitEmail = gitEmail,
+                    installing = if (ghInst) false else curGh.installing,
+                )
+            } else curGh
             if (_status.value.backend == LinuxBackend.TERMUX) {
                 prefs.edit()
                     .putBoolean(KEY_EXTERNAL_APPS_READY, true)
@@ -1985,6 +2058,7 @@ PY
                     installedClis = instSet,
                     authenticatedClis = authSet,
                     cliVersions = verMap,
+                    github = nextGh,
                 )
             } else {
                 prefs.edit()
@@ -1998,8 +2072,116 @@ PY
                     installedClis = instSet,
                     authenticatedClis = authSet,
                     cliVersions = verMap,
+                    github = nextGh,
                 )
             }
+            return
+        }
+        if (event == "gh_install_done") {
+            val ver = json.optString("version", "").trim()
+            val bKey = _status.value.backend.id
+            prefs.edit()
+                .putBoolean(KEY_GITHUB_INSTALLED_PREFIX + bKey, true)
+                .putString(KEY_GITHUB_VERSION_PREFIX + bKey, ver)
+                .apply()
+            _status.value = _status.value.copy(
+                github = _status.value.github.copy(
+                    installed = true,
+                    version = ver.ifEmpty { _status.value.github.version },
+                    installing = false,
+                    errorText = null,
+                    statusText = if (ver.isNotEmpty()) "GitHub CLI v$ver をインストールしました" else "GitHub CLI をインストールしました",
+                ),
+            )
+            return
+        }
+        if (event == "gh_install_failed") {
+            val msg = json.optString("message", "GitHub CLI のインストールに失敗しました")
+            _status.value = _status.value.copy(
+                github = _status.value.github.copy(
+                    installing = false,
+                    errorText = msg,
+                    statusText = msg,
+                ),
+            )
+            return
+        }
+        if (event == "gh_auth_code") {
+            val code = json.optString("code", "").trim().takeIf { it.isNotEmpty() }
+            val url = json.optString("url", "https://github.com/login/device").trim().ifEmpty { "https://github.com/login/device" }
+            _status.value = _status.value.copy(
+                github = _status.value.github.copy(
+                    authenticating = true,
+                    deviceCode = code,
+                    authUrl = url,
+                    errorText = null,
+                    statusText = if (code != null) "ワンタイムコード $code をブラウザで入力してください" else "ブラウザで GitHub 認証を承認してください",
+                ),
+            )
+            if (!ghRemoteAuthMode) {
+                Handler(Looper.getMainLooper()).post {
+                    if (!code.isNullOrEmpty()) {
+                        runCatching {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("GitHub code", code))
+                        }
+                    }
+                    runCatching {
+                        jp.espresso3389.methings.device.AppFocusBrowserHelper.openUrl(
+                            context = context,
+                            url = url,
+                            customTab = true,
+                        )
+                    }
+                }
+            }
+            return
+        }
+        if (event == "gh_auth_done") {
+            val user = json.optString("username", "").trim()
+            val gName = json.optString("git_name", "").trim()
+            val gEmail = json.optString("git_email", "").trim()
+            val bKey = _status.value.backend.id
+            val curGh = _status.value.github
+            val finalName = gName.ifEmpty { curGh.gitName }
+            val finalEmail = gEmail.ifEmpty { curGh.gitEmail }
+            prefs.edit()
+                .putBoolean(KEY_GITHUB_INSTALLED_PREFIX + bKey, true)
+                .putBoolean(KEY_GITHUB_AUTHED_PREFIX + bKey, true)
+                .putString(KEY_GITHUB_USER_PREFIX + bKey, user)
+                .putString(KEY_GITHUB_GIT_NAME_PREFIX + bKey, finalName)
+                .putString(KEY_GITHUB_GIT_EMAIL_PREFIX + bKey, finalEmail)
+                .apply()
+            _status.value = _status.value.copy(
+                github = curGh.copy(
+                    installed = true,
+                    authenticated = true,
+                    username = user,
+                    gitName = finalName,
+                    gitEmail = finalEmail,
+                    authenticating = false,
+                    deviceCode = null,
+                    authUrl = null,
+                    errorText = null,
+                    statusText = if (user.isNotEmpty()) "@$user で GitHub にサインインしました！" else "GitHub にサインインしました！",
+                ),
+            )
+            if (!ghRemoteAuthMode) {
+                jp.espresso3389.methings.device.AppFocusBrowserHelper.bringAppToForegroundAsync(context, "GitHub sign-in completed")
+            }
+            return
+        }
+        if (event == "gh_auth_failed") {
+            val msg = json.optString("message", "GitHub サインインが完了しませんでした")
+            _status.value = _status.value.copy(
+                github = _status.value.github.copy(
+                    authenticating = false,
+                    deviceCode = null,
+                    authUrl = null,
+                    errorText = msg,
+                    statusText = msg,
+                ),
+            )
             return
         }
         if (event == "agy_models" || event == "codex_models") {
@@ -2047,19 +2229,8 @@ PY
             )
             if (matched == CliHarness.CODEX) fetchCodexModelsIfNeeded(force = true)
             if (matched == CliHarness.ANTIGRAVITY) fetchAgyModelsIfNeeded(force = true)
-            // Automatically bring me.things back to the foreground after browser OAuth finishes!
-            Handler(Looper.getMainLooper()).post {
-                runCatching {
-                    val backIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                        )
-                    }
-                    if (backIntent != null) context.startActivity(backIntent)
-                }
-            }
+            // Automatically bring me.things back to the foreground (auto-closing in-task Custom Tab)
+            jp.espresso3389.methings.device.AppFocusBrowserHelper.bringAppToForegroundAsync(context)
             return
         }
         if (event == "health_result") {
@@ -2893,6 +3064,226 @@ EOF
         val res = runLinuxBash(inner, "${cli.displayName} の疎通確認中...", logName = "methings_health_${cli.id}.log", background = true)
         if (res.isFailure) _status.value = _status.value.copy(checkingCli = null)
         return res
+    }
+
+    /**
+     * Installs GitHub CLI (`gh`) arm64 binary into `$HOME/.local/bin/gh` (no root required; works in both Termux Ubuntu and AVF Debian).
+     */
+    fun installGitHubCli(): Result<Unit> {
+        val st = _status.value
+        if (!st.linuxReady) return Result.failure(IllegalStateException("Linux environment is not ready"))
+        if (st.github.installing || st.github.authenticating) return Result.failure(IllegalStateException("GitHub CLI task already running"))
+        _status.value = st.copy(
+            github = st.github.copy(
+                installing = true,
+                errorText = null,
+                statusText = "GitHub CLI (gh) をダウンロード・導入中...",
+            ),
+        )
+        val inner = """
+            set -e
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            mkdir -p "${'$'}HOME/.local/bin" /tmp/gh_inst
+            rm -rf /tmp/gh_inst/*
+            ARCH=${'$'}(uname -m)
+            case "${'$'}ARCH" in
+              aarch64|arm64) GH_ARCH="arm64" ;;
+              x86_64|amd64)  GH_ARCH="amd64" ;;
+              *)             GH_ARCH="arm64" ;;
+            esac
+            URL=${'$'}(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest \
+              | grep -oE "https://github\.com/cli/cli/releases/download/[^\"']+/gh_[^\"']+_linux_${'$'}{GH_ARCH}\.tar\.gz" \
+              | head -n 1 || true)
+            if [ -z "${'$'}URL" ]; then
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d '{"event":"gh_install_failed","message":"GitHub CLI リリース URL の取得に失敗しました"}' >/dev/null 2>&1 || true
+              exit 1
+            fi
+            curl -fsSL "${'$'}URL" -o /tmp/gh_inst/gh.tar.gz
+            tar -xzf /tmp/gh_inst/gh.tar.gz -C /tmp/gh_inst
+            BIN=${'$'}(find /tmp/gh_inst -type f -name gh -path '*/bin/gh' | head -n 1 || true)
+            if [ -z "${'$'}BIN" ]; then
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d '{"event":"gh_install_failed","message":"アーカイブ内に gh バイナリが見つかりません"}' >/dev/null 2>&1 || true
+              exit 1
+            fi
+            cp "${'$'}BIN" "${'$'}HOME/.local/bin/gh"
+            chmod +x "${'$'}HOME/.local/bin/gh"
+            rm -rf /tmp/gh_inst
+            VER=${'$'}("${'$'}HOME/.local/bin/gh" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+            curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+              -d "{\"event\":\"gh_install_done\",\"version\":\"${'$'}VER\"}" >/dev/null 2>&1 || true
+        """.trimIndent()
+        val res = runLinuxBash(inner, "GitHub CLI (gh) をインストール中...", logName = "methings_gh_install.log", background = true, useWakeLock = true)
+        if (res.isFailure) {
+            _status.value = _status.value.copy(
+                github = _status.value.github.copy(
+                    installing = false,
+                    errorText = res.exceptionOrNull()?.message ?: "Install failed",
+                ),
+            )
+        }
+        return res
+    }
+
+    /**
+     * 1-tap GitHub OAuth Device Flow sign-in:
+     * Runs `gh auth login`, extracts the one-time code, auto-copies & opens Chrome Custom Tab (local),
+     * configures `gh auth setup-git` and Git user.name/user.email if empty, then auto-returns to me.things!
+     */
+    fun startGitHubAuth(remote: Boolean = false): Result<Unit> {
+        val st = _status.value
+        if (!st.linuxReady) return Result.failure(IllegalStateException("Linux environment is not ready"))
+        if (st.github.installing) return Result.failure(IllegalStateException("GitHub CLI is installing"))
+        ghRemoteAuthMode = remote
+        _status.value = st.copy(
+            github = st.github.copy(
+                authenticating = true,
+                deviceCode = null,
+                authUrl = null,
+                errorText = null,
+                statusText = "GitHub ワンタイムコードを発行中...",
+            ),
+        )
+        val inner = """
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export BROWSER=/bin/true
+            export GH_BROWSER=/bin/true
+            export TERM=xterm-256color
+            LOG=/tmp/methings_gh_auth.log
+            FIFO=/tmp/methings_gh_in
+            rm -f "${'$'}LOG" "${'$'}FIFO"
+            touch "${'$'}LOG"
+            mkfifo "${'$'}FIFO"
+            exec 4<> "${'$'}FIFO"
+            (
+              SENT=0
+              for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                sleep 1
+                CLEAN=${'$'}(tr '\r' '\n' < "${'$'}LOG" | sed -E 's/\x1B\[[0-9;?]*[A-Za-z]//g')
+                CODE=${'$'}(printf '%s\n' "${'$'}CLEAN" | grep -oE '\b[A-Z0-9]{4}-[A-Z0-9]{4}\b' | head -n 1 || true)
+                if [ -n "${'$'}CODE" ] && [ "${'$'}SENT" -eq 0 ]; then
+                  SENT=1
+                  curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                    -d "{\"event\":\"gh_auth_code\",\"code\":\"${'$'}CODE\",\"url\":\"https://github.com/login/device\"}" >/dev/null 2>&1 || true
+                  # Press Enter so gh proceeds from "Press Enter to open github.com" to polling for token
+                  printf '\r\n' > "${'$'}FIFO" 2>/dev/null || true
+                  break
+                fi
+              done
+            ) &
+            WPID=${'$'}!
+            timeout 240 script -qfc "gh auth login -h github.com -p https -w --scopes repo,read:org,gist" /dev/null < "${'$'}FIFO" > "${'$'}LOG" 2>&1 || true
+            kill ${'$'}WPID 2>/dev/null || true
+            exec 4>&-
+            rm -f "${'$'}FIFO"
+            if gh auth status -h github.com >/dev/null 2>&1; then
+              gh auth setup-git >/dev/null 2>&1 || true
+              GH_USER=${'$'}(gh api user --jq '.login' 2>/dev/null | tr -d '\r\n"\\' | cut -c1-60 || true)
+              CUR_NAME=${'$'}(git config --global --get user.name 2>/dev/null || true)
+              CUR_EMAIL=${'$'}(git config --global --get user.email 2>/dev/null || true)
+              if [ -z "${'$'}CUR_NAME" ]; then
+                API_NAME=${'$'}(gh api user --jq '.name // .login' 2>/dev/null | tr '\r\n' ' ' | sed 's/["\\]//g' | cut -c1-80 || true)
+                [ -n "${'$'}API_NAME" ] && git config --global user.name "${'$'}API_NAME" 2>/dev/null || true
+                CUR_NAME="${'$'}API_NAME"
+              fi
+              if [ -z "${'$'}CUR_EMAIL" ]; then
+                API_EMAIL=${'$'}(gh api user --jq '.email // empty' 2>/dev/null | tr -d '\r\n"\\' | cut -c1-120 || true)
+                if [ -z "${'$'}API_EMAIL" ] && [ -n "${'$'}GH_USER" ]; then
+                  API_ID=${'$'}(gh api user --jq '.id // empty' 2>/dev/null | tr -d '\r\n' || true)
+                  [ -n "${'$'}API_ID" ] && API_EMAIL="${'$'}{API_ID}+${'$'}{GH_USER}@users.noreply.github.com"
+                fi
+                [ -n "${'$'}API_EMAIL" ] && git config --global user.email "${'$'}API_EMAIL" 2>/dev/null || true
+                CUR_EMAIL="${'$'}API_EMAIL"
+              fi
+              CUR_NAME=${'$'}(printf '%s' "${'$'}CUR_NAME" | sed 's/["\\]//g' | cut -c1-80)
+              CUR_EMAIL=${'$'}(printf '%s' "${'$'}CUR_EMAIL" | sed 's/["\\]//g' | cut -c1-120)
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"event\":\"gh_auth_done\",\"username\":\"${'$'}GH_USER\",\"git_name\":\"${'$'}CUR_NAME\",\"git_email\":\"${'$'}CUR_EMAIL\"}" >/dev/null 2>&1 || true
+            else
+              ERR=${'$'}(tr '\r' '\n' < "${'$'}LOG" 2>/dev/null | sed -E 's/\x1B\[[0-9;?]*[A-Za-z]//g' | grep -iE 'error|failed|expired|denied' | head -n 1 | tr -d '"\\' | cut -c1-160 || true)
+              MSG=${'$'}{ERR:-"GitHub サインインが完了しませんでした"}
+              curl -sS -X POST "$PROGRESS_URL" -H 'Content-Type: application/json' \
+                -d "{\"event\":\"gh_auth_failed\",\"message\":\"${'$'}MSG\"}" >/dev/null 2>&1 || true
+            fi
+        """.trimIndent()
+        val res = runLinuxBash(inner, "GitHub にサインイン中...", logName = "methings_gh_auth_run.log", background = true, useWakeLock = true)
+        if (res.isFailure) {
+            _status.value = _status.value.copy(
+                github = _status.value.github.copy(
+                    authenticating = false,
+                    errorText = res.exceptionOrNull()?.message ?: "Auth failed",
+                ),
+            )
+        }
+        return res
+    }
+
+    fun cancelGitHubAuth() {
+        _status.value = _status.value.copy(
+            github = _status.value.github.copy(
+                authenticating = false,
+                deviceCode = null,
+                authUrl = null,
+                statusText = "",
+            ),
+        )
+    }
+
+    fun saveGitHubConfig(gitName: String, gitEmail: String, defaultRepo: String): Result<Unit> {
+        val cleanName = gitName.trim().take(80)
+        val cleanEmail = gitEmail.trim().take(120)
+        val cleanRepo = defaultRepo.trim().take(120)
+        val bKey = _status.value.backend.id
+        prefs.edit()
+            .putString(KEY_GITHUB_DEFAULT_REPO, cleanRepo)
+            .putString(KEY_GITHUB_GIT_NAME_PREFIX + bKey, cleanName)
+            .putString(KEY_GITHUB_GIT_EMAIL_PREFIX + bKey, cleanEmail)
+            .apply()
+        _status.value = _status.value.copy(
+            github = _status.value.github.copy(
+                gitName = cleanName,
+                gitEmail = cleanEmail,
+                defaultRepo = cleanRepo,
+                errorText = null,
+                statusText = "Git / GitHub 設定を保存しました",
+            ),
+        )
+        if (!_status.value.linuxReady) return Result.success(Unit)
+        val sqName = cleanName.replace("'", "'\"'\"'")
+        val sqEmail = cleanEmail.replace("'", "'\"'\"'")
+        val inner = buildString {
+            appendLine("export PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"")
+            if (cleanName.isNotEmpty()) appendLine("git config --global user.name '$sqName' 2>/dev/null || true")
+            if (cleanEmail.isNotEmpty()) appendLine("git config --global user.email '$sqEmail' 2>/dev/null || true")
+            appendLine("command -v gh >/dev/null 2>&1 && gh auth setup-git >/dev/null 2>&1 || true")
+        }
+        return runLinuxBash(inner, "Git 設定を反映中...", logName = "methings_gh_cfg.log", background = true)
+    }
+
+    fun signOutGitHubCli(): Result<Unit> {
+        val bKey = _status.value.backend.id
+        prefs.edit()
+            .putBoolean(KEY_GITHUB_AUTHED_PREFIX + bKey, false)
+            .putString(KEY_GITHUB_USER_PREFIX + bKey, "")
+            .apply()
+        _status.value = _status.value.copy(
+            github = _status.value.github.copy(
+                authenticated = false,
+                username = "",
+                authenticating = false,
+                deviceCode = null,
+                authUrl = null,
+                errorText = null,
+                statusText = "GitHub からサインアウトしました",
+            ),
+        )
+        val inner = """
+            export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            (gh auth logout -h github.com >/dev/null 2>&1 || true)
+            rm -f "${'$'}HOME/.config/gh/hosts.yml" 2>/dev/null || true
+        """.trimIndent()
+        return runLinuxBash(inner, "GitHub からサインアウト中...", logName = "methings_gh_signout.log", background = true)
     }
 
     /**

@@ -610,7 +610,10 @@
     const pmSig = { standby: !!pm.standby_enabled, lan: pm.lan_direct_enabled !== false, lanPort: pm.lan_port || 0, lanDisc: pm.lan_discovered_count || 0, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', h: pm.local_handle || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
     const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
-    if (!force && document.activeElement && (document.activeElement.id === 'authCodeInput' || document.activeElement.id === 'adbPairPort' || document.activeElement.id === 'adbPairCode' || ['authCodeInput', 'adbPairPort', 'adbPairCode'].includes(document.activeElement.dataset?.sc))) return;
+    if (!force && document.activeElement && (
+      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail'].includes(document.activeElement.id) ||
+      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail'].includes(document.activeElement.dataset?.sc)
+    )) return;
     lastSettingsSig = sig;
 
     const wrap = $('settingsContent');
@@ -621,6 +624,7 @@
       cards.peers,
       cards.adb,
       cards.cli,
+      cards.github,
       cards.aicore,
       cards.permissions,
       cards.ota,
@@ -1144,6 +1148,101 @@
       </div>
     `;
 
+    const githubCardHtml = (() => {
+      const gh = t.github || {};
+      const linuxOk = !!(t.linux_ready || t.stage === 'READY');
+      const ghInst = !!gh.installed;
+      const ghAuth = !!gh.authenticated;
+      const ghInstBusy = !!gh.installing;
+      const ghAuthBusy = !!gh.authenticating;
+      const pillCls = ghAuth ? 'ok' : (ghInstBusy || ghAuthBusy ? 'info' : (ghInst ? 'warn' : ''));
+      const pillTxt = ghAuth
+        ? (gh.username ? `@${gh.username}` : tr('ready_pill'))
+        : ghInstBusy
+        ? tr('processing')
+        : ghAuthBusy
+        ? tr('signing_in')
+        : ghInst
+        ? tr('not_signed_in_pill')
+        : tr('not_installed');
+      const verTag = ghInst && gh.version ? `<span class="muted" style="font-family:var(--font-mono);font-size:11px">v${esc(gh.version)}</span>` : '';
+      let bodyHtml = '';
+      if (!linuxOk) {
+        bodyHtml = `<p class="muted" style="font-size:12px;margin:0">${esc(tr('gh_need_linux'))}</p>`;
+      } else if (ghInstBusy) {
+        bodyHtml = `
+          <p class="muted" style="color:var(--cyan);font-size:12px;margin:0 0 8px 0">${esc(gh.status_text || tr('gh_installing'))}</p>
+          <div class="progress-bar indeterminate"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+        `;
+      } else if (!ghInst) {
+        bodyHtml = `
+          <button type="button" class="btn primary full" id="btnGhInstall">${esc(tr('gh_install_btn'))}</button>
+        `;
+      } else if (ghAuthBusy) {
+        const code = gh.device_code || '';
+        const authUrl = gh.auth_url || 'https://github.com/login/device';
+        bodyHtml = `
+          ${code ? `
+            <p class="muted" style="font-size:12px;margin:0 0 8px 0">${esc(tr('gh_code_hint'))}</p>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface);margin-bottom:8px">
+              <span style="font-family:var(--font-mono);font-size:18px;font-weight:700;letter-spacing:0.12em;color:var(--cyan)" id="ghDeviceCodeText">${esc(code)}</span>
+              <button type="button" class="btn outline" style="padding:5px 10px;font-size:11.5px" id="btnGhCopyCode">${esc(tr('gh_copy_code'))}</button>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn cyan grow" id="btnGhOpenAuthUrl" data-gh-url="${esc(authUrl)}">${esc(tr('gh_open_device_url'))}</button>
+              <button type="button" class="btn outline" id="btnGhCancelAuth">${esc(tr('cancel'))}</button>
+            </div>
+          ` : `
+            <p class="muted" style="color:var(--cyan);font-size:12px;margin:0 0 8px 0">${esc(gh.status_text || tr('gh_signing_in'))}</p>
+            <div class="progress-bar indeterminate" style="margin-bottom:8px"><div class="progress-fill" style="background:var(--cyan)"></div></div>
+            <button type="button" class="btn outline full" id="btnGhCancelAuth">${esc(tr('cancel'))}</button>
+          `}
+        `;
+      } else {
+        bodyHtml = `
+          ${ghAuth ? `
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <label style="font-size:11.5px;color:var(--ink-secondary)">${esc(tr('gh_repo_label'))}
+                <input class="field" id="ghDefaultRepo" value="${esc(gh.default_repo ?? 'espresso3389/methings')}" placeholder="owner/repo" style="font-family:var(--font-mono);margin-top:4px;font-size:12.5px" />
+              </label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <label style="font-size:11.5px;color:var(--ink-secondary)">${esc(tr('gh_git_name_label'))}
+                  <input class="field" id="ghGitName" value="${esc(gh.git_name || '')}" placeholder="Your Name" style="margin-top:4px;font-size:12.5px" />
+                </label>
+                <label style="font-size:11.5px;color:var(--ink-secondary)">${esc(tr('gh_git_email_label'))}
+                  <input class="field" id="ghGitEmail" value="${esc(gh.git_email || '')}" placeholder="you@example.com" style="margin-top:4px;font-size:12.5px" />
+                </label>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn primary grow" id="btnGhSaveConfig" style="padding:7px 12px;font-size:12px">${esc(tr('save'))}</button>
+                <button type="button" class="btn outline" id="btnGhSignOut" style="padding:7px 12px;font-size:12px;color:var(--red)">${esc(tr('sign_out_title'))}</button>
+              </div>
+            </div>
+          ` : `
+            <button type="button" class="btn emerald full" id="btnGhSignIn">${esc(tr('gh_signin_btn'))}</button>
+          `}
+        `;
+      }
+      return `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="section-label">GitHub CLI &amp; Issues</div>
+              <div class="card-title" style="display:flex;align-items:center;gap:6px">${esc(tr('gh_card_title'))} ${verTag}</div>
+            </div>
+            <div class="card-head-right">
+              <span class="pill ${pillCls}">${esc(pillTxt)}</span>
+              ${linuxOk && !ghInstBusy && !ghAuthBusy ? `<button type="button" class="refresh-circle-btn" id="btnGhRefresh" title="${esc(tr('refresh'))}" aria-label="${esc(tr('refresh'))}">${refreshSvg}</button>` : ''}
+            </div>
+          </div>
+          <p class="muted" style="margin:0 0 10px 0;font-size:12px;line-height:1.45">${esc(tr('gh_desc'))}</p>
+          ${gh.error_text ? `<p class="muted" style="color:var(--red);font-size:12px;margin:0 0 8px 0">${esc(gh.error_text)}</p>` : ''}
+          ${!gh.error_text && gh.status_text && !ghInstBusy && !ghAuthBusy ? `<p class="muted" style="color:var(--green);font-size:11.5px;margin:0 0 8px 0">${esc(gh.status_text)}</p>` : ''}
+          ${bodyHtml}
+        </div>
+      `;
+    })();
+
     const permsCardHtml = `
       <div class="card">
         <div class="section-label">Android Permissions</div>
@@ -1448,6 +1547,7 @@
       peers: peersCardHtml,
       adb: adbCardHtml,
       cli: cliCardHtml,
+      github: githubCardHtml,
       aicore: aiCoreCardHtml,
       permissions: permsCardHtml,
       ota: otaCardHtml,
@@ -1879,6 +1979,65 @@
       aiCoreTestOutput = res.ok ? `[${res.duration_ms}ms] ${res.text}` : (`ERROR: ${res.error || JSON.stringify(res)}`);
       lastSettingsSig = ''; lastEntriesSig = null;
       pollOnce();
+    };
+
+    // Bind GitHub CLI (gh) actions
+    if (q('btnGhRefresh')) q('btnGhRefresh').onclick = async () => {
+      q('btnGhRefresh').disabled = true;
+      q('btnGhRefresh').classList.add('spinning');
+      await api('/ui/github/refresh', { method: 'POST', body: '{}' }).catch(() => {});
+      setTimeout(() => { lastSettingsSig = ''; lastEntriesSig = null; pollOnce(); }, 900);
+    };
+    if (q('btnGhInstall')) q('btnGhInstall').onclick = async () => {
+      q('btnGhInstall').disabled = true;
+      await api('/ui/github/install', { method: 'POST', body: '{}' }).catch(() => {});
+      refreshViews();
+    };
+    if (q('btnGhSignIn')) q('btnGhSignIn').onclick = async () => {
+      q('btnGhSignIn').disabled = true;
+      await api('/ui/github/auth', { method: 'POST', body: JSON.stringify({ remote: !bridge() }) }).catch(() => {});
+      refreshViews();
+    };
+    if (q('btnGhCancelAuth')) q('btnGhCancelAuth').onclick = async () => {
+      await api('/ui/github/cancel_auth', { method: 'POST', body: '{}' }).catch(() => {});
+      refreshViews();
+    };
+    if (q('btnGhCopyCode')) q('btnGhCopyCode').onclick = () => {
+      const code = q('ghDeviceCodeText')?.textContent?.trim() || t.github?.device_code || '';
+      if (code) navigator.clipboard?.writeText(code).catch(() => {});
+      const b = q('btnGhCopyCode');
+      if (b) {
+        b.textContent = tr('gh_copied_code');
+        setTimeout(() => { if (b.isConnected) b.textContent = tr('gh_copy_code'); }, 1500);
+      }
+    };
+    if (q('btnGhOpenAuthUrl')) q('btnGhOpenAuthUrl').onclick = () => {
+      const code = q('ghDeviceCodeText')?.textContent?.trim() || t.github?.device_code || '';
+      if (code) navigator.clipboard?.writeText(code).catch(() => {});
+      const url = q('btnGhOpenAuthUrl').dataset.ghUrl || 'https://github.com/login/device';
+      if (bridge()?.openUrl) bridge().openUrl(url);
+      else window.open(url, '_blank');
+    };
+    if (q('btnGhSaveConfig')) q('btnGhSaveConfig').onclick = async () => {
+      const btn = q('btnGhSaveConfig');
+      btn.disabled = true;
+      await api('/ui/github/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          default_repo: q('ghDefaultRepo')?.value || '',
+          git_name: q('ghGitName')?.value || '',
+          git_email: q('ghGitEmail')?.value || '',
+        }),
+      }).catch(() => {});
+      q('ghDefaultRepo')?.blur();
+      q('ghGitName')?.blur();
+      q('ghGitEmail')?.blur();
+      refreshViews();
+    };
+    if (q('btnGhSignOut')) q('btnGhSignOut').onclick = async () => {
+      if (!(await uiConfirm(tr('gh_signout_confirm'), { danger: true, okText: tr('sign_out_title') }))) return;
+      await api('/ui/github/signout', { method: 'POST', body: '{}' }).catch(() => {});
+      refreshViews();
     };
 
     // Bind Settings actions

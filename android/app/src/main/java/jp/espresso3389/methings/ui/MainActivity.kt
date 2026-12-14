@@ -47,6 +47,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.device.AppFocusBrowserHelper
 import jp.espresso3389.methings.device.awaitAdbRecovery
 import jp.espresso3389.methings.service.AgentForegroundService
 import jp.espresso3389.methings.service.TermuxBootstrapManager
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppFocusBrowserHelper.onActivityCreated(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#16161A")),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#111115")),
@@ -219,6 +221,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AppFocusBrowserHelper.onActivityResumed(this)
         if (immersiveFullscreen.value) {
             applyImmersiveSystemBars(true)
         }
@@ -233,11 +236,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        AppFocusBrowserHelper.onActivityPaused(this)
         (application as MethingsApp).toolRegistry.voice.detach(this)
         super.onPause()
     }
 
     override fun onDestroy() {
+        AppFocusBrowserHelper.onActivityDestroyed(this)
         webViewRef?.destroy()
         webViewRef = null
         super.onDestroy()
@@ -359,7 +364,7 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread {
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            runCatching { AppFocusBrowserHelper.openUrl(this@MainActivity, url, customTab = true) }
         }
 
         @JavascriptInterface

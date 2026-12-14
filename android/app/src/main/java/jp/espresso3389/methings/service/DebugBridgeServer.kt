@@ -2133,6 +2133,49 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).toString()
                 }
 
+                method == "POST" && path == "/ui/github/install" -> {
+                    val r = app.termuxBootstrap.installGitHubCli()
+                    200 to JSONObject().apply {
+                        put("ok", r.isSuccess)
+                        if (r.isFailure) put("error", r.exceptionOrNull()?.message ?: "install_failed")
+                    }.toString()
+                }
+
+                method == "POST" && path == "/ui/github/auth" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+                    val remote = req?.optBoolean("remote", false) == true
+                    val r = app.termuxBootstrap.startGitHubAuth(remote = remote)
+                    200 to JSONObject().apply {
+                        put("ok", r.isSuccess)
+                        if (r.isFailure) put("error", r.exceptionOrNull()?.message ?: "auth_failed")
+                    }.toString()
+                }
+
+                method == "POST" && path == "/ui/github/cancel_auth" -> {
+                    app.termuxBootstrap.cancelGitHubAuth()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/github/signout" -> {
+                    app.termuxBootstrap.signOutGitHubCli()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/ui/github/config" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val r = app.termuxBootstrap.saveGitHubConfig(
+                        gitName = req.optString("git_name", ""),
+                        gitEmail = req.optString("git_email", ""),
+                        defaultRepo = req.optString("default_repo", ""),
+                    )
+                    200 to JSONObject().put("ok", r.isSuccess).toString()
+                }
+
+                method == "POST" && path == "/ui/github/refresh" -> {
+                    app.termuxBootstrap.syncRealCliStates(force = true)
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
                 method == "POST" && path == "/ui/termux/install_base" -> {
                     val r = app.termuxBootstrap.installBaseUbuntu()
                     200 to JSONObject().put("ok", r.isSuccess).toString()
@@ -2490,6 +2533,22 @@ class DebugBridgeServer(
             put("error_text", t.errorText ?: JSONObject.NULL)
             put("download_progress", t.downloadProgress ?: JSONObject.NULL)
             put("enable_cmd", TermuxBootstrapManager.ENABLE_EXTERNAL_APPS_CMD)
+            put("github", JSONObject().apply {
+                val g = t.github
+                put("installed", g.installed)
+                put("version", g.version)
+                put("authenticated", g.authenticated)
+                put("username", g.username)
+                put("git_name", g.gitName)
+                put("git_email", g.gitEmail)
+                put("default_repo", g.defaultRepo)
+                put("installing", g.installing)
+                put("authenticating", g.authenticating)
+                put("device_code", g.deviceCode ?: JSONObject.NULL)
+                put("auth_url", g.authUrl ?: JSONObject.NULL)
+                put("status_text", g.statusText)
+                put("error_text", g.errorText ?: JSONObject.NULL)
+            })
         }
         return JSONObject().apply {
             put("status", buildStatusJson().apply {
@@ -3050,7 +3109,7 @@ class DebugBridgeServer(
                 }
 
                 "show_settings_card" -> {
-                    val validCards = setOf("appearance", "remote", "peers", "adb", "cli", "aicore", "permissions", "ota")
+                    val validCards = setOf("appearance", "remote", "peers", "adb", "cli", "github", "aicore", "permissions", "ota")
                     val card = args.optString("card", "").trim().lowercase()
                     if (card !in validCards) {
                         return JSONObject().put("ok", false).put("error", "Unknown card '$card'. Valid: ${validCards.joinToString(",")}")
