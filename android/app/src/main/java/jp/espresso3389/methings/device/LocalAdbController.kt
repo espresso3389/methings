@@ -693,12 +693,18 @@ class LocalAdbController(private val context: Context) {
                 appops set $pkg ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
                 appops set $pkg SYSTEM_ALERT_WINDOW allow 2>/dev/null || true
                 appops set $pkg REQUEST_INSTALL_PACKAGES allow 2>/dev/null || true
+                cmd appops set $pkg RUN_IN_BACKGROUND allow 2>/dev/null || true
+                cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
                 pm grant $pkg android.permission.CAMERA 2>/dev/null || true
                 pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
                 pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
                 pm grant $pkg android.permission.POST_NOTIFICATIONS 2>/dev/null || true
                 pm grant $pkg android.permission.RECORD_AUDIO 2>/dev/null || true
+                pm grant $pkg android.permission.BLUETOOTH_SCAN 2>/dev/null || true
+                pm grant $pkg android.permission.BLUETOOTH_CONNECT 2>/dev/null || true
+                pm grant $pkg android.permission.READ_MEDIA_IMAGES 2>/dev/null || true
                 dumpsys deviceidle whitelist +$pkg 2>/dev/null || true
+                am set-standby-bucket $pkg active 2>/dev/null || true
                 CUR_A11Y=${'$'}(settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r\n')
                 case ":${'$'}CUR_A11Y:" in
                   *":$a11yComp:"*) ;;
@@ -711,6 +717,7 @@ class LocalAdbController(private val context: Context) {
                     ;;
                 esac
                 settings put secure accessibility_enabled 1 2>/dev/null || true
+                cmd notification allow_listener "$notifComp" 2>/dev/null || true
                 CUR_NL=${'$'}(settings get secure enabled_notification_listeners 2>/dev/null | tr -d '\r\n')
                 case ":${'$'}CUR_NL:" in
                   *":$notifComp:"*) ;;

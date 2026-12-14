@@ -67,6 +67,12 @@ private class IsolatedCliRun(
     @Volatile var errorText: String = "",
 )
 
+private class AsyncInvokeJob(
+    val id: String,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val done: CompletableDeferred<JSONObject> = CompletableDeferred(),
+)
+
 class AgentRunner(
     private val settingsStore: SettingsStore,
     private val llmClient: LlmClient,
@@ -85,6 +91,7 @@ class AgentRunner(
     private var claudePartial = false
     private val toolTimes = CliToolTimes()
     private val isolatedRuns = ConcurrentHashMap<String, IsolatedCliRun>()
+    private val invokeJobs = ConcurrentHashMap<String, AsyncInvokeJob>()
     private var activeRunId: String? = null
     private var activeRunCliId: String? = null
     private var activeRunStartedAtMs: Long = 0L
@@ -666,7 +673,7 @@ class AgentRunner(
                                     prompt = turnPrompt,
                                     targetSessionId = target.sessionId,
                                     writeMode = target.writeMode,
-                                    timeoutSec = 120,
+                                    timeoutSec = 180,
                                     imageBase64 = attachment?.imageBase64Jpeg,
                                     imageName = attachment?.name,
                                 )
@@ -786,7 +793,7 @@ class AgentRunner(
                             prompt = peerPrompt,
                             targetSessionId = "",
                             writeMode = "readonly",
-                            timeoutSec = 120,
+                            timeoutSec = 180,
                             imageBase64 = attachment?.imageBase64Jpeg,
                             imageName = attachment?.name,
                         )
@@ -1231,6 +1238,67 @@ class AgentRunner(
                 JSONObject().put("ok", false).put("error", ex.message ?: "LLM request failed")
             },
         )
+    }
+
+    private fun pruneOldInvokeJobs() {
+        val cutoff = System.currentTimeMillis() - 10L * 60_000L
+        val it = invokeJobs.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.value.done.isCompleted && e.value.createdAtMs < cutoff) {
+                it.remove()
+            }
+        }
+    }
+
+    suspend fun startAndAwaitIsolatedTurn(
+        prompt: String,
+        sender: String = "@peer",
+        targetSessionId: String = "",
+        writeMode: String = "readonly",
+        attachment: PendingAttachment? = null,
+        totalTimeoutMs: Long = 180_000L,
+        initialWaitMs: Long = 35_000L,
+    ): JSONObject {
+        pruneOldInvokeJobs()
+        val jobId = "inv_" + UUID.randomUUID().toString().replace("-", "").take(12)
+        val job = AsyncInvokeJob(jobId)
+        invokeJobs[jobId] = job
+        scope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                runIsolatedTurn(
+                    prompt = prompt,
+                    sender = sender,
+                    targetSessionId = targetSessionId,
+                    writeMode = writeMode,
+                    attachment = attachment,
+                    timeoutMs = totalTimeoutMs.coerceIn(5_000L, 240_000L),
+                )
+            }.getOrElse { ex ->
+                JSONObject().put("ok", false).put("error", ex.message ?: "invoke_failed")
+            }
+            if (!res.has("completed")) res.put("completed", true)
+            res.put("job_id", jobId)
+            job.done.complete(res)
+        }
+        val waitSlice = initialWaitMs.coerceIn(1_000L, 45_000L)
+        val finished = withTimeoutOrNull(waitSlice) { job.done.await() }
+        return finished ?: JSONObject()
+            .put("ok", true)
+            .put("completed", false)
+            .put("pending", true)
+            .put("job_id", jobId)
+    }
+
+    suspend fun awaitInvokeJob(jobId: String, waitMs: Long = 30_000L): JSONObject? {
+        val job = invokeJobs[jobId.trim()] ?: return null
+        val waitSlice = waitMs.coerceIn(1_000L, 45_000L)
+        val finished = withTimeoutOrNull(waitSlice) { job.done.await() }
+        return finished ?: JSONObject()
+            .put("ok", true)
+            .put("completed", false)
+            .put("pending", true)
+            .put("job_id", job.id)
     }
 
     private fun handleIsolatedCliEvent(iso: IsolatedCliRun, json: JSONObject) {

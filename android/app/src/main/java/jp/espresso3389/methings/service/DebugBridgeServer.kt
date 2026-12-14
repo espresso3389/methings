@@ -298,7 +298,7 @@ class DebugBridgeServer(
                 handleLinuxFsDownload(query)
             } else if (path.startsWith("/proxy/")) {
                 handleVmPortProxy(method, path, query, contentTypeHeader, input, contentLength)
-            } else if (path.startsWith("/peer/") && path != "/peer/chat_state" && path != "/peer/device_settings" && path != "/peer/invoke") {
+            } else if (path.startsWith("/peer/") && path != "/peer/chat_state" && path != "/peer/device_settings" && path != "/peer/invoke" && path != "/peer/invoke/status") {
                 if (peerIdHeader.isNotEmpty()) {
                     jsonResp(403, JSONObject().put("ok", false).put("error", "peer_proxy_forbidden").toString())
                 } else {
@@ -1891,7 +1891,8 @@ class DebugBridgeServer(
                     val sender = json.optString("sender", "@peer").trim().ifEmpty { "@peer" }
                     val targetSessionId = json.optString("target_session_id", "").trim()
                     val writeMode = json.optString("write_mode", "readonly").trim()
-                    val timeoutMs = json.optLong("timeout_ms", 110_000L).coerceIn(5_000L, 180_000L)
+                    val timeoutMs = json.optLong("timeout_ms", 180_000L).coerceIn(5_000L, 240_000L)
+                    val waitMs = json.optLong("wait_ms", 35_000L).coerceIn(1_000L, 45_000L)
                     val imgB64 = json.optString("image_base64", "").trim().takeIf { it.isNotEmpty() }
                     val imgName = json.optString("image_name", "shared.jpg").trim().ifEmpty { "shared.jpg" }
                     if (prompt.isEmpty() && imgB64 == null) {
@@ -1905,16 +1906,33 @@ class DebugBridgeServer(
                         )
                     }
                     val result = runBlocking {
-                        app.agentRunner.runIsolatedTurn(
+                        app.agentRunner.startAndAwaitIsolatedTurn(
                             prompt = prompt,
                             sender = sender,
                             targetSessionId = targetSessionId,
                             writeMode = writeMode,
                             attachment = attachment,
-                            timeoutMs = timeoutMs,
+                            totalTimeoutMs = timeoutMs,
+                            initialWaitMs = waitMs,
                         )
                     }
                     200 to result.toString()
+                }
+
+                method == "GET" && path == "/peer/invoke/status" -> {
+                    val jobId = query["job_id"]?.trim().orEmpty()
+                    if (jobId.isEmpty()) {
+                        return 400 to JSONObject().put("ok", false).put("error", "missing job_id").toString()
+                    }
+                    val waitMs = query["wait_ms"]?.toLongOrNull()?.coerceIn(1_000L, 45_000L) ?: 30_000L
+                    val result = runBlocking {
+                        app.agentRunner.awaitInvokeJob(jobId, waitMs = waitMs)
+                    }
+                    if (result == null) {
+                        404 to JSONObject().put("ok", false).put("error", "job_not_found").toString()
+                    } else {
+                        200 to result.toString()
+                    }
                 }
 
                 method == "GET" && path == "/peer/device_settings" -> {

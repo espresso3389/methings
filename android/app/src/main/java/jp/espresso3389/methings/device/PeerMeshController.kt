@@ -413,6 +413,7 @@ class PeerMeshController internal constructor(
             if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
             if (path == "/peer/chat_state") return method.equals("GET", ignoreCase = true)
             if (path == "/peer/invoke") return method.equals("POST", ignoreCase = true) && scope in VALID_SCOPES
+            if (path == "/peer/invoke/status") return method.equals("GET", ignoreCase = true) && scope in VALID_SCOPES
             if (path == "/peer/device_settings") return scope == SCOPE_FULL && method.equals("GET", ignoreCase = true)
             if (scope == SCOPE_FULL && method.equals("POST", ignoreCase = true) && (
                     path == "/ui/app_update/check" ||
@@ -1490,7 +1491,8 @@ class PeerMeshController internal constructor(
             put("ct", ctB64)
         }.toString()
 
-        // Try same-LAN direct E2EE first when enabled and discovered; fall back transparently to relay.
+        // Try same-LAN direct E2EE first when enabled and discovered; fall back transparently to relay
+        // ONLY on transport/socket IO errors (never when the peer actually replied over LAN with an app error).
         if (lanDirectEnabled) {
             val lanEp = lanEndpointResolver?.invoke(relaySid)
             if (lanEp != null) {
@@ -1501,7 +1503,7 @@ class PeerMeshController internal constructor(
                     .build()
                 try {
                     return executeE2eePost(lanClient, lanUrl, relaySid, keyBytes, envJson, via = "lan")
-                } catch (_: Exception) {
+                } catch (_: java.io.IOException) {
                     onLanEndpointFailed?.invoke(relaySid)
                 }
             }
@@ -1674,7 +1676,7 @@ class PeerMeshController internal constructor(
         prompt: String,
         targetSessionId: String = "",
         writeMode: String = "readonly",
-        timeoutSec: Int = 110,
+        timeoutSec: Int = 180,
         imageBase64: String? = null,
         imageName: String? = null,
     ): Result<JSONObject> {
@@ -1683,14 +1685,17 @@ class PeerMeshController internal constructor(
         if (cleanPrompt.isEmpty() && imageBase64.isNullOrBlank()) {
             return Result.failure(IllegalArgumentException("prompt is required"))
         }
-        val clampedTimeoutSec = timeoutSec.coerceIn(5, 180)
+        val clampedTimeoutSec = timeoutSec.coerceIn(5, 240)
+        val deadlineMs = System.currentTimeMillis() + clampedTimeoutSec * 1000L
         val normWrite = if (writeMode.trim().equals("append", ignoreCase = true)) "append" else "readonly"
+        val firstWaitMs = minOf(35_000L, clampedTimeoutSec * 1000L)
         val reqBody = JSONObject().apply {
             put("prompt", cleanPrompt)
             put("sender", "@${getLocalHandle()}")
             put("target_session_id", targetSessionId.trim())
             put("write_mode", normWrite)
             put("timeout_ms", clampedTimeoutSec * 1000L)
+            put("wait_ms", firstWaitMs)
             if (!imageBase64.isNullOrBlank()) {
                 put("image_base64", imageBase64)
                 put("image_name", imageName?.ifBlank { "shared.jpg" } ?: "shared.jpg")
@@ -1703,7 +1708,7 @@ class PeerMeshController internal constructor(
                 path = "/peer/invoke",
                 bodyBytes = reqBody.toString().toByteArray(StandardCharsets.UTF_8),
                 contentType = "application/json",
-                timeoutSec = clampedTimeoutSec + 15,
+                timeoutSec = 50,
             )
             // Backward-compatible fallback if target peer runs an older APK without /peer/invoke
             if (res.status == 404 && targetSessionId.isBlank()) {
@@ -1711,18 +1716,55 @@ class PeerMeshController internal constructor(
                     idOrName = idOrName,
                     prompt = prompt,
                     wait = true,
-                    timeoutSec = clampedTimeoutSec,
+                    timeoutSec = minOf(clampedTimeoutSec, 90),
                     interrupt = false,
                     imageBase64 = imageBase64,
                     imageName = imageName,
                 )
             }
-            val parsed = runCatching { JSONObject(res.bodyText) }.getOrElse {
+            var parsed = runCatching { JSONObject(res.bodyText) }.getOrElse {
                 JSONObject().put("ok", false).put("error", res.bodyText.take(400))
             }
             if (res.status !in 200..299 || !parsed.optBoolean("ok", true)) {
                 throw IllegalStateException(parsed.optString("error", "Remote invoke failed (HTTP ${res.status})"))
             }
+
+            // Long-running turn: poll /peer/invoke/status in <=30s slices so neither localClient nor Cloudflare 60s limit ever trips
+            val jobId = parsed.optString("job_id", "").trim()
+            var transientErrs = 0
+            while (!parsed.optBoolean("completed", true) && jobId.isNotEmpty()) {
+                val remMs = deadlineMs - System.currentTimeMillis()
+                if (remMs <= 1_000L) {
+                    throw IllegalStateException("Remote invoke timed out after ${clampedTimeoutSec}s")
+                }
+                val sliceWaitMs = minOf(30_000L, remMs)
+                val q = "job_id=${URLEncoder.encode(jobId, "UTF-8")}&wait_ms=$sliceWaitMs"
+                val pollRes = try {
+                    val pr = callPeerRaw(
+                        peer = peer,
+                        method = "GET",
+                        path = "/peer/invoke/status",
+                        query = q,
+                        timeoutSec = 45,
+                    )
+                    transientErrs = 0
+                    pr
+                } catch (ex: Exception) {
+                    val msg = ex.message.orEmpty()
+                    if ((msg.contains("relay_timeout", ignoreCase = true) || msg.contains("timeout", ignoreCase = true)) && transientErrs < 2) {
+                        transientErrs++
+                        continue
+                    }
+                    throw ex
+                }
+                parsed = runCatching { JSONObject(pollRes.bodyText) }.getOrElse {
+                    JSONObject().put("ok", false).put("error", pollRes.bodyText.take(400))
+                }
+                if (pollRes.status !in 200..299 || !parsed.optBoolean("ok", true)) {
+                    throw IllegalStateException(parsed.optString("error", "Remote invoke poll failed (HTTP ${pollRes.status})"))
+                }
+            }
+
             parsed.put("peer_id", peer.id)
             parsed.put("peer_name", peer.name)
             parsed.put("peer_handle", peer.effectiveHandle)

@@ -1,5 +1,6 @@
 package jp.espresso3389.methings.device
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -217,6 +218,8 @@ class PeerMeshControllerTest {
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/ui/app_update/reopen_installer"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/peer/invoke"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "GET", "/peer/invoke"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "GET", "/peer/invoke/status"))
+        assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/peer/invoke/status"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "GET", "/ui/brain"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/ui/brain/prompt"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/ui/brain/memory"))
@@ -232,6 +235,7 @@ class PeerMeshControllerTest {
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/ui/app_update/check"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/ui/app_update/install"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/peer/invoke"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "GET", "/peer/invoke/status"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "GET", "/ui/brain"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/ui/brain/prompt"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/ui/brain/memory"))
@@ -247,6 +251,7 @@ class PeerMeshControllerTest {
 
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/chat"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/peer/invoke"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/peer/invoke/status"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/ui/brain"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/ui/brain/prompt"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/peer/chat_state"))
@@ -490,5 +495,77 @@ class PeerMeshControllerTest {
             lanServer.stopAll()
             mockRelayServer.stopAll()
         }
+    }
+
+    @Test
+    fun invokePeerChatPollsAsyncJobToCompletion() {
+        val storeFile = File(temp.root, "async_invoke.json")
+        val keyBytes = ByteArray(32) { (it + 19).toByte() }
+        val keyB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(keyBytes)
+        storeFile.writeText(
+            JSONObject()
+                .put("localDeviceId", "d_local")
+                .put("localHandle", "pixel11pro")
+                .put(
+                    "peers",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("id", "d_a001t")
+                            .put("name", "A001T")
+                            .put("handle", "a001t")
+                            .put("relaySid", "sid_a001t_1234")
+                            .put("outgoingKid", "p_out_a001t")
+                            .put("outgoingKeyB64", keyB64)
+                            .put("incomingKid", "p_in_a001t")
+                            .put("incomingKeyB64", keyB64)
+                            .put("scope", PeerMeshController.SCOPE_FULL)
+                    )
+                )
+                .toString(),
+            StandardCharsets.UTF_8,
+        )
+
+        var pollCount = 0
+        val controller = PeerMeshController(
+            storeFile = storeFile,
+            localModel = "Pixel 11 Pro",
+            localNameProvider = { "Pixel 11 Pro" },
+            ensureRelaySid = { "sid_local_0001" },
+            onStandbyChanged = {},
+            isMeshConnectedProvider = { true },
+            meshErrorProvider = { "" },
+            e2eeTransport = { _, _, _, plainReq, _ ->
+                val method = plainReq.optString("method")
+                val path = plainReq.optString("path")
+                val query = plainReq.optString("query")
+                when {
+                    method == "POST" && path == "/peer/invoke" -> {
+                        val resp = JSONObject()
+                            .put("ok", true)
+                            .put("completed", false)
+                            .put("pending", true)
+                            .put("job_id", "inv_test_42")
+                        PeerRpcResponse(200, JSONObject(), resp.toString().toByteArray(StandardCharsets.UTF_8), via = "lan")
+                    }
+                    method == "GET" && path == "/peer/invoke/status" -> {
+                        assertTrue(query.contains("job_id=inv_test_42"))
+                        pollCount++
+                        val resp = if (pollCount < 2) {
+                            JSONObject().put("ok", true).put("completed", false).put("pending", true).put("job_id", "inv_test_42")
+                        } else {
+                            JSONObject().put("ok", true).put("completed", true).put("reply", "Cameras: 50MP + 8MP").put("job_id", "inv_test_42")
+                        }
+                        PeerRpcResponse(200, JSONObject(), resp.toString().toByteArray(StandardCharsets.UTF_8), via = "lan")
+                    }
+                    else -> PeerRpcResponse(404, JSONObject(), """{"ok":false}""".toByteArray(StandardCharsets.UTF_8))
+                }
+            },
+        )
+
+        val res = controller.invokePeerChat("@a001t", "check cameras", timeoutSec = 30).getOrThrow()
+        assertEquals(2, pollCount)
+        assertTrue(res.getBoolean("completed"))
+        assertEquals("Cameras: 50MP + 8MP", res.getString("reply"))
+        assertEquals("a001t", res.getString("peer_handle"))
     }
 }
