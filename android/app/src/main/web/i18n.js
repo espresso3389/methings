@@ -1354,7 +1354,9 @@
       } catch (_) {}
     }
     lastSettingsSig = '';
-    if (uiState && activeTab === 'settings') renderSettings(uiState, true);
+    if (uiState && (activeTab === 'settings' || (typeof isDevicePageActive === 'function' && isDevicePageActive('settings')))) {
+      renderSettings(uiState, true);
+    }
   }
   function setLangPref(mode, persistToServer = true) {
     langPref = mode;
@@ -1365,23 +1367,32 @@
     }
     applyStaticI18n();
     if (typeof wsTabs !== 'undefined') {
+      const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+      const suf = rp ? ` (${rp.name})` : '';
       const mTab = wsTabs.find((x) => x.id === 'map');
       const fTab = wsTabs.find((x) => x.id === 'files');
       const tTab = wsTabs.find((x) => x.id === 'terminal');
       const lTab = wsTabs.find((x) => x.id === 'live');
-      if (mTab) mTab.title = tr('tab_map');
-      if (fTab) fTab.title = tr('tab_files');
-      if (tTab) tTab.title = tr('tab_term');
-      if (lTab) lTab.title = tr('tab_live');
+      const pTab = wsTabs.find((x) => x.id === 'programs');
+      const uTab = wsTabs.find((x) => x.id === 'usb');
+      const sTab = wsTabs.find((x) => x.id === 'settings');
+      if (mTab) mTab.title = tr('tab_map') + suf;
+      if (fTab) fTab.title = tr('tab_files') + suf;
+      if (tTab) tTab.title = tr('tab_term') + suf;
+      if (lTab) lTab.title = tr('tab_live') + suf;
+      if (pTab) pTab.title = `▶ ${tr('drawer_nav_programs')}${suf}`;
+      if (uTab) uTab.title = `🔌 ${tr('drawer_nav_usb')}${suf}`;
+      if (sTab) sTab.title = `⚙ ${tr('drawer_nav_settings')}${suf}`;
       if (typeof renderWsTabs === 'function') renderWsTabs();
     }
     lastEntriesSig = null;
     lastSettingsSig = '';
     lastProgramsSig = '';
+    if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
     if (uiState) {
-      if (activeTab === 'settings') renderSettings(uiState, true);
-      if (activeTab === 'programs') loadPrograms(true);
-      if (activeTab === 'usb') renderUsb();
+      if (activeTab === 'settings' || (typeof isDevicePageActive === 'function' && isDevicePageActive('settings'))) renderSettings(uiState, true);
+      if (activeTab === 'programs' || (typeof isDevicePageActive === 'function' && isDevicePageActive('programs'))) loadPrograms(true);
+      if (activeTab === 'usb' || (typeof isDevicePageActive === 'function' && isDevicePageActive('usb'))) renderUsb();
       pollOnce();
     }
   }

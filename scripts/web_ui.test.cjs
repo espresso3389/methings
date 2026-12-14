@@ -1301,10 +1301,13 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   assert.ok(doc.querySelector('[data-dev-group="d_a142"]'), 'offline peer group A142 should appear');
   assert.ok(doc.querySelector('[data-dev-group="d_a142"]').classList.contains('collapsed'), 'offline peer should start collapsed');
 
-  // Switch to Settings tab first, then click Fold8 remote session -> must force switch back to Chat tab!
+  // On wide viewport (>= 860px), Settings docks in the right Workspace pane beside Chat
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
-  assert.ok(doc.getElementById('page-settings').classList.contains('active'));
+  assert.ok(doc.getElementById('page-agent').classList.contains('active'));
+  assert.ok(doc.getElementById('page-agent').classList.contains('map-open'));
+  assert.ok(doc.getElementById('wsBodySettings').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodySettings').contains(doc.getElementById('settingsContent')));
 
   const foldSessBtn = doc.querySelector('[data-peer-id="d_fold8"][data-peer-sidx="0"]');
   assert.ok(foldSessBtn, 'Fold8 remote session row should be rendered');
@@ -1313,7 +1316,8 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   await tick();
   await tick();
 
-  assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking remote session must switch to Chat tab');
+  assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking remote session must show Chat');
+  assert.ok(!doc.getElementById('page-agent').classList.contains('map-open'), 'switching device should reset previous device right-pane tabs');
   assert.ok(!doc.getElementById('btnBackToChat').classList.contains('visible'), 'back-to-chat pill hidden on Chat tab');
   assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
   assert.match(doc.getElementById('remotePeerPill').textContent, /Fold8/);
@@ -1359,13 +1363,14 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   assert.ok(!doc.getElementById('mainTopStrip').classList.contains('is-remote'));
   assert.equal(doc.getElementById('drawerDevName').textContent, 'Pixel 11 Pro');
 
+  // On wide viewport, Settings docks in the right pane and stays alongside local session switch
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
-  assert.ok(doc.getElementById('page-settings').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodySettings').classList.contains('active'));
   doc.querySelector('[data-session="0"]').click();
   await tick();
   await tick();
-  assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking local session from Settings must switch to Chat tab');
+  assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'local chat remains visible alongside docked right pane');
 });
 
 test('portable quote chip carries bounded quote + surrounding toggle + image across devices and chats', async t => {
@@ -1659,28 +1664,36 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/linux/fs/list'));
 
-  // Open Programs -> routes to /peer/d_full/programs and keeps Amber remote bar!
+  // Open Programs -> docks in right Workspace pane on wide screen, routes to /peer/d_full/programs, and keeps Amber remote bar!
   doc.querySelector('[data-drawer-tab="programs"]').click();
   await tick();
   await tick();
   assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
-  assert.ok(doc.getElementById('btnBackToChat').classList.contains('visible'));
+  assert.ok(doc.getElementById('page-agent').classList.contains('active'));
+  assert.ok(doc.getElementById('page-agent').classList.contains('map-open'));
+  assert.ok(doc.getElementById('wsBodyPrograms').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodyPrograms').contains(doc.getElementById('programsContent')));
+  assert.ok(!doc.getElementById('btnBackToChat').classList.contains('visible'));
   assert.ok(calls.some((c) => c.url === '/peer/d_full/programs'));
   assert.match(doc.getElementById('programsContent').textContent, /Watchdog/);
 
-  // Open USB -> reads remote usb_open=true and routes serial_list to /peer/d_full/tool
+  // Open USB -> docks in right Workspace pane, reads remote usb_open=true and routes serial_list to /peer/d_full/tool
   doc.querySelector('[data-drawer-tab="usb"]').click();
   await tick();
+  assert.ok(doc.getElementById('wsBodyUsb').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodyUsb').contains(doc.getElementById('usbContent')));
   assert.match(doc.getElementById('usbContent').textContent, /OPEN/);
   doc.getElementById('uScan').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/tool' && c.name === 'serial_list'));
 
-  // Open Settings -> fetches secret-free /peer/d_full/peer/device_settings and supports OTA, CLI, Backend, ADB & Identity!
+  // Open Settings -> docks in right Workspace pane, fetches secret-free /peer/d_full/peer/device_settings and supports OTA, CLI, Backend, ADB & Identity!
   assert.doesNotMatch(doc.getElementById('drawerStatusChips').textContent, /claude-opus-4-6/);
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
   await tick();
+  assert.ok(doc.getElementById('wsBodySettings').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodySettings').contains(doc.getElementById('settingsContent')));
   assert.ok(calls.some((c) => c.url === '/peer/d_full/peer/device_settings'));
   assert.match(doc.getElementById('settingsContent').textContent, /Google Pixel 9a/);
   doc.getElementById('btnRemoteOtaCheck').click();

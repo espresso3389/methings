@@ -16,7 +16,25 @@
     camera:        { id: 'camera',        title: '📷 Camera',          bodyId: 'wsBodyCamera' },
     screen:        { id: 'screen',        title: '📱 Screen',          bodyId: 'wsBodyScreen' },
     map:           { id: 'map',           title: '🗺 Map',             bodyId: 'wsBodyMap' },
+    programs:      { id: 'programs',      title: '▶ Programs',         bodyId: 'wsBodyPrograms', pageId: 'page-programs', contentId: 'programsContent', icon: '▶',  labelKey: 'drawer_nav_programs' },
+    usb:           { id: 'usb',           title: '🔌 USB/M5',          bodyId: 'wsBodyUsb',      pageId: 'page-usb',      contentId: 'usbContent',      icon: '🔌', labelKey: 'drawer_nav_usb' },
+    settings:      { id: 'settings',      title: '⚙ Settings',         bodyId: 'wsBodySettings', pageId: 'page-settings', contentId: 'settingsContent', icon: '⚙',  labelKey: 'drawer_nav_settings' },
   };
+  const DEVICE_PAGE_IDS = ['programs', 'usb', 'settings'];
+
+  function mountPageContent(tabId, intoRightPane) {
+    const def = TOOL_DEFS[tabId];
+    if (!def || !def.contentId) return;
+    const contentEl = $(def.contentId);
+    const target = intoRightPane ? $(def.bodyId) : $(def.pageId);
+    if (contentEl && target && contentEl.parentNode !== target) {
+      target.appendChild(contentEl);
+    }
+  }
+
+  function isDevicePageActive(tabId) {
+    return activeTab === tabId || (mapOpen && activeWsTab === tabId);
+  }
   const wsTabs = [];
   let activeWsTab = '';
   let wsLinuxCurPath = '';
@@ -40,6 +58,11 @@
       const isOpen = mapOpen && wsTabs.some((t) => t.id === id);
       btn.classList.toggle('active', isOpen);
     });
+    document.querySelectorAll('.drawer-nav-btn[data-drawer-tab]').forEach((btn) => {
+      const id = btn.dataset.drawerTab;
+      const isOpen = activeTab === id || (mapOpen && wsTabs.some((t) => t.id === id));
+      btn.classList.toggle('active', isOpen);
+    });
     if (typeof syncDeviceToolsPopover === 'function') syncDeviceToolsPopover();
   }
 
@@ -54,8 +77,10 @@
     if (toolId === 'screen' && !!bridge() && !(typeof activeRemotePeer !== 'undefined' && activeRemotePeer)) return;
     const reqScope = (toolId === 'camera' || toolId === 'screen' || toolId === 'map') ? 'safe' : 'full';
     if (typeof isDeviceActionAllowedForActivePeer === 'function' && !isDeviceActionAllowedForActivePeer(reqScope)) return;
+    if (def.contentId) mountPageContent(toolId, true);
     const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
-    const title = rp ? `${def.title} (${rp.name})` : def.title;
+    const baseTitle = def.labelKey ? `${def.icon || ''} ${tr(def.labelKey)}`.trim() : def.title;
+    const title = rp ? `${baseTitle} (${rp.name})` : baseTitle;
     openWorkspaceTab({ id: def.id, title, toolId: def.id });
   }
 
@@ -145,6 +170,19 @@
       } else if (activeWsTab === 'screen' && mapOpen) {
         if (wsScrAuto) startScrLoop();
         else if ($('wsScrImg')?.style.display === 'none') captureScrFrame();
+      } else if (activeWsTab === 'programs' && mapOpen) {
+        mountPageContent('programs', true);
+        if (typeof loadPrograms === 'function') loadPrograms(false);
+      } else if (activeWsTab === 'usb' && mapOpen) {
+        mountPageContent('usb', true);
+        if (typeof renderUsb === 'function') renderUsb();
+      } else if (activeWsTab === 'settings' && mapOpen) {
+        mountPageContent('settings', true);
+        if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
+          if (typeof loadRemoteDeviceSettings === 'function') loadRemoteDeviceSettings(false);
+        } else if (uiState && typeof renderSettings === 'function') {
+          renderSettings(uiState, false);
+        }
       }
       return;
     }

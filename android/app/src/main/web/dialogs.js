@@ -199,18 +199,16 @@
   }
   $('lightbox').addEventListener('click', () => $('lightbox').classList.remove('open'));
 
-  /* Tabs */
-  function switchTab(tab) {
-    activeTab = tab;
-    if (typeof closeDeviceToolsPopover === 'function') closeDeviceToolsPopover();
-    if (typeof closeStatusPopover === 'function') closeStatusPopover();
-    document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
-    $('page-' + tab).classList.add('active');
-    document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
-    document.querySelectorAll('.drawer-nav-btn').forEach((n) => n.classList.toggle('active', n.dataset.drawerTab === tab));
-    const topAct = $('chatTopActions');
-    if (topAct) topAct.style.display = tab === 'agent' ? 'flex' : 'none';
-    if (typeof syncRemoteChromeUi === 'function') syncRemoteChromeUi();
+  /* Tabs (Wide >= 860px docks Programs/USB/Settings into Right Workspace Pane; Narrow < 860px uses full page) */
+  const WIDE_RIGHT_PANE_MQ = '(min-width: 860px)';
+  function isWideRightPane() {
+    try {
+      if (window.matchMedia) return !!window.matchMedia(WIDE_RIGHT_PANE_MQ).matches;
+    } catch (_) {}
+    return window.innerWidth >= 860;
+  }
+
+  function activateDevicePageData(tab) {
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {
@@ -222,6 +220,54 @@
       }
     }
   }
+
+  function switchTab(tab) {
+    if (typeof closeDeviceToolsPopover === 'function') closeDeviceToolsPopover();
+    if (typeof closeStatusPopover === 'function') closeStatusPopover();
+    const isDevicePage = tab === 'programs' || tab === 'usb' || tab === 'settings';
+    if (isDevicePage && isWideRightPane() && typeof openToolTab === 'function') {
+      activeTab = 'agent';
+      document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
+      $('page-agent')?.classList.add('active');
+      document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
+      const topAct = $('chatTopActions');
+      if (topAct) topAct.style.display = 'flex';
+      if (typeof mountPageContent === 'function') mountPageContent(tab, true);
+      openToolTab(tab);
+      if (typeof syncRemoteChromeUi === 'function') syncRemoteChromeUi();
+      if (typeof syncWsHeaderButtons === 'function') syncWsHeaderButtons();
+      activateDevicePageData(tab);
+      return;
+    }
+    if (isDevicePage && typeof mountPageContent === 'function') {
+      mountPageContent(tab, false);
+    }
+    activeTab = tab;
+    document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
+    $('page-' + tab).classList.add('active');
+    document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
+    document.querySelectorAll('.drawer-nav-btn').forEach((n) => n.classList.toggle('active', n.dataset.drawerTab === tab));
+    const topAct = $('chatTopActions');
+    if (topAct) topAct.style.display = tab === 'agent' ? 'flex' : 'none';
+    if (typeof syncRemoteChromeUi === 'function') syncRemoteChromeUi();
+    if (typeof syncWsHeaderButtons === 'function') syncWsHeaderButtons();
+    if (isDevicePage) activateDevicePageData(tab);
+  }
+  try {
+    window.matchMedia?.(WIDE_RIGHT_PANE_MQ)?.addEventListener?.('change', () => {
+      if (isWideRightPane()) {
+        if (activeTab === 'programs' || activeTab === 'usb' || activeTab === 'settings') {
+          switchTab(activeTab);
+        }
+      } else if (typeof mapOpen !== 'undefined' && mapOpen && typeof activeWsTab !== 'undefined') {
+        if (activeWsTab === 'programs' || activeWsTab === 'usb' || activeWsTab === 'settings') {
+          const target = activeWsTab;
+          if (typeof closeWorkspaceTab === 'function') closeWorkspaceTab(target);
+          switchTab(target);
+        }
+      }
+    });
+  } catch (_) {}
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });

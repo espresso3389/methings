@@ -358,7 +358,8 @@
               }
               $('btnStop').classList.toggle('visible', rRunning);
             }
-            if (activeTab === 'usb') {
+            const usbShowing = activeTab === 'usb' || (mapOpen && activeWsTab === 'usb');
+            if (usbShowing) {
               const uSig = JSON.stringify([rp.id, !!rState.usb_open, rState.usb_devices || 0, rState.usb_ecm || {}]);
               if (uSig !== lastUsbStatusSig) {
                 lastUsbStatusSig = uSig;
@@ -374,8 +375,8 @@
       } else if (ent && (!ent.session_id || ent.session_id === st.status.active_session_id)) {
         renderChatEntries(ent.entries || []);
       }
-      if (activeTab === 'settings') renderSettings(st, false);
-      if (activeTab === 'programs') loadPrograms(false);
+      if (activeTab === 'settings' || (mapOpen && activeWsTab === 'settings')) renderSettings(st, false);
+      if (activeTab === 'programs' || (mapOpen && activeWsTab === 'programs')) loadPrograms(false);
       if (wizOpen) renderSetupWizard(st, false);
     } catch (e) {
       if (remote) pollConsecutiveErrors = Math.min(pollConsecutiveErrors + 1, 6);
