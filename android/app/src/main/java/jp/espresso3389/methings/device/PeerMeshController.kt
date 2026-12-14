@@ -1846,7 +1846,7 @@ class PeerMeshController internal constructor(
                     val start = i * CHUNK_BYTES
                     val end = minOf(bytes.size, start + CHUNK_BYTES)
                     val slice = bytes.copyOfRange(start, end)
-                    val q = "filename=$encName&mime=$encMime&upload_id=$uploadId&chunk_index=$i&total_chunks=$totalChunks"
+                    val q = "filename=$encName&mime=$encMime&source=peer_file_send&upload_id=$uploadId&chunk_index=$i&total_chunks=$totalChunks"
                     val res = callPeerRaw(peer, "POST", "/ui/upload", q, slice, mime, timeoutSec = 45)
                     val j = JSONObject(res.bodyText)
                     if (res.status !in 200..299 || !j.optBoolean("ok", false)) {
@@ -1855,7 +1855,7 @@ class PeerMeshController internal constructor(
                     lastJson = j
                 }
             } else {
-                val q = "filename=$encName&mime=$encMime"
+                val q = "filename=$encName&mime=$encMime&source=peer_file_send"
                 val res = callPeerRaw(peer, "POST", "/ui/upload", q, bytes, mime, timeoutSec = 45)
                 val j = JSONObject(res.bodyText)
                 if (res.status !in 200..299 || !j.optBoolean("ok", false)) {

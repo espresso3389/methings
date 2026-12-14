@@ -65,6 +65,8 @@ private class IsolatedCliRun(
     val streamBuf: StringBuilder = StringBuilder(),
     @Volatile var finalFallback: String = "",
     @Volatile var errorText: String = "",
+    @Volatile var capturedImageB64: String? = null,
+    @Volatile var sentFileToPeer: Boolean = false,
 )
 
 private class AsyncInvokeJob(
@@ -1195,6 +1197,7 @@ class AgentRunner(
                     }
                     appendToTargetSession(targetSessionId, sender, cleanPrompt, replyText, senderTag)
                 }
+                val replyImg = if (!iso.sentFileToPeer) iso.capturedImageB64 else null
                 return JSONObject()
                     .put("ok", true)
                     .put("completed", donePair != null)
@@ -1202,6 +1205,9 @@ class AgentRunner(
                     .put("session_id", targetSessionId)
                     .put("session_title", sessionTitle)
                     .put("write_mode", normWrite)
+                    .apply {
+                        if (!replyImg.isNullOrBlank()) put("reply_image_base64_jpeg", replyImg)
+                    }
             } finally {
                 isolatedRuns.remove(runId)
             }
@@ -1586,6 +1592,12 @@ class AgentRunner(
      * surfacing live photos (camera_capture / camera_stitch / slam_map) and tool results directly in Chat UI.
      */
     fun onMcpToolExecuted(toolName: String, res: ToolResult) {
+        if (isolatedRuns.isNotEmpty()) {
+            for (iso in isolatedRuns.values) {
+                if (res.imageBase64Jpeg != null) iso.capturedImageB64 = res.imageBase64Jpeg
+                if (toolName == "peer_file_send" && !res.isError) iso.sentFileToPeer = true
+            }
+        }
         synchronized(this) {
             if (activeRunId == null) return
             activeStreamEntryId = null
@@ -1635,6 +1647,89 @@ class AgentRunner(
                 )
             )
             persistActiveSession()
+        }
+    }
+
+    /**
+     * Unconditionally displays a file/photo received from a paired me.me peer via `peer_file_send`
+     * on the active chat timeline so multi-device captures appear immediately on screen.
+     */
+    fun appendPeerReceivedFile(
+        senderTag: String,
+        file: java.io.File,
+        filename: String,
+        mime: String,
+        urlPath: String,
+        kind: String,
+    ) {
+        val cleanSender = senderTag.trim().ifEmpty { "@peer" }
+        val imgB64: String? = if (kind == "image" && file.exists() && file.length() > 0L) {
+            runCatching {
+                val isJpeg = mime.equals("image/jpeg", ignoreCase = true) ||
+                    filename.endsWith(".jpg", ignoreCase = true) ||
+                    filename.endsWith(".jpeg", ignoreCase = true)
+                if (isJpeg && file.length() <= 1_500_000L) {
+                    android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                } else {
+                    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+                    var sample = 1
+                    val maxDim = maxOf(opts.outWidth, opts.outHeight)
+                    while (maxDim / sample > 1600) sample *= 2
+                    val decOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                    val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath, decOpts)
+                    if (bmp != null) {
+                        val baos = java.io.ByteArrayOutputStream()
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
+                        bmp.recycle()
+                        android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                    } else null
+                }
+            }.getOrNull()
+        } else null
+
+        synchronized(this) {
+            if (imgB64 != null) {
+                history.add(
+                    ConversationMessage.Assistant(
+                        "[$cleanSender sent photo `$filename` (url=$urlPath, path=${file.absolutePath})]",
+                        emptyList(),
+                    )
+                )
+                appendEntry(
+                    ChatEntry(
+                        role = ChatRole.ASSISTANT,
+                        sender = cleanSender,
+                        text = "",
+                        imageBase64Jpeg = imgB64,
+                        attachmentName = filename,
+                    )
+                )
+            } else {
+                val meta = JSONObject()
+                    .put("url", urlPath)
+                    .put("filename", filename)
+                    .put("mime_type", mime)
+                    .put("size_bytes", file.length())
+                    .put("kind", kind)
+                    .put("local_path", file.absolutePath)
+                history.add(
+                    ConversationMessage.Assistant(
+                        "[$cleanSender sent file `$filename` ($mime, url=$urlPath, path=${file.absolutePath})]",
+                        emptyList(),
+                    )
+                )
+                appendEntry(
+                    ChatEntry(
+                        role = ChatRole.ASSISTANT,
+                        sender = cleanSender,
+                        text = "[[MEDIA_ATTACHMENT:$meta]]",
+                        attachmentName = filename,
+                    )
+                )
+            }
+            persistActiveSession()
+            notifyMentionWaiters()
         }
     }
 

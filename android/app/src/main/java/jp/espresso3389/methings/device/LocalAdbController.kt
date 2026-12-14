@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -12,14 +14,18 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
+import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.service.CliHarness
 import jp.espresso3389.methings.service.LinuxBackend
 import jp.espresso3389.methings.service.TermuxBootstrapManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -659,9 +665,156 @@ class LocalAdbController(private val context: Context) {
      * 3) Grants RUN_COMMAND, enables Termux allow-external-apps=true via run-as, and reloads Termux.
      * 4) Starts Ubuntu base environment bootstrap if not yet ready.
      */
+    private suspend fun setClipboardTextOnMain(text: String): Boolean {
+        val done = CompletableDeferred<Boolean>()
+        Handler(Looper.getMainLooper()).post {
+            val ok = runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    ?: return@runCatching false
+                cm.setPrimaryClip(ClipData.newPlainText("me.things", text))
+                true
+            }.getOrDefault(false)
+            done.complete(ok)
+        }
+        return done.await()
+    }
+
+    private suspend fun clearClipboardOnMain() {
+        val done = CompletableDeferred<Unit>()
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        cm.clearPrimaryClip()
+                    } else {
+                        cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                }
+            }
+            done.complete(Unit)
+        }
+        done.await()
+    }
+
+    private suspend fun tryAutoBootstrapLinuxTerminal(
+        termuxBootstrap: TermuxBootstrapManager,
+        accessToken: String,
+    ): Boolean {
+        if (accessToken.isBlank()) return false
+        val avfPkg = TermuxBootstrapManager.LINUX_TERMINAL_PACKAGE
+        val pkgCheck = execShell("pm path $avfPkg", timeoutMs = 6_000L)
+        if (!pkgCheck.stdout.contains("package:")) return false
+
+        val pkg = context.packageName
+        val setupCmd = termuxBootstrap.buildAvfSetupCommand(accessToken)
+        autoSetupProgress = 38
+        autoSetupLabel = "Opening Linux Terminal to connect automatically..."
+        appendSetupLog("Launching Android Linux Terminal (AVF) for automated bootstrap...")
+
+        // Set clipboard while me.things is foreground (required on Android 10+)
+        val clipOk = setClipboardTextOnMain(setupCmd)
+        if (!clipOk) {
+            appendSetupLog("Could not prepare clipboard; falling back to manual setup.")
+            return false
+        }
+
+        // Resolve launcher activity dynamically so OS updates to activity class names stay supported
+        val resolveOut = execShell("cmd package resolve-activity --brief $avfPkg", timeoutMs = 6_000L).stdout
+        val component = resolveOut.lineSequence()
+            .map { it.trim() }
+            .lastOrNull { it.startsWith("$avfPkg/") }
+        if (!component.isNullOrBlank()) {
+            execShell("am start -n $component", timeoutMs = 8_000L)
+        } else {
+            execShell("monkey -p $avfPkg -c android.intent.category.LAUNCHER 1", timeoutMs = 8_000L)
+        }
+
+        // Wait up to 45s for either (a) existing AVF runner waking up, or (b) Debian shell tab ready
+        autoSetupProgress = 42
+        autoSetupLabel = "Waiting for Debian VM shell in Linux Terminal..."
+        var shellReady = false
+        var sawInstallerPrompt = false
+        for (attempt in 1..30) {
+            delay(1_500L)
+            if (termuxBootstrap.probeLinuxTerminal()) {
+                clearClipboardOnMain()
+                execShell("am start -n $pkg/jp.espresso3389.methings.ui.MainActivity", timeoutMs = 8_000L)
+                appendSetupLog("Linux Terminal runner woke up and connected!")
+                return true
+            }
+            val a11y = AgentAccessibilityService.instance.value
+            if (a11y != null) {
+                val tree = runCatching { a11y.dumpUiTree(60) }.getOrNull()
+                if (tree?.packageName == avfPkg) {
+                    val texts = tree.elements.mapNotNull { it.text }.filter { it.isNotBlank() }
+                    val hasShellTab = texts.any { t ->
+                        t.contains("@") && (t.contains(":") || t.contains("~") || t.contains("debian", ignoreCase = true))
+                    }
+                    if (hasShellTab) {
+                        shellReady = true
+                        break
+                    }
+                    if (!sawInstallerPrompt && texts.any { t ->
+                            t.contains("Install", ignoreCase = true) ||
+                                t.contains("Download", ignoreCase = true) ||
+                                t.contains("インストール") ||
+                                t.contains("ダウンロード")
+                        }
+                    ) {
+                        sawInstallerPrompt = true
+                        appendSetupLog("Linux Terminal is initializing/downloading its Debian image; waiting...")
+                    }
+                }
+            } else if (attempt >= 8) {
+                // Accessibility not bound yet: check window focus and proceed once Terminal is foreground
+                val focus = execShell("dumpsys window | grep mCurrentFocus", timeoutMs = 5_000L).stdout
+                if (focus.contains(avfPkg)) {
+                    shellReady = true
+                    break
+                }
+            }
+        }
+
+        if (!shellReady) {
+            clearClipboardOnMain()
+            execShell("am start -n $pkg/jp.espresso3389.methings.ui.MainActivity", timeoutMs = 8_000L)
+            appendSetupLog("Debian shell prompt did not appear in time; showing manual command.")
+            return false
+        }
+
+        // Tap terminal viewport, paste via KEYCODE_PASTE (279), press ENTER (66), then immediately clear clipboard
+        autoSetupProgress = 46
+        autoSetupLabel = "Sending bootstrap command to Linux Terminal..."
+        appendSetupLog("Debian shell detected. Pasting & running bootstrap command...")
+        val dm = context.resources.displayMetrics
+        val cx = (dm.widthPixels / 2).coerceAtLeast(100)
+        val cy = (dm.heightPixels * 0.42f).toInt().coerceAtLeast(240)
+        execShell("input tap $cx $cy; sleep 0.4; input keyevent 279; sleep 0.4; input keyevent 66", timeoutMs = 10_000L)
+        delay(500L)
+        clearClipboardOnMain()
+
+        // Poll for runner startup (up to 45s) and auto-return to me.things as soon as connected
+        autoSetupProgress = 50
+        autoSetupLabel = "Installing Debian runner in Linux Terminal..."
+        for (attempt in 1..22) {
+            delay(2_000L)
+            if (termuxBootstrap.probeLinuxTerminal()) {
+                execShell("am start -n $pkg/jp.espresso3389.methings.ui.MainActivity", timeoutMs = 8_000L)
+                appendSetupLog("Linux Terminal runner installed and connected! Returned to me.things.")
+                return true
+            }
+        }
+
+        execShell("am start -n $pkg/jp.espresso3389.methings.ui.MainActivity", timeoutMs = 8_000L)
+        appendSetupLog("Linux Terminal runner did not respond in time; you can check Terminal or retry.")
+        return false
+    }
+
     suspend fun runOneTapAutoSetup(
         termuxBootstrap: TermuxBootstrapManager,
         selectedCliIds: List<String> = emptyList(),
+        accessToken: String = "",
     ): Result<String> = withContext(Dispatchers.IO) {
         if (autoSetupRunning) return@withContext Result.failure(IllegalStateException("Auto-setup already running"))
         if (!isEnabled()) return@withContext Result.failure(IllegalStateException("Built-in Wireless ADB is disabled"))
@@ -753,7 +906,10 @@ class LocalAdbController(private val context: Context) {
                         "am set-standby-bucket com.android.virtualization.terminal active 2>/dev/null || true",
                     timeoutMs = 8_000L,
                 )
-                val avfOk = termuxBootstrap.probeLinuxTerminal()
+                var avfOk = termuxBootstrap.probeLinuxTerminal()
+                if (!avfOk && accessToken.isNotBlank()) {
+                    avfOk = tryAutoBootstrapLinuxTerminal(termuxBootstrap, accessToken)
+                }
                 termuxBootstrap.refreshStatus()
                 if (!avfOk) {
                     autoSetupProgress = 50

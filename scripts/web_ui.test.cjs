@@ -1834,6 +1834,21 @@ test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent sum
                   text: '[[SUMMON_CHIPS:[{"handle":"fold8","session_id":"s_ui01","session_title":"UI Design","write_mode":"readonly"}]]]\nReview this',
                   created_at_ms: Date.now(),
                 },
+                {
+                  id: 2,
+                  role: 'ASSISTANT',
+                  sender: '@fold8',
+                  text: '',
+                  has_image: true,
+                  created_at_ms: Date.now(),
+                },
+                {
+                  id: 3,
+                  role: 'ASSISTANT',
+                  sender: '@pixel9a',
+                  text: '[[MEDIA_ATTACHMENT:{"url":"/files/abc_clip.mp3","filename":"clip.mp3","mime_type":"audio/mpeg","size_bytes":2048,"kind":"audio"}]]',
+                  created_at_ms: Date.now(),
+                },
               ],
             }),
           };
@@ -1879,9 +1894,11 @@ test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent sum
   await tick();
   const doc = dom.window.document;
 
-  // 1. Timeline renders [[SUMMON_CHIPS:...]] as chip badges without raw marker text
+  // 1. Timeline renders [[SUMMON_CHIPS:...]], peer_file_send image-only ASSISTANT entry, and ASSISTANT [[MEDIA_ATTACHMENT:...]] cleanly
   assert.match(doc.getElementById('chatList').innerHTML, /msg-summon-chip/);
-  assert.doesNotMatch(doc.getElementById('chatList').textContent, /SUMMON_CHIPS/);
+  assert.doesNotMatch(doc.getElementById('chatList').textContent, /SUMMON_CHIPS|MEDIA_ATTACHMENT/);
+  assert.ok(doc.querySelector('#chatList img[src="/entry/image?id=2"]'), 'expected inline peer_file_send photo');
+  assert.ok(doc.querySelector('#chatList audio[src="/files/abc_clip.mp3"]'), 'expected inline peer_file_send media card');
 
   // 2. Sidebar hover mini-toolbar replaces '...' button and copies @handle#session_id
   assert.equal(doc.querySelector('.sess-more'), null);

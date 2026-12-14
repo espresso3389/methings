@@ -964,7 +964,7 @@
           for (let i = 0; i < totalChunks; i++) {
             const end = Math.min(rawBytes.byteLength, (i + 1) * CHUNK_BYTES);
             const slice = rawBytes.subarray(i * CHUNK_BYTES, end);
-            const upUrl = `${base}/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${i}&total_chunks=${totalChunks}`;
+            const upUrl = `${base}/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&source=composer&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${i}&total_chunks=${totalChunks}`;
             const upRes = await fetch(upUrl, {
               method: 'POST',
               headers: { 'Content-Type': mimeType },
@@ -976,7 +976,7 @@
           }
         } else {
           setAttachUploadUi(true, 0, rawBytes.byteLength, true);
-          const upUrl = `${base}/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}`;
+          const upUrl = `${base}/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&source=composer`;
           const upRes = await fetch(upUrl, {
             method: 'POST',
             headers: { 'Content-Type': mimeType },

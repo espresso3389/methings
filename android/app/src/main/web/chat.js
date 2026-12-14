@@ -388,9 +388,12 @@
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
         const aImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
-        const imgHtml = e.has_image ? `<div class="card-flow"><div class="img-card"><img class="msg-img" src="${esc(aImgSrc)}" data-lb="${esc(aImgSrc)}" /></div></div>` : '';
-        const bodyHtml = e.text ? `<div class="bubble-assistant md">${renderMd(e.text)}</div>` : '';
-        return `<div class="msg-row assistant">${tag}${imgHtml}${bodyHtml}${entryMeta(e, false, entryIdx)}</div>`;
+        const { clean, cards } = splitMediaMarkers(e.text || '');
+        const imgHtml = e.has_image ? `<div class="img-card"><img class="msg-img" src="${esc(aImgSrc)}" data-lb="${esc(aImgSrc)}" /></div>` : '';
+        const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
+        const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
+        const bodyHtml = clean ? `<div class="bubble-assistant md">${renderMd(clean)}</div>` : '';
+        return `<div class="msg-row assistant">${tag}${attachFlow}${bodyHtml}${entryMeta(e, false, entryIdx)}</div>`;
       }
       if (e.role === 'ERROR') {
         return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}

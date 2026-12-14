@@ -293,7 +293,7 @@ class DebugBridgeServer(
             } else if (!isLocal && method == "POST" && (path == "/ui/relay/extend" || path == "/ui/relay/start")) {
                 jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Remote Relay can only be started or extended directly on the device.").toString())
             } else if (method == "POST" && path == "/ui/upload") {
-                handleBinaryUpload(input, contentLength, query, contentTypeHeader)
+                handleBinaryUpload(input, contentLength, query, contentTypeHeader, peerIdHeader)
             } else if (method == "GET" && path == "/ui/linux/fs/download") {
                 handleLinuxFsDownload(query)
             } else if (path.startsWith("/proxy/")) {
@@ -367,6 +367,7 @@ class DebugBridgeServer(
         contentLength: Int,
         query: Map<String, String>,
         contentTypeHeader: String,
+        peerIdHeader: String = "",
     ): HttpResp {
         val maxBytes = 25 * 1024 * 1024
         if (contentLength <= 0) {
@@ -440,6 +441,20 @@ class DebugBridgeServer(
         }
         val urlPath = "/files/$storedName"
         app.toolRegistry.setLatestAttachmentFile(outFile, rawName, mime, urlPath, kind)
+        if (peerIdHeader.isNotEmpty() && !query["source"].equals("composer", ignoreCase = true)) {
+            val peer = app.peerMeshController.resolvePeer(peerIdHeader).getOrNull()
+            val senderTag = "@${peer?.effectiveHandle ?: peerIdHeader}"
+            runCatching {
+                app.agentRunner.appendPeerReceivedFile(
+                    senderTag = senderTag,
+                    file = outFile,
+                    filename = rawName,
+                    mime = mime,
+                    urlPath = urlPath,
+                    kind = kind,
+                )
+            }
+        }
         return jsonResp(
             200,
             JSONObject().apply {
@@ -1112,7 +1127,7 @@ class DebugBridgeServer(
                         }
                     }
                     bgScope.launch {
-                        app.toolRegistry.localAdbController.runOneTapAutoSetup(app.termuxBootstrap, clis)
+                        app.toolRegistry.localAdbController.runOneTapAutoSetup(app.termuxBootstrap, clis, accessToken)
                     }
                     200 to JSONObject().put("ok", true).put("started", true).toString()
                 }
