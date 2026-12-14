@@ -418,6 +418,24 @@
       height: 100%;
       border-radius: 10px;
     }
+    .ws-app-standby {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 28px 20px;
+      text-align: center;
+      border-radius: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+    }
+    .ws-app-standby-icon { font-size: 36px; line-height: 1; }
+    .ws-app-standby-title { font-size: 15px; font-weight: 700; color: var(--ink); max-width: 100%; word-break: break-word; }
+    .ws-app-standby-desc { font-size: 12px; line-height: 1.55; max-width: 300px; margin: 2px 0 4px; }
+    .ws-app-standby-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px; }
     .app-ov-hint {
       position: fixed;
       top: max(18px, env(safe-area-inset-top));
@@ -553,7 +571,29 @@
     .file-card-icon { font-size: 20px; flex-shrink: 0; }
     .file-card-info { flex: 1; min-width: 0; }
     .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+    .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-card.app-card {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(300px, 100%);
+    }
+    .app-card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .app-card-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .app-card-actions .btn {
+      flex: 1;
+      padding: 6px 10px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
     .media-card {
       background: var(--bg-raised);
       border: 1px solid var(--border-strong);

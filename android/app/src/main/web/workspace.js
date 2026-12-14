@@ -100,9 +100,6 @@
 
     const prev = $('wsBodyPreview');
     const tab = wsTabs.find((t) => t.id === activeWsTab);
-    if (!tab || tab.kind !== 'htmlapp' || !mapOpen) {
-      if (typeof stopAppMirrorLoop === 'function') stopAppMirrorLoop();
-    }
     if (!tab || tab.toolId) {
       prev.classList.remove('active');
       if (activeWsTab === 'map') {
@@ -222,115 +219,94 @@
         chatInput.focus();
       };
     } else if (tab.kind === 'htmlapp') {
-      prev.innerHTML = `
-        <div class="ws-app-bar">
-          <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <button type="button" class="btn ${appMirrorLive ? 'amber' : 'cyan'}" style="padding:5px 10px;font-size:11.5px" id="btnWsAppLive">${esc(appMirrorLive ? tr('app_mirror_live_on') : tr('app_mirror_live_off'))}</button>
-            <button type="button" class="refresh-circle-btn" id="btnWsAppMirrorSnap" title="${esc(tr('refresh'))}" aria-label="${esc(tr('refresh'))}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-            </button>
-            <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px" id="btnWsAppBack">◀ Back</button>
-            <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+      if (tab.mode === 'live') {
+        const aspect = htmlAppAspectMode === 'fit' ? 'fit' : 'phone';
+        prev.innerHTML = `
+          <div class="ws-app-bar">
+            <div class="seg-toggle" role="radiogroup" style="min-width:155px">
+              <button type="button" class="seg-toggle-btn ${aspect === 'phone' ? 'active' : ''}" data-app-aspect="phone" aria-pressed="${aspect === 'phone' ? 'true' : 'false'}">${esc(tr('app_aspect_phone'))}</button>
+              <button type="button" class="seg-toggle-btn ${aspect === 'fit' ? 'active' : ''}" data-app-aspect="fit" aria-pressed="${aspect === 'fit' ? 'true' : 'false'}">${esc(tr('app_aspect_fit'))}</button>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button type="button" class="refresh-circle-btn" id="btnWsAppReload" title="${esc(tr('refresh'))}" aria-label="${esc(tr('refresh'))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              </button>
+              <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+              <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px" id="btnWsAppSendToPhone">📱 ${esc(tr('app_send_to_phone'))}</button>
+              <button type="button" class="btn outline" style="padding:5px 9px;font-size:11.5px;color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(tr('app_stop'))}</button>
+            </div>
           </div>
-          <button type="button" class="btn outline" style="padding:5px 10px;font-size:11.5px;color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(tr('app_stop_on_phone'))}</button>
-        </div>
-        <div class="ws-live-stage" id="wsAppMirrorStage">
-          <img id="wsAppMirrorImg" style="display:none;cursor:pointer" alt="${esc(tab.appTitle || 'Phone screen')}" />
-          <span class="muted" id="wsAppMirrorHint" style="font-size:12px;padding:16px;text-align:center;line-height:1.5">${esc(tr('app_mirror_capturing'))}</span>
-        </div>
-        <div class="ws-live-footer">
-          <span class="muted" style="font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tr('app_mirror_hint'))}</span>
-          <span class="muted" id="wsAppMirrorMeta" style="font-family:var(--font-mono);font-size:11px;flex-shrink:0"></span>
-        </div>
-      `;
-      if ($('btnWsAppLive')) $('btnWsAppLive').onclick = () => {
-        appMirrorLive = !appMirrorLive;
-        const b = $('btnWsAppLive');
-        if (b) {
-          b.textContent = appMirrorLive ? tr('app_mirror_live_on') : tr('app_mirror_live_off');
-          b.classList.toggle('amber', appMirrorLive);
-          b.classList.toggle('cyan', !appMirrorLive);
-        }
-        if (appMirrorLive) startAppMirrorLoop(0);
-        else stopAppMirrorLoop();
-      };
-      if ($('btnWsAppMirrorSnap')) $('btnWsAppMirrorSnap').onclick = () => {
-        captureAppMirrorFrame(true);
-      };
-      if ($('btnWsAppBack')) $('btnWsAppBack').onclick = async () => {
-        try {
-          await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_back', arguments: {} }) });
-        } catch (_) {}
-        setTimeout(() => captureAppMirrorFrame(false), 450);
-      };
-      if ($('btnWsAppSource')) $('btnWsAppSource').onclick = () => {
-        if (tab.appUrl && typeof openSharedSource === 'function') {
-          openSharedSource(tab.appUrl, `${tab.appId || 'app'}.html`);
-        }
-      };
-      if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
-        closeHtmlAppOverlay(true);
-      };
-      const img = $('wsAppMirrorImg');
-      const stage = $('wsAppMirrorStage');
-      if (img && stage) {
-        let downPt = null;
-        img.addEventListener('pointerdown', (ev) => {
-          const rect = img.getBoundingClientRect();
-          if (rect.width < 10 || rect.height < 10) return;
-          downPt = {
-            x: (ev.clientX - rect.left) / rect.width,
-            y: (ev.clientY - rect.top) / rect.height,
-            cx: ev.clientX,
-            cy: ev.clientY,
+          <div class="ws-app-stage ${aspect}">
+            <iframe id="wsHtmlAppFrame" class="ws-app-frame ${aspect}" allow="autoplay; microphone; camera"></iframe>
+          </div>
+        `;
+        const fr = $('wsHtmlAppFrame');
+        if (fr) fr.srcdoc = tab.srcdoc || '';
+        prev.querySelectorAll('[data-app-aspect]').forEach((b) => {
+          b.onclick = () => {
+            htmlAppAspectMode = b.dataset.appAspect === 'fit' ? 'fit' : 'phone';
+            renderWsActiveBody();
           };
         });
-        img.addEventListener('pointerup', async (ev) => {
-          if (!downPt) return;
-          const rect = img.getBoundingClientRect();
-          const srect = stage.getBoundingClientRect();
-          const upX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-          const upY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-          const dist = Math.hypot(ev.clientX - downPt.cx, ev.clientY - downPt.cy);
-          const dot = document.createElement('div');
-          dot.className = 'ws-live-tap-dot';
-          dot.style.left = `${ev.clientX - srect.left}px`;
-          dot.style.top = `${ev.clientY - srect.top}px`;
-          stage.appendChild(dot);
-          setTimeout(() => dot.remove(), 500);
-          const natW = img.naturalWidth || 1080;
-          const natH = img.naturalHeight || 2400;
-          const startPt = downPt;
-          downPt = null;
+        if ($('btnWsAppReload')) $('btnWsAppReload').onclick = async () => {
+          const btn = $('btnWsAppReload');
+          if (btn) { btn.disabled = true; btn.classList.add('spinning'); }
           try {
-            if (dist > 36) {
-              await api('/tool', {
-                method: 'POST',
-                body: JSON.stringify({
-                  name: 'screen_swipe',
-                  arguments: {
-                    x1: Math.round(startPt.x * natW), y1: Math.round(startPt.y * natH),
-                    x2: Math.round(upX * natW), y2: Math.round(upY * natH), duration_ms: 280,
-                  },
-                }),
-              });
-            } else {
-              await api('/tool', {
-                method: 'POST',
-                body: JSON.stringify({
-                  name: 'screen_tap',
-                  arguments: { x: Math.round(upX * natW), y: Math.round(upY * natH) },
-                }),
-              });
+            const fresh = await fetchHtmlAppSrcdoc({ url: tab.appUrl, updated_at_ms: Date.now() }, true);
+            if (fresh != null) {
+              tab.srcdoc = fresh;
+              if ($('wsHtmlAppFrame')) $('wsHtmlAppFrame').srcdoc = fresh;
             }
-          } catch (_) {}
-          setTimeout(() => captureAppMirrorFrame(false), 450);
-        });
+          } catch (_) {
+          } finally {
+            if ($('btnWsAppReload')) {
+              $('btnWsAppReload').disabled = false;
+              $('btnWsAppReload').classList.remove('spinning');
+            }
+          }
+        };
+        if ($('btnWsAppSource')) $('btnWsAppSource').onclick = () => {
+          if (tab.appUrl && typeof openSharedSource === 'function') {
+            openSharedSource(tab.appUrl, `${tab.appId || 'app'}.html`);
+          }
+        };
+        if ($('btnWsAppSendToPhone')) $('btnWsAppSendToPhone').onclick = () => {
+          launchHtmlApp(tab.appId, 'phone');
+        };
+        if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
+          closeHtmlAppOverlay(true);
+        };
+      } else {
+        const isPhoneHost = !tab.appHost || tab.appHost === 'phone';
+        const hostLabel = isPhoneHost ? tr('app_running_on_phone') : tr('app_running_on_other_browser');
+        prev.innerHTML = `
+          <div class="ws-app-standby" id="wsAppStandby">
+            <div class="ws-app-standby-icon">${isPhoneHost ? '📱' : '🖥️'}</div>
+            <div class="ws-app-standby-title">${esc(tab.appTitle || tab.appId)}</div>
+            <span class="pill ok">${esc(hostLabel)}</span>
+            <p class="muted ws-app-standby-desc">${esc(tr('app_exclusive_note'))}</p>
+            <div class="ws-app-standby-actions">
+              <button type="button" class="btn cyan" id="btnWsAppTakeover">▶ ${esc(tr('app_takeover_here'))}</button>
+              <button type="button" class="btn outline" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+              <button type="button" class="btn outline" style="color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(isPhoneHost ? tr('app_stop_on_phone') : tr('app_stop'))}</button>
+            </div>
+          </div>
+        `;
+        if ($('btnWsAppTakeover')) $('btnWsAppTakeover').onclick = async () => {
+          const btn = $('btnWsAppTakeover');
+          if (btn) btn.disabled = true;
+          try { await launchHtmlApp(tab.appId, getAppHostId()); } catch (_) {}
+          if (btn) btn.disabled = false;
+        };
+        if ($('btnWsAppSource')) $('btnWsAppSource').onclick = () => {
+          if (tab.appUrl && typeof openSharedSource === 'function') {
+            openSharedSource(tab.appUrl, `${tab.appId || 'app'}.html`);
+          }
+        };
+        if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
+          closeHtmlAppOverlay(true);
+        };
       }
-      const delay = tab.initialDelayMs || 0;
-      tab.initialDelayMs = 0;
-      if (appMirrorLive) startAppMirrorLoop(delay);
-      else captureAppMirrorFrame(false);
     } else if (tab.kind === 'port_preview') {
       const baseSrc = `/proxy/${tab.port}${tab.subPath || '/'}`;
       prev.innerHTML = `
@@ -456,9 +432,12 @@
     const idx = wsTabs.findIndex((t) => t.id === id);
     if (idx < 0) return;
     const removed = wsTabs[idx];
-    if (removed && removed.kind === 'htmlapp') {
-      if (typeof stopAppMirrorLoop === 'function') stopAppMirrorLoop();
-      if (!opts.fromServerSync && removed.appSig) {
+    if (removed && removed.kind === 'htmlapp' && !opts.fromServerSync) {
+      if (removed.mode === 'live' && typeof getAppHostId === 'function' && removed.appHost === getAppHostId()) {
+        activeAppSig = '';
+        activeAppOwnedByMe = false;
+        api('/ui/apps/hide', { method: 'POST', body: JSON.stringify({ host: removed.appHost }) }).catch(() => {});
+      } else if (removed.appSig) {
         dismissedDesktopAppSig = removed.appSig;
       }
     }

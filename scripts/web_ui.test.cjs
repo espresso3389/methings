@@ -944,13 +944,13 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   assert.equal(doc.getElementById('btnAppUpdInstall'), null);
 });
 
-test('HTML apps mirror phone screen in remote browsers (no duplicate execution) and run immersive fullscreen on Android', async t => {
-  // 1. Remote desktop browser: mirrors phone screen in right pane (NEVER runs duplicate HTML iframe!)
+test('HTML apps enforce exclusive single-host execution between phone and remote browser with proxy rewrite', async t => {
+  // 1. Remote desktop browser: shows standby when phone owns host, and runs exclusively when claimed
   const desktopCalls = [];
   const desktopState = {
-    status: { active_session_id: 'ha1', running: false, app_version: '2.0.0-alpha249' },
+    status: { active_session_id: 'ha1', running: false, app_version: '2.0.0-alpha250' },
     permissions: {},
-    active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, updated_at_ms: 100, show_seq: 1 },
+    active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, host: 'phone', updated_at_ms: 100, show_seq: 1 },
     termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
   };
   let desktopPoll = null;
@@ -970,8 +970,21 @@ test('HTML apps mirror phone screen in remote browsers (no duplicate execution) 
         if (url === '/ui/state') return { ok: true, json: async () => structuredClone(desktopState) };
         if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'ha1', entries: [] }) };
         if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'ha1', title: 'HA', active: true }] }) };
-        if (url === '/tool' && body && body.name === 'screen_capture') {
-          return { ok: true, json: async () => ({ ok: true, image_base64_jpeg: 'AAAA' }) };
+        if (url === '/ui/apps/show') {
+          desktopState.active_app = {
+            id: body.id,
+            title: 'Robot Face',
+            url: '/apps/' + body.id,
+            fullscreen: true,
+            host: body.host || 'phone',
+            updated_at_ms: 100,
+            show_seq: (desktopState.active_app?.show_seq || 1) + 1,
+          };
+          return { ok: true, json: async () => ({ ok: true, active_app: structuredClone(desktopState.active_app) }) };
+        }
+        if (url === '/ui/apps/hide') {
+          desktopState.active_app = null;
+          return { ok: true, json: async () => ({ ok: true, hidden: true }) };
         }
         if (url.startsWith('/apps/face')) return { ok: true, text: async () => '<html><head></head><body><h1>Face</h1></body></html>' };
         return { ok: true, json: async () => ({ ok: true }) };
@@ -985,51 +998,62 @@ test('HTML apps mirror phone screen in remote browsers (no duplicate execution) 
 
   const dDoc = dDom.window.document;
   assert.equal(dDoc.getElementById('appOverlay').style.display, 'none', 'desktop must not hijack full screen');
-  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null, 'remote browser must NOT run duplicate HTML app iframe');
-  assert.ok(!desktopCalls.some((c) => c.url.startsWith('/apps/face')), 'remote browser must not fetch HTML app source for duplicate execution');
-  const mirrorImg = dDoc.getElementById('wsAppMirrorImg');
-  assert.ok(mirrorImg, 'remote browser should open phone screen mirror in right pane');
-  assert.equal(mirrorImg.style.display, 'block');
-  assert.match(mirrorImg.src, /^data:image\/jpeg;base64,AAAA$/);
-  assert.ok(desktopCalls.some((c) => c.url === '/tool' && c.body?.name === 'screen_capture'));
+  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null, 'remote browser must NOT run duplicate HTML app while phone owns host');
+  assert.ok(!desktopCalls.some((c) => c.url.startsWith('/apps/face')), 'must not fetch HTML source in standby');
+  assert.ok(dDoc.getElementById('wsAppStandby'), 'standby card should appear when phone owns host');
 
-  // Clicking Back button sends screen_back
-  dDoc.getElementById('btnWsAppBack').click();
-  await tick();
-  assert.ok(desktopCalls.some((c) => c.url === '/tool' && c.body?.name === 'screen_back'));
-
-  // Closing the right-pane tab dismisses PC mirror locally WITHOUT stopping the phone app
+  // Closing the standby tab dismisses locally WITHOUT stopping the phone app
   dDoc.querySelector('[data-wsx="htmlapp:face"]').click();
   await tick();
-  assert.equal(dDoc.getElementById('wsAppMirrorImg'), null);
-  assert.ok(!desktopCalls.some((c) => c.url === '/ui/apps/hide'), 'tab close should keep app running on phone');
+  assert.equal(dDoc.getElementById('wsAppStandby'), null);
+  assert.ok(!desktopCalls.some((c) => c.url === '/ui/apps/hide'), 'closing standby tab must keep phone app running');
 
-  // Next poll with the same show_seq does NOT reopen the dismissed mirror tab
+  // Same show_seq stays dismissed
   desktopPoll();
   await tick();
   await tick();
-  assert.equal(dDoc.getElementById('wsAppMirrorImg'), null, 'same show_seq must stay dismissed');
+  assert.equal(dDoc.getElementById('wsAppStandby'), null, 'same show_seq must stay dismissed');
 
-  // Re-opening via new show_seq reopens mirror tab, and clicking "Stop on phone" posts /ui/apps/hide
+  // New show_seq reopens standby; clicking Takeover claims exclusive web:<id> host & mounts live iframe with /proxy rewrite
   desktopState.active_app.show_seq = 2;
   desktopPoll();
   await tick();
   await tick();
   await tick();
-  assert.ok(dDoc.getElementById('btnWsAppStopPhone'));
-  dDoc.getElementById('btnWsAppStopPhone').click();
+  assert.ok(dDoc.getElementById('btnWsAppTakeover'));
+  dDoc.getElementById('btnWsAppTakeover').click();
   await tick();
-  assert.ok(desktopCalls.some((c) => c.url === '/ui/apps/hide' && c.method === 'POST'));
+  await tick();
+  await tick();
+  const showCall = desktopCalls.find((c) => c.url === '/ui/apps/show');
+  assert.ok(showCall && /^web:/.test(showCall.body?.host), 'takeover must claim a web:<id> exclusive host');
+  const frame = dDoc.getElementById('wsHtmlAppFrame');
+  assert.ok(frame, 'PC browser should now mount live HTML app iframe exclusively');
+  assert.ok(frame.classList.contains('phone'), 'default aspect should be phone 9:19.5');
+  assert.match(frame.srcdoc, /\/proxy\//, 'remote srcdoc must include local VM /proxy/<port> rewrite');
 
-  // 2. Android WebView mobile viewport: true immersive fullscreen, no permanent X button, Back exits cleanly
+  // Toggle aspect ratio to Fit
+  dDoc.querySelector('[data-app-aspect="fit"]').click();
+  await tick();
+  assert.ok(dDoc.getElementById('wsHtmlAppFrame').classList.contains('fit'));
+
+  // Closing the live PC tab releases exclusive host cleanly via /ui/apps/hide { host }
+  dDoc.querySelector('[data-wsx="htmlapp:face"]').click();
+  await tick();
+  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null);
+  const hideCall = desktopCalls.find((c) => c.url === '/ui/apps/hide');
+  assert.ok(hideCall && hideCall.body?.host === showCall.body.host, 'closing live PC tab must release its own host lease');
+
+  // 2. Android WebView: runs immersive fullscreen when host === 'phone', and yields immediately when PC claims host
   const mobileCalls = [];
   const immersiveHistory = [];
   const mobileState = {
-    status: { active_session_id: 'ha2', running: false, app_version: '2.0.0-alpha247' },
+    status: { active_session_id: 'ha2', running: false, app_version: '2.0.0-alpha250' },
     permissions: {},
-    active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, updated_at_ms: 200, show_seq: 10 },
+    active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, host: 'phone', updated_at_ms: 200, show_seq: 10 },
     termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
   };
+  let mobilePoll = null;
   const mDom = new JSDOM(page, {
     url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
     beforeParse(w) {
@@ -1037,7 +1061,7 @@ test('HTML apps mirror phone screen in remote browsers (no duplicate execution) 
       w.MethingsBridge = {
         setImmersiveFullscreen(en) { immersiveHistory.push(!!en); },
       };
-      w.setInterval = () => {};
+      w.setInterval = (fn) => { mobilePoll = fn; return 1; };
       w.matchMedia = () => ({ matches: false, addEventListener() {} });
       w.fetch = async (url, opts) => {
         mobileCalls.push({ url, method: opts?.method || 'GET' });
@@ -1059,11 +1083,28 @@ test('HTML apps mirror phone screen in remote browsers (no duplicate execution) 
   assert.equal(mDoc.getElementById('appOverlayClose').style.display, 'none', 'Android WebView must not show permanent X button');
   assert.deepEqual(immersiveHistory, [true]);
 
-  // System Back swipe exits fullscreen & restores system bars
+  // PC claims host -> Android WebView yields immediately WITHOUT posting /ui/apps/hide
+  mobileState.active_app.host = 'web:remote1';
+  mobileState.active_app.show_seq = 11;
+  mobilePoll();
+  await tick();
+  await tick();
+  assert.equal(mDoc.getElementById('appOverlay').style.display, 'none', 'phone must close overlay when PC takes over host');
+  assert.deepEqual(immersiveHistory, [true, false]);
+  assert.ok(!mobileCalls.some((c) => c.url === '/ui/apps/hide'), 'yielding host to PC must not hide PC app');
+
+  // Phone takes host back -> opens again; Back swipe exits fullscreen & posts /ui/apps/hide
+  mobileState.active_app.host = 'phone';
+  mobileState.active_app.show_seq = 12;
+  mobilePoll();
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(mDoc.getElementById('appOverlay').style.display, 'block');
   assert.equal(mDom.window.__handleAndroidBack(), true);
   await tick();
   assert.equal(mDoc.getElementById('appOverlay').style.display, 'none');
-  assert.deepEqual(immersiveHistory, [true, false]);
+  assert.deepEqual(immersiveHistory, [true, false, true, false]);
   assert.ok(mobileCalls.some((c) => c.url === '/ui/apps/hide' && c.method === 'POST'));
 });
 

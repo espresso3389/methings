@@ -144,7 +144,12 @@
       loadPrograms(true);
     });
     wrap.querySelectorAll('[data-ashow]').forEach((b) => b.onclick = async () => {
-      await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: b.dataset.ashow, fullscreen: true }) });
+      if (typeof launchHtmlApp === 'function') {
+        if (!bridge() && typeof switchTab === 'function') switchTab('agent');
+        await launchHtmlApp(b.dataset.ashow);
+      } else {
+        await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: b.dataset.ashow, fullscreen: true }) });
+      }
       pollOnce();
     });
     wrap.querySelectorAll('[data-asrc]').forEach((b) => b.onclick = () => {

@@ -276,19 +276,23 @@
       }
       const ac = parseAppCard(e);
       if (ac) {
-        const openLbl = currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen';
+        const openLbl = bridge()
+          ? (currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen')
+          : (currentLang() === 'ja' ? '開く' : 'Open');
         const srcLbl = tr('app_view_source');
         const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
         return card(`
-          <div class="file-card">
-            <span class="file-card-icon">🖥️</span>
-            <div class="file-card-info">
-              <div class="file-card-name">${esc(ac.title || ac.id)}</div>
-              <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
+          <div class="file-card app-card">
+            <div class="app-card-head">
+              <span class="file-card-icon">🖥️</span>
+              <div class="file-card-info">
+                <div class="file-card-name">${esc(ac.title || ac.id)}</div>
+                <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
+              </div>
             </div>
-            <div style="display:inline-flex;gap:6px;flex-shrink:0">
-              <button class="btn outline" style="padding:6px 10px;font-size:12px" data-view-app-src="${esc(ac.id)}" data-view-app-title="${esc(ac.title || ac.id)}">${esc(srcLbl)}</button>
-              <button class="btn cyan" style="padding:6px 12px;font-size:12px" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
+            <div class="app-card-actions">
+              <button class="btn outline" data-view-app-src="${esc(ac.id)}" data-view-app-title="${esc(ac.title || ac.id)}">${esc(srcLbl)}</button>
+              <button class="btn cyan" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
             </div>
           </div>
         `);
@@ -426,8 +430,12 @@
         if (!appId) return;
         btn.disabled = true;
         try {
-          const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true }) });
-          if (r && r.active_app) openHtmlAppOverlay(r.active_app, { force: true });
+          if (typeof launchHtmlApp === 'function') {
+            await launchHtmlApp(appId);
+          } else {
+            const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true, host: getAppHostId() }) });
+            if (r && r.active_app) openHtmlAppOverlay(r.active_app, { force: true });
+          }
         } catch (_) {}
         btn.disabled = false;
       };

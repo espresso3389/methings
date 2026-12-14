@@ -82,7 +82,8 @@ class DebugBridgeServer(
 
     private fun setActiveWebApp(next: JSONObject?) {
         activeWebApp = next
-        val title = next?.optString("title", "")?.ifBlank { next.optString("id", "") }
+        val isPhoneHost = next != null && next.optString("host", "phone").ifBlank { "phone" } == "phone"
+        val title = if (isPhoneHost) next?.optString("title", "")?.ifBlank { next.optString("id", "") } else null
         runCatching { onActiveWebAppChanged?.invoke(title) }
     }
 
@@ -92,6 +93,10 @@ class DebugBridgeServer(
     private fun webAppsDir(): File = File(app.filesDir, "web_apps").apply { mkdirs() }
     private fun sanitizeAppId(raw: String): String =
         raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").take(48).ifBlank { "app_${System.currentTimeMillis() % 100000}" }
+    private fun sanitizeAppHost(raw: String): String {
+        val clean = raw.trim().replace(Regex("[^a-zA-Z0-9_:-]"), "").take(64)
+        return if (clean == "phone" || clean.startsWith("web:")) clean else "phone"
+    }
 
     init {
         app.remoteRelayController.localAuthTokenProvider = { accessToken }
@@ -1681,11 +1686,13 @@ class DebugBridgeServer(
                         404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
                     } else {
                         val meta = readWebAppMeta(safeId, f)
+                        val host = sanitizeAppHost(req.optString("host", "phone"))
                         val active = JSONObject().apply {
                             put("id", safeId)
                             put("title", meta.optString("title", safeId))
                             put("url", "/apps/$safeId")
                             put("fullscreen", req.optBoolean("fullscreen", true))
+                            put("host", host)
                             put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
                             put("show_seq", System.currentTimeMillis())
                         }
@@ -1695,8 +1702,12 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/ui/apps/hide" -> {
-                    setActiveWebApp(null)
-                    200 to JSONObject().put("ok", true).toString()
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val reqHost = req.optString("host", "").trim()
+                    val curHost = activeWebApp?.optString("host", "phone")?.ifBlank { "phone" }
+                    val didHide = reqHost.isBlank() || curHost == null || curHost == reqHost
+                    if (didHide) setActiveWebApp(null)
+                    200 to JSONObject().put("ok", true).put("hidden", didHide).toString()
                 }
 
                 method == "POST" && path == "/ui/prefs" -> {
@@ -2722,12 +2733,19 @@ class DebugBridgeServer(
                     val show = args.optBoolean("show", true)
                     val fullscreen = args.optBoolean("fullscreen", true)
                     if (show) {
+                        val prev = activeWebApp
+                        val host = if (prev != null && prev.optString("id") == safeId) {
+                            sanitizeAppHost(prev.optString("host", "phone"))
+                        } else {
+                            sanitizeAppHost(args.optString("host", "phone"))
+                        }
                         setActiveWebApp(
                             JSONObject().apply {
                                 put("id", safeId)
                                 put("title", title)
                                 put("url", "/apps/$safeId")
                                 put("fullscreen", fullscreen)
+                                put("host", host)
                                 put("updated_at_ms", now)
                                 put("show_seq", now)
                             }
@@ -2755,12 +2773,21 @@ class DebugBridgeServer(
                     val title = meta.optString("title", safeId)
                     val fullscreen = args.optBoolean("fullscreen", true)
                     val now = System.currentTimeMillis()
+                    val prev = activeWebApp
+                    val host = if (args.has("host")) {
+                        sanitizeAppHost(args.optString("host", "phone"))
+                    } else if (prev != null && prev.optString("id") == safeId) {
+                        sanitizeAppHost(prev.optString("host", "phone"))
+                    } else {
+                        "phone"
+                    }
                     setActiveWebApp(
                         JSONObject().apply {
                             put("id", safeId)
                             put("title", title)
                             put("url", "/apps/$safeId")
                             put("fullscreen", fullscreen)
+                            put("host", host)
                             put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
                             put("show_seq", now)
                         }
