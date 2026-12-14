@@ -252,7 +252,7 @@
           const btn = $('btnWsAppReload');
           if (btn) { btn.disabled = true; btn.classList.add('spinning'); }
           try {
-            const fresh = await fetchHtmlAppSrcdoc({ url: tab.appUrl, updated_at_ms: Date.now() }, true);
+            const fresh = await fetchHtmlAppSrcdoc({ url: tab.appUrl, updated_at_ms: Date.now() }, true, tab.peerBase || '');
             if (fresh != null) {
               tab.srcdoc = fresh;
               if ($('wsHtmlAppFrame')) $('wsHtmlAppFrame').srcdoc = fresh;
@@ -270,8 +270,18 @@
             openSharedSource(tab.appUrl, `${tab.appId || 'app'}.html`);
           }
         };
-        if ($('btnWsAppSendToPhone')) $('btnWsAppSendToPhone').onclick = () => {
-          launchHtmlApp(tab.appId, 'phone');
+        if ($('btnWsAppSendToPhone')) $('btnWsAppSendToPhone').onclick = async () => {
+          if (tab.peerBase) {
+            try {
+              await api(`${tab.peerBase}/ui/apps/show`, {
+                method: 'POST',
+                body: JSON.stringify({ id: tab.appId, fullscreen: true, host: 'phone' }),
+              });
+            } catch (_) {}
+            closeHtmlAppOverlay(false);
+          } else {
+            launchHtmlApp(tab.appId, 'phone');
+          }
         };
         if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
           closeHtmlAppOverlay(true);
@@ -433,7 +443,12 @@
     if (idx < 0) return;
     const removed = wsTabs[idx];
     if (removed && removed.kind === 'htmlapp' && !opts.fromServerSync) {
-      if (removed.mode === 'live' && typeof getAppHostId === 'function' && removed.appHost === getAppHostId()) {
+      if (removed.mode === 'live' && removed.peerBase) {
+        activePeerAppContext = null;
+        activeAppSig = '';
+        activeAppOwnedByMe = false;
+        api(`${removed.peerBase}/ui/apps/hide`, { method: 'POST', body: JSON.stringify({ host: removed.appHost }) }).catch(() => {});
+      } else if (removed.mode === 'live' && typeof getAppHostId === 'function' && removed.appHost === getAppHostId()) {
         activeAppSig = '';
         activeAppOwnedByMe = false;
         api('/ui/apps/hide', { method: 'POST', body: JSON.stringify({ host: removed.appHost }) }).catch(() => {});

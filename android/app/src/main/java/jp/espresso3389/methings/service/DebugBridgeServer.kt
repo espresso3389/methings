@@ -1739,9 +1739,12 @@ class DebugBridgeServer(
                     val st = buildStatusJson()
                     val t = app.termuxBootstrap.status.value
                     val bat = buildBatteryJson()
+                    val net = buildNetworkJson()
+                    val adb = app.toolRegistry.localAdbController.getStatusJson()
                     val selCli = t.selectedCli.id
                     val selModel = t.selectedModels[t.selectedCli].orEmpty()
-                    val agentReady = (t.linuxReady || t.baseUbuntuReady) && t.authenticatedClis.isNotEmpty() ||
+                    val linuxReady = t.linuxReady || t.baseUbuntuReady
+                    val agentReady = (linuxReady && t.authenticatedClis.isNotEmpty()) ||
                         app.settingsStore.settings.value.apiKey.isNotBlank()
                     val out = JSONObject().apply {
                         put("ok", true)
@@ -1756,6 +1759,11 @@ class DebugBridgeServer(
                         put("selected_cli", selCli)
                         put("selected_model", selModel)
                         put("agent_ready", agentReady)
+                        put("backend", t.backend.id)
+                        put("linux_ready", linuxReady)
+                        put("adb_ready", adb.optBoolean("ready", false))
+                        put("network_connected", net.optBoolean("connected", false))
+                        put("network_transport", net.optString("transport", ""))
                         if (bat.has("level_pct")) put("battery_pct", bat.optInt("level_pct"))
                         if (bat.has("charging")) put("charging", bat.optBoolean("charging"))
                     }

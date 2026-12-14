@@ -438,13 +438,11 @@
       btn.onclick = async () => {
         const appId = btn.dataset.launchApp;
         if (!appId) return;
+        const appTitle = btn.closest('.app-card')?.querySelector('.file-card-name')?.textContent?.trim() || appId;
         btn.disabled = true;
         try {
-          if (activeRemotePeer) {
-            await api(`${peerApiPrefix()}/ui/apps/show`, {
-              method: 'POST',
-              body: JSON.stringify({ id: appId, fullscreen: true, host: 'phone' }),
-            });
+          if (activeRemotePeer && typeof launchRemotePeerHtmlApp === 'function') {
+            await launchRemotePeerHtmlApp(activeRemotePeer, appId, appTitle);
           } else if (typeof launchHtmlApp === 'function') {
             await launchHtmlApp(appId);
           } else {

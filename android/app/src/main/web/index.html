@@ -671,22 +671,32 @@
       z-index: 20;
     }
     .main-top-strip.is-remote {
-      background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), transparent 65%);
-      border-bottom: 1px solid rgba(56, 189, 248, 0.32);
+      background: #261c0d;
+      border-bottom: 1px solid rgba(245, 158, 11, 0.38);
+    }
+    body[data-theme="light"] .main-top-strip.is-remote {
+      background: #fff6e5;
+      border-bottom: 1px solid #fcd34d;
     }
     .remote-peer-pill {
       display: none;
       align-items: center;
-      gap: 4px;
+      gap: 5px;
       padding: 2px 9px;
       border-radius: 999px;
-      background: rgba(56, 189, 248, 0.15);
-      border: 1px solid rgba(56, 189, 248, 0.38);
-      color: var(--cyan);
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+      color: #fbbf24;
       font-size: 11.5px;
       font-weight: 700;
       flex-shrink: 0;
       white-space: nowrap;
+    }
+    .remote-peer-pill svg { width: 13px; height: 13px; flex-shrink: 0; }
+    body[data-theme="light"] .remote-peer-pill {
+      background: rgba(217, 119, 6, 0.12);
+      border-color: rgba(217, 119, 6, 0.38);
+      color: #b45309;
     }
     .main-top-strip.is-remote .remote-peer-pill { display: inline-flex; }
     .btn-exit-remote {
@@ -703,25 +713,11 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
-    .btn-exit-remote:hover { border-color: var(--cyan); color: var(--cyan); }
+    .btn-exit-remote:hover { border-color: var(--amber); color: var(--amber); }
     .main-top-strip.is-remote .btn-exit-remote { display: inline-flex; align-items: center; }
-    .remote-subbar {
-      display: none;
-      flex-shrink: 0;
-      padding: 5px 14px;
-      background: rgba(56, 189, 248, 0.09);
-      border-bottom: 1px solid rgba(56, 189, 248, 0.24);
-      font-size: 11px;
-      color: var(--ink-muted);
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .remote-subbar.visible { display: flex; }
-    .remote-subbar strong { color: var(--ink); }
     .composer-box.is-remote {
-      border-color: rgba(56, 189, 248, 0.45);
-      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.14);
+      border-color: rgba(245, 158, 11, 0.48);
+      box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.14);
     }
     .chat-title-btn {
       border: 0;
@@ -3551,7 +3547,7 @@
           </button>
         </div>
         <div class="main-top-right">
-          <button type="button" class="btn-exit-remote" id="btnExitRemoteChat" data-i18n="peer_back_local">Back to this device</button>
+          <button type="button" class="btn-exit-remote" id="btnExitRemoteChat" data-i18n="peer_back_local">Back to original device</button>
           <button class="icon-btn update-badge-btn" id="btnTopUpdate" style="display:none" title="Updates available">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
             <span class="update-count-dot" id="topUpdateCount">1</span>
@@ -3578,7 +3574,6 @@
           </button>
         </div>
       </header>
-      <div class="remote-subbar" id="remoteChatSubbar"></div>
   <main class="pages">
     <!-- TAB 0: AGENT CHAT -->
     <section class="page active" id="page-agent">

@@ -124,11 +124,13 @@
         }
       }
 
-      // Sync fullscreen interactive HTML app overlay with server state
-      if (st.active_app && st.active_app.id && st.active_app.url) {
-        openHtmlAppOverlay(st.active_app);
-      } else if (activeAppSig) {
-        closeHtmlAppOverlay(false);
+      // Sync fullscreen interactive HTML app overlay with server state (skip if currently displaying a remote peer's HTML app)
+      if (!activePeerAppContext) {
+        if (st.active_app && st.active_app.id && st.active_app.url) {
+          openHtmlAppOverlay(st.active_app);
+        } else if (activeAppSig) {
+          closeHtmlAppOverlay(false);
+        }
       }
 
       // TopBar status + active agent icon + prominent Thinking bar + Setup Gate
@@ -201,45 +203,49 @@
           }
         } catch (_) {}
       }
-      const authedList = st.termux.authenticated_clis || [];
-      const effCliId = st.termux.selected_cli;
-      const cliObj = CLIS.find((c) => c.id === effCliId) || CLIS[0];
-      const model = st.termux.selected_models?.[effCliId] || tr('default_model');
-      const label = $('composerModel');
-      const fullTitle = cliObj.short + ' · ' + model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
-      label.textContent = model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
-      label.title = fullTitle;
-      $('btnAgentPicker').title = fullTitle;
-      label.hidden = !agentReady;
-      $('activeAgentIcon').src = cliObj.icon;
-      $('btnAgentPicker').style.display = agentReady ? '' : 'none';
+      const rpActive = !!(typeof activeRemotePeer !== 'undefined' && activeRemotePeer);
+      if (!rpActive) {
+        const authedList = st.termux.authenticated_clis || [];
+        const effCliId = st.termux.selected_cli;
+        const cliObj = CLIS.find((c) => c.id === effCliId) || CLIS[0];
+        const model = st.termux.selected_models?.[effCliId] || tr('default_model');
+        const label = $('composerModel');
+        const fullTitle = cliObj.short + ' · ' + model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+        label.textContent = model + (authedList.includes(effCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+        label.title = fullTitle;
+        $('btnAgentPicker').title = fullTitle;
+        label.hidden = !agentReady;
+        $('activeAgentIcon').src = cliObj.icon;
+        $('btnAgentPicker').style.display = agentReady ? '' : 'none';
 
-      // Gate composer when no External CLI harness / built-in LLM (or paired me.me peer) is ready
-      const composerOk = typeof canUseComposer === 'function' ? canUseComposer(st) : agentReady;
-      const ci = $('chatInput');
-      ci.disabled = !composerOk;
-      ci.placeholder = composerOk ? tr('chat_placeholder') : tr('setup_required_ph');
-      $('btnSend').disabled = !composerOk || sending;
-      $('btnAttach').disabled = !composerOk;
-      $('btnMentionAt').disabled = !composerOk;
+        // Gate composer when no External CLI harness / built-in LLM (or paired me.me peer) is ready
+        const composerOk = typeof canUseComposer === 'function' ? canUseComposer(st) : agentReady;
+        const ci = $('chatInput');
+        const wantPh = composerOk ? tr('chat_placeholder') : tr('setup_required_ph');
+        ci.disabled = !composerOk;
+        if (ci.placeholder !== wantPh) ci.placeholder = wantPh;
+        $('btnSend').disabled = !composerOk || sending;
+        $('btnAttach').disabled = !composerOk;
+        $('btnMentionAt').disabled = !composerOk;
 
-      if (running) {
-        if (!runStartedAt) runStartedAt = Date.now();
-        const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
-        $('thinkingBar').classList.add('visible');
-        $('thinkingIcon').src = cliObj.icon;
-        $('thinkingText').textContent = st.status.status_text || tr('cli_thinking', { cli: cliObj.short });
-        $('thinkingElapsed').textContent = `${elapsed}s`;
-      } else {
-        runStartedAt = 0;
-        $('thinkingBar').classList.remove('visible');
+        if (running) {
+          if (!runStartedAt) runStartedAt = Date.now();
+          const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
+          $('thinkingBar').classList.add('visible');
+          $('thinkingIcon').src = cliObj.icon;
+          $('thinkingText').textContent = st.status.status_text || tr('cli_thinking', { cli: cliObj.short });
+          $('thinkingElapsed').textContent = `${elapsed}s`;
+        } else {
+          runStartedAt = 0;
+          $('thinkingBar').classList.remove('visible');
+        }
+
+        // Separate Stop button when running, keeping Send usable for instant mid-run interrupt!
+        $('btnStop').classList.toggle('visible', running);
+        const sendBtn = $('btnSend');
+        sendBtn.classList.remove('stop');
+        sendBtn.title = running ? tr('send_interrupt_title') : tr('send_title');
       }
-
-      // Separate Stop button when running, keeping Send usable for instant mid-run interrupt!
-      $('btnStop').classList.toggle('visible', running);
-      const sendBtn = $('btnSend');
-      sendBtn.classList.remove('stop');
-      sendBtn.title = running ? tr('send_interrupt_title') : tr('send_title');
 
       // Settings badge
       const p = st.permissions;
@@ -272,6 +278,15 @@
       // If viewing a remote me.me peer's chat, poll its chat_state & entries via /peer/<id>/...
       const rp = activeRemotePeer;
       if (rp && activeTab === 'agent') {
+        const ci = $('chatInput');
+        const wantRemotePh = tr('peer_chat_ph', { name: rp.name, handle: rp.handle || rp.id });
+        ci.disabled = false;
+        if (ci.placeholder !== wantRemotePh) ci.placeholder = wantRemotePh;
+        $('btnSend').disabled = sending;
+        $('btnAttach').disabled = false;
+        $('btnMentionAt').disabled = false;
+        $('btnAgentPicker').style.display = 'none';
+        if ($('composerModel')) $('composerModel').hidden = true;
         const pBase = `/peer/${encodeURIComponent(rp.id)}`;
         try {
           const rState = await api(`${pBase}/peer/chat_state`);
@@ -296,12 +311,7 @@
               }
             }
             const rRunning = !!rState.running;
-            const rCliObj = CLIS.find((c) => c.id === rState.selected_cli) || cliObj;
-            ci.disabled = false;
-            ci.placeholder = tr('peer_chat_ph', { name: rp.name, handle: rp.handle || rp.id });
-            $('btnSend').disabled = sending;
-            $('btnAttach').disabled = false;
-            $('btnMentionAt').disabled = false;
+            const rCliObj = CLIS.find((c) => c.id === rState.selected_cli) || CLIS[0];
             if (rRunning) {
               if (!runStartedAt) runStartedAt = Date.now();
               const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);

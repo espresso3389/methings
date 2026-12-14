@@ -25,34 +25,32 @@
   }
 
   function syncRemoteChromeUi() {
-    const isRemote = !!activeRemotePeer;
+    const isRemote = !!(activeRemotePeer && activeTab === 'agent');
     const strip = $('mainTopStrip');
     const pill = $('remotePeerPill');
-    const sub = $('remoteChatSubbar');
     const compBox = $('composerBox');
-    if (strip) strip.classList.toggle('is-remote', isRemote && activeTab === 'agent');
+    if (strip) strip.classList.toggle('is-remote', isRemote);
     if (pill) {
-      pill.textContent = isRemote ? `📡 ${activeRemotePeer.name || activeRemotePeer.handle || activeRemotePeer.id}` : '';
-    }
-    if (compBox) compBox.classList.toggle('is-remote', isRemote);
-    if (sub) {
-      if (isRemote && activeTab === 'agent') {
-        const rs = remotePeerState || {};
-        const handle = activeRemotePeer.handle || activeRemotePeer.id;
-        const viaLabel = activeRemotePeer.via === 'lan' ? 'LAN' : 'Mesh';
-        const cliObj = CLIS.find((c) => c.id === rs.selected_cli);
-        const cliLabel = cliObj ? cliObj.short : (rs.selected_cli || '');
-        const scopeLabel = activeRemotePeer.scope === 'full' ? 'Full' : 'Safe';
-        const infoParts = [viaLabel, cliLabel, scopeLabel].filter(Boolean).join(' · ');
-        const batHtml = typeof rs.battery_pct === 'number'
-          ? `<span>🔋 ${rs.battery_pct}%${rs.charging ? '+' : ''}</span>`
-          : '';
-        sub.innerHTML = `<span>${esc(tr('peer_connected_sub', { handle, info: infoParts }))}</span>${batHtml}`;
-        sub.classList.add('visible');
+      if (isRemote) {
+        const pname = activeRemotePeer.name || activeRemotePeer.handle || activeRemotePeer.id;
+        pill.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg><span>${esc(pname)}</span>`;
       } else {
-        sub.classList.remove('visible');
+        pill.innerHTML = '';
       }
     }
+    if (compBox) compBox.classList.toggle('is-remote', !!activeRemotePeer);
+    const ci = $('chatInput');
+    if (ci && activeRemotePeer) {
+      const wantPh = tr('peer_chat_ph', { name: activeRemotePeer.name, handle: activeRemotePeer.handle || activeRemotePeer.id });
+      ci.disabled = false;
+      if (ci.placeholder !== wantPh) ci.placeholder = wantPh;
+    }
+    if (uiState) {
+      lastDrawerInfoSig = '';
+      syncDrawerInfo(uiState);
+    }
+    const topUpd = $('btnTopUpdate');
+    if (topUpd && isRemote) topUpd.style.display = 'none';
   }
 
   async function fetchPeerSessions(peerId, force = false) {
@@ -585,6 +583,105 @@
   function syncDrawerInfo(st) {
     if (!st || !st.status) return;
     syncDrawerFooterControls();
+
+    // When actively chatting with a remote me.me peer, switch the right-side status cluster
+    // and floating status popover to show THAT remote device's status in the exact same style!
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && activeTab === 'agent')
+      ? activeRemotePeer
+      : null;
+    if (rp) {
+      const rs = remotePeerState || {};
+      const rRunning = !!rs.running;
+      const rReady = rs.ok ? !!rs.agent_ready : true;
+      const rBatPct = typeof rs.battery_pct === 'number' ? rs.battery_pct : null;
+      const rCharging = !!rs.charging;
+      const rNetConn = typeof rs.network_connected === 'boolean' ? rs.network_connected : null;
+      const rNetTr = rs.network_transport || '';
+      const rLinux = typeof rs.linux_ready === 'boolean' ? rs.linux_ready : null;
+      const rAdb = typeof rs.adb_ready === 'boolean' ? rs.adb_ready : null;
+      const rCliObj = CLIS.find((c) => c.id === rs.selected_cli);
+      const rCliStr = rCliObj ? (rCliObj.short + (rs.selected_model ? ' · ' + rs.selected_model : '')) : (rs.selected_cli || '');
+      const viaLbl = rp.via === 'lan' ? 'LAN' : 'Mesh';
+      const scopeLbl = rp.scope === 'full' ? 'Full' : 'Safe';
+      const rSig = JSON.stringify(['remote', rp.id, rp.name, rp.handle, viaLbl, scopeLbl, rRunning, rReady, rs.status_text, rs.app_version, rBatPct, rCharging, rNetConn, rNetTr, rLinux, rs.backend, rAdb, rCliStr, currentLang()]);
+      if (rSig === lastDrawerInfoSig) return;
+      lastDrawerInfoSig = rSig;
+
+      const devNameEl = $('drawerDevName');
+      if (devNameEl) devNameEl.textContent = rp.name || rp.handle || rp.id;
+      const devVerEl = $('drawerDevVer');
+      if (devVerEl) {
+        const verParts = [];
+        if (rp.handle) verParts.push('@' + rp.handle);
+        if (rs.app_version) verParts.push('v' + rs.app_version);
+        devVerEl.textContent = verParts.join(' · ');
+      }
+      const dot = $('drawerStatusDot');
+      if (dot) {
+        dot.classList.toggle('busy', rRunning);
+        dot.style.background = (!rRunning && !rReady) ? 'var(--amber)' : '';
+      }
+      const pill = $('drawerStatePill');
+      if (pill) {
+        pill.style.display = 'inline-flex';
+        pill.className = 'pill ' + (rRunning ? 'info' : (rReady ? 'ok' : 'warn'));
+        pill.textContent = rRunning ? (rs.status_text || tr('running_dots')) : (rReady ? tr('ready_label') : tr('setup_needed'));
+      }
+      const stopBtn = $('btnDrawerStop');
+      if (stopBtn) stopBtn.style.display = rRunning ? 'inline-flex' : 'none';
+      const topUpd = $('btnTopUpdate');
+      if (topUpd) topUpd.style.display = 'none';
+      const updBar = $('btnDrawerUpdates');
+      if (updBar) updBar.style.display = 'none';
+
+      const chips = [];
+      const icons = [];
+      const makeRow = (cls, label, val) =>
+        `<div class="drawer-chip ${cls}"><span class="drawer-chip-left"><span class="drawer-chip-dot"></span><span>${esc(label)}</span></span><span class="drawer-chip-val">${esc(val)}</span></div>`;
+
+      chips.push(makeRow('info', tr('peer_row_link'), `${viaLbl} · ${scopeLbl}`));
+      if (rCliStr) chips.push(makeRow(rReady ? 'ok' : 'warn', tr('peer_row_agent'), rCliStr));
+
+      if (rBatPct !== null && rBatPct >= 0) {
+        const cls = rCharging ? 'ok' : (rBatPct <= 15 ? 'danger' : (rBatPct <= 25 ? 'warn' : 'ok'));
+        const batShort = `${rBatPct}%${rCharging ? '+' : ''}`;
+        const batVal = rCharging ? `${rBatPct}% ${tr('drawer_charging')}` : `${rBatPct}%`;
+        chips.push(makeRow(cls, tr('drawer_row_battery'), batVal));
+        icons.push(`<span class="st-ico ${cls}" title="${esc((rp.name || '') + ' ' + batVal)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="6" width="18" height="12" rx="2"/><line x1="23" y1="13" x2="23" y2="11"/>${rCharging ? '<polyline points="11 9 8 12 12 12 9 15"/>' : ''}</svg><span class="st-pct">${esc(batShort)}</span></span>`);
+      }
+      if (rNetConn !== null) {
+        const netLabel = !rNetConn
+          ? tr('drawer_net_off')
+          : (rNetTr === 'cellular' ? tr('drawer_net_cell')
+            : rNetTr === 'ethernet' ? tr('drawer_net_eth')
+            : rNetTr === 'vpn' ? tr('drawer_net_vpn')
+            : tr('drawer_net_wifi'));
+        const netCls = rNetConn ? 'ok' : 'warn';
+        chips.push(makeRow(netCls, tr('drawer_row_network'), netLabel));
+        icons.unshift(`<span class="st-ico ${netCls}" title="${esc(netLabel)}">${rNetConn
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>'
+        }</span>`);
+      }
+      if (rAdb !== null) {
+        const adbVal = rAdb ? tr('drawer_state_connected') : tr('drawer_state_off');
+        chips.push(makeRow(rAdb ? 'ok' : 'dim', tr('drawer_row_adb'), adbVal));
+        icons.unshift(`<span class="st-ico ${rAdb ? 'ok' : 'dim'}" title="ADB: ${esc(adbVal)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>`);
+      }
+      if (rLinux !== null) {
+        const lVal = rs.backend === 'linux_terminal' ? 'AVF' : tr(rLinux ? 'drawer_state_on' : 'drawer_state_off');
+        chips.push(makeRow(rLinux ? 'ok' : 'warn', tr('drawer_row_linux'), lVal));
+        icons.unshift(`<span class="st-ico ${rLinux ? 'ok' : 'warn'}" title="Linux: ${esc(lVal)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>`);
+      }
+      icons.unshift(`<span class="st-ico ${rp.via === 'lan' ? 'ok' : 'cyan'}" title="${esc(viaLbl)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>`);
+
+      const summaryEl = $('drawerStatusSummary');
+      if (summaryEl) summaryEl.innerHTML = icons.join('');
+      const chipsWrap = $('drawerStatusChips');
+      if (chipsWrap) chipsWrap.innerHTML = chips.join('');
+      return;
+    }
+
     const t = st.termux || {};
     const p = st.permissions || {};
     const bat = st.battery || null;
@@ -801,7 +898,10 @@
     if (e.key === 'Escape') closeStatusPopover();
   });
   $('btnDrawerStop')?.addEventListener('click', () => {
-    api('/cancel', { method: 'POST' }).catch(() => {});
+    const base = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && activeTab === 'agent')
+      ? `/peer/${encodeURIComponent(activeRemotePeer.id)}`
+      : '';
+    api(`${base}/cancel`, { method: 'POST' }).catch(() => {});
   });
   $('btnDrawerUpdates')?.addEventListener('click', () => {
     closeStatusPopover();

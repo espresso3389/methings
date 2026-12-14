@@ -1241,6 +1241,7 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
             json: async () => ({
               ok: true,
               device_name: 'Fold8',
+              app_version: '2.0.0-alpha252',
               running: false,
               active_session_id: 'f1',
               active_session_title: 'Desk Camera',
@@ -1248,6 +1249,11 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
               selected_cli: 'claude',
               selected_model: 'opus',
               agent_ready: true,
+              backend: 'linux_terminal',
+              linux_ready: true,
+              adb_ready: true,
+              network_connected: true,
+              network_transport: 'wifi',
               battery_pct: 91,
               charging: false,
             }),
@@ -1258,9 +1264,15 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
             ok: true,
             json: async () => ({
               session_id: 'f1',
-              entries: [{ id: 42, role: 'ASSISTANT', text: 'Photo from Fold8', has_image: true }],
+              entries: [
+                { id: 42, role: 'ASSISTANT', text: 'Photo from Fold8', has_image: true },
+                { id: 43, role: 'TOOL', title: '⚡ ui_app_create', text: JSON.stringify({ ok: true, app_card: true, id: 'core2_face', title: 'Core2 Face', size_bytes: 1200 }) },
+              ],
             }),
           };
+        }
+        if (url.startsWith('/peer/d_fold8/apps/core2_face')) {
+          return { ok: true, text: async () => '<html><head></head><body><h1>Fold8 Face</h1></body></html>' };
         }
         return { ok: true, json: async () => ({ ok: true }) };
       };
@@ -1295,14 +1307,29 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   assert.ok(doc.querySelector('[data-drawer-tab="agent"]').classList.contains('active'), 'left rail Chat button must become active');
   assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
   assert.match(doc.getElementById('remotePeerPill').textContent, /Fold8/);
-  assert.ok(doc.getElementById('remoteChatSubbar').classList.contains('visible'));
-  assert.match(doc.getElementById('remoteChatSubbar').textContent, /@fold8/);
-  assert.match(doc.getElementById('remoteChatSubbar').textContent, /91%/);
+  // Unified single-row top bar: status cluster & popover show Fold8's telemetry directly
+  assert.equal(doc.getElementById('drawerDevName').textContent, 'Fold8');
+  assert.match(doc.getElementById('drawerDevVer').textContent, /@fold8/);
+  assert.match(doc.getElementById('drawerStatusSummary').textContent, /91%/);
+  assert.match(doc.getElementById('drawerStatusChips').textContent, /LAN · Full/);
+  assert.match(doc.getElementById('chatInput').placeholder, /Fold8/);
 
   // Remote image URL must be rewritten to /peer/d_fold8/entry/image?id=42
   const img = doc.querySelector('#chatList img.msg-img');
   assert.ok(img, 'remote assistant photo should render');
   assert.equal(img.getAttribute('src'), '/peer/d_fold8/entry/image?id=42');
+
+  // Clicking Launch on Fold8's HTML app card opens Fold8's app right here with /peer/d_fold8 routing
+  const launchRemoteAppBtn = doc.querySelector('[data-launch-app="core2_face"]');
+  assert.ok(launchRemoteAppBtn, 'remote HTML app card should render launch button');
+  launchRemoteAppBtn.click();
+  await tick();
+  await tick();
+  await tick();
+  const remoteAppFrame = doc.getElementById('wsHtmlAppFrame');
+  assert.ok(remoteAppFrame, 'remote peer HTML app should open in viewer right here');
+  assert.match(remoteAppFrame.srcdoc, /\/peer\/d_fold8/);
+  assert.ok(calls.some((c) => c.url === '/peer/d_fold8/ui/apps/show' && /^web:peer_/.test(c.body?.host)));
 
   // Sending a message routes to /peer/d_fold8/chat (not local /chat)
   const input = doc.getElementById('chatInput');
@@ -1315,12 +1342,12 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   assert.equal(peerChatCall.body?.prompt, 'Take a photo');
   assert.ok(!calls.some((c) => c.url === '/chat'), 'must not send remote chat message to local /chat');
 
-  // Clicking "Back to this device" exits remote chat cleanly; clicking local session from Settings switches back to Chat tab
+  // Clicking "Back to this device" exits remote chat cleanly and restores local device status cluster
   doc.getElementById('btnExitRemoteChat').click();
   await tick();
   await tick();
   assert.ok(!doc.getElementById('mainTopStrip').classList.contains('is-remote'));
-  assert.ok(!doc.getElementById('remoteChatSubbar').classList.contains('visible'));
+  assert.equal(doc.getElementById('drawerDevName').textContent, 'Pixel 11 Pro');
 
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();

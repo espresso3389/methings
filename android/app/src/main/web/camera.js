@@ -171,7 +171,17 @@
       for (let i = wsTabs.length - 1; i >= 0; i--) {
         const t = wsTabs[i];
         if (!t || t.kind !== 'htmlapp') continue;
-        if (t.mode === 'live' && typeof getAppHostId === 'function' && t.appHost === getAppHostId()) {
+        if (t.mode === 'live' && t.peerBase) {
+          wsTabs.splice(i, 1);
+          activePeerAppContext = null;
+          activeAppSig = '';
+          activeAppOwnedByMe = false;
+          if ($('wsBodyPreview')) {
+            $('wsBodyPreview').innerHTML = '';
+            $('wsBodyPreview').classList.remove('active');
+          }
+          api(`${t.peerBase}/ui/apps/hide`, { method: 'POST', body: JSON.stringify({ host: t.appHost }) }).catch(() => {});
+        } else if (t.mode === 'live' && typeof getAppHostId === 'function' && t.appHost === getAppHostId()) {
           wsTabs.splice(i, 1);
           activeAppSig = '';
           activeAppOwnedByMe = false;

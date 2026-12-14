@@ -1,6 +1,7 @@
   /* Interactive HTML App Host (Exclusive Single-Host Execution: Phone Fullscreen OR Remote Right-Pane) */
   var activeAppSig = '';
   var activeAppOwnedByMe = false;
+  var activePeerAppContext = null; // null | { peerId, peerName, appId, host }
   var dismissedDesktopAppSig = '';
   var htmlAppAspectMode = 'phone'; // 'phone' (9:19.5) | 'fit'
   var appHintTimer = null;
@@ -15,28 +16,33 @@
     return remoteAppClientId;
   }
 
-  function buildHtmlAppSrcdoc(rawHtml, rewriteLocalToProxy = false) {
+  function buildHtmlAppSrcdoc(rawHtml, rewriteLocalToProxy = false, peerBasePrefix = '') {
     const html = String(rawHtml || '');
     const rewriteFlag = rewriteLocalToProxy ? 'true' : 'false';
+    const bpJson = JSON.stringify(String(peerBasePrefix || ''));
     const sdkScript = '<script>(function(){' +
       'var pf=window.parent&&window.parent.fetch?window.parent.fetch.bind(window.parent):window.fetch.bind(window);' +
       'var rw=' + rewriteFlag + ';' +
+      'var bp=' + bpJson + ';' +
       'function mapUrl(u){' +
-      '  if(!rw||typeof u!=="string")return u;' +
-      '  var m=u.match(/^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}):(\\d+)(\\/.*)?$/i);' +
-      '  if(m){var p=parseInt(m[1],10);if(p>=1024&&p<=65535&&p!==33390)return "/proxy/"+p+(m[2]||"/");}' +
+      '  if(typeof u!=="string")return u;' +
+      '  if(rw||bp){' +
+      '    var m=u.match(/^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}):(\\d+)(\\/.*)?$/i);' +
+      '    if(m){var p=parseInt(m[1],10);if(p>=1024&&p<=65535&&p!==33390)return bp+"/proxy/"+p+(m[2]||"/");}' +
+      '  }' +
+      '  if(bp&&u.startsWith("/")&&!u.startsWith("//")&&!u.startsWith(bp+"/"))return bp+u;' +
       '  return u;' +
       '}' +
       'window.fetch=function(i,init){var s=typeof i==="string"?i:(i&&i.url?i.url:"");var mapped=mapUrl(s);return pf(mapped||i,init);};' +
       'window.methings={' +
       '  tool:async function(name,args){' +
-      '    var r=await pf("/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,arguments:args||{}})});' +
+      '    var r=await pf(bp+"/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,arguments:args||{}})});' +
       '    var j=await r.json();' +
       '    if(j&&typeof j.text==="string"){try{j.data=JSON.parse(j.text);}catch(_){}}' +
       '    return j;' +
       '  },' +
-      '  state:async function(){var r=await pf("/ui/state");return r.json();},' +
-      '  chat:async function(prompt,opts){var p=Object.assign({prompt:String(prompt||"")},opts||{});var r=await pf("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});return r.json();},' +
+      '  state:async function(){var r=await pf(bp?(bp+"/peer/chat_state"):"/ui/state");return r.json();},' +
+      '  chat:async function(prompt,opts){var p=Object.assign({prompt:String(prompt||"")},opts||{});var r=await pf(bp+"/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});return r.json();},' +
       '  close:function(){try{window.parent.__closeHtmlAppOverlay&&window.parent.__closeHtmlAppOverlay(true);}catch(_){}}' +
       '};' +
       '})();<' + '/script>';
@@ -84,10 +90,73 @@
     activeAppOwnedByMe = false;
   }
 
-  async function fetchHtmlAppSrcdoc(appInfo, rewriteLocalToProxy = !bridge()) {
+  async function fetchHtmlAppSrcdoc(appInfo, rewriteLocalToProxy = !bridge(), peerBasePrefix = '') {
     const resp = await fetch(appInfo.url + '?v=' + encodeURIComponent(String(appInfo.updated_at_ms || Date.now())));
     if (!resp.ok) return null;
-    return buildHtmlAppSrcdoc(await resp.text(), rewriteLocalToProxy);
+    return buildHtmlAppSrcdoc(await resp.text(), rewriteLocalToProxy, peerBasePrefix);
+  }
+
+  async function launchRemotePeerHtmlApp(peer, appId, appTitle = '') {
+    if (!peer || !peer.id || !appId) return false;
+    const base = `/peer/${encodeURIComponent(peer.id)}`;
+    const appUrl = `${base}/apps/${encodeURIComponent(appId)}`;
+    const claimHost = 'web:peer_' + Math.random().toString(36).slice(2, 10);
+    // Ask peer to yield its own fullscreen overlay (best-effort; Safe scope still loads read-only HTML)
+    try {
+      await api(`${base}/ui/apps/show`, {
+        method: 'POST',
+        body: JSON.stringify({ id: appId, fullscreen: true, host: claimHost }),
+      });
+    } catch (_) {}
+    const srcdoc = await fetchHtmlAppSrcdoc({ url: appUrl, updated_at_ms: Date.now() }, true, base);
+    if (srcdoc == null) return false;
+
+    const title = appTitle || appId;
+    activePeerAppContext = { peerId: peer.id, peerName: peer.name || peer.handle || peer.id, appId, host: claimHost };
+
+    if (bridge()) {
+      const ov = $('appOverlay');
+      const fr = $('appOverlayFrame');
+      if (!ov || !fr) return false;
+      activeAppSig = `peer:${peer.id}:${appId}:${Date.now()}`;
+      activeAppOwnedByMe = true;
+      fr.srcdoc = srcdoc;
+      ov.style.display = 'block';
+      try { bridge().setImmersiveFullscreen?.(true); } catch (_) {}
+      if ($('appOverlayClose')) $('appOverlayClose').style.display = 'none';
+      if ($('appOverlayTopSwipe')) $('appOverlayTopSwipe').style.display = 'none';
+      showAppOverlayHint(tr('app_exit_hint_android'));
+      return true;
+    }
+
+    if (typeof openWorkspaceTab === 'function') {
+      const tabId = `htmlapp:peer:${peer.id}:${appId}`;
+      const sig = `peer:${peer.id}:${appId}:${Date.now()}`;
+      activeAppSig = sig;
+      activeAppOwnedByMe = true;
+      if (typeof wsTabs !== 'undefined') {
+        for (const t of [...wsTabs]) {
+          if (t.kind === 'htmlapp' && t.id !== tabId) closeWorkspaceTab(t.id, { fromServerSync: true });
+        }
+      }
+      openWorkspaceTab({
+        id: tabId,
+        title: `🧩 ${peer.name || peer.id} · ${title}`,
+        kind: 'htmlapp',
+        mode: 'live',
+        appId,
+        appTitle: title,
+        appUrl,
+        peerBase: base,
+        peerId: peer.id,
+        appHost: claimHost,
+        appSig: sig,
+        updatedAtMs: Date.now(),
+        srcdoc,
+      });
+      return true;
+    }
+    return false;
   }
 
   async function launchHtmlApp(appId, targetHost) {
@@ -197,6 +266,8 @@
   }
 
   function closeHtmlAppOverlay(notifyServer = true, hostGuard = '') {
+    const peerCtx = activePeerAppContext;
+    activePeerAppContext = null;
     hidePhoneOverlayLocally();
     if (typeof wsTabs !== 'undefined' && typeof closeWorkspaceTab === 'function') {
       for (const t of [...wsTabs]) {
@@ -208,8 +279,14 @@
     if (!notifyServer) dismissedDesktopAppSig = '';
     if (notifyServer) {
       dismissedDesktopAppSig = '';
-      const payload = hostGuard ? { host: hostGuard } : {};
-      api('/ui/apps/hide', { method: 'POST', body: JSON.stringify(payload) }).catch(() => {});
+      if (peerCtx && peerCtx.peerId) {
+        const pBase = `/peer/${encodeURIComponent(peerCtx.peerId)}`;
+        const payload = peerCtx.host ? { host: peerCtx.host } : {};
+        api(`${pBase}/ui/apps/hide`, { method: 'POST', body: JSON.stringify(payload) }).catch(() => {});
+      } else {
+        const payload = hostGuard ? { host: hostGuard } : {};
+        api('/ui/apps/hide', { method: 'POST', body: JSON.stringify(payload) }).catch(() => {});
+      }
     }
   }
 
