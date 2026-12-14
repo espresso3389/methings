@@ -238,7 +238,175 @@
     return raw.replace(/\bid="([^"]+)"/g, 'data-sc="$1"');
   }
 
+  var remoteDeviceSettings = null;
+  var lastRemoteSettingsSig = '';
+  let remoteSettingsFetchInFlight = false;
+
+  async function loadRemoteDeviceSettings(force = false) {
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    if (!rp) return;
+    const wrap = $('settingsContent');
+    if (!wrap) return;
+    if (rp.scope !== 'full') {
+      const sig = `denied:${rp.id}:${rp.scope}:${currentLang()}`;
+      if (!force && sig === lastRemoteSettingsSig) return;
+      lastRemoteSettingsSig = sig;
+      wrap.innerHTML = `
+        <div class="card">
+          <div class="card-title">${esc(tr('remote_settings_title', { name: rp.name }))}</div>
+          <p class="muted" style="margin-top:6px">${esc(tr('remote_settings_need_full', { name: rp.name }))}</p>
+        </div>
+      `;
+      return;
+    }
+    if (remoteSettingsFetchInFlight && !force) return;
+    remoteSettingsFetchInFlight = true;
+    const base = `/peer/${encodeURIComponent(rp.id)}`;
+    if (force && !remoteDeviceSettings) {
+      wrap.innerHTML = `<div class="card"><p class="muted">${esc(tr('loading'))}</p></div>`;
+    }
+    try {
+      const data = await api(`${base}/peer/device_settings`);
+      if (activeRemotePeer?.id !== rp.id) return;
+      if (!data || !data.ok) throw new Error(data?.error || 'unreachable');
+      remoteDeviceSettings = data;
+      renderRemoteDeviceSettings(rp, data, force);
+    } catch (e) {
+      if (activeRemotePeer?.id !== rp.id) return;
+      const errSig = `err:${rp.id}:${e?.message || ''}:${currentLang()}`;
+      if (force || errSig !== lastRemoteSettingsSig) {
+        lastRemoteSettingsSig = errSig;
+        wrap.innerHTML = `
+          <div class="card">
+            <div class="card-title">${esc(tr('remote_settings_title', { name: rp.name }))}</div>
+            <p class="muted" style="color:var(--amber);margin-top:6px">${esc(tr('peer_unreachable_err', { name: rp.name }))}</p>
+          </div>
+        `;
+      }
+    } finally {
+      remoteSettingsFetchInFlight = false;
+    }
+  }
+
+  function renderRemoteDeviceSettings(rp, data, force = false) {
+    const wrap = $('settingsContent');
+    if (!wrap || !data) return;
+    const sig = JSON.stringify({ id: rp.id, data, lang: currentLang() });
+    if (!force && sig === lastRemoteSettingsSig) return;
+    if (!force && document.activeElement && ['remoteDevNameInput', 'remoteModelInput'].includes(document.activeElement.id)) return;
+    lastRemoteSettingsSig = sig;
+
+    const base = `/peer/${encodeURIComponent(rp.id)}`;
+    const t = data.termux || {};
+    const perms = data.permissions || {};
+    const adb = data.adb || {};
+    const selCli = t.selected_cli || 'claude';
+    const selModel = (t.selected_models && t.selected_models[selCli]) || '';
+    const authed = new Set(Array.isArray(t.authenticated_clis) ? t.authenticated_clis : []);
+    const installed = new Set(Array.isArray(t.installed_clis) ? t.installed_clis : []);
+    const permItems = [
+      ['Camera', perms.camera],
+      ['Accessibility', perms.accessibility],
+      ['Notifications', perms.notifications],
+      ['Battery', perms.battery],
+      ['Location', perms.location],
+      ['Overlay', perms.overlay],
+      ['Mic', perms.microphone],
+      ['Bluetooth', perms.bluetooth],
+    ];
+    const cliUpdates = Object.entries(t.cli_updates || {}).filter(([, u]) => u && u.has_update);
+
+    wrap.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">EXTERNAL CLI HARNESS</div>
+            <div class="card-title">${esc(tr('remote_settings_cli_title'))}</div>
+          </div>
+          <span class="pill ${t.linux_ready || t.base_ubuntu_ready ? 'ok' : 'warn'}">${esc(t.backend === 'linux_terminal' ? 'AVF' : (t.base_ubuntu_ready ? 'Termux' : 'Off'))}</span>
+        </div>
+        <p class="muted" style="margin:0 0 10px 0">${esc(tr('remote_settings_cli_desc', { name: rp.name }))}</p>
+        <div class="btn-row" style="flex-wrap:wrap;margin-bottom:10px">
+          ${(typeof CLIS !== 'undefined' ? CLIS : []).map((c) => {
+            const active = c.id === selCli;
+            const ok = authed.has(c.id);
+            const ver = t.cli_versions?.[c.id] ? ` v${t.cli_versions[c.id]}` : '';
+            return `<button type="button" class="btn ${active ? 'cyan' : 'outline'}" data-rcli="${esc(c.id)}" style="font-size:12px;padding:6px 10px">
+              ${esc(c.short)}${ver}${ok ? '' : (installed.has(c.id) ? ' (!)' : '')}
+            </button>`;
+          }).join('')}
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input class="field" id="remoteModelInput" value="${esc(selModel)}" placeholder="${esc(tr('custom_model_ph'))}" style="flex:1;margin:0" />
+          <button type="button" class="btn primary" id="btnRemoteModelSave" style="padding:7px 12px;font-size:12px">${esc(tr('save'))}</button>
+        </div>
+        ${cliUpdates.length ? `
+          <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:9px;background:var(--surface);border:1px solid var(--border)">
+            <span style="font-size:12px">${esc(cliUpdates.map(([id, u]) => `${id} v${u.current}→v${u.latest}`).join(', '))}</span>
+            <button type="button" class="btn cyan" id="btnRemoteCliUpdateAll" style="padding:5px 10px;font-size:11.5px">${esc(tr('update_title'))}</button>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">DEVICE</div>
+            <div class="card-title">${esc(tr('remote_settings_dev_title'))}</div>
+          </div>
+          <span class="pill info">v${esc(data.app_version || '')}</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">
+          <input class="field" id="remoteDevNameInput" value="${esc(data.device_name || rp.name || '')}" placeholder="${esc(tr('remote_settings_dev_name_label'))}" style="flex:1;margin:0" />
+          <button type="button" class="btn outline" id="btnRemoteDevNameSave" style="padding:7px 12px;font-size:12px">${esc(tr('save'))}</button>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px">
+          ${esc(data.model || '')}${data.handle ? ` · @${esc(data.handle)}` : ''} · ADB: ${esc(adb.ready ? tr('drawer_state_connected') : tr('drawer_state_off'))}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${permItems.map(([lbl, ok]) => `<span class="pill ${ok ? 'ok' : 'warn'}">${esc(lbl)}: ${esc(ok ? tr('remote_settings_perm_ok') : tr('remote_settings_perm_off'))}</span>`).join('')}
+        </div>
+      </div>
+
+      <div class="card" style="border-style:dashed;opacity:0.85">
+        <div class="card-title" style="font-size:13px">🔒 ${esc(tr('remote_settings_local_only_title'))}</div>
+        <p class="muted" style="margin:6px 0 0 0;font-size:12px;line-height:1.5">${esc(tr('remote_settings_local_only_desc', { name: rp.name }))}</p>
+      </div>
+    `;
+
+    wrap.querySelectorAll('[data-rcli]').forEach((b) => {
+      b.onclick = async () => {
+        const cli = b.dataset.rcli;
+        await api(`${base}/ui/cli/select`, { method: 'POST', body: JSON.stringify({ cli }) }).catch(() => {});
+        loadRemoteDeviceSettings(true);
+        pollOnce();
+      };
+    });
+    $('btnRemoteModelSave')?.addEventListener('click', async () => {
+      const model = ($('remoteModelInput')?.value || '').trim();
+      await api(`${base}/ui/cli/select`, { method: 'POST', body: JSON.stringify({ cli: selCli, model }) }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+      pollOnce();
+    });
+    $('btnRemoteCliUpdateAll')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/cli/update`, { method: 'POST', body: JSON.stringify({ all: true }) }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteDevNameSave')?.addEventListener('click', async () => {
+      const device_name = ($('remoteDevNameInput')?.value || '').trim();
+      if (!device_name) return;
+      await api(`${base}/ui/prefs`, { method: 'POST', body: JSON.stringify({ device_name }) }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+      pollOnce();
+    });
+  }
+
   function renderSettings(st, force = false) {
+    if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
+      loadRemoteDeviceSettings(force);
+      return;
+    }
     const r = st.remote || { enabled: false, port: 33390, lan_ip: '', token: '', url: '' };
     const rl = st.relay || { enabled: false, connected: false, url: '', remaining_sec: 0, req_count: 0, status_text: '', error: '' };
     const pm = st.peers || { local_device_name: '', standby_enabled: true, mesh_connected: false, mesh_error: '', peer_count: 0, peers: [], active_invite: null, just_paired_name: '' };

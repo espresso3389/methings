@@ -87,13 +87,19 @@
     const fullStamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' });
     const dateOf = e => Number.isFinite(e.created_at_ms) && e.created_at_ms > 0 && e.created_at_ms <= 8.64e15
       ? new Date(e.created_at_ms) : null;
-    function entryMeta(e, latest = false) {
+    function entryMeta(e, latest = false, quoteIdx = -1) {
       const date = dateOf(e);
       const duration = toolDuration(e.duration_ms);
-      if (!date && !duration) return '';
       const time = date ? `<time datetime="${date.toISOString()}" title="${esc(fullStamp.format(date))}">${esc(shortStamp.format(date))}</time>` : '';
       const elapsed = duration ? `<span class="tool-duration" title="${esc(tr('tool_duration'))}">${duration}</span>` : '';
-      return `<span class="entry-meta">${latest ? esc(tr('latest_tool')) : ''}${time}${elapsed}</span>`;
+      const metaSpan = (date || duration)
+        ? `<span class="entry-meta">${latest ? esc(tr('latest_tool')) : ''}${time}${elapsed}</span>`
+        : '';
+      if (quoteIdx >= 0) {
+        const qBtn = `<button type="button" class="msg-quote-btn" data-quote-idx="${quoteIdx}" title="${esc(tr('quote_msg_title'))}" aria-label="${esc(tr('quote_msg_title'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></svg></button>`;
+        return `<div class="msg-meta-row">${metaSpan}${qBtn}</div>`;
+      }
+      return metaSpan;
     }
 
     // Group consecutive non-image TOOL entries into one clean collapsible group,
@@ -349,6 +355,7 @@
         `;
       }
       const e = b.entry;
+      const entryIdx = entries.indexOf(e);
       if (e.role === 'USER') {
         const uImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
         const imgHtml = e.has_image ? `<div class="img-card"><img class="msg-img" src="${esc(uImgSrc)}" data-lb="${esc(uImgSrc)}" />${renderSlamBadge(e)}</div>` : '';
@@ -357,16 +364,16 @@
         const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
-          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${entryMeta(e)}</div>`;
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
         }
-        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${entryMeta(e)}</div>`;
+        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
         const aImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
         const imgHtml = e.has_image ? `<div class="card-flow"><div class="img-card"><img class="msg-img" src="${esc(aImgSrc)}" data-lb="${esc(aImgSrc)}" /></div></div>` : '';
         const bodyHtml = e.text ? `<div class="bubble-assistant md">${renderMd(e.text)}</div>` : '';
-        return `<div class="msg-row assistant">${tag}${imgHtml}${bodyHtml}${entryMeta(e)}</div>`;
+        return `<div class="msg-row assistant">${tag}${imgHtml}${bodyHtml}${entryMeta(e, false, entryIdx)}</div>`;
       }
       if (e.role === 'ERROR') {
         return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}
@@ -378,6 +385,54 @@
 
     list.querySelectorAll('[data-tool-id]').forEach(el => {
       if (expanded.has(el.dataset.toolId)) el.classList.add('open');
+    });
+    list.querySelectorAll('[data-quote-idx]').forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.quoteIdx);
+        if (!Number.isFinite(idx) || idx < 0 || idx >= entries.length) return;
+        const target = entries[idx];
+        const prev = [];
+        for (let i = idx - 1; i >= 0 && prev.length < 1; i--) {
+          if (entries[i].role === 'USER' || entries[i].role === 'ASSISTANT') prev.unshift(entries[i]);
+        }
+        const next = [];
+        for (let i = idx + 1; i < entries.length && next.length < 1; i++) {
+          if (entries[i].role === 'USER' || entries[i].role === 'ASSISTANT') next.push(entries[i]);
+        }
+        const cleanEntryText = (en) => String(en?.text || '').replace(/\[\[MEDIA_ATTACHMENT:\{[^\n]+\}\]\]/g, '').trim();
+        const isRem = !!activeRemotePeer;
+        const devName = isRem
+          ? (activeRemotePeer.name || activeRemotePeer.handle || activeRemotePeer.id)
+          : ((uiState?.status?.device_name || uiState?.peers?.local_device_name || 'This device').trim());
+        const devHandle = isRem
+          ? (activeRemotePeer.handle || activeRemotePeer.id)
+          : ((uiState?.peers?.local_handle || '').trim());
+        const sessTitle = isRem
+          ? (remotePeerState?.active_session_title || activeSessionMeta?.title || tr('new_chat_title'))
+          : (activeSessionMeta?.title || uiState?.status?.active_session_title || tr('new_chat_title'));
+        const imgUrl = target.has_image
+          ? (typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${target.id}`) : `/entry/image?id=${target.id}`)
+          : '';
+        if (typeof setPendingQuote === 'function') {
+          setPendingQuote({
+            deviceName: devName,
+            deviceHandle: devHandle,
+            isRemote: isRem,
+            peerId: isRem ? activeRemotePeer.id : '',
+            sessionId: sid,
+            sessionTitle: sessTitle,
+            entryId: target.id,
+            role: target.role,
+            sender: target.sender || (target.role === 'USER' ? '@user' : 'Assistant'),
+            text: cleanEntryText(target),
+            imageUrl: imgUrl,
+            prevEntries: prev.map((x) => ({ id: x.id, role: x.role, sender: x.sender || x.role, text: cleanEntryText(x) })),
+            nextEntries: next.map((x) => ({ id: x.id, role: x.role, sender: x.sender || x.role, text: cleanEntryText(x) })),
+            includeContext: false,
+          });
+        }
+      };
     });
     list.querySelectorAll('[data-source-url]').forEach(card => {
       card.onclick = () => openSharedSource(card.dataset.sourceUrl, card.dataset.sourceName);

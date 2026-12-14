@@ -263,7 +263,7 @@
         id: `pin_${p.id}`,
         title,
         kind: 'image',
-        url: p.url || '',
+        url: typeof peerUrl === 'function' ? peerUrl(p.url || '') : (p.url || ''),
         subtitle: tr('pin_sub', { x: p.x, y: p.y, yaw: p.yaw_deg }),
         goPrompt: tr('pin_go_prompt', { id: p.id, x: p.x, y: p.y, yaw: p.yaw_deg }),
       });
@@ -404,8 +404,10 @@
   }
 
   async function fetchAndDrawSlamMap() {
+    const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
     try {
-      const data = await api('/ui/slam_map.json');
+      const data = await api(`${base}/ui/slam_map.json`);
+      if ((typeof peerApiPrefix === 'function' ? peerApiPrefix() : '') !== base) return;
       slamMapData = data;
       $('slamPhotoCount').textContent = tr('photo_count', { n: (data.photos || []).length });
       slamMapView = renderInteractiveSlamCanvas($('slamCanvas'), data, slamViewState);

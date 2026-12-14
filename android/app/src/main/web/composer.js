@@ -157,7 +157,8 @@
   function syncComposerHasDraft() {
     const hasText = !!(chatInput.value && chatInput.value.trim().length > 0);
     const hasAttach = !!$('attachPreview')?.classList.contains('visible');
-    $('composerBox')?.classList.toggle('has-draft', hasText || hasAttach);
+    const hasQuote = !!$('quotePreview')?.classList.contains('visible');
+    $('composerBox')?.classList.toggle('has-draft', hasText || hasAttach || hasQuote);
   }
   chatInput.addEventListener('input', () => {
     writeDraft(draftId, chatInput.value);
@@ -371,6 +372,114 @@
     $('attachPreview').classList.remove('visible'); syncComposerHasDraft();
   });
 
+  // Portable Quote Chip (persists across chat & me.me device switches!)
+  var pendingQuote = null;
+  function renderQuotePreview() {
+    const box = $('quotePreview');
+    if (!box) return;
+    const q = pendingQuote;
+    if (!q) {
+      box.classList.remove('visible', 'from-peer');
+      if ($('quoteThumb')) { $('quoteThumb').style.display = 'none'; $('quoteThumb').src = ''; }
+      return;
+    }
+    const curTargetPeerId = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer.id : '';
+    const isCrossDevice = (q.peerId || '') !== curTargetPeerId;
+    box.classList.add('visible');
+    box.classList.toggle('from-peer', !!q.isRemote || isCrossDevice);
+    const srcEl = $('quoteSource');
+    if (srcEl) {
+      const sessLbl = (!q.sessionTitle || q.sessionTitle === 'New Chat') ? tr('new_chat_title') : q.sessionTitle;
+      srcEl.textContent = `${q.deviceName} · ${sessLbl}`;
+    }
+    const exEl = $('quoteExcerpt');
+    if (exEl) {
+      const snippet = (q.text || '').replace(/\s+/g, ' ').trim();
+      exEl.textContent = snippet || (q.imageUrl ? tr('quote_image_label') : '');
+    }
+    const thumb = $('quoteThumb');
+    if (thumb) {
+      if (q.imageUrl) {
+        thumb.src = q.imageUrl;
+        thumb.style.display = 'block';
+      } else {
+        thumb.style.display = 'none';
+        thumb.src = '';
+      }
+    }
+    const ctxBtn = $('btnQuoteToggleCtx');
+    if (ctxBtn) {
+      const hasSur = (q.prevEntries?.length || 0) + (q.nextEntries?.length || 0) > 0;
+      ctxBtn.style.display = hasSur ? 'inline-flex' : 'none';
+      ctxBtn.classList.toggle('active', !!q.includeContext);
+      ctxBtn.textContent = q.includeContext ? tr('quote_with_ctx') : tr('quote_only_this');
+    }
+  }
+  function setPendingQuote(q) {
+    pendingQuote = q || null;
+    renderQuotePreview();
+    if (typeof syncComposerHasDraft === 'function') syncComposerHasDraft();
+    if (q) chatInput.focus();
+  }
+  $('btnClearQuote')?.addEventListener('click', () => setPendingQuote(null));
+  $('btnQuoteToggleCtx')?.addEventListener('click', () => {
+    if (!pendingQuote) return;
+    pendingQuote.includeContext = !pendingQuote.includeContext;
+    renderQuotePreview();
+  });
+
+  function buildQuotedPromptBlock(q, targetPeerId) {
+    if (!q) return '';
+    const clip = (s, max) => {
+      const clean = String(s || '').trim();
+      return clean.length > max ? (clean.slice(0, max) + '… [truncated]') : clean;
+    };
+    const isCrossDevice = (q.peerId || '') !== (targetPeerId || '');
+    const items = [];
+    if (q.includeContext && Array.isArray(q.prevEntries)) {
+      for (const p of q.prevEntries) items.push({ ...p, isMain: false });
+    }
+    items.push({ id: q.entryId, role: q.role, sender: q.sender, text: q.text, isMain: true });
+    if (q.includeContext && Array.isArray(q.nextEntries)) {
+      for (const n of q.nextEntries) items.push({ ...n, isMain: false });
+    }
+    const perCap = q.includeContext ? 350 : 500;
+    const headerParts = [];
+    if (isCrossDevice) {
+      const hPart = q.deviceHandle ? ` (@${q.deviceHandle})` : '';
+      headerParts.push(`device: ${q.deviceName}${hPart}`);
+    }
+    if (q.sessionId) headerParts.push(`session_id: ${q.sessionId}`);
+    if (q.entryId) headerParts.push(`entry_id: ${q.entryId}`);
+    if (q.sessionTitle) headerParts.push(`title: "${String(q.sessionTitle).replace(/"/g, "'")}"`);
+    const lines = [`[Quoted context | ${headerParts.join(' | ')}]`];
+    for (const it of items) {
+      const body = clip(it.text, perCap) || (it.isMain && q.imageUrl ? '(image attached)' : '');
+      if (!body) continue;
+      const prefix = it.isMain && q.includeContext ? '★ ' : '';
+      lines.push(`> ${prefix}${it.sender || it.role}: ${body.replace(/\r?\n/g, '\n> ')}`);
+    }
+    if (q.sessionId) {
+      if (isCrossDevice && q.deviceHandle) {
+        lines.push(`(If you need more details from that chat, call peer_tool(peer="@${q.deviceHandle}", tool="session_read", arguments={"session_id":"${q.sessionId}","around_entry_id":${q.entryId || 0}}) or peer_chat.)`);
+      } else if (!isCrossDevice) {
+        lines.push(`(If you need more surrounding context from that chat, call session_read(session_id="${q.sessionId}", around_entry_id=${q.entryId || 0}).)`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  async function fetchImageUrlAsBase64(url) {
+    const resp = await fetch(url);
+    if (!resp.ok) return '';
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 8192) {
+      bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+    }
+    return btoa(bin);
+  }
+
   async function sendPrompt(overrideText, opts = {}) {
     const rp = typeof activeRemotePeer !== 'undefined' ? activeRemotePeer : null;
     if (sending || (!rp && !draftId)) return;
@@ -380,17 +489,22 @@
     const cli = rp ? (remotePeerState?.selected_cli || '') : uiState.termux.selected_cli;
     const original = chatInput.value;
     const attachment = opts.retry ? null : pendingAttachment;
+    const quote = (opts.retry || overrideText != null) ? null : pendingQuote;
     const isRunning = rp ? !!remotePeerState?.running : !!uiState.status.running;
     const text = (overrideText ?? original).trim();
     const captureNow = !!opts.captureNow;
-    if (!text && !attachment && !captureNow) return;
+    if (!text && !attachment && !quote && !captureNow) return;
     if (opts.retry && isRunning) return alert(tr('session_busy'));
     sending = true;
     $('btnSend').disabled = true;
     $('chatNotice').textContent = '';
     try {
+      const quoteBlock = quote ? buildQuotedPromptBlock(quote, rp?.id || '') : '';
+      const combinedPrompt = quoteBlock
+        ? (text ? `${quoteBlock}\n\n${text}` : quoteBlock)
+        : text;
       const payload = {
-        prompt: text,
+        prompt: combinedPrompt,
         sender: '@user',
         wait: false,
         interrupt: opts.interrupt ?? isRunning,
@@ -402,7 +516,7 @@
         payload.image_base64 = attachment.image_base64;
         payload.image_name = attachment.name;
       } else if (attachment?.text) {
-        payload.prompt = `${text}\n\nAttached file \`${attachment.name}\`:\n\`\`\`\n${attachment.text}\n\`\`\``;
+        payload.prompt = `${combinedPrompt}\n\nAttached file \`${attachment.name}\`:\n\`\`\`\n${attachment.text}\n\`\`\``;
       } else if (attachment?.file) {
         const att = attachment;
         $('attachName').textContent = tr('uploading', { name: att.name });
@@ -448,9 +562,18 @@
           local_path: upJson.local_path,
         };
         const marker = `[[MEDIA_ATTACHMENT:${JSON.stringify(meta)}]]`;
-        payload.prompt = text ? `${text}\n\n${marker}` : marker;
+        payload.prompt = combinedPrompt ? `${combinedPrompt}\n\n${marker}` : marker;
+      } else if (quote?.imageUrl) {
+        try {
+          const b64 = await fetchImageUrlAsBase64(quote.imageUrl);
+          if (b64) {
+            payload.image_base64 = b64;
+            payload.image_name = `quote_${quote.entryId || 'img'}.jpg`;
+          }
+        } catch (_) {}
       }
       await checkedApi(`${base}/chat`, payload);
+      if (quote && pendingQuote === quote) setPendingQuote(null);
       if (draftKeyId === draftId) {
         if ((overrideText == null || captureNow) && chatInput.value === original) {
           chatInput.value = '';

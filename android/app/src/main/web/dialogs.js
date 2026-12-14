@@ -202,20 +202,24 @@
   /* Tabs */
   function switchTab(tab) {
     activeTab = tab;
+    if (typeof closeDeviceToolsPopover === 'function') closeDeviceToolsPopover();
+    if (typeof closeStatusPopover === 'function') closeStatusPopover();
     document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
     $('page-' + tab).classList.add('active');
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
     document.querySelectorAll('.drawer-nav-btn').forEach((n) => n.classList.toggle('active', n.dataset.drawerTab === tab));
     const topAct = $('chatTopActions');
     if (topAct) topAct.style.display = tab === 'agent' ? 'flex' : 'none';
-    const titleBtn = $('chatTitleBtn');
-    if (titleBtn) titleBtn.style.visibility = tab === 'agent' ? 'visible' : 'hidden';
     if (typeof syncRemoteChromeUi === 'function') syncRemoteChromeUi();
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {
-      api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
-      if (uiState) renderSettings(uiState, true);
+      if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
+        if (typeof loadRemoteDeviceSettings === 'function') loadRemoteDeviceSettings(true);
+      } else {
+        api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
+        if (uiState) renderSettings(uiState, true);
+      }
     }
   }
   document.querySelectorAll('.nav-item').forEach((btn) => {

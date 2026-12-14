@@ -657,18 +657,277 @@
       min-height: 0;
     }
 
-    /* Main Content Borderless Top Strip (Chat Title + Status Icon Cluster) */
+    /* Main Content Borderless Top Strip (Drawer Toggle + Title + Tools + Status Cluster) */
     .main-top-strip {
       flex-shrink: 0;
-      height: 40px;
-      padding: 0 10px 0 14px;
+      height: 42px;
+      padding: 0 8px;
       background: transparent;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
       position: relative;
       z-index: 20;
+    }
+    .main-top-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .top-drawer-btn {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .top-drawer-btn svg { width: 16px; height: 16px; }
+    .top-drawer-btn:hover,
+    .top-drawer-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .btn-back-chat {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .btn-back-chat.visible { display: inline-flex; }
+    .btn-back-chat:hover { border-color: var(--cyan); color: var(--cyan); }
+    .page-title-label {
+      display: none;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .page-title-label.visible { display: inline-block; }
+    .tools-popover-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .tools-popover-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+    .tools-popover-btn:hover,
+    .tools-popover-btn[aria-expanded="true"],
+    .tools-popover-btn.active {
+      background: var(--cyan-soft);
+      border-color: rgba(34, 211, 238, 0.45);
+      color: var(--cyan);
+    }
+    .main-top-strip.is-remote .tools-popover-btn {
+      border-color: rgba(245, 158, 11, 0.42);
+      background: rgba(245, 158, 11, 0.14);
+      color: #fbbf24;
+    }
+    body[data-theme="light"] .main-top-strip.is-remote .tools-popover-btn {
+      color: #92400e;
+      background: rgba(245, 158, 11, 0.15);
+    }
+    .main-top-strip.is-remote .tools-popover-btn[aria-expanded="true"] {
+      background: var(--amber);
+      border-color: var(--amber);
+      color: #0b0f17;
+    }
+    @media (max-width: 520px) {
+      .tools-popover-btn .tools-btn-lbl { display: none; }
+      .tools-popover-btn { padding: 0 7px; }
+    }
+    .tools-btn-dot {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      min-width: 14px;
+      height: 14px;
+      padding: 0 3px;
+      border-radius: 999px;
+      background: var(--amber);
+      color: #1a1202;
+      font-size: 9px;
+      font-weight: 800;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .tools-btn-dot.visible { display: inline-flex; }
+    /* Dedicated Device Tools & Pages Popover (separate from Status Popover) */
+    .device-tools-popover {
+      position: absolute;
+      top: 44px;
+      right: 10px;
+      z-index: 36;
+      width: min(326px, calc(100vw - 20px));
+      padding: 11px 12px;
+      border-radius: 13px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+    }
+    body[data-theme="light"] .device-tools-popover {
+      background: #ffffff;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+    }
+    .device-tools-popover.expanded { display: flex; }
+    .device-tools-popover.is-remote {
+      border-color: rgba(245, 158, 11, 0.55);
+    }
+    .dtp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border);
+    }
+    .dtp-dev-name {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dtp-sec {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      margin-bottom: -3px;
+    }
+    .dtp-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .dtp-grid.cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .dtp-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 8px 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .dtp-tile svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .dtp-tile span.dtp-lbl {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .dtp-tile:hover:not(:disabled) {
+      border-color: rgba(34, 211, 238, 0.5);
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+    .dtp-tile.active {
+      border-color: var(--cyan);
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+    .device-tools-popover.is-remote .dtp-tile.active {
+      border-color: var(--amber);
+      background: rgba(245, 158, 11, 0.16);
+      color: var(--amber);
+    }
+    .dtp-tile:disabled {
+      opacity: 0.36;
+      cursor: not-allowed;
+      border-style: dashed;
+    }
+    .dtp-tile.hidden { display: none; }
+    .dtp-hint {
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--ink-muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+    }
+    .device-tools-popover.is-remote .dtp-hint {
+      border-color: rgba(245, 158, 11, 0.38);
+      background: rgba(245, 158, 11, 0.08);
+      color: var(--ink-secondary);
+    }
+    .drawer-footer-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--border);
+      background: var(--bg-overlay);
+    }
+    body[data-theme="light"] .drawer-footer-bar {
+      background: #f1f5f9;
+    }
+    .drawer-footer-bar .drawer-util-btn {
+      flex: 1;
+      height: 30px;
+      width: auto;
+      gap: 5px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-raised);
+      font-size: 11px;
+      font-weight: 600;
     }
     .main-top-strip.is-remote {
       background: #261c0d;
@@ -1452,7 +1711,36 @@
     .msg-row > .entry-meta { margin:-3px 3px 0; }
     .timed-card > .entry-meta { margin:4px 3px 0; }
     .card-flow > .timed-card { width:min(260px,100%); min-width:0; }
-    .card-flow > .timed-card:has(.source-card, .media-card) { width:min(320px,100%); }
+    .card-flow > .timed-card:has(.source-card, .media-card, .app-card) { width:min(320px,100%); }
+    .msg-meta-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: -3px 3px 0;
+    }
+    .msg-quote-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink-muted);
+      cursor: pointer;
+      opacity: 0.55;
+      transition: opacity 0.14s, background 0.14s, color 0.14s;
+    }
+    .msg-row:hover .msg-quote-btn,
+    .msg-quote-btn:hover,
+    .msg-quote-btn:focus-visible {
+      opacity: 1;
+      background: var(--surface);
+      color: var(--cyan);
+    }
+    .msg-quote-btn svg { width: 12px; height: 12px; pointer-events: none; }
     .tool-head .entry-meta { margin-left:auto; }
     .tool-more { color:var(--ink-muted); flex-shrink:0; }
     .tool-card.open > .tool-head .tool-more, .tool-group.open > .tool-head .tool-more { transform:rotate(180deg); }
@@ -1831,6 +2119,79 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
+    }
+    .quote-preview {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--cyan);
+      font-size: 12px;
+      min-width: 0;
+    }
+    .quote-preview.visible { display: flex; }
+    .quote-preview.from-peer { border-left-color: var(--amber); }
+    .quote-preview-ico {
+      width: 16px;
+      height: 16px;
+      color: var(--cyan);
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .quote-preview.from-peer .quote-preview-ico { color: var(--amber); }
+    .quote-preview-thumb {
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+      display: none;
+    }
+    .quote-preview-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .quote-preview-src {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .quote-preview-text {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .quote-ctx-btn {
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-raised);
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .quote-ctx-btn.active {
+      border-color: var(--cyan);
+      color: var(--cyan);
+      background: var(--cyan-soft);
     }
     .attach-preview {
       display: none;
@@ -2284,7 +2645,7 @@
     .overlay.open { display: flex; }
     #drawerOverlay {
       position: absolute;
-      inset: 0 0 0 var(--drawer-rail-w, 44px);
+      inset: 0;
       background: rgba(0, 0, 0, 0.45);
       z-index: 40;
     }
@@ -3104,9 +3465,8 @@
       .scroll-page { max-width: 780px; margin: 0 auto; width: 100%; }
     }
 
-    /* PC / Wide Screen Docked Left Panel (Activity Rail always docked; panel docks beside it) */
+    /* PC / Wide Screen Docked Left Panel */
     @media (min-width: 960px) {
-      :root { --drawer-rail-w: 48px; }
       #drawerOverlay {
         position: static;
         inset: auto;
@@ -3115,7 +3475,7 @@
         display: none;
         flex-shrink: 0;
         height: 100%;
-        width: calc(var(--left-pane-w, 296px) - var(--drawer-rail-w, 48px));
+        width: var(--left-pane-w, 272px);
       }
       #drawerOverlay.dock-open {
         display: flex;
@@ -3429,74 +3789,7 @@
 <body>
 <div class="app-shell">
   <div class="app-body">
-    <!-- Permanent Full-Height Left Activity Rail (Unified across Mobile, Foldable, Tablet & PC) -->
-    <div class="drawer-rail" id="drawerRail">
-      <div class="drawer-rail-group">
-        <button type="button" class="drawer-util-btn" id="btnDrawer" data-i18n-title="drawer_toggle_title" title="Toggle Sidebar / Sessions" aria-label="Toggle Sidebar">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
-        </button>
-      </div>
-
-      <div class="drawer-rail-div"></div>
-
-      <nav class="drawer-rail-group" id="drawerNav">
-        <button type="button" class="drawer-nav-btn active" data-drawer-tab="agent" data-tab="agent" data-i18n-title="drawer_nav_agent" title="Agent" aria-label="Agent">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        </button>
-        <button type="button" class="drawer-nav-btn" data-drawer-tab="programs" data-tab="programs" data-i18n-title="drawer_nav_programs" title="Programs" aria-label="Programs">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-        </button>
-        <button type="button" class="drawer-nav-btn" data-drawer-tab="usb" data-tab="usb" data-i18n-title="drawer_nav_usb" title="USB/M5" aria-label="USB/M5">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
-        </button>
-        <button type="button" class="drawer-nav-btn" data-drawer-tab="settings" data-tab="settings" data-i18n-title="drawer_nav_settings" title="Settings" aria-label="Settings">
-          <span class="drawer-nav-badge" id="drawerSettingsBadge"></span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
-      </nav>
-
-      <div class="drawer-rail-div"></div>
-
-      <div class="drawer-rail-group" id="drawerToolsGrid">
-        <button type="button" class="drawer-tool-btn" data-drawer-tool="terminal" data-i18n-title="drawer_tool_term" title="Terminal" aria-label="Terminal">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-        </button>
-        <button type="button" class="drawer-tool-btn" data-drawer-tool="linux_files" data-i18n-title="drawer_tool_files" title="Files" aria-label="Files">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        </button>
-        <button type="button" class="drawer-tool-btn" data-drawer-tool="camera" data-i18n-title="drawer_tool_camera" title="Camera" aria-label="Camera">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        </button>
-        <button type="button" class="drawer-tool-btn" data-drawer-tool="screen" data-i18n-title="drawer_tool_screen" title="Screen" aria-label="Screen">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-        </button>
-        <button type="button" class="drawer-tool-btn" data-drawer-tool="map" data-i18n-title="drawer_tool_map" title="Map" aria-label="Map">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-        </button>
-        <button type="button" class="drawer-tool-btn" data-drawer-tool="port_launcher" data-i18n-title="drawer_tool_web" title="Web" aria-label="Web">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-        </button>
-      </div>
-
-      <div class="drawer-rail-spacer"></div>
-
-      <div class="drawer-rail-group">
-        <button type="button" class="drawer-util-btn" id="btnDrawerVoice" data-i18n-title="voice_chat" title="Voice chat" aria-label="Voice chat">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
-        </button>
-        <button type="button" class="drawer-util-btn" id="btnDrawerTheme" data-i18n-title="drawer_theme_title" title="Toggle Light / Dark theme" aria-label="Toggle theme">
-          <span class="drawer-theme-ico" id="drawerThemeSun">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-          </span>
-          <span class="drawer-theme-ico hidden" id="drawerThemeMoon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          </span>
-        </button>
-        <button type="button" class="drawer-util-btn drawer-lang-btn" id="btnDrawerLang" data-i18n-title="drawer_lang_title" title="Switch Language (EN / JA)">EN</button>
-      </div>
-    </div>
-
-    <!-- Pure Full-Height Chat History Drawer (Overlay beside rail on Mobile, Docked on PC) -->
+    <!-- Pure Full-Height Chat History Drawer (Overlay on Mobile, Docked on PC) -->
     <div class="overlay" id="drawerOverlay">
       <aside class="drawer" id="drawerPanel">
         <div class="drawer-main">
@@ -3533,18 +3826,40 @@
             </div>
             <div class="drawer-list" id="sessionsList"></div>
           </div>
+
+          <div class="drawer-footer-bar">
+            <button type="button" class="drawer-util-btn" id="btnDrawerVoice" data-i18n-title="voice_chat" title="Voice chat" aria-label="Voice chat">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+            </button>
+            <button type="button" class="drawer-util-btn" id="btnDrawerTheme" data-i18n-title="drawer_theme_title" title="Toggle Light / Dark theme" aria-label="Toggle theme">
+              <span class="drawer-theme-ico" id="drawerThemeSun">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+              </span>
+              <span class="drawer-theme-ico hidden" id="drawerThemeMoon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              </span>
+            </button>
+            <button type="button" class="drawer-util-btn drawer-lang-btn" id="btnDrawerLang" data-i18n-title="drawer_lang_title" title="Switch Language (EN / JA)">EN</button>
+          </div>
         </div>
       </aside>
     </div>
     <div class="left-pane-resizer" id="leftPaneResizer" data-i18n-title="drawer_resizer_title" title="Drag to resize sidebar (double-click to reset)"></div>
     <div class="app-main">
-      <!-- Borderless Whisper Top Strip: Active Chat Title (left) + Status Icon Cluster (right) -->
+      <!-- Borderless Unified Top Strip: Sidebar Toggle + Title (left) + Tools Menu & Status Cluster (right) -->
       <header class="main-top-strip" id="mainTopStrip">
-        <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
+        <div class="main-top-left">
+          <button type="button" class="top-drawer-btn" id="btnDrawer" data-i18n-title="drawer_toggle_title" title="Toggle Sidebar / Sessions" aria-label="Toggle Sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+          </button>
           <span class="remote-peer-pill" id="remotePeerPill"></span>
+          <button type="button" class="btn-back-chat" id="btnBackToChat" data-drawer-tab="agent" data-tab="agent">
+            <span>←</span><span data-i18n="tools_back_chat">Chat</span>
+          </button>
           <button type="button" class="chat-title-btn" id="chatTitleBtn" data-i18n-title="actions" title="Actions">
             <span id="chatTitleText"></span>
           </button>
+          <span class="page-title-label" id="pageTitleLabel"></span>
         </div>
         <div class="main-top-right">
           <button type="button" class="btn-exit-remote" id="btnExitRemoteChat" data-i18n="peer_back_local">Back to original device</button>
@@ -3553,10 +3868,70 @@
             <span class="update-count-dot" id="topUpdateCount">1</span>
           </button>
           <button type="button" class="btn outline drawer-stop-btn" id="btnDrawerStop" style="display:none" data-i18n="stop">Stop</button>
+          <button type="button" class="tools-popover-btn" id="btnDeviceTools" aria-expanded="false" data-i18n-title="tools_menu_title" title="Device tools &amp; management">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span class="tools-btn-lbl" data-i18n="tools_menu_btn">Tools</span>
+            <span class="tools-btn-dot" id="deviceToolsBadge"></span>
+          </button>
           <button type="button" class="status-cluster-btn" id="btnDrawerStatusToggle" aria-expanded="false" data-i18n-title="drawer_device_details_title" title="Toggle device status details">
             <span class="status-dot" id="drawerStatusDot"></span>
             <span class="status-icons-row" id="drawerStatusSummary"></span>
           </button>
+        </div>
+        <!-- Floating Device Tools & Management Pages Popover -->
+        <div class="device-tools-popover" id="deviceToolsPopover" role="menu">
+          <div class="dtp-head">
+            <span class="dtp-dev-name" id="dtpDevName">me.things</span>
+            <span class="pill ok" id="dtpScopePill">Local</span>
+          </div>
+          <div class="dtp-sec" data-i18n="tools_sec_workspace">Workspace Tools</div>
+          <div class="dtp-grid" id="dtpToolsGrid">
+            <button type="button" class="dtp-tile" data-drawer-tool="terminal" data-scope-req="full" data-i18n-title="drawer_tool_term" title="Terminal">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_term">Terminal</span>
+            </button>
+            <button type="button" class="dtp-tile" data-drawer-tool="linux_files" data-scope-req="full" data-i18n-title="drawer_tool_files" title="Files">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_files">Files</span>
+            </button>
+            <button type="button" class="dtp-tile" data-drawer-tool="camera" data-scope-req="safe" data-i18n-title="drawer_tool_camera" title="Camera">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_camera">Camera</span>
+            </button>
+            <button type="button" class="dtp-tile" data-drawer-tool="screen" data-scope-req="safe" data-i18n-title="drawer_tool_screen" title="Screen">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_screen">Screen</span>
+            </button>
+            <button type="button" class="dtp-tile" data-drawer-tool="map" data-scope-req="safe" data-i18n-title="drawer_tool_map" title="Map">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_map">Map</span>
+            </button>
+            <button type="button" class="dtp-tile" data-drawer-tool="port_launcher" data-scope-req="full" data-i18n-title="drawer_tool_web" title="Web">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_web">Web</span>
+            </button>
+            <button type="button" class="dtp-tile" data-drawer-tool="js_scripts" data-scope-req="full" data-i18n-title="drawer_tool_js" title="JS">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_js">JS</span>
+            </button>
+          </div>
+          <div class="dtp-sec" data-i18n="tools_sec_device">Device Pages</div>
+          <div class="dtp-grid cols-3" id="dtpPagesGrid">
+            <button type="button" class="dtp-tile drawer-nav-btn" data-drawer-tab="programs" data-tab="programs" data-scope-req="full" data-i18n-title="drawer_nav_programs" title="Programs">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_nav_programs">Programs</span>
+            </button>
+            <button type="button" class="dtp-tile drawer-nav-btn" data-drawer-tab="usb" data-tab="usb" data-scope-req="full" data-i18n-title="drawer_nav_usb" title="USB/M5">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_nav_usb">USB/M5</span>
+            </button>
+            <button type="button" class="dtp-tile drawer-nav-btn" data-drawer-tab="settings" data-tab="settings" data-scope-req="full" data-i18n-title="drawer_nav_settings" title="Settings">
+              <span class="drawer-nav-badge" id="drawerSettingsBadge"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_nav_settings">Settings</span>
+            </button>
+          </div>
+          <div class="dtp-hint" id="dtpScopeHint"></div>
         </div>
         <!-- Floating Device Status Details Popover -->
         <div class="status-popover" id="drawerStatusCard">
@@ -3734,6 +4109,18 @@
           </div>
         </div>
         <div class="md-draft-preview md" id="mdDraftPreview"></div>
+        <div class="quote-preview" id="quotePreview">
+          <span class="quote-preview-ico" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></svg>
+          </span>
+          <img class="quote-preview-thumb" id="quoteThumb" alt="" />
+          <div class="quote-preview-body">
+            <span class="quote-preview-src" id="quoteSource"></span>
+            <span class="quote-preview-text" id="quoteExcerpt"></span>
+          </div>
+          <button type="button" class="quote-ctx-btn" id="btnQuoteToggleCtx" style="display:none"></button>
+          <button type="button" class="icon-btn ghost" style="width:24px;height:24px;flex-shrink:0" id="btnClearQuote" aria-label="Clear quote">✕</button>
+        </div>
         <div class="attach-preview" id="attachPreview">
           <div class="attach-preview-row">
             <span class="attach-name" id="attachName"></span>

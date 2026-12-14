@@ -298,7 +298,7 @@ class DebugBridgeServer(
                 handleLinuxFsDownload(query)
             } else if (path.startsWith("/proxy/")) {
                 handleVmPortProxy(method, path, query, contentTypeHeader, input, contentLength)
-            } else if (path.startsWith("/peer/") && path != "/peer/chat_state") {
+            } else if (path.startsWith("/peer/") && path != "/peer/chat_state" && path != "/peer/device_settings") {
                 if (peerIdHeader.isNotEmpty()) {
                     jsonResp(403, JSONObject().put("ok", false).put("error", "peer_proxy_forbidden").toString())
                 } else {
@@ -1738,6 +1738,7 @@ class DebugBridgeServer(
                 method == "GET" && path == "/peer/chat_state" -> {
                     val st = buildStatusJson()
                     val t = app.termuxBootstrap.status.value
+                    val ar = app.toolRegistry.arCoreSlam.liveState.value
                     val bat = buildBatteryJson()
                     val net = buildNetworkJson()
                     val adb = app.toolRegistry.localAdbController.getStatusJson()
@@ -1764,8 +1765,91 @@ class DebugBridgeServer(
                         put("adb_ready", adb.optBoolean("ready", false))
                         put("network_connected", net.optBoolean("connected", false))
                         put("network_transport", net.optString("transport", ""))
+                        put("usb_open", st.optBoolean("usb_open", false))
+                        put("usb_devices", st.optInt("usb_devices", 0))
+                        put("usb_ecm", st.optJSONObject("usb_ecm") ?: JSONObject())
+                        put("slam", ar.toJson())
                         if (bat.has("level_pct")) put("battery_pct", bat.optInt("level_pct"))
                         if (bat.has("charging")) put("charging", bat.optBoolean("charging"))
+                    }
+                    200 to out.toString()
+                }
+
+                method == "GET" && path == "/peer/device_settings" -> {
+                    val t = app.termuxBootstrap.status.value
+                    val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    val perms = JSONObject().apply {
+                        put("accessibility", AgentAccessibilityService.instance.value != null)
+                        put("notifications", AgentNotificationListener.instance.value != null)
+                        put("battery", pm.isIgnoringBatteryOptimizations(app.packageName))
+                        put(
+                            "post_notifications",
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                            } else true
+                        )
+                        put("camera", ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+                        put("microphone", app.toolRegistry.audioRecorderController.hasPermission())
+                        put("bluetooth", app.toolRegistry.bleController.hasPermissions())
+                        put("media_images", app.toolRegistry.mediaClipboardController.hasMediaImagesPermission())
+                        put("location", ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                        put("overlay", Settings.canDrawOverlays(app))
+                    }
+                    val termuxSafe = JSONObject().apply {
+                        put("backend", t.backend.id)
+                        put("linux_ready", t.linuxReady)
+                        put("base_ubuntu_ready", t.baseUbuntuReady)
+                        put("selected_cli", t.selectedCli.id)
+                        put("installed_clis", JSONArray(t.installedClis.map { it.id }))
+                        put("authenticated_clis", JSONArray(t.authenticatedClis.map { it.id }))
+                        put("selected_models", JSONObject().apply {
+                            for ((k, v) in t.selectedModels) put(k.id, v)
+                        })
+                        put("available_agy_models", JSONArray().apply {
+                            for ((id, label) in t.availableAgyModels) {
+                                put(JSONObject().put("id", id).put("label", label))
+                            }
+                        })
+                        put("available_codex_models", JSONArray().apply {
+                            for ((id, label) in t.availableCodexModels) {
+                                put(JSONObject().put("id", id).put("label", label))
+                            }
+                        })
+                        put("cli_versions", JSONObject().apply {
+                            for ((k, v) in t.cliVersions) put(k.id, v)
+                        })
+                        put("cli_updates", JSONObject().apply {
+                            for ((k, u) in t.cliUpdates) {
+                                put(
+                                    k.id,
+                                    JSONObject()
+                                        .put("current", u.currentVersion)
+                                        .put("latest", u.latestVersion)
+                                        .put("has_update", u.hasUpdate)
+                                )
+                            }
+                        })
+                        put("installing_cli", t.installingCli?.id ?: JSONObject.NULL)
+                        put("checking_cli", t.checkingCli?.id ?: JSONObject.NULL)
+                        put("checking_updates", t.checkingUpdates)
+                        put("job_progress", t.jobProgress)
+                        put("running_job_label", t.runningJobLabel ?: JSONObject.NULL)
+                    }
+                    val adbRaw = app.toolRegistry.localAdbController.getStatusJson()
+                    val adbSafe = JSONObject().apply {
+                        put("ready", adbRaw.optBoolean("ready", false))
+                        put("enabled", adbRaw.optBoolean("enabled", false))
+                    }
+                    val out = JSONObject().apply {
+                        put("ok", true)
+                        put("device_name", getDeviceName())
+                        put("handle", app.peerMeshController.getLocalHandle())
+                        put("model", listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ").trim())
+                        put("app_version", BuildConfig.VERSION_NAME)
+                        put("app_version_code", BuildConfig.VERSION_CODE)
+                        put("termux", termuxSafe)
+                        put("permissions", perms)
+                        put("adb", adbSafe)
                     }
                     200 to out.toString()
                 }
@@ -2611,22 +2695,62 @@ class DebugBridgeServer(
 
                 "session_read" -> {
                     val sid = args.optString("session_id", "").trim().ifEmpty { app.agentRunner.activeSessionId.value }
+                    val aroundId = if (args.has("around_entry_id") && !args.isNull("around_entry_id")) {
+                        args.optLong("around_entry_id", -1L).takeIf { it > 0L }
+                    } else null
                     val limit = args.optInt("limit", 30).coerceIn(1, 100)
-                    val data = app.sessionStore.loadSession(sid)
-                        ?: return JSONObject().put("ok", false).put("error", "session not found: $sid")
+                    val radius = args.optInt("radius", 3).coerceIn(0, 8)
+                    val maxChars = args.optInt("max_chars_per_entry", if (aroundId != null) 1200 else 2000).coerceIn(200, 4000)
+                    val includeTools = args.optBoolean("include_tools", aroundId == null)
+
+                    val (title, allEntries) = synchronized(app.agentRunner) {
+                        if (app.agentRunner.activeSessionId.value == sid) {
+                            val sumTitle = app.sessionStore.listSummaries().firstOrNull { it.id == sid }?.title ?: "Chat"
+                            sumTitle to app.agentRunner.chatEntries.value.toList()
+                        } else {
+                            val data = app.sessionStore.loadSession(sid)
+                                ?: return JSONObject().put("ok", false).put("error", "session not found: $sid")
+                            data.title to data.entries
+                        }
+                    }
+                    val filtered = if (includeTools) {
+                        allEntries
+                    } else {
+                        allEntries.filter { it.role.name != "TOOL" || (aroundId != null && it.id == aroundId) }
+                    }
+                    val slice = if (aroundId != null) {
+                        val center = filtered.indexOfFirst { it.id == aroundId }
+                        if (center >= 0) {
+                            val start = (center - radius).coerceAtLeast(0)
+                            val end = (center + radius).coerceAtMost(filtered.size - 1)
+                            filtered.subList(start, end + 1)
+                        } else {
+                            filtered.takeLast(radius * 2 + 1)
+                        }
+                    } else {
+                        filtered.takeLast(limit)
+                    }
                     val arr = JSONArray()
-                    for (e in data.entries.takeLast(limit)) {
+                    for (e in slice) {
+                        val truncated = e.text.length > maxChars
+                        val clipped = if (truncated) e.text.take(maxChars) + "… [truncated]" else e.text
                         arr.put(JSONObject().apply {
                             put("id", e.id)
                             put("role", e.role.name)
                             putChatTime(e)
                             if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
-                            put("text", e.text.take(2000))
+                            put("text", clipped)
+                            if (truncated) put("truncated", true)
                             put("has_image", !e.imageBase64Jpeg.isNullOrBlank())
                         })
                     }
-                    JSONObject().put("ok", true).put("session_id", data.id).put("title", data.title).put("entries", arr)
+                    JSONObject()
+                        .put("ok", true)
+                        .put("session_id", sid)
+                        .put("title", title)
+                        .put("total_entries", filtered.size)
+                        .put("entries", arr)
                 }
 
                 "session_create" -> {

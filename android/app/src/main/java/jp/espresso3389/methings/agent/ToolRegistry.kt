@@ -518,10 +518,14 @@ class ToolRegistry(
         ),
         tool(
             "session_read",
-            "Read recent messages from a chat session (defaults to the active session).",
+            "Read messages from a chat session (defaults to the active session). When referencing a quoted message, pass `session_id` + `around_entry_id` + a small `radius` to fetch only the surrounding window instead of dumping the whole chat.",
             obj(
-                "session_id" to prop("string", "Optional session id from session_list; omit for active session."),
-                "limit" to prop("integer", "Max recent entries to return (1..100, default 30)."),
+                "session_id" to prop("string", "Optional session id from quote header or session_list; omit for active session."),
+                "around_entry_id" to prop("integer", "Optional entry ID to center the window around (for quoted context lookup)."),
+                "radius" to prop("integer", "Messages before and after `around_entry_id` to include (0..8, default 3)."),
+                "limit" to prop("integer", "Max recent entries to return when `around_entry_id` is omitted (1..100, default 30)."),
+                "max_chars_per_entry" to prop("integer", "Max characters returned per message (200..4000, default 1200)."),
+                "include_tools" to prop("boolean", "Include TOOL entries when using `around_entry_id` (default false)."),
             ),
         ),
         tool(

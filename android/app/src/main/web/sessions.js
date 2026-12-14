@@ -25,10 +25,13 @@
   }
 
   function syncRemoteChromeUi() {
-    const isRemote = !!(activeRemotePeer && activeTab === 'agent');
+    const isRemote = !!activeRemotePeer;
     const strip = $('mainTopStrip');
     const pill = $('remotePeerPill');
     const compBox = $('composerBox');
+    const backChatBtn = $('btnBackToChat');
+    const titleBtn = $('chatTitleBtn');
+    const pageLbl = $('pageTitleLabel');
     if (strip) strip.classList.toggle('is-remote', isRemote);
     if (pill) {
       if (isRemote) {
@@ -36,6 +39,19 @@
         pill.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg><span>${esc(pname)}</span>`;
       } else {
         pill.innerHTML = '';
+      }
+    }
+    const isChatTab = activeTab === 'agent';
+    if (backChatBtn) backChatBtn.classList.toggle('visible', !isChatTab);
+    if (titleBtn) {
+      titleBtn.style.display = isChatTab ? '' : 'none';
+      titleBtn.style.visibility = isChatTab ? 'visible' : 'hidden';
+    }
+    if (pageLbl) {
+      pageLbl.classList.toggle('visible', !isChatTab);
+      if (!isChatTab) {
+        const keyMap = { programs: 'drawer_nav_programs', usb: 'drawer_nav_usb', settings: 'drawer_nav_settings' };
+        pageLbl.textContent = tr(keyMap[activeTab] || 'drawer_nav_agent');
       }
     }
     if (compBox) compBox.classList.toggle('is-remote', !!activeRemotePeer);
@@ -51,6 +67,8 @@
     }
     const topUpd = $('btnTopUpdate');
     if (topUpd && isRemote) topUpd.style.display = 'none';
+    if (typeof syncDeviceToolsPopover === 'function') syncDeviceToolsPopover();
+    if (typeof renderQuotePreview === 'function') renderQuotePreview();
   }
 
   async function fetchPeerSessions(peerId, force = false) {
@@ -103,6 +121,12 @@
     remotePeerState = null;
     lastEntriesSig = null;
     lastRemoteEntriesRev = null;
+    if (typeof lastProgramsSig !== 'undefined') lastProgramsSig = '';
+    if (typeof remoteDeviceSettings !== 'undefined') remoteDeviceSettings = null;
+    if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
+    if (prevPeerId !== peer.id && typeof resetWorkspaceToolsForDeviceSwitch === 'function') {
+      resetWorkspaceToolsForDeviceSwitch();
+    }
     syncRemoteChromeUi();
     const cachedList = remotePeerSessionsCache[peer.id]?.sessions || [];
     const targetSess = sessionId ? cachedList.find((s) => s.id === sessionId) : cachedList.find((s) => s.active) || cachedList[0];
@@ -138,12 +162,21 @@
     lastEntriesSig = null;
     lastFetchedEntriesRev = null;
     lastRemoteEntriesRev = null;
+    if (typeof lastProgramsSig !== 'undefined') lastProgramsSig = '';
+    if (typeof remoteDeviceSettings !== 'undefined') remoteDeviceSettings = null;
+    if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
+    if (typeof resetWorkspaceToolsForDeviceSwitch === 'function') {
+      resetWorkspaceToolsForDeviceSwitch();
+    }
     $('chatNotice').textContent = '';
     syncRemoteChromeUi();
     if (uiState?.status?.active_session_id) {
       switchDraft(uiState.status.active_session_id);
     }
     refreshActiveSessionMeta();
+    if (activeTab === 'programs' && typeof loadPrograms === 'function') loadPrograms(true);
+    else if (activeTab === 'usb' && typeof renderUsb === 'function') renderUsb();
+    else if (activeTab === 'settings' && uiState && typeof renderSettings === 'function') renderSettings(uiState, true);
     if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
       renderSidebarFromCache();
     }
@@ -205,6 +238,78 @@
     const btn = $('btnDrawerStatusToggle');
     card?.classList.remove('expanded');
     btn?.setAttribute('aria-expanded', 'false');
+  }
+
+  function closeDeviceToolsPopover() {
+    const pop = $('deviceToolsPopover');
+    const btn = $('btnDeviceTools');
+    pop?.classList.remove('expanded');
+    btn?.setAttribute('aria-expanded', 'false');
+  }
+
+  function isDeviceActionAllowedForActivePeer(scopeReq) {
+    if (!activeRemotePeer) return true;
+    const sc = activeRemotePeer.scope || 'safe';
+    if (sc === 'full') return true;
+    if (sc === 'safe') return scopeReq === 'safe';
+    return false;
+  }
+
+  function syncDeviceToolsPopover() {
+    const pop = $('deviceToolsPopover');
+    const btn = $('btnDeviceTools');
+    const isRemote = !!activeRemotePeer;
+    const devName = isRemote
+      ? (activeRemotePeer.name || activeRemotePeer.handle || activeRemotePeer.id)
+      : ((uiState?.status?.device_name || '').trim() || 'me.things');
+    const scope = isRemote ? (activeRemotePeer.scope || 'safe') : 'local';
+    // Mirroring your own phone screen inside the Android app has no value;
+    // show Screen only when viewing from a browser (!bridge()) or operating a remote peer.
+    const hideLocalAndroidScreen = !!bridge() && !isRemote;
+
+    if (pop) {
+      pop.classList.toggle('is-remote', isRemote);
+      const nameEl = $('dtpDevName');
+      if (nameEl) nameEl.textContent = devName;
+      const scopeEl = $('dtpScopePill');
+      if (scopeEl) {
+        if (!isRemote) {
+          scopeEl.className = 'pill ok';
+          scopeEl.textContent = tr('tools_scope_local');
+        } else if (scope === 'full') {
+          scopeEl.className = 'pill warn';
+          scopeEl.textContent = 'Full';
+        } else if (scope === 'safe') {
+          scopeEl.className = 'pill info';
+          scopeEl.textContent = 'Safe';
+        } else {
+          scopeEl.className = 'pill';
+          scopeEl.textContent = 'Chat Only';
+        }
+      }
+      const hintEl = $('dtpScopeHint');
+      if (hintEl) {
+        if (!isRemote) hintEl.textContent = tr('tools_hint_local');
+        else if (scope === 'full') hintEl.textContent = tr('tools_hint_remote_full', { name: devName });
+        else if (scope === 'safe') hintEl.textContent = tr('tools_hint_remote_safe', { name: devName });
+        else hintEl.textContent = tr('tools_hint_remote_chat', { name: devName });
+      }
+      pop.querySelectorAll('[data-scope-req]').forEach((tile) => {
+        const req = tile.dataset.scopeReq || 'full';
+        const allowed = isDeviceActionAllowedForActivePeer(req);
+        tile.disabled = !allowed;
+        if (tile.dataset.drawerTool === 'screen') {
+          tile.classList.toggle('hidden', hideLocalAndroidScreen);
+        }
+      });
+    }
+    document.querySelectorAll('#toolsMenuPopup [data-open-tool="screen"]').forEach((el) => {
+      el.style.display = hideLocalAndroidScreen ? 'none' : '';
+    });
+    if (btn) {
+      const hasActiveTool = (typeof mapOpen !== 'undefined' && mapOpen) || activeTab !== 'agent';
+      btn.classList.toggle('active', hasActiveTool);
+    }
   }
 
   function syncDrawerPanelIndicators(open) {
@@ -584,9 +689,9 @@
     if (!st || !st.status) return;
     syncDrawerFooterControls();
 
-    // When actively chatting with a remote me.me peer, switch the right-side status cluster
+    // When actively connected to a remote me.me peer, switch the right-side status cluster
     // and floating status popover to show THAT remote device's status in the exact same style!
-    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && activeTab === 'agent')
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer)
       ? activeRemotePeer
       : null;
     if (rp) {
@@ -602,10 +707,14 @@
       const rCliObj = CLIS.find((c) => c.id === rs.selected_cli);
       const rCliStr = rCliObj ? (rCliObj.short + (rs.selected_model ? ' · ' + rs.selected_model : '')) : (rs.selected_cli || '');
       const viaLbl = rp.via === 'lan' ? 'LAN' : 'Mesh';
-      const scopeLbl = rp.scope === 'full' ? 'Full' : 'Safe';
+      const scopeLbl = rp.scope === 'full' ? 'Full' : (rp.scope === 'chat_only' ? 'Chat' : 'Safe');
       const rSig = JSON.stringify(['remote', rp.id, rp.name, rp.handle, viaLbl, scopeLbl, rRunning, rReady, rs.status_text, rs.app_version, rBatPct, rCharging, rNetConn, rNetTr, rLinux, rs.backend, rAdb, rCliStr, currentLang()]);
       if (rSig === lastDrawerInfoSig) return;
       lastDrawerInfoSig = rSig;
+      const toolsBadge = $('deviceToolsBadge');
+      if (toolsBadge) toolsBadge.classList.remove('visible');
+      const dBadge = $('drawerSettingsBadge');
+      if (dBadge) dBadge.classList.remove('visible');
 
       const devNameEl = $('drawerDevName');
       if (devNameEl) devNameEl.textContent = rp.name || rp.handle || rp.id;
@@ -846,6 +955,12 @@
       dBadge.textContent = String(missing);
       dBadge.classList.toggle('visible', missing > 0);
     }
+    const toolsBadge = $('deviceToolsBadge');
+    if (toolsBadge) {
+      toolsBadge.textContent = String(missing);
+      toolsBadge.classList.toggle('visible', missing > 0);
+    }
+    syncDeviceToolsPopover();
   }
 
   async function openDrawer() {
@@ -880,25 +995,45 @@
     if (activeSessionMeta) sessionMenu(activeSessionMeta, activeRemotePeer || null);
   });
   $('btnExitRemoteChat')?.addEventListener('click', () => exitRemotePeerChat());
+  $('btnDeviceTools')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('deviceToolsPopover');
+    const btn = $('btnDeviceTools');
+    if (!pop) return;
+    closeStatusPopover();
+    syncDeviceToolsPopover();
+    const expanded = pop.classList.toggle('expanded');
+    if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  });
   $('btnDrawerStatusToggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const card = $('drawerStatusCard');
     const btn = $('btnDrawerStatusToggle');
     if (!card) return;
+    closeDeviceToolsPopover();
     const expanded = card.classList.toggle('expanded');
     if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   });
   document.addEventListener('click', (e) => {
     const card = $('drawerStatusCard');
     const btn = $('btnDrawerStatusToggle');
-    if (!card || !card.classList.contains('expanded')) return;
-    if (!card.contains(e.target) && !btn?.contains(e.target)) closeStatusPopover();
+    if (card && card.classList.contains('expanded') && !card.contains(e.target) && !btn?.contains(e.target)) {
+      closeStatusPopover();
+    }
+    const tpop = $('deviceToolsPopover');
+    const tbtn = $('btnDeviceTools');
+    if (tpop && tpop.classList.contains('expanded') && !tpop.contains(e.target) && !tbtn?.contains(e.target)) {
+      closeDeviceToolsPopover();
+    }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeStatusPopover();
+    if (e.key === 'Escape') {
+      closeStatusPopover();
+      closeDeviceToolsPopover();
+    }
   });
   $('btnDrawerStop')?.addEventListener('click', () => {
-    const base = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && activeTab === 'agent')
+    const base = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer)
       ? `/peer/${encodeURIComponent(activeRemotePeer.id)}`
       : '';
     api(`${base}/cancel`, { method: 'POST' }).catch(() => {});
@@ -920,17 +1055,17 @@
   });
   document.querySelectorAll('[data-drawer-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       const tab = btn.dataset.drawerTab;
-      if (tab === 'agent' && activeTab === 'agent' && !isDrawerVisible()) {
-        openDrawer();
-        return;
-      }
+      closeDeviceToolsPopover();
       switchTab(tab);
       closeDrawerIfOverlay();
     });
   });
   document.querySelectorAll('[data-drawer-tool]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      closeDeviceToolsPopover();
       if (activeTab !== 'agent') switchTab('agent');
       openToolTab(btn.dataset.drawerTool);
       closeDrawerIfOverlay();

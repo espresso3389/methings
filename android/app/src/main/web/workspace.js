@@ -29,6 +29,10 @@
   let wsScrTimer = null;
   let wsScrBusy = false;
 
+  function wsApiBase() {
+    return typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
+  }
+
   function syncWsHeaderButtons() {
     $('btnToolsMenu')?.classList.toggle('active', mapOpen);
     document.querySelectorAll('[data-drawer-tool]').forEach((btn) => {
@@ -36,6 +40,7 @@
       const isOpen = mapOpen && wsTabs.some((t) => t.id === id);
       btn.classList.toggle('active', isOpen);
     });
+    if (typeof syncDeviceToolsPopover === 'function') syncDeviceToolsPopover();
   }
 
   function closeToolsMenu() {
@@ -46,7 +51,31 @@
     closeToolsMenu();
     const def = TOOL_DEFS[toolId];
     if (!def) return;
-    openWorkspaceTab({ id: def.id, title: def.title, toolId: def.id });
+    if (toolId === 'screen' && !!bridge() && !(typeof activeRemotePeer !== 'undefined' && activeRemotePeer)) return;
+    const reqScope = (toolId === 'camera' || toolId === 'screen' || toolId === 'map') ? 'safe' : 'full';
+    if (typeof isDeviceActionAllowedForActivePeer === 'function' && !isDeviceActionAllowedForActivePeer(reqScope)) return;
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const title = rp ? `${def.title} (${rp.name})` : def.title;
+    openWorkspaceTab({ id: def.id, title, toolId: def.id });
+  }
+
+  function resetWorkspaceToolsForDeviceSwitch() {
+    if (typeof resetTerminalForDeviceSwitch === 'function') resetTerminalForDeviceSwitch();
+    if (typeof resetCamAndScreenForDeviceSwitch === 'function') resetCamAndScreenForDeviceSwitch();
+    wsLinuxCurPath = '';
+    wsLinuxParentPath = '';
+    if (typeof slamMapData !== 'undefined') slamMapData = null;
+    if (wsTabs.length) {
+      setMapOpen(false);
+      wsTabs.length = 0;
+      activeWsTab = '';
+      if ($('wsBodyPreview')) {
+        $('wsBodyPreview').innerHTML = '';
+        $('wsBodyPreview').classList.remove('active');
+      }
+      renderWsTabs();
+    }
+    syncWsHeaderButtons();
   }
 
   $('btnToolsMenu')?.addEventListener('click', (ev) => {
@@ -151,7 +180,7 @@
               <button type="button" class="${isEditing ? 'active' : ''}" id="btnWsLinuxEdit">✎ Edit</button>
             </div>
             ${isEditing ? `<button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 ${esc(tr('save'))}</button>` : ''}
-            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇ Download</a>
+            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="${esc(tab.peerBase || '')}/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇ Download</a>
             <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk">💬 Ask Agent</button>
           </div>
         </div>
@@ -189,7 +218,7 @@
           const btn = $('btnWsLinuxSave');
           if (btn) btn.textContent = 'Saving...';
           try {
-            const r = await api('/ui/linux/fs/write', {
+            const r = await api(`${tab.peerBase || ''}/ui/linux/fs/write`, {
               method: 'POST',
               body: JSON.stringify({ path: tab.path, content: ed.value }),
             });
@@ -318,7 +347,8 @@
         };
       }
     } else if (tab.kind === 'port_preview') {
-      const baseSrc = `/proxy/${tab.port}${tab.subPath || '/'}`;
+      const pBase = tab.peerBase || '';
+      const baseSrc = `${pBase}/proxy/${tab.port}${tab.subPath || '/'}`;
       prev.innerHTML = `
         <div style="display:flex;gap:6px;align-items:center">
           <span class="pill info" style="font-size:11px;flex-shrink:0">:${tab.port}</span>
@@ -333,7 +363,7 @@
         if (!sp.startsWith('/')) sp = '/' + sp;
         tab.subPath = sp;
         const fr = $('wsPortFrame');
-        if (fr) fr.src = `/proxy/${tab.port}${sp}`;
+        if (fr) fr.src = `${pBase}/proxy/${tab.port}${sp}`;
       };
       $('btnWsPortReload').onclick = reloadPort;
       $('wsPortPathInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') reloadPort(); });
@@ -476,9 +506,11 @@
   async function loadLinuxFiles() {
     const list = $('wsLinuxFilesList');
     if (!list) return;
+    const base = wsApiBase();
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
-      const res = await api(`/ui/linux/fs/list?path=${encodeURIComponent(wsLinuxCurPath || '')}`);
+      const res = await api(`${base}/ui/linux/fs/list?path=${encodeURIComponent(wsLinuxCurPath || '')}`);
+      if (wsApiBase() !== base) return;
       if (!res || !res.ok) {
         list.innerHTML = `<p class="muted" style="color:var(--amber)">${esc(res?.error || 'Linux VM unavailable')}</p>`;
         return;
@@ -508,7 +540,7 @@
           if (ldelBtn) {
             ev.stopPropagation();
             if (!confirmDelete(ldelBtn.dataset.ldel)) return;
-            await api('/ui/linux/fs/delete', { method: 'POST', body: JSON.stringify({ path: ldelBtn.dataset.ldel }) });
+            await api(`${base}/ui/linux/fs/delete`, { method: 'POST', body: JSON.stringify({ path: ldelBtn.dataset.ldel }) });
             loadLinuxFiles();
             return;
           }
@@ -519,7 +551,7 @@
             loadLinuxFiles();
             return;
           }
-          const r = await api(`/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
+          const r = await api(`${base}/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
           if (!r || !r.ok) {
             alert(r?.error || tr('file_read_failed'));
             return;
@@ -527,23 +559,24 @@
           if (r.binary) {
             if ((r.mime || '').startsWith('image/')) {
               openWorkspaceTab({
-                id: `lf_${p}`,
+                id: `lf_${base}_${p}`,
                 title: `🖼 ${name}`,
                 subtitle: p,
                 kind: 'image',
                 url: `data:${r.mime};base64,${r.data_b64}`,
-                downloadUrl: `/ui/linux/fs/download?path=${encodeURIComponent(p)}`,
+                downloadUrl: `${base}/ui/linux/fs/download?path=${encodeURIComponent(p)}`,
                 downloadName: name,
               });
             } else {
-              window.open(`/ui/linux/fs/download?path=${encodeURIComponent(p)}`, '_blank');
+              window.open(`${base}/ui/linux/fs/download?path=${encodeURIComponent(p)}`, '_blank');
             }
           } else {
             openWorkspaceTab({
-              id: `lf_${p}`,
+              id: `lf_${base}_${p}`,
               title: `📝 ${name}`,
               name,
               path: p,
+              peerBase: base,
               kind: 'linux_edit',
               content: r.content || '',
             });
@@ -558,9 +591,11 @@
   async function loadJsScripts() {
     const list = $('wsJsScriptsList');
     if (!list) return;
+    const base = wsApiBase();
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
-      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
+      const r = await api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
+      if (wsApiBase() !== base) return;
       const parsed = JSON.parse(r.text || '{}');
       const mods = parsed.modules || [];
       if (!mods.length) {
@@ -579,10 +614,10 @@
       list.querySelectorAll('[data-jsmod]').forEach((el) => {
         el.onclick = async () => {
           const name = el.dataset.jsmod;
-          const res = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
+          const res = await api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
           const d = JSON.parse(res.text || '{}');
           openWorkspaceTab({
-            id: `file_${name}`,
+            id: `file_${base}_${name}`,
             title: `📄 ${name}.js`,
             subtitle: `js_lib/${name}.js`,
             kind: 'code',
@@ -602,11 +637,12 @@
   $('btnWsLinuxNew')?.addEventListener('click', async () => {
     const fn = prompt(tr('file_name'), 'script.py');
     if (!fn || !fn.trim()) return;
+    const pBase = wsApiBase();
     const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
     const full = `${base}/${fn.trim()}`;
-    await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, content: '' }) });
+    await api(`${pBase}/ui/linux/fs/write`, { method: 'POST', body: JSON.stringify({ path: full, content: '' }) });
     loadLinuxFiles();
-    openWorkspaceTab({ id: `lf_${full}`, title: `📝 ${fn.trim()}`, name: fn.trim(), path: full, kind: 'linux_edit', content: '', editing: true });
+    openWorkspaceTab({ id: `lf_${pBase}_${full}`, title: `📝 ${fn.trim()}`, name: fn.trim(), path: full, peerBase: pBase, kind: 'linux_edit', content: '', editing: true });
   });
   $('btnWsLinuxUpload')?.addEventListener('click', () => $('wsLinuxUploadInput')?.click());
   $('wsLinuxUploadInput')?.addEventListener('change', async (ev) => {
@@ -620,20 +656,24 @@
       rd.onerror = reject;
       rd.readAsDataURL(f);
     });
+    const pBase = wsApiBase();
     const base = (wsLinuxCurPath || '~').replace(/\/+$/, '');
     const full = `${base}/${f.name}`;
-    const r = await api('/ui/linux/fs/write', { method: 'POST', body: JSON.stringify({ path: full, data_b64: b64 }) });
+    const r = await api(`${pBase}/ui/linux/fs/write`, { method: 'POST', body: JSON.stringify({ path: full, data_b64: b64 }) });
     if (!r?.ok) alert(r?.error || tr('upload_failed'));
     loadLinuxFiles();
   });
   const openPortPreviewTab = (portVal) => {
     const port = parseInt(String(portVal || '').trim(), 10);
     if (!port || port < 1024 || port > 65535) { alert(tr('port_range')); return; }
+    const pBase = wsApiBase();
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
     openWorkspaceTab({
-      id: `port_${port}`,
-      title: `🌐 :${port}`,
+      id: `port_${pBase}_${port}`,
+      title: rp ? `🌐 :${port} (${rp.name})` : `🌐 :${port}`,
       kind: 'port_preview',
       port,
+      peerBase: pBase,
       subPath: '/',
     });
   };

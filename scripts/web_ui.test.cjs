@@ -524,7 +524,7 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('drawerAgentName').textContent, 'Claude');
   assert.equal(get('drawerAgentModel').textContent, 'claude-sonnet-4-5');
 
-  // Inside Android WebView (MethingsBridge present), battery & Wi-Fi are omitted
+  // Inside Android WebView (MethingsBridge present), battery & Wi-Fi are omitted and local Screen mirror tile is hidden
   w.MethingsBridge = {};
   state.battery.level_pct = 81;
   w.document.getElementById('btnDrawerLang').click();
@@ -536,7 +536,17 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.doesNotMatch(get('drawerStatusChips').textContent, /81%/);
   assert.doesNotMatch(get('drawerStatusChips').textContent, /Wi-Fi/);
   assert.match(get('drawerStatusChips').textContent, /Relay/);
+  assert.equal(w.document.querySelector('[data-drawer-tool="screen"]').classList.contains('hidden'), true);
   delete w.MethingsBridge;
+  w.document.getElementById('btnDeviceTools').click();
+  await tick();
+  assert.equal(get('deviceToolsPopover').classList.contains('expanded'), true);
+  assert.equal(get('drawerStatusCard').classList.contains('expanded'), false);
+  assert.equal(w.document.querySelector('[data-drawer-tool="screen"]').classList.contains('hidden'), false);
+  w.document.getElementById('btnDrawerStatusToggle').click();
+  await tick();
+  assert.equal(get('deviceToolsPopover').classList.contains('expanded'), false);
+  assert.equal(get('drawerStatusCard').classList.contains('expanded'), true);
 
   // Switching session keeps docked pane open on wide viewport and updates chat title
   w.document.querySelector('[data-session="1"]').click();
@@ -569,10 +579,18 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('btnDrawerLang').textContent, 'EN');
 
   assert.equal(w.document.querySelector('.bottom-nav'), null);
-  assert.ok(get('drawerRail'));
+  assert.equal(get('drawerRail'), null);
+  assert.ok(get('mainTopStrip').contains(get('btnDrawer')));
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
 
-  // Collapse to rail-only & reopen via rail toggle / active agent icon
+  // Back-to-chat pill is visible on Programs and returns to Chat
+  assert.equal(get('btnBackToChat').classList.contains('visible'), true);
+  get('btnBackToChat').click();
+  await tick();
+  assert.equal(get('page-agent').classList.contains('active'), true);
+  assert.equal(get('btnBackToChat').classList.contains('visible'), false);
+
+  // Collapse sidebar & reopen via top-bar toggle
   get('btnDrawer').click();
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
@@ -584,14 +602,6 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
   assert.match(get('btnDrawer').title, /Collapse/i);
-  w.document.querySelector('[data-drawer-tab="agent"]').click();
-  await tick();
-  get('btnDrawer').click();
-  await tick();
-  assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
-  w.document.querySelector('[data-drawer-tab="agent"]').click();
-  await tick();
-  assert.equal(get('drawerOverlay').classList.contains('dock-open'), true);
   assert.deepEqual(errors, []);
 });
 
@@ -1304,7 +1314,7 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   await tick();
 
   assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking remote session must switch to Chat tab');
-  assert.ok(doc.querySelector('[data-drawer-tab="agent"]').classList.contains('active'), 'left rail Chat button must become active');
+  assert.ok(!doc.getElementById('btnBackToChat').classList.contains('visible'), 'back-to-chat pill hidden on Chat tab');
   assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
   assert.match(doc.getElementById('remotePeerPill').textContent, /Fold8/);
   // Unified single-row top bar: status cluster & popover show Fold8's telemetry directly
@@ -1356,4 +1366,319 @@ test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, pr
   await tick();
   await tick();
   assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking local session from Settings must switch to Chat tab');
+});
+
+test('portable quote chip carries bounded quote + surrounding toggle + image across devices and chats', async t => {
+  const calls = [];
+  const state = {
+    status: {
+      active_session_id: 'loc1',
+      active_session_title: 'Local Dev',
+      running: false,
+      device_name: 'Pixel 11 Pro',
+      app_version: '2.0.0-alpha253',
+    },
+    permissions: {},
+    peers: {
+      local_device_id: 'd_local',
+      local_device_name: 'Pixel 11 Pro',
+      local_handle: 'pixel11pro',
+      peer_count: 1,
+      peers: [
+        { id: 'd_fold8', name: 'Fold8', handle: 'fold8', scope: 'safe', online: true, via: 'lan', lan_available: true },
+      ],
+    },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        let body = null;
+        if (opts && typeof opts.body === 'string') {
+          try { body = JSON.parse(opts.body); } catch (_) { body = opts.body; }
+        }
+        calls.push({ url, method: opts?.method || 'GET', body });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 'loc1', title: 'Local Dev', active: true, updated_at_ms: Date.now() }] }) };
+        }
+        if (url.startsWith('/entries?')) {
+          return { ok: true, json: async () => ({ session_id: 'loc1', entries: [{ id: 1, role: 'ASSISTANT', text: 'Ready locally' }] }) };
+        }
+        if (url === '/peer/d_fold8/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 'f1', title: 'Camera Watch', active: true, updated_at_ms: Date.now() }] }) };
+        }
+        if (url === '/peer/d_fold8/peer/chat_state') {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true, device_name: 'Fold8', running: false, active_session_id: 'f1',
+              active_session_title: 'Camera Watch', entries_rev: 'f1:3', selected_cli: 'claude', agent_ready: true,
+            }),
+          };
+        }
+        if (url.startsWith('/peer/d_fold8/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'f1',
+              entries: [
+                { id: 10, role: 'USER', text: 'Check desk photo' },
+                { id: 11, role: 'ASSISTANT', text: 'Core2 display is on and showing 23:45', has_image: true },
+                { id: 12, role: 'USER', text: 'Thanks!' },
+              ],
+            }),
+          };
+        }
+        if (url === '/peer/d_fold8/entry/image?id=11') {
+          return { ok: true, arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+  // Open Fold8 remote chat and click quote button on entry #11 (middle message with photo)
+  doc.querySelector('[data-peer-id="d_fold8"][data-peer-sidx="0"]').click();
+  await tick();
+  await tick();
+  await tick();
+
+  const quoteBtn = doc.querySelector('[data-quote-idx="1"]');
+  assert.ok(quoteBtn, 'message should show a subtle quote button');
+  quoteBtn.click();
+  await tick();
+
+  const qBox = doc.getElementById('quotePreview');
+  assert.ok(qBox.classList.contains('visible'), 'quote chip should appear above composer');
+  assert.match(doc.getElementById('quoteSource').textContent, /Fold8 · Camera Watch/);
+  assert.equal(doc.getElementById('quoteThumb').style.display, 'block');
+
+  // Toggle "+ Surrounding" context ON
+  const ctxBtn = doc.getElementById('btnQuoteToggleCtx');
+  assert.equal(ctxBtn.style.display, 'inline-flex');
+  ctxBtn.click();
+  await tick();
+  assert.ok(ctxBtn.classList.contains('active'));
+
+  // Return to local Pixel 11 Pro chat -> quote chip MUST persist!
+  doc.getElementById('btnExitRemoteChat').click();
+  await tick();
+  await tick();
+  assert.ok(qBox.classList.contains('visible'), 'quote chip must persist across device/chat switch');
+
+  // Send a prompt in local chat -> includes bounded quote, @fold8 session_read pointer, surrounding turns, and carried-over JPEG!
+  doc.getElementById('chatInput').value = 'Analyze this from Fold8';
+  doc.getElementById('btnSend').click();
+  await tick();
+  await tick();
+  await tick();
+
+  const localSend = calls.find((c) => c.url === '/chat' && c.method === 'POST');
+  assert.ok(localSend, 'should send quoted prompt to local /chat');
+  assert.match(localSend.body.prompt, /\[Quoted context \| device: Fold8 \(@fold8\) \| session_id: f1 \| entry_id: 11/);
+  assert.match(localSend.body.prompt, /Check desk photo/);
+  assert.match(localSend.body.prompt, /Core2 display is on/);
+  assert.match(localSend.body.prompt, /peer_tool\(peer="@fold8", tool="session_read"/);
+  assert.match(localSend.body.prompt, /Analyze this from Fold8/);
+  assert.equal(localSend.body.image_base64, '/9j/2Q==', 'quoted image should be carried over automatically');
+  assert.ok(!qBox.classList.contains('visible'), 'quote chip should clear after sending');
+});
+
+test('rail-less dual popover routes tools, Programs, USB & Settings to active remote peer with scope & Android-local screen gating', async t => {
+  const calls = [];
+  const state = {
+    status: {
+      active_session_id: 'loc1',
+      device_name: 'Pixel 11 Pro',
+      app_version: '2.0.0-alpha253',
+      running: false,
+      usb_open: false,
+      usb_devices: 0,
+    },
+    permissions: { camera: true, accessibility: true, notifications: true, battery: true, location: true, overlay: true, post_notifications: true },
+    termux: {
+      backend: 'linux_terminal',
+      linux_ready: true,
+      linux_terminal_ready: true,
+      base_ubuntu_ready: true,
+      selected_cli: 'claude',
+      authenticated_clis: ['claude'],
+      selected_models: { claude: 'claude-opus-4-6' },
+      model_refresh: {},
+    },
+    peers: {
+      local_device_name: 'Pixel 11 Pro',
+      local_handle: 'pixel11pro',
+      standby_enabled: true,
+      peers: [
+        { id: 'd_full', name: 'Pixel 9a', handle: 'pixel9a', scope: 'full', online: true, via: 'lan', lan_available: true },
+        { id: 'd_safe', name: 'Fold8', handle: 'fold8', scope: 'safe', online: true, via: 'relay', lan_available: false },
+      ],
+    },
+  };
+
+  const routes = {
+    '/ui/state': () => state,
+    '/sessions': () => ({ sessions: [{ id: 'loc1', title: 'Local Thread', active: true, updated_at_ms: Date.now() }] }),
+    '/entries': () => ({ session_id: 'loc1', entries: [] }),
+    '/peer/d_full/sessions': () => ({ sessions: [{ id: 'f1', title: 'Full Peer Chat', active: true, updated_at_ms: Date.now() }] }),
+    '/peer/d_full/sessions/switch': () => ({ ok: true }),
+    '/peer/d_full/peer/chat_state': () => ({
+      ok: true,
+      device_name: 'Pixel 9a',
+      app_version: '2.0.0-alpha253',
+      running: false,
+      active_session_id: 'f1',
+      active_session_title: 'Full Peer Chat',
+      entries_rev: 'f1:0',
+      selected_cli: 'claude',
+      selected_model: 'claude-opus-4-6',
+      agent_ready: true,
+      usb_open: true,
+      usb_devices: 2,
+      usb_ecm: { running: false },
+      battery_pct: 84,
+      charging: true,
+    }),
+    '/peer/d_full/entries': () => ({ session_id: 'f1', entries: [] }),
+    '/peer/d_full/programs': (o) => { calls.push({ url: '/peer/d_full/programs', method: o?.method || 'GET' }); return { programs: [{ id: 'p1', name: 'Watchdog', prompt: 'check', trigger: 'manual', enabled: false }] }; },
+    '/peer/d_full/ui/triggers': () => ({ triggers: [] }),
+    '/peer/d_full/ui/apps': () => ({ apps: [] }),
+    '/peer/d_full/tool': (o) => {
+      const body = JSON.parse(o?.body || '{}');
+      calls.push({ url: '/peer/d_full/tool', name: body.name });
+      return { ok: true, text: `remote:${body.name}` };
+    },
+    '/peer/d_full/ui/linux/fs/list': () => { calls.push({ url: '/peer/d_full/ui/linux/fs/list' }); return { ok: true, path: '/home/u', parent: '/home', entries: [] }; },
+    '/peer/d_full/peer/device_settings': () => {
+      calls.push({ url: '/peer/d_full/peer/device_settings' });
+      return {
+        ok: true,
+        device_name: 'Pixel 9a',
+        handle: 'pixel9a',
+        model: 'Google Pixel 9a',
+        app_version: '2.0.0-alpha253',
+        termux: { backend: 'linux_terminal', linux_ready: true, selected_cli: 'claude', installed_clis: ['claude', 'codex'], authenticated_clis: ['claude'], selected_models: { claude: 'claude-opus-4-6' }, cli_versions: { claude: '2.1.0' }, cli_updates: {} },
+        permissions: { camera: true, accessibility: true, notifications: true, battery: true, location: false, overlay: true, microphone: true, bluetooth: false },
+        adb: { ready: true, enabled: true },
+      };
+    },
+    '/peer/d_full/ui/cli/select': (o) => { calls.push({ url: '/peer/d_full/ui/cli/select', body: JSON.parse(o?.body || '{}') }); return { ok: true }; },
+    '/peer/d_safe/sessions': () => ({ sessions: [{ id: 's1', title: 'Safe Peer Chat', active: true, updated_at_ms: Date.now() }] }),
+    '/peer/d_safe/sessions/switch': () => ({ ok: true }),
+    '/peer/d_safe/peer/chat_state': () => ({
+      ok: true,
+      device_name: 'Fold8',
+      running: false,
+      active_session_id: 's1',
+      active_session_title: 'Safe Peer Chat',
+      entries_rev: 's1:0',
+      agent_ready: true,
+    }),
+    '/peer/d_safe/entries': () => ({ session_id: 's1', entries: [] }),
+    '/peer/d_safe/ui/slam_map.json': () => { calls.push({ url: '/peer/d_safe/ui/slam_map.json' }); return { pose: { x: 0, y: 0, yaw_deg: 0 }, photos: [] }; },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      // Simulate Android WebView so local Screen mirror is hidden, but remote Screen mirror is shown!
+      w.MethingsBridge = {};
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.requestAnimationFrame = (fn) => { fn(0); return 1; };
+      w.HTMLCanvasElement.prototype.getContext = () => null;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts) => {
+        const clean = String(url || '').split('?')[0];
+        const fn = routes[clean];
+        if (fn) return { ok: true, json: async () => structuredClone(fn(opts)) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  const doc = w.document;
+  await tick();
+  await tick();
+  await tick();
+
+  // Local on Android: Screen tile must be hidden
+  doc.getElementById('btnDeviceTools').click();
+  await tick();
+  assert.equal(doc.querySelector('[data-drawer-tool="screen"]').classList.contains('hidden'), true);
+
+  // Switch to Full remote peer (Pixel 9a)
+  doc.querySelector('[data-peer-id="d_full"][data-peer-sidx="0"]').click();
+  await tick();
+  await tick();
+  await tick();
+
+  // Remote on Android: Screen tile must now be VISIBLE, and Full tools/pages ENABLED!
+  doc.getElementById('btnDeviceTools').click();
+  await tick();
+  assert.equal(doc.querySelector('[data-drawer-tool="screen"]').classList.contains('hidden'), false);
+  assert.equal(doc.querySelector('[data-drawer-tool="linux_files"]').disabled, false);
+  assert.equal(doc.querySelector('[data-drawer-tab="settings"]').disabled, false);
+
+  // Open Linux Files -> routes to /peer/d_full/ui/linux/fs/list
+  doc.querySelector('[data-drawer-tool="linux_files"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/linux/fs/list'));
+
+  // Open Programs -> routes to /peer/d_full/programs and keeps Amber remote bar!
+  doc.querySelector('[data-drawer-tab="programs"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
+  assert.ok(doc.getElementById('btnBackToChat').classList.contains('visible'));
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/programs'));
+  assert.match(doc.getElementById('programsContent').textContent, /Watchdog/);
+
+  // Open USB -> reads remote usb_open=true and routes serial_list to /peer/d_full/tool
+  doc.querySelector('[data-drawer-tab="usb"]').click();
+  await tick();
+  assert.match(doc.getElementById('usbContent').textContent, /OPEN/);
+  doc.getElementById('uScan').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/tool' && c.name === 'serial_list'));
+
+  // Open Settings -> fetches secret-free /peer/d_full/peer/device_settings and can switch CLI!
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/peer/device_settings'));
+  assert.match(doc.getElementById('settingsContent').textContent, /Google Pixel 9a/);
+  doc.querySelector('[data-rcli="codex"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/cli/select' && c.body?.cli === 'codex'));
+
+  // Switch to Safe remote peer (Fold8): Full tools/pages disabled, Map/Camera/Screen enabled!
+  doc.querySelector('[data-peer-id="d_safe"][data-peer-sidx="0"]').click();
+  await tick();
+  await tick();
+  await tick();
+  doc.getElementById('btnDeviceTools').click();
+  await tick();
+  assert.equal(doc.querySelector('[data-drawer-tool="terminal"]').disabled, true);
+  assert.equal(doc.querySelector('[data-drawer-tab="settings"]').disabled, true);
+  assert.equal(doc.querySelector('[data-drawer-tool="camera"]').disabled, false);
+  assert.equal(doc.querySelector('[data-drawer-tool="screen"]').disabled, false);
+  assert.equal(doc.querySelector('[data-drawer-tool="map"]').disabled, false);
+  doc.querySelector('[data-drawer-tool="map"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_safe/ui/slam_map.json'));
 });

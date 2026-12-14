@@ -54,10 +54,32 @@
     el.className = 'pill ' + cls;
   }
 
+  var xtermPeerBase = '';
+
+  function termApiBase() {
+    return typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
+  }
+
+  function resetTerminalForDeviceSwitch() {
+    xtermPollGen++;
+    const oldSid = xtermSid;
+    const oldBase = xtermPeerBase;
+    xtermSid = '';
+    xtermCursor = 0;
+    xtermPeerBase = '';
+    if (oldSid) {
+      api(`${oldBase}/ui/term/close`, { method: 'POST', body: JSON.stringify({ id: oldSid }) }).catch(() => {});
+    }
+    if (xtermInst) {
+      try { xtermInst.reset(); } catch (_) {}
+    }
+    setTermPill('Disconnected', 'warn');
+  }
+
   async function termSendInput(str) {
     if (!xtermSid || !str) return;
     try {
-      await api('/ui/term/input', {
+      await api(`${xtermPeerBase}/ui/term/input`, {
         method: 'POST',
         body: JSON.stringify({ id: xtermSid, data_b64: strToB64(str) }),
       });
@@ -71,7 +93,7 @@
     try {
       xtermFit.fit();
       if (xtermSid) {
-        await api('/ui/term/resize', {
+        await api(`${xtermPeerBase}/ui/term/resize`, {
           method: 'POST',
           body: JSON.stringify({ id: xtermSid, cols: xtermInst.cols, rows: xtermInst.rows }),
         });
@@ -79,13 +101,13 @@
     } catch (_) {}
   }
 
-  async function termStartPollLoop(sid) {
+  async function termStartPollLoop(sid, base) {
     const myGen = ++xtermPollGen;
     let missCount = 0;
-    while (xtermPollGen === myGen && xtermSid === sid && mapOpen && activeWsTab === 'terminal') {
+    while (xtermPollGen === myGen && xtermSid === sid && xtermPeerBase === base && mapOpen && activeWsTab === 'terminal') {
       try {
-        const r = await api(`/ui/term/poll?id=${encodeURIComponent(sid)}&cursor=${xtermCursor}&wait_ms=400`);
-        if (xtermPollGen !== myGen || xtermSid !== sid) break;
+        const r = await api(`${base}/ui/term/poll?id=${encodeURIComponent(sid)}&cursor=${xtermCursor}&wait_ms=400`);
+        if (xtermPollGen !== myGen || xtermSid !== sid || xtermPeerBase !== base) break;
         if (r && r.ok) {
           missCount = 0;
           if (typeof r.cursor === 'number') xtermCursor = r.cursor;
@@ -153,34 +175,38 @@
           }
         }
         try { xtermFit.fit(); } catch (_) {}
-        if (forceNew && xtermSid) {
+        const targetBase = termApiBase();
+        if ((forceNew || (xtermSid && xtermPeerBase !== targetBase)) && xtermSid) {
           xtermPollGen++;
-          await api('/ui/term/close', { method: 'POST', body: JSON.stringify({ id: xtermSid }) }).catch(() => {});
+          await api(`${xtermPeerBase}/ui/term/close`, { method: 'POST', body: JSON.stringify({ id: xtermSid }) }).catch(() => {});
           xtermSid = '';
           xtermCursor = 0;
+          xtermPeerBase = '';
           xtermInst.reset();
         }
         if (!xtermSid) {
           const cols = Math.max(40, Number(xtermInst.cols) || 80);
           const rows = Math.max(12, Number(xtermInst.rows) || 24);
-          const r = await api('/ui/term/open', {
+          const r = await api(`${targetBase}/ui/term/open`, {
             method: 'POST',
             body: JSON.stringify({ cols, rows }),
           });
+          if (termApiBase() !== targetBase) return;
           if (!r || !r.ok || !r.id) {
             setTermPill('Error', 'warn');
             xtermInst.write(`\r\n\x1b[31mFailed to open Linux PTY: ${r?.error || 'Linux Terminal VM not running'}\x1b[0m\r\n`);
             return;
           }
           xtermSid = r.id;
+          xtermPeerBase = targetBase;
           xtermCursor = Number(r.cursor || 0);
         }
-        setTermPill('Connected', 'ok');
+        setTermPill(targetBase && activeRemotePeer ? `Connected (${activeRemotePeer.name})` : 'Connected', 'ok');
         xtermInst.focus();
         requestAnimationFrame(() => termSyncResize());
         setTimeout(() => termSyncResize(), 150);
         setTimeout(() => termSyncResize(), 450);
-        termStartPollLoop(xtermSid);
+        termStartPollLoop(xtermSid, xtermPeerBase);
       } catch (e) {
         setTermPill('Error', 'warn');
         if (xtermInst) xtermInst.write(`\r\n\x1b[31mError: ${e?.message || e}\x1b[0m\r\n`);

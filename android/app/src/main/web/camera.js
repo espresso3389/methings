@@ -1,3 +1,26 @@
+  function camToolUrl() {
+    return `${typeof peerApiPrefix === 'function' ? peerApiPrefix() : ''}/tool`;
+  }
+  function resetCamAndScreenForDeviceSwitch() {
+    stopCamLoop();
+    stopScrLoop();
+    wsCamAuto = false;
+    wsScrAuto = false;
+    if ($('btnCamAuto')) {
+      $('btnCamAuto').textContent = '▶ Start Live';
+      $('btnCamAuto').classList.remove('amber');
+      $('btnCamAuto').classList.add('cyan');
+    }
+    if ($('btnScrAuto')) {
+      $('btnScrAuto').textContent = '▶ Start Live';
+      $('btnScrAuto').classList.remove('amber');
+      $('btnScrAuto').classList.add('cyan');
+    }
+    if ($('wsCamImg')) { $('wsCamImg').src = ''; $('wsCamImg').style.display = 'none'; }
+    if ($('wsCamHint')) { $('wsCamHint').style.display = ''; $('wsCamHint').textContent = ''; }
+    if ($('wsScrImg')) { $('wsScrImg').src = ''; $('wsScrImg').style.display = 'none'; }
+    if ($('wsScrHint')) { $('wsScrHint').style.display = ''; $('wsScrHint').textContent = ''; }
+  }
   /* Camera Live / Snap */
   function stopCamLoop() {
     if (wsCamTimer) { clearTimeout(wsCamTimer); wsCamTimer = null; }
@@ -5,11 +28,13 @@
   async function captureCamFrame() {
     if (wsCamBusy) return;
     wsCamBusy = true;
+    const reqBase = camToolUrl();
     const hint = $('wsCamHint');
     const img = $('wsCamImg');
     if (hint && img && img.style.display === 'none') hint.textContent = 'Capturing...';
     try {
-      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'camera_capture', arguments: { lens: wsLiveCamera, max_edge: 960 } }) });
+      const r = await api(reqBase, { method: 'POST', body: JSON.stringify({ name: 'camera_capture', arguments: { lens: wsLiveCamera, max_edge: 960 } }) });
+      if (camToolUrl() !== reqBase) return;
       if (r && r.image_base64_jpeg) {
         img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;
         img.style.display = 'block';
@@ -55,11 +80,13 @@
   async function captureScrFrame() {
     if (wsScrBusy) return;
     wsScrBusy = true;
+    const reqBase = camToolUrl();
     const hint = $('wsScrHint');
     const img = $('wsScrImg');
     if (hint && img && img.style.display === 'none') hint.textContent = 'Capturing screen...';
     try {
-      const r = await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_capture', arguments: {} }) });
+      const r = await api(reqBase, { method: 'POST', body: JSON.stringify({ name: 'screen_capture', arguments: {} }) });
+      if (camToolUrl() !== reqBase) return;
       if (r && r.image_base64_jpeg) {
         img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;
         img.style.display = 'block';
@@ -93,11 +120,11 @@
     else stopScrLoop();
   });
   $('btnLiveScrBack')?.addEventListener('click', async () => {
-    await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_back', arguments: {} }) });
+    await api(camToolUrl(), { method: 'POST', body: JSON.stringify({ name: 'screen_back', arguments: {} }) });
     setTimeout(captureScrFrame, 450);
   });
   $('btnLiveScrHome')?.addEventListener('click', async () => {
-    await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'screen_home', arguments: {} }) });
+    await api(camToolUrl(), { method: 'POST', body: JSON.stringify({ name: 'screen_home', arguments: {} }) });
     setTimeout(captureScrFrame, 450);
   });
   (() => {
@@ -133,7 +160,7 @@
       const startPt = downPt;
       downPt = null;
       if (dist > 36) {
-        await api('/tool', {
+        await api(camToolUrl(), {
           method: 'POST',
           body: JSON.stringify({
             name: 'screen_swipe',
@@ -144,7 +171,7 @@
           }),
         });
       } else {
-        await api('/tool', {
+        await api(camToolUrl(), {
           method: 'POST',
           body: JSON.stringify({
             name: 'screen_tap',
@@ -226,7 +253,7 @@
     `);
     $('cfResetMap').onclick = async () => {
       closeModal();
-      await api('/tool', { method: 'POST', body: JSON.stringify({ name: 'slam_reset', arguments: {} }) });
+      await api(camToolUrl(), { method: 'POST', body: JSON.stringify({ name: 'slam_reset', arguments: {} }) });
       slamViewState.zoom = 1.0; slamViewState.panX = 0; slamViewState.panY = 0;
       fetchAndDrawSlamMap();
     };

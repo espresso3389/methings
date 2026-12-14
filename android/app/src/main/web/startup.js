@@ -125,6 +125,7 @@
   applyStaticI18n();
   syncDrawerLayout(true);
   syncDrawerFooterControls();
+  if (typeof syncDeviceToolsPopover === 'function') syncDeviceToolsPopover();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   startPollLoop();
   try {

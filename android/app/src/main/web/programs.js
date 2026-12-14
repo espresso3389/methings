@@ -1,18 +1,32 @@
-  /* Programs, ${esc(tr('event_title'))} & ${esc(tr('app_title'))} Tab */
+  /* Programs, Event Triggers & HTML Apps Tab */
   async function loadPrograms(force = false) {
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const wrap = $('programsContent');
+    if (rp && rp.scope !== 'full') {
+      const sig = `denied:${rp.id}:${rp.scope}:${currentLang()}`;
+      if (!force && sig === lastProgramsSig) return;
+      lastProgramsSig = sig;
+      wrap.innerHTML = `
+        <div class="card">
+          <div class="card-title">${esc(tr('drawer_nav_programs'))} — ${esc(rp.name)}</div>
+          <p class="muted" style="margin-top:6px">${esc(tr('remote_settings_need_full', { name: rp.name }))}</p>
+        </div>
+      `;
+      return;
+    }
+    const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
     const [data, trgData, appData] = await Promise.all([
-      api('/programs').catch(() => ({ programs: [] })),
-      api('/ui/triggers').catch(() => ({ triggers: [] })),
-      api('/ui/apps').catch(() => ({ apps: [] })),
+      api(`${base}/programs`).catch(() => ({ programs: [] })),
+      api(`${base}/ui/triggers`).catch(() => ({ triggers: [] })),
+      api(`${base}/ui/apps`).catch(() => ({ apps: [] })),
     ]);
+    if ((typeof peerApiPrefix === 'function' ? peerApiPrefix() : '') !== base) return;
     const progs = data.programs || [];
     const triggers = trgData.triggers || [];
     const apps = appData.apps || [];
-    const sig = JSON.stringify({ progs, triggers, apps });
+    const sig = JSON.stringify({ base, progs, triggers, apps, lang: currentLang() });
     if (!force && sig === lastProgramsSig) return;
     lastProgramsSig = sig;
-
-    const wrap = $('programsContent');
     wrap.innerHTML = `
       <div class="card-header">
         <div>
@@ -119,7 +133,7 @@
       $('ntSave').onclick = async () => {
         const name = $('ntName').value.trim() || 'Trigger';
         const payload = $('ntPayload').value.trim();
-        await api('/ui/triggers', {
+        await api(`${base}/ui/triggers`, {
           method: 'POST',
           body: JSON.stringify({
             name,
@@ -135,20 +149,25 @@
       };
     };
     wrap.querySelectorAll('[data-ttog]').forEach((b) => b.onclick = async () => {
-      await api('/ui/triggers/toggle', { method: 'POST', body: JSON.stringify({ id: b.dataset.ttog, enabled: b.dataset.ten === 'true' }) });
+      await api(`${base}/ui/triggers/toggle`, { method: 'POST', body: JSON.stringify({ id: b.dataset.ttog, enabled: b.dataset.ten === 'true' }) });
       loadPrograms(true);
     });
     wrap.querySelectorAll('[data-tdel]').forEach((b) => b.onclick = async () => {
       if (!confirmDelete(b.dataset.name)) return;
-      await api(`/ui/triggers?id=${encodeURIComponent(b.dataset.tdel)}`, { method: 'DELETE' });
+      await api(`${base}/ui/triggers?id=${encodeURIComponent(b.dataset.tdel)}`, { method: 'DELETE' });
       loadPrograms(true);
     });
     wrap.querySelectorAll('[data-ashow]').forEach((b) => b.onclick = async () => {
-      if (typeof launchHtmlApp === 'function') {
+      const appId = b.dataset.ashow;
+      const appItem = apps.find((a) => a.id === appId);
+      if (base && typeof launchRemotePeerHtmlApp === 'function') {
+        if (typeof switchTab === 'function') switchTab('agent');
+        await launchRemotePeerHtmlApp(appId, appItem?.title || appId, base);
+      } else if (typeof launchHtmlApp === 'function') {
         if (!bridge() && typeof switchTab === 'function') switchTab('agent');
-        await launchHtmlApp(b.dataset.ashow);
+        await launchHtmlApp(appId);
       } else {
-        await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: b.dataset.ashow, fullscreen: true }) });
+        await api(`${base}/ui/apps/show`, { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true }) });
       }
       pollOnce();
     });
@@ -156,11 +175,11 @@
       const appId = b.dataset.asrc;
       if (!appId) return;
       if (typeof switchTab === 'function') switchTab('agent');
-      if (typeof openSharedSource === 'function') openSharedSource(`/apps/${encodeURIComponent(appId)}`, `${appId}.html`);
+      if (typeof openSharedSource === 'function') openSharedSource(`${base}/apps/${encodeURIComponent(appId)}`, `${appId}.html`);
     });
     wrap.querySelectorAll('[data-adel]').forEach((b) => b.onclick = async () => {
       if (!confirmDelete(b.dataset.name)) return;
-      await api(`/ui/apps?id=${encodeURIComponent(b.dataset.adel)}`, { method: 'DELETE' });
+      await api(`${base}/ui/apps?id=${encodeURIComponent(b.dataset.adel)}`, { method: 'DELETE' });
       loadPrograms(true);
     });
 
@@ -185,7 +204,7 @@
         const name = $('npName').value.trim();
         const prompt = $('npPrompt').value.trim();
         if (!name || !prompt) return;
-        await api('/programs', {
+        await api(`${base}/programs`, {
           method: 'POST',
           body: JSON.stringify({
             name,
@@ -199,12 +218,12 @@
         loadPrograms(true);
       };
     };
-    wrap.querySelectorAll('[data-prun]').forEach((b) => b.onclick = async () => { await api('/programs/run', { method: 'POST', body: JSON.stringify({ id: b.dataset.prun }) }); loadPrograms(true); });
-    wrap.querySelectorAll('[data-pstop]').forEach((b) => b.onclick = async () => { if (!confirm(tr('stop_confirm'))) return; await api('/programs/stop', { method: 'POST', body: JSON.stringify({ id: b.dataset.pstop }) }); loadPrograms(true); });
-    wrap.querySelectorAll('[data-ptog]').forEach((b) => b.onclick = async () => { await api('/programs/toggle', { method: 'POST', body: JSON.stringify({ id: b.dataset.ptog, enabled: b.dataset.pen === 'true' }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-prun]').forEach((b) => b.onclick = async () => { await api(`${base}/programs/run`, { method: 'POST', body: JSON.stringify({ id: b.dataset.prun }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-pstop]').forEach((b) => b.onclick = async () => { if (!confirm(tr('stop_confirm'))) return; await api(`${base}/programs/stop`, { method: 'POST', body: JSON.stringify({ id: b.dataset.pstop }) }); loadPrograms(true); });
+    wrap.querySelectorAll('[data-ptog]').forEach((b) => b.onclick = async () => { await api(`${base}/programs/toggle`, { method: 'POST', body: JSON.stringify({ id: b.dataset.ptog, enabled: b.dataset.pen === 'true' }) }); loadPrograms(true); });
     wrap.querySelectorAll('[data-pdel]').forEach((b) => b.onclick = async () => {
       if (!confirmDelete(b.dataset.name)) return;
-      await api(`/programs?id=${encodeURIComponent(b.dataset.pdel)}`, { method: 'DELETE' });
+      await api(`${base}/programs?id=${encodeURIComponent(b.dataset.pdel)}`, { method: 'DELETE' });
       loadPrograms(true);
     });
   }

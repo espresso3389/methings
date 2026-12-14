@@ -20,6 +20,16 @@
       closeSetupWizard();
       return true;
     }
+    const dtPop = $('deviceToolsPopover');
+    if (dtPop && dtPop.classList.contains('expanded')) {
+      if (typeof closeDeviceToolsPopover === 'function') closeDeviceToolsPopover();
+      return true;
+    }
+    const stPop = $('drawerStatusCard');
+    if (stPop && stPop.classList.contains('expanded')) {
+      if (typeof closeStatusPopover === 'function') closeStatusPopover();
+      return true;
+    }
     const dw = $('drawerOverlay');
     if (dw && !isWideViewport() && dw.classList.contains('open')) {
       closeDrawerIfOverlay();
@@ -256,9 +266,9 @@
         badge.classList.toggle('visible', missing > 0);
       }
 
-      // Unified SLAM Map status & live refresh (only fetches when map panel is open!)
-      const slam = st.slam || {};
-      $('btnSnapNow').style.display = slam.running ? 'inline-flex' : 'none';
+      // Unified SLAM Map status & live refresh (uses remote peer SLAM state when connected to a peer!)
+      const slam = (activeRemotePeer && remotePeerState?.slam) ? remotePeerState.slam : (st.slam || {});
+      $('btnSnapNow').style.display = (!activeRemotePeer && slam.running) ? 'inline-flex' : 'none';
       if (slam.running) {
         const pose = slam.pose || {};
         const clr = slam.clearance || {};
@@ -275,18 +285,20 @@
         }
       }
 
-      // If viewing a remote me.me peer's chat, poll its chat_state & entries via /peer/<id>/...
+      // If connected to a remote me.me peer, poll its chat_state (always, across all tabs) & entries (on Chat tab)
       const rp = activeRemotePeer;
-      if (rp && activeTab === 'agent') {
-        const ci = $('chatInput');
-        const wantRemotePh = tr('peer_chat_ph', { name: rp.name, handle: rp.handle || rp.id });
-        ci.disabled = false;
-        if (ci.placeholder !== wantRemotePh) ci.placeholder = wantRemotePh;
-        $('btnSend').disabled = sending;
-        $('btnAttach').disabled = false;
-        $('btnMentionAt').disabled = false;
-        $('btnAgentPicker').style.display = 'none';
-        if ($('composerModel')) $('composerModel').hidden = true;
+      if (rp) {
+        if (activeTab === 'agent') {
+          const ci = $('chatInput');
+          const wantRemotePh = tr('peer_chat_ph', { name: rp.name, handle: rp.handle || rp.id });
+          ci.disabled = false;
+          if (ci.placeholder !== wantRemotePh) ci.placeholder = wantRemotePh;
+          $('btnSend').disabled = sending;
+          $('btnAttach').disabled = false;
+          $('btnMentionAt').disabled = false;
+          $('btnAgentPicker').style.display = 'none';
+          if ($('composerModel')) $('composerModel').hidden = true;
+        }
         const pBase = `/peer/${encodeURIComponent(rp.id)}`;
         try {
           const rState = await api(`${pBase}/peer/chat_state`);
@@ -300,33 +312,42 @@
             } else {
               syncRemoteChromeUi();
             }
-            const rRev = rState.entries_rev || '';
-            const needRemoteEnt = !rRev || rRev !== lastRemoteEntriesRev || lastEntriesSig === null;
-            if (needRemoteEnt) {
-              const rEnt = await api(`${pBase}/entries?last=120`);
-              if (activeRemotePeer?.id !== rp.id) return;
-              if (rEnt && Array.isArray(rEnt.entries)) {
-                if (rRev) lastRemoteEntriesRev = rRev;
-                renderChatEntries(rEnt.entries);
+            if (activeTab === 'agent') {
+              const rRev = rState.entries_rev || '';
+              const needRemoteEnt = !rRev || rRev !== lastRemoteEntriesRev || lastEntriesSig === null;
+              if (needRemoteEnt) {
+                const rEnt = await api(`${pBase}/entries?last=120`);
+                if (activeRemotePeer?.id !== rp.id) return;
+                if (rEnt && Array.isArray(rEnt.entries)) {
+                  if (rRev) lastRemoteEntriesRev = rRev;
+                  renderChatEntries(rEnt.entries);
+                }
+              }
+              const rRunning = !!rState.running;
+              const rCliObj = CLIS.find((c) => c.id === rState.selected_cli) || CLIS[0];
+              if (rRunning) {
+                if (!runStartedAt) runStartedAt = Date.now();
+                const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
+                $('thinkingBar').classList.add('visible');
+                $('thinkingIcon').src = rCliObj.icon;
+                $('thinkingText').textContent = rState.status_text || tr('cli_thinking', { cli: rCliObj.short });
+                $('thinkingElapsed').textContent = `${elapsed}s`;
+              } else {
+                runStartedAt = 0;
+                $('thinkingBar').classList.remove('visible');
+              }
+              $('btnStop').classList.toggle('visible', rRunning);
+            }
+            if (activeTab === 'usb') {
+              const uSig = JSON.stringify([rp.id, !!rState.usb_open, rState.usb_devices || 0, rState.usb_ecm || {}]);
+              if (uSig !== lastUsbStatusSig) {
+                lastUsbStatusSig = uSig;
+                renderUsb();
               }
             }
-            const rRunning = !!rState.running;
-            const rCliObj = CLIS.find((c) => c.id === rState.selected_cli) || CLIS[0];
-            if (rRunning) {
-              if (!runStartedAt) runStartedAt = Date.now();
-              const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
-              $('thinkingBar').classList.add('visible');
-              $('thinkingIcon').src = rCliObj.icon;
-              $('thinkingText').textContent = rState.status_text || tr('cli_thinking', { cli: rCliObj.short });
-              $('thinkingElapsed').textContent = `${elapsed}s`;
-            } else {
-              runStartedAt = 0;
-              $('thinkingBar').classList.remove('visible');
-            }
-            $('btnStop').classList.toggle('visible', rRunning);
           }
         } catch (_) {
-          if (activeRemotePeer?.id === rp.id) {
+          if (activeRemotePeer?.id === rp.id && activeTab === 'agent') {
             $('chatNotice').textContent = tr('peer_unreachable_err', { name: rp.name });
           }
         }

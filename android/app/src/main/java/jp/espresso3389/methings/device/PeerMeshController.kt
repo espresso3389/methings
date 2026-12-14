@@ -307,7 +307,7 @@ class PeerMeshController internal constructor(
             "camera_", "sensor_", "location_", "audio_", "tts_", "battery_",
             "notify_", "status", "device_info", "screen_capture", "slam_state",
             "slam_map", "ar_slam_state", "file_read", "file_list", "attachment_",
-            "memory_list", "memory_get", "peer_list", "peer_status",
+            "memory_list", "memory_get", "peer_list", "peer_status", "session_read",
         )
 
         private val BLOCKED_PEER_PATHS = listOf(
@@ -412,6 +412,7 @@ class PeerMeshController internal constructor(
         fun isPeerRequestAllowed(scope: String, method: String, path: String, toolName: String? = null): Boolean {
             if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
             if (path == "/peer/chat_state") return method.equals("GET", ignoreCase = true)
+            if (path == "/peer/device_settings") return scope == SCOPE_FULL && method.equals("GET", ignoreCase = true)
             if (BLOCKED_PEER_PATHS.any { path.startsWith(it) }) return false
             val isRemoteChatPath =
                 path == "/agent/info" ||
@@ -438,6 +439,7 @@ class PeerMeshController internal constructor(
                             val t = (toolName ?: "").lowercase()
                             t.isNotEmpty() && SAFE_TOOL_PREFIXES.any { t.startsWith(it) }
                         }
+                        path == "/ui/slam_map.json" && method.equals("GET", ignoreCase = true) -> true
                         path == "/mcp" -> false
                         else -> isRemoteChatPath || path == "/tools"
                     }
