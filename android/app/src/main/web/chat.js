@@ -416,7 +416,7 @@
         btn.disabled = true;
         try {
           const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true }) });
-          if (r && r.active_app) openHtmlAppOverlay(r.active_app);
+          if (r && r.active_app) openHtmlAppOverlay(r.active_app, { force: true });
         } catch (_) {}
         btn.disabled = false;
       };

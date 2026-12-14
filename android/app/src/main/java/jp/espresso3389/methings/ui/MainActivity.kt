@@ -36,10 +36,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import jp.espresso3389.methings.MethingsApp
@@ -55,6 +59,17 @@ class MainActivity : ComponentActivity() {
     private var webViewRef: WebView? = null
     private var adbRecovery: Job? = null
     @Volatile private var pendingPairUri: String? = null
+    private val immersiveFullscreen = mutableStateOf(false)
+
+    private fun applyImmersiveSystemBars(enabled: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     private val requestRuntimePermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -105,7 +120,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val isRunning by app.agentRunner.isRunning.collectAsState()
             val arState by app.toolRegistry.arCoreSlam.liveState.collectAsState()
-            val keepAwake = isRunning || arState.running
+            val isImmersive = immersiveFullscreen.value
+            val keepAwake = isRunning || arState.running || isImmersive
             val rootView = LocalView.current
             DisposableEffect(rootView, keepAwake) {
                 rootView.keepScreenOn = keepAwake
@@ -116,8 +132,7 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF0E0E10))
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .let { if (isImmersive) it else it.statusBarsPadding().navigationBarsPadding() }
                     .imePadding()
             ) {
                 AndroidView(
@@ -204,6 +219,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (immersiveFullscreen.value) {
+            applyImmersiveSystemBars(true)
+        }
         adbRecovery?.cancel()
         adbRecovery = null
         (application as MethingsApp).toolRegistry.voice.attach(this)
@@ -342,6 +360,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        }
+
+        @JavascriptInterface
+        fun setImmersiveFullscreen(enabled: Boolean) = runOnUiThread {
+            immersiveFullscreen.value = enabled
+            applyImmersiveSystemBars(enabled)
         }
 
         @JavascriptInterface

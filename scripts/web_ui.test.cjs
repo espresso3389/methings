@@ -943,3 +943,115 @@ test('me.me settings card lists paired devices by name and supports QR invite, r
   assert.ok(doc.getElementById('btnAppUpdCheck')?.classList.contains('refresh-circle-btn'));
   assert.equal(doc.getElementById('btnAppUpdInstall'), null);
 });
+
+test('HTML apps open in right preview pane on desktop (phone/fit toggle) and immersive fullscreen on Android', async t => {
+  // 1. Desktop wide viewport: opens in right-side workspace preview pane with 9:19.5 phone aspect by default
+  const desktopCalls = [];
+  const desktopState = {
+    status: { active_session_id: 'ha1', running: false, app_version: '2.0.0-alpha247' },
+    permissions: {},
+    active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, updated_at_ms: 100, show_seq: 1 },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  let desktopPoll = null;
+  const dDom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = (fn) => { desktopPoll = fn; return 1; };
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        desktopCalls.push({ url, method: opts?.method || 'GET' });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(desktopState) };
+        if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'ha1', entries: [] }) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'ha1', title: 'HA', active: true }] }) };
+        if (url.startsWith('/apps/face')) return { ok: true, text: async () => '<html><head></head><body><h1>Face</h1></body></html>' };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dDom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const dDoc = dDom.window.document;
+  assert.equal(dDoc.getElementById('appOverlay').style.display, 'none', 'desktop must not hijack full screen');
+  const frame = dDoc.getElementById('wsHtmlAppFrame');
+  assert.ok(frame, 'HTML app should open inside right-pane workspace preview');
+  assert.ok(frame.classList.contains('phone'), 'phone 9:19.5 aspect ratio should be default');
+  assert.match(frame.srcdoc, /window\.methings=/);
+
+  // Switch aspect ratio to Fit
+  dDoc.querySelector('[data-app-aspect="fit"]').click();
+  await tick();
+  assert.ok(dDoc.getElementById('wsHtmlAppFrame').classList.contains('fit'));
+
+  // Closing the right-pane tab dismisses PC preview locally WITHOUT stopping the phone app
+  dDoc.querySelector('[data-wsx="htmlapp:face"]').click();
+  await tick();
+  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null);
+  assert.ok(!desktopCalls.some((c) => c.url === '/ui/apps/hide'), 'tab close should keep app running on phone');
+
+  // Next poll with the same show_seq does NOT reopen the dismissed preview tab
+  desktopPoll();
+  await tick();
+  await tick();
+  assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null, 'same show_seq must stay dismissed');
+
+  // Re-opening via new show_seq reopens preview tab, and clicking "Stop on phone" posts /ui/apps/hide
+  desktopState.active_app.show_seq = 2;
+  desktopPoll();
+  await tick();
+  await tick();
+  await tick();
+  assert.ok(dDoc.getElementById('btnWsAppStopPhone'));
+  dDoc.getElementById('btnWsAppStopPhone').click();
+  await tick();
+  assert.ok(desktopCalls.some((c) => c.url === '/ui/apps/hide' && c.method === 'POST'));
+
+  // 2. Android WebView mobile viewport: true immersive fullscreen, no permanent X button, Back exits cleanly
+  const mobileCalls = [];
+  const immersiveHistory = [];
+  const mobileState = {
+    status: { active_session_id: 'ha2', running: false, app_version: '2.0.0-alpha247' },
+    permissions: {},
+    active_app: { id: 'face', title: 'Robot Face', url: '/apps/face', fullscreen: true, updated_at_ms: 200, show_seq: 10 },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const mDom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+      w.MethingsBridge = {
+        setImmersiveFullscreen(en) { immersiveHistory.push(!!en); },
+      };
+      w.setInterval = () => {};
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        mobileCalls.push({ url, method: opts?.method || 'GET' });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(mobileState) };
+        if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'ha2', entries: [] }) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'ha2', title: 'HA2', active: true }] }) };
+        if (url.startsWith('/apps/face')) return { ok: true, text: async () => '<html><head></head><body><h1>Face</h1></body></html>' };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => mDom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const mDoc = mDom.window.document;
+  assert.equal(mDoc.getElementById('appOverlay').style.display, 'block');
+  assert.equal(mDoc.getElementById('appOverlayClose').style.display, 'none', 'Android WebView must not show permanent X button');
+  assert.deepEqual(immersiveHistory, [true]);
+
+  // System Back swipe exits fullscreen & restores system bars
+  assert.equal(mDom.window.__handleAndroidBack(), true);
+  await tick();
+  assert.equal(mDoc.getElementById('appOverlay').style.display, 'none');
+  assert.deepEqual(immersiveHistory, [true, false]);
+  assert.ok(mobileCalls.some((c) => c.url === '/ui/apps/hide' && c.method === 'POST'));
+});

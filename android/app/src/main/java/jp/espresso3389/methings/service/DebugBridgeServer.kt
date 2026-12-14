@@ -78,6 +78,17 @@ class DebugBridgeServer(
         ?: generateToken().also { prefs.edit().putString("access_token", it).apply() }
     @Volatile private var autoBlockerWatchJob: kotlinx.coroutines.Job? = null
     @Volatile private var activeWebApp: JSONObject? = null
+    @Volatile var onActiveWebAppChanged: ((title: String?) -> Unit)? = null
+
+    private fun setActiveWebApp(next: JSONObject?) {
+        activeWebApp = next
+        val title = next?.optString("title", "")?.ifBlank { next.optString("id", "") }
+        runCatching { onActiveWebAppChanged?.invoke(title) }
+    }
+
+    fun hideActiveWebApp() {
+        setActiveWebApp(null)
+    }
     private fun webAppsDir(): File = File(app.filesDir, "web_apps").apply { mkdirs() }
     private fun sanitizeAppId(raw: String): String =
         raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").take(48).ifBlank { "app_${System.currentTimeMillis() % 100000}" }
@@ -1654,7 +1665,7 @@ class DebugBridgeServer(
                     val m = File(dir, "$safeId.meta.json")
                     val ok = f.delete()
                     m.delete()
-                    if (activeWebApp?.optString("id") == safeId) activeWebApp = null
+                    if (activeWebApp?.optString("id") == safeId) setActiveWebApp(null)
                     200 to JSONObject().put("ok", ok).put("id", safeId).toString()
                 }
 
@@ -1678,13 +1689,13 @@ class DebugBridgeServer(
                             put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
                             put("show_seq", System.currentTimeMillis())
                         }
-                        activeWebApp = active
+                        setActiveWebApp(active)
                         200 to JSONObject().put("ok", true).put("active_app", active).toString()
                     }
                 }
 
                 method == "POST" && path == "/ui/apps/hide" -> {
-                    activeWebApp = null
+                    setActiveWebApp(null)
                     200 to JSONObject().put("ok", true).toString()
                 }
 
@@ -2711,14 +2722,16 @@ class DebugBridgeServer(
                     val show = args.optBoolean("show", true)
                     val fullscreen = args.optBoolean("fullscreen", true)
                     if (show) {
-                        activeWebApp = JSONObject().apply {
-                            put("id", safeId)
-                            put("title", title)
-                            put("url", "/apps/$safeId")
-                            put("fullscreen", fullscreen)
-                            put("updated_at_ms", now)
-                            put("show_seq", now)
-                        }
+                        setActiveWebApp(
+                            JSONObject().apply {
+                                put("id", safeId)
+                                put("title", title)
+                                put("url", "/apps/$safeId")
+                                put("fullscreen", fullscreen)
+                                put("updated_at_ms", now)
+                                put("show_seq", now)
+                            }
+                        )
                     }
                     JSONObject().apply {
                         put("ok", true)
@@ -2742,14 +2755,16 @@ class DebugBridgeServer(
                     val title = meta.optString("title", safeId)
                     val fullscreen = args.optBoolean("fullscreen", true)
                     val now = System.currentTimeMillis()
-                    activeWebApp = JSONObject().apply {
-                        put("id", safeId)
-                        put("title", title)
-                        put("url", "/apps/$safeId")
-                        put("fullscreen", fullscreen)
-                        put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
-                        put("show_seq", now)
-                    }
+                    setActiveWebApp(
+                        JSONObject().apply {
+                            put("id", safeId)
+                            put("title", title)
+                            put("url", "/apps/$safeId")
+                            put("fullscreen", fullscreen)
+                            put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
+                            put("show_seq", now)
+                        }
+                    )
                     JSONObject().apply {
                         put("ok", true)
                         put("app_card", true)
@@ -2762,7 +2777,7 @@ class DebugBridgeServer(
                 }
 
                 "ui_app_hide" -> {
-                    activeWebApp = null
+                    setActiveWebApp(null)
                     JSONObject().put("ok", true).put("hidden", true)
                 }
 
@@ -2773,7 +2788,7 @@ class DebugBridgeServer(
                     val dir = webAppsDir()
                     val deleted = File(dir, "$safeId.html").delete()
                     File(dir, "$safeId.meta.json").delete()
-                    if (activeWebApp?.optString("id") == safeId) activeWebApp = null
+                    if (activeWebApp?.optString("id") == safeId) setActiveWebApp(null)
                     JSONObject().put("ok", deleted).put("id", safeId)
                 }
 

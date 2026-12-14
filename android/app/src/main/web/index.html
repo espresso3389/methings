@@ -368,6 +368,93 @@
       background: #f1f5f9;
       color: #0f172a;
     }
+    .ws-app-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ws-app-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      border-radius: 12px;
+      background: #070a10;
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    body[data-theme="light"] .ws-app-stage {
+      background: #e2e8f0;
+      border-color: #cbd5e1;
+    }
+    .ws-app-stage.fit {
+      padding: 0;
+    }
+    .ws-app-frame {
+      border: none;
+      display: block;
+      background: #000;
+    }
+    .ws-app-frame.phone {
+      height: 100%;
+      max-height: 100%;
+      max-width: 100%;
+      aspect-ratio: 9 / 19.5;
+      width: auto;
+      border-radius: 22px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(148, 163, 184, 0.28);
+    }
+    .ws-app-frame.fit {
+      width: 100%;
+      height: 100%;
+      border-radius: 10px;
+    }
+    .app-ov-hint {
+      position: fixed;
+      top: max(18px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 965;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter:blur(8px);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.28s ease;
+      white-space: nowrap;
+    }
+    .app-ov-hint.visible {
+      opacity: 1;
+    }
+    .app-ov-top-swipe {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 36px;
+      z-index: 955;
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 6px;
+    }
+    .app-ov-top-pill {
+      width: 40px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.35);
+      pointer-events: none;
+    }
     body[data-theme="light"] .btn.cyan,
     body[data-theme="light"] .btn.emerald {
       color: #ffffff;
@@ -3515,10 +3602,12 @@
   <img id="lightboxImg" alt="preview" />
 </div>
 
-<!-- Fullscreen Interactive HTML App Overlay (Robot Face / Dashboards / Demos) -->
+<!-- Fullscreen Interactive HTML App Overlay (Mobile Fullscreen) -->
 <div id="appOverlay" style="display:none;position:fixed;inset:0;z-index:950;background:#000">
   <iframe id="appOverlayFrame" style="width:100%;height:100%;border:none;display:block;background:#000" allow="autoplay; microphone; camera"></iframe>
-  <button id="appOverlayClose" type="button" style="position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;z-index:960;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.28);background:rgba(15,23,42,0.58);color:#fff;font-size:12px;font-weight:700;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);cursor:pointer">✕</button>
+  <div id="appOverlayTopSwipe" class="app-ov-top-swipe"><span class="app-ov-top-pill"></span></div>
+  <div id="appOverlayHint" class="app-ov-hint"></div>
+  <button id="appOverlayClose" type="button" style="display:none;position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:960;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.28);background:rgba(15,23,42,0.72);color:#fff;font-size:12px;font-weight:700;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);cursor:pointer">✕</button>
 </div>
 
 <!-- Auto-Reload Banner (for Remote Web UI on App Update) -->

@@ -200,6 +200,53 @@
         chatInput.dispatchEvent(new Event('input'));
         chatInput.focus();
       };
+    } else if (tab.kind === 'htmlapp') {
+      const mode = htmlAppAspectMode === 'fit' ? 'fit' : 'phone';
+      prev.innerHTML = `
+        <div class="ws-app-bar">
+          <div class="seg-toggle" role="radiogroup" style="min-width:170px">
+            <button type="button" class="seg-toggle-btn ${mode === 'phone' ? 'active' : ''}" data-app-aspect="phone" aria-pressed="${mode === 'phone' ? 'true' : 'false'}">${esc(tr('app_aspect_phone'))}</button>
+            <button type="button" class="seg-toggle-btn ${mode === 'fit' ? 'active' : ''}" data-app-aspect="fit" aria-pressed="${mode === 'fit' ? 'true' : 'false'}">${esc(tr('app_aspect_fit'))}</button>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:6px">
+            <button type="button" class="refresh-circle-btn" id="btnWsAppReload" title="Reload" aria-label="Reload">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            </button>
+            <button type="button" class="btn outline" style="padding:5px 10px;font-size:11.5px;color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(tr('app_stop_on_phone'))}</button>
+          </div>
+        </div>
+        <div class="ws-app-stage ${mode}">
+          <iframe id="wsHtmlAppFrame" class="ws-app-frame ${mode}" allow="autoplay; microphone; camera"></iframe>
+        </div>
+      `;
+      const fr = $('wsHtmlAppFrame');
+      if (fr) fr.srcdoc = tab.srcdoc || '';
+      prev.querySelectorAll('[data-app-aspect]').forEach((b) => {
+        b.onclick = () => {
+          htmlAppAspectMode = b.dataset.appAspect === 'fit' ? 'fit' : 'phone';
+          renderWsActiveBody();
+        };
+      });
+      if ($('btnWsAppReload')) $('btnWsAppReload').onclick = async () => {
+        const btn = $('btnWsAppReload');
+        if (btn) { btn.disabled = true; btn.classList.add('spinning'); }
+        try {
+          const fresh = await fetchHtmlAppSrcdoc({ url: tab.appUrl, updated_at_ms: Date.now() });
+          if (fresh != null) {
+            tab.srcdoc = fresh;
+            if ($('wsHtmlAppFrame')) $('wsHtmlAppFrame').srcdoc = fresh;
+          }
+        } catch (_) {
+        } finally {
+          if ($('btnWsAppReload')) {
+            $('btnWsAppReload').disabled = false;
+            $('btnWsAppReload').classList.remove('spinning');
+          }
+        }
+      };
+      if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
+        closeHtmlAppOverlay(true);
+      };
     } else if (tab.kind === 'port_preview') {
       const baseSrc = `/proxy/${tab.port}${tab.subPath || '/'}`;
       prev.innerHTML = `
@@ -300,12 +347,20 @@
     renderWsActiveBody();
   }
 
-  function closeWorkspaceTab(id) {
+  function closeWorkspaceTab(id, opts = {}) {
     const idx = wsTabs.findIndex((t) => t.id === id);
     if (idx < 0) return;
+    const removed = wsTabs[idx];
+    if (removed && removed.kind === 'htmlapp' && !opts.fromServerSync && removed.appSig) {
+      dismissedDesktopAppSig = removed.appSig;
+    }
     wsTabs.splice(idx, 1);
     if (!wsTabs.length) {
       activeWsTab = '';
+      if ($('wsBodyPreview')) {
+        $('wsBodyPreview').classList.remove('active');
+        $('wsBodyPreview').innerHTML = '';
+      }
       setMapOpen(false);
       return;
     }

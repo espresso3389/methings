@@ -28,6 +28,7 @@ class AgentForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "methings_agent_channel"
         private const val NOTIFICATION_ID = 1001
+        const val ACTION_CLOSE_HTML_APP = "jp.espresso3389.methings.action.CLOSE_HTML_APP"
 
         fun start(context: Context) {
             val intent = Intent(context, AgentForegroundService::class.java)
@@ -45,7 +46,10 @@ class AgentForegroundService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         val app = application as? MethingsApp
         if (app != null) {
-            debugBridge = DebugBridgeServer(app).also { it.start() }
+            debugBridge = DebugBridgeServer(app).also { server ->
+                server.onActiveWebAppChanged = { title -> updateNotification(title) }
+                server.start()
+            }
             periodicScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
                 scope.launch {
                     delay(15_000L)
@@ -76,6 +80,9 @@ class AgentForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CLOSE_HTML_APP) {
+            debugBridge?.hideActiveWebApp()
+        }
         return START_STICKY
     }
 
@@ -93,19 +100,42 @@ class AgentForegroundService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun updateNotification(activeAppTitle: String?) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(activeAppTitle))
+        }
+    }
+
+    private fun buildNotification(activeAppTitle: String? = null): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("me.things v2 active")
-            .setContentText("Agent runtime & USB-Serial ready")
+            .setContentText(
+                if (!activeAppTitle.isNullOrBlank()) "HTML app active: $activeAppTitle"
+                else "Agent runtime & USB-Serial ready"
+            )
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(openIntent)
             .setOngoing(true)
-            .build()
+        if (!activeAppTitle.isNullOrBlank()) {
+            val closeIntent = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, AgentForegroundService::class.java).setAction(ACTION_CLOSE_HTML_APP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Close $activeAppTitle",
+                closeIntent,
+            )
+        }
+        return builder.build()
     }
 }
