@@ -1719,10 +1719,20 @@ class DebugBridgeServer(
                 method == "POST" && path == "/ui/prefs" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val updated = updateUiPrefs(req)
-                    if (req.has("device_name")) {
+                    val handleReq = req.optString("handle", "").trim()
+                    if (handleReq.isNotEmpty()) {
+                        val hRes = app.peerMeshController.setLocalHandle(handleReq)
+                        if (hRes.isFailure) {
+                            return 400 to JSONObject().put("ok", false).put("error", hRes.exceptionOrNull()?.message ?: "invalid_handle").toString()
+                        }
+                    } else if (req.has("device_name")) {
                         app.peerMeshController.broadcastLocalProfileToPeers(minIntervalMs = 0L, async = true)
                     }
-                    200 to JSONObject().put("ok", true).put("ui_prefs", updated).toString()
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("ui_prefs", updated)
+                        .put("local_handle", app.peerMeshController.getLocalHandle())
+                        .toString()
                 }
 
                 method == "POST" && path == "/ui/device/open_auto_blocker" -> {
@@ -1812,6 +1822,9 @@ class DebugBridgeServer(
                     }
                     val termuxSafe = JSONObject().apply {
                         put("backend", t.backend.id)
+                        put("linux_terminal_installed", t.linuxTerminalInstalled)
+                        put("linux_terminal_ready", t.linuxTerminalReady)
+                        put("termux_installed", t.termuxInstalled)
                         put("linux_ready", t.linuxReady)
                         put("base_ubuntu_ready", t.baseUbuntuReady)
                         put("selected_cli", t.selectedCli.id)
@@ -1844,16 +1857,25 @@ class DebugBridgeServer(
                                 )
                             }
                         })
+                        put("health_results", JSONObject().apply {
+                            for ((k, h) in t.healthResults) {
+                                put(k.id, JSONObject().put("ok", h.first).put("message", h.second))
+                            }
+                        })
                         put("installing_cli", t.installingCli?.id ?: JSONObject.NULL)
                         put("checking_cli", t.checkingCli?.id ?: JSONObject.NULL)
                         put("checking_updates", t.checkingUpdates)
                         put("job_progress", t.jobProgress)
                         put("running_job_label", t.runningJobLabel ?: JSONObject.NULL)
+                        put("error_text", t.errorText ?: JSONObject.NULL)
                     }
                     val adbRaw = app.toolRegistry.localAdbController.getStatusJson()
                     val adbSafe = JSONObject().apply {
+                        put("paired", adbRaw.optBoolean("paired", false))
+                        put("connected", adbRaw.optBoolean("connected", false))
                         put("ready", adbRaw.optBoolean("ready", false))
                         put("enabled", adbRaw.optBoolean("enabled", false))
+                        put("last_error", adbRaw.opt("last_error") ?: JSONObject.NULL)
                     }
                     val out = JSONObject().apply {
                         put("ok", true)
@@ -1865,6 +1887,7 @@ class DebugBridgeServer(
                         put("termux", termuxSafe)
                         put("permissions", perms)
                         put("adb", adbSafe)
+                        put("app_update", app.appUpdater.getStatusJson())
                     }
                     200 to out.toString()
                 }

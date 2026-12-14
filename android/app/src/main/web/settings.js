@@ -240,6 +240,8 @@
 
   var remoteDeviceSettings = null;
   var lastRemoteSettingsSig = '';
+  var remoteOtaCheckInfo = null;
+  var remoteAdbTestOut = '';
   let remoteSettingsFetchInFlight = false;
 
   async function loadRemoteDeviceSettings(force = false) {
@@ -262,13 +264,16 @@
     if (remoteSettingsFetchInFlight && !force) return;
     remoteSettingsFetchInFlight = true;
     const base = `/peer/${encodeURIComponent(rp.id)}`;
-    if (force && !remoteDeviceSettings) {
+    if (force && (!remoteDeviceSettings || remoteDeviceSettings._peerId !== rp.id)) {
+      remoteOtaCheckInfo = null;
+      remoteAdbTestOut = '';
       wrap.innerHTML = `<div class="card"><p class="muted">${esc(tr('loading'))}</p></div>`;
     }
     try {
       const data = await api(`${base}/peer/device_settings`);
       if (activeRemotePeer?.id !== rp.id) return;
       if (!data || !data.ok) throw new Error(data?.error || 'unreachable');
+      data._peerId = rp.id;
       remoteDeviceSettings = data;
       renderRemoteDeviceSettings(rp, data, force);
     } catch (e) {
@@ -291,19 +296,34 @@
   function renderRemoteDeviceSettings(rp, data, force = false) {
     const wrap = $('settingsContent');
     if (!wrap || !data) return;
-    const sig = JSON.stringify({ id: rp.id, data, lang: currentLang() });
+    const otaInfo = (remoteOtaCheckInfo && remoteOtaCheckInfo._peerId === rp.id) ? remoteOtaCheckInfo : null;
+    const sig = JSON.stringify({ id: rp.id, data, otaInfo, adbOut: remoteAdbTestOut, lang: currentLang() });
     if (!force && sig === lastRemoteSettingsSig) return;
-    if (!force && document.activeElement && ['remoteDevNameInput', 'remoteModelInput'].includes(document.activeElement.id)) return;
+    if (!force && document.activeElement && ['remoteDevNameInput', 'remoteHandleInput'].includes(document.activeElement.id)) return;
     lastRemoteSettingsSig = sig;
 
     const base = `/peer/${encodeURIComponent(rp.id)}`;
     const t = data.termux || {};
     const perms = data.permissions || {};
     const adb = data.adb || {};
-    const selCli = t.selected_cli || 'claude';
-    const selModel = (t.selected_models && t.selected_models[selCli]) || '';
+    const ota = data.app_update || {};
+    const curVer = data.app_version || '';
+    const otaBusy = !!ota.busy;
+    const otaWaiting = ota.phase === 'waiting_blockers';
+    const otaHasUpd = !!(otaInfo?.has_update || ota.has_update);
+    const otaLatestVer = otaInfo?.latest_version || ota.target_version || ota.latest_version || '';
+    const otaNotes = otaInfo?.notes || ota.notes || '';
+    const otaErr = (ota.phase === 'error' && ota.error) ? ota.error : (otaInfo && otaInfo.ok === false ? (otaInfo.error || '') : '');
+    const blockers = Array.isArray(ota.blockers) ? ota.blockers : [];
+
     const authed = new Set(Array.isArray(t.authenticated_clis) ? t.authenticated_clis : []);
     const installed = new Set(Array.isArray(t.installed_clis) ? t.installed_clis : []);
+    const cliUpdates = t.cli_updates || {};
+    const cliVersions = t.cli_versions || {};
+    const health = t.health_results || {};
+    const anyCliBusy = !!(t.installing_cli || t.checking_cli || t.checking_updates);
+    const curBackend = t.backend === 'linux_terminal' ? 'linux_terminal' : 'termux';
+
     const permItems = [
       ['Camera', perms.camera],
       ['Accessibility', perms.accessibility],
@@ -314,71 +334,254 @@
       ['Mic', perms.microphone],
       ['Bluetooth', perms.bluetooth],
     ];
-    const cliUpdates = Object.entries(t.cli_updates || {}).filter(([, u]) => u && u.has_update);
+
+    const refreshSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
 
     wrap.innerHTML = `
+      <!-- Card 1: Remote App OTA Update -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">APP OTA UPDATE</div>
+            <div class="card-title">${esc(tr('ota_card_title'))}</div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:6px">
+            <span class="pill ${otaWaiting ? 'warn' : (otaBusy ? 'info' : (otaHasUpd ? 'warn' : 'ok'))}">
+              ${esc(otaWaiting ? tr('ota_pill_waiting') : otaBusy ? tr('ota_pill_dl', { pct: Number(ota.percent || 0) }) : (otaHasUpd ? tr('ota_pill_avail') : tr('ota_pill_latest')))}
+            </span>
+            <button type="button" class="refresh-circle-btn" id="btnRemoteOtaCheck" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}" ${otaBusy ? 'disabled' : ''}>${refreshSvg}</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px">
+          <div>
+            <div class="muted" style="font-size:11px">${esc(tr('ota_cap_cur_only'))}</div>
+            <div style="font-family:var(--font-mono);font-weight:700;font-size:13px;color:var(--green)">v${esc(curVer)}${otaHasUpd && otaLatestVer ? ` <span style="color:var(--amber)">→ v${esc(otaLatestVer)}</span>` : ''}</div>
+          </div>
+          ${otaHasUpd && !otaBusy
+            ? `<button type="button" class="btn emerald" id="btnRemoteOtaInstall" style="padding:6px 12px;font-size:12px" ${!adb.ready ? 'disabled' : ''}>${esc(tr('ota_btn_update_adb', { ver: 'v' + otaLatestVer }))}</button>`
+            : (!otaBusy ? `<span style="font-size:12px;color:var(--green);font-weight:600">${esc(tr('ota_latest_mark'))}</span>` : '')}
+        </div>
+        ${otaNotes && otaHasUpd && !otaBusy ? `<div class="muted" style="font-size:11.5px;line-height:1.45;margin-bottom:8px">${esc(otaNotes)}</div>` : ''}
+        ${!adb.ready && otaHasUpd ? `<div class="muted" style="font-size:11.5px;color:var(--amber);margin-bottom:8px">${esc(tr('remote_settings_ota_need_adb', { name: rp.name }))}</div>` : ''}
+        ${otaWaiting ? `
+          <div style="padding:9px 11px;border-radius:9px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);margin-bottom:8px">
+            <div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:4px">${esc(tr('ota_msg_waiting_blockers'))}</div>
+            ${blockers.map((b) => `<div style="font-size:11.5px">• <strong>${esc(b.label || b.id || '')}</strong>${b.detail ? ` <span class="muted">(${esc(b.detail)})</span>` : ''}</div>`).join('')}
+            <div class="btn-row" style="margin-top:8px">
+              <button type="button" class="btn outline" id="btnRemoteOtaReset" style="font-size:11.5px;padding:5px 10px">${esc(tr('ota_btn_reset'))}</button>
+              <button type="button" class="btn amber grow" id="btnRemoteOtaForce" style="font-size:11.5px;padding:5px 10px">${esc(tr('ota_force_interrupt_btn'))}</button>
+            </div>
+          </div>
+        ` : otaBusy ? `
+          <div style="margin-bottom:6px;display:flex;justify-content:space-between;font-size:11.5px">
+            <span style="color:var(--cyan)">${esc(ota.detail || ota.phase || tr('processing'))}</span>
+            <strong>${Number(ota.percent || 0)}%</strong>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${Number(ota.percent || 0)}%"></div></div>
+        ` : ''}
+        ${otaErr ? `<div class="ota-err-box">${esc(otaErr)}</div>` : ''}
+      </div>
+
+      <!-- Card 2: External CLI Harness & Linux Backend -->
       <div class="card">
         <div class="card-header">
           <div>
             <div class="section-label">EXTERNAL CLI HARNESS</div>
             <div class="card-title">${esc(tr('remote_settings_cli_title'))}</div>
           </div>
-          <span class="pill ${t.linux_ready || t.base_ubuntu_ready ? 'ok' : 'warn'}">${esc(t.backend === 'linux_terminal' ? 'AVF' : (t.base_ubuntu_ready ? 'Termux' : 'Off'))}</span>
-        </div>
-        <p class="muted" style="margin:0 0 10px 0">${esc(tr('remote_settings_cli_desc', { name: rp.name }))}</p>
-        <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border)">
-          <div style="min-width:0">
-            <div style="font-size:13px;font-weight:700">${esc((CLIS.find((c) => c.id === selCli) || { name: selCli }).name)}</div>
-            <div class="muted" style="font-size:11.5px;font-family:var(--font-mono)">${esc(selModel || tr('default_model'))}</div>
+          <div style="display:inline-flex;align-items:center;gap:6px">
+            <button type="button" class="btn outline" id="btnRemoteTermuxSync" style="padding:4px 9px;font-size:11px">${esc(tr('remote_settings_sync_btn'))}</button>
+            <button type="button" class="refresh-circle-btn ${t.checking_updates ? 'spinning' : ''}" id="btnRemoteCliCheck" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}" ${anyCliBusy ? 'disabled' : ''}>${refreshSvg}</button>
           </div>
-          <button type="button" class="btn primary" id="btnRemoteOpenPicker" style="padding:7px 12px;font-size:12px;flex-shrink:0">${esc(tr('agent_picker_title'))}</button>
         </div>
-        ${cliUpdates.length ? `
-          <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:9px;background:var(--surface);border:1px solid var(--border)">
-            <span style="font-size:12px">${esc(cliUpdates.map(([id, u]) => `${id} v${u.current}→v${u.latest}`).join(', '))}</span>
-            <button type="button" class="btn cyan" id="btnRemoteCliUpdateAll" style="padding:5px 10px;font-size:11.5px">${esc(tr('update_title'))}</button>
+        <div class="seg-toggle" role="radiogroup" style="margin-bottom:10px">
+          <button type="button" class="seg-toggle-btn ${curBackend === 'termux' ? 'active' : ''}" data-rbackend="termux" aria-pressed="${curBackend === 'termux' ? 'true' : 'false'}">Termux${t.base_ubuntu_ready ? ' ✓' : ''}</button>
+          <button type="button" class="seg-toggle-btn ${curBackend === 'linux_terminal' ? 'active' : ''}" data-rbackend="linux_terminal" aria-pressed="${curBackend === 'linux_terminal' ? 'true' : 'false'}">Linux Terminal${t.linux_terminal_ready ? ' ✓' : ''}</button>
+        </div>
+        ${anyCliBusy ? `
+          <div style="margin-bottom:10px;padding:8px 10px;border-radius:9px;background:var(--surface);border:1px solid var(--border)">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:5px">
+              <span style="color:var(--cyan)">${esc(t.running_job_label || tr('processing'))}</span>
+              <button type="button" class="btn outline" id="btnRemoteCliCancel" style="padding:2px 8px;font-size:11px">${esc(tr('cancel'))}</button>
+            </div>
+            <div class="progress-bar ${Number(t.job_progress || 0) <= 0 ? 'indeterminate' : ''}"><div class="progress-fill" style="width:${Number(t.job_progress || 0)}%"></div></div>
           </div>
         ` : ''}
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${(typeof CLIS !== 'undefined' ? CLIS : []).map((c) => {
+            const isInst = installed.has(c.id);
+            const isAuth = authed.has(c.id);
+            const ver = cliVersions[c.id] || '';
+            const upd = cliUpdates[c.id];
+            const hasUpd = !!(upd && upd.has_update);
+            const h = health[c.id];
+            return `
+              <div class="cli-item ${isAuth ? 'ready' : ''}">
+                <div class="cli-top">
+                  <img class="cli-icon" src="${esc(c.icon)}" alt="" />
+                  <div class="cli-info">
+                    <div class="cli-name-row">
+                      <span class="cli-name">${esc(c.name)}</span>
+                      ${ver ? `<span class="cli-ver">v${esc(ver)}</span>` : ''}
+                      ${hasUpd ? `<span class="pill warn" style="font-size:10px">→ v${esc(upd.latest)}</span>` : ''}
+                    </div>
+                    <div class="cli-sub">
+                      ${isAuth ? '✓ Signed in' : (isInst ? 'Installed (not signed in)' : 'Not installed')}
+                      ${h ? ` · <span style="color:${h.ok ? 'var(--green)' : 'var(--red)'}">${esc(h.message || (h.ok ? 'OK' : 'Failed'))}</span>` : ''}
+                    </div>
+                  </div>
+                  <div style="display:inline-flex;gap:5px;flex-shrink:0">
+                    ${!isInst
+                      ? `<button type="button" class="btn primary" data-rcli-inst="${esc(c.id)}" style="padding:5px 10px;font-size:11.5px" ${anyCliBusy ? 'disabled' : ''}>Install</button>`
+                      : `${hasUpd ? `<button type="button" class="btn cyan" data-rcli-upd="${esc(c.id)}" style="padding:5px 10px;font-size:11.5px" ${anyCliBusy ? 'disabled' : ''}>${esc(tr('update_title'))}</button>` : ''}
+                         <button type="button" class="btn outline" data-rcli-test="${esc(c.id)}" style="padding:5px 9px;font-size:11.5px" ${anyCliBusy ? 'disabled' : ''}>${esc(tr('remote_settings_cli_test'))}</button>`}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
       </div>
 
+      <!-- Card 3: Wireless ADB Maintenance -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="section-label">WIRELESS ADB</div>
+            <div class="card-title">${esc(tr('remote_settings_adb_title'))}</div>
+          </div>
+          <span class="pill ${adb.ready ? 'ok' : (adb.paired ? 'warn' : 'info')}">${esc(adb.ready ? tr('drawer_state_connected') : (adb.paired ? 'Paired' : tr('drawer_state_off')))}</span>
+        </div>
+        ${adb.last_error ? `<div class="muted" style="font-size:11.5px;color:var(--amber);margin-bottom:8px">${esc(adb.last_error)}</div>` : ''}
+        <div class="btn-row">
+          <button type="button" class="btn outline grow" id="btnRemoteAdbReconnect">${esc(tr('remote_settings_adb_reconnect'))}</button>
+          <button type="button" class="btn outline grow" id="btnRemoteAdbTest">${esc(tr('remote_settings_adb_test'))}</button>
+        </div>
+        ${remoteAdbTestOut ? `<div class="terminal" style="margin-top:8px">${esc(remoteAdbTestOut)}</div>` : ''}
+      </div>
+
+      <!-- Card 4: Device Identity & Permissions -->
       <div class="card">
         <div class="card-header">
           <div>
             <div class="section-label">DEVICE</div>
             <div class="card-title">${esc(tr('remote_settings_dev_title'))}</div>
           </div>
-          <span class="pill info">v${esc(data.app_version || '')}</span>
+          <span class="pill info">${esc(data.model || '')}</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">
-          <input class="field" id="remoteDevNameInput" value="${esc(data.device_name || rp.name || '')}" placeholder="${esc(tr('remote_settings_dev_name_label'))}" style="flex:1;margin:0" />
-          <button type="button" class="btn outline" id="btnRemoteDevNameSave" style="padding:7px 12px;font-size:12px">${esc(tr('save'))}</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+          <div>
+            <div class="muted" style="font-size:11px;margin-bottom:3px">${esc(tr('remote_settings_dev_name_label'))}</div>
+            <input class="field" id="remoteDevNameInput" value="${esc(data.device_name || rp.name || '')}" style="margin:0" />
+          </div>
+          <div>
+            <div class="muted" style="font-size:11px;margin-bottom:3px">${esc(tr('remote_settings_handle_label'))}</div>
+            <input class="field" id="remoteHandleInput" value="${esc(data.handle || '')}" style="margin:0;font-family:var(--font-mono)" />
+          </div>
         </div>
-        <div class="muted" style="font-size:11.5px;margin-bottom:8px">
-          ${esc(data.model || '')}${data.handle ? ` · @${esc(data.handle)}` : ''} · ADB: ${esc(adb.ready ? tr('drawer_state_connected') : tr('drawer_state_off'))}
-        </div>
+        <button type="button" class="btn primary full" id="btnRemoteIdentitySave" style="margin-bottom:10px">${esc(tr('save'))}</button>
         <div style="display:flex;flex-wrap:wrap;gap:6px">
           ${permItems.map(([lbl, ok]) => `<span class="pill ${ok ? 'ok' : 'warn'}">${esc(lbl)}: ${esc(ok ? tr('remote_settings_perm_ok') : tr('remote_settings_perm_off'))}</span>`).join('')}
         </div>
       </div>
 
+      <!-- Card 5: Protected Local-Only Notice -->
       <div class="card" style="border-style:dashed;opacity:0.85">
         <div class="card-title" style="font-size:13px">🔒 ${esc(tr('remote_settings_local_only_title'))}</div>
         <p class="muted" style="margin:6px 0 0 0;font-size:12px;line-height:1.5">${esc(tr('remote_settings_local_only_desc', { name: rp.name }))}</p>
       </div>
     `;
 
-    $('btnRemoteOpenPicker')?.addEventListener('click', () => {
-      if (typeof openAgentPicker === 'function') openAgentPicker();
-    });
-    $('btnRemoteCliUpdateAll')?.addEventListener('click', async (ev) => {
-      ev.currentTarget.disabled = true;
-      await api(`${base}/ui/cli/update`, { method: 'POST', body: JSON.stringify({ all: true }) }).catch(() => {});
+    $('btnRemoteOtaCheck')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.classList.add('spinning');
+      try {
+        const r = await api(`${base}/ui/app_update/check`, { method: 'POST', body: '{}' });
+        if (r) remoteOtaCheckInfo = { ...r, _peerId: rp.id };
+      } catch (e) {
+        remoteOtaCheckInfo = { ok: false, error: e?.message || 'Check failed', _peerId: rp.id };
+      }
       loadRemoteDeviceSettings(true);
     });
-    $('btnRemoteDevNameSave')?.addEventListener('click', async () => {
+    $('btnRemoteOtaInstall')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/app_update/install`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteOtaForce')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/app_update/force_install`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteOtaReset')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/app_update/reset`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteTermuxSync')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/termux/sync`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteCliCheck')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/cli/check_updates`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteCliCancel')?.addEventListener('click', async () => {
+      await api(`${base}/ui/cli/cancel_job`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    wrap.querySelectorAll('[data-rbackend]').forEach((b) => {
+      b.onclick = async () => {
+        await api(`${base}/ui/linux/backend`, { method: 'POST', body: JSON.stringify({ backend: b.dataset.rbackend }) }).catch(() => {});
+        loadRemoteDeviceSettings(true);
+        pollOnce();
+      };
+    });
+    wrap.querySelectorAll('[data-rcli-inst]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        await api(`${base}/ui/cli/install`, { method: 'POST', body: JSON.stringify({ cli: b.dataset.rcliInst }) }).catch(() => {});
+        loadRemoteDeviceSettings(true);
+      };
+    });
+    wrap.querySelectorAll('[data-rcli-upd]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        await api(`${base}/ui/cli/update`, { method: 'POST', body: JSON.stringify({ cli: b.dataset.rcliUpd }) }).catch(() => {});
+        loadRemoteDeviceSettings(true);
+      };
+    });
+    wrap.querySelectorAll('[data-rcli-test]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        await api(`${base}/ui/cli/health`, { method: 'POST', body: JSON.stringify({ cli: b.dataset.rcliTest }) }).catch(() => {});
+        loadRemoteDeviceSettings(true);
+      };
+    });
+    $('btnRemoteAdbReconnect')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      const r = await api(`${base}/ui/adb/connect`, { method: 'POST', body: '{}' }).catch((e) => ({ ok: false, error: e?.message }));
+      remoteAdbTestOut = r?.ok ? 'ADB reconnected.' : (r?.error || JSON.stringify(r));
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteAdbTest')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      const r = await api(`${base}/ui/adb/test`, { method: 'POST', body: '{}' }).catch((e) => ({ ok: false, error: e?.message }));
+      remoteAdbTestOut = r?.output || r?.error || JSON.stringify(r);
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteIdentitySave')?.addEventListener('click', async (ev) => {
       const device_name = ($('remoteDevNameInput')?.value || '').trim();
-      if (!device_name) return;
-      await api(`${base}/ui/prefs`, { method: 'POST', body: JSON.stringify({ device_name }) }).catch(() => {});
+      const handle = ($('remoteHandleInput')?.value || '').trim().replace(/^@+/, '');
+      if (!device_name && !handle) return;
+      ev.currentTarget.disabled = true;
+      const body = {};
+      if (device_name) body.device_name = device_name;
+      if (handle) body.handle = handle;
+      await api(`${base}/ui/prefs`, { method: 'POST', body: JSON.stringify(body) }).catch(() => {});
       loadRemoteDeviceSettings(true);
       pollOnce();
     });

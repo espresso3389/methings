@@ -749,7 +749,6 @@
         `<div class="drawer-chip ${cls}"><span class="drawer-chip-left"><span class="drawer-chip-dot"></span><span>${esc(label)}</span></span><span class="drawer-chip-val">${esc(val)}</span></div>`;
 
       chips.push(makeRow('info', tr('peer_row_link'), `${viaLbl} · ${scopeLbl}`));
-      if (rCliStr) chips.push(makeRow(rReady ? 'ok' : 'warn', tr('peer_row_agent'), rCliStr));
 
       if (rBatPct !== null && rBatPct >= 0) {
         const cls = rCharging ? 'ok' : (rBatPct <= 15 ? 'danger' : (rBatPct <= 25 ? 'warn' : 'ok'));

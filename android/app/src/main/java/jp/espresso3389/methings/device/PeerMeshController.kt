@@ -413,6 +413,13 @@ class PeerMeshController internal constructor(
             if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
             if (path == "/peer/chat_state") return method.equals("GET", ignoreCase = true)
             if (path == "/peer/device_settings") return scope == SCOPE_FULL && method.equals("GET", ignoreCase = true)
+            if (scope == SCOPE_FULL && method.equals("POST", ignoreCase = true) && (
+                    path == "/ui/app_update/check" ||
+                        path == "/ui/app_update/install" ||
+                        path == "/ui/app_update/force_install" ||
+                        path == "/ui/app_update/reset"
+                    )
+            ) return true
             if (BLOCKED_PEER_PATHS.any { path.startsWith(it) }) return false
             val isRemoteChatPath =
                 path == "/agent/info" ||

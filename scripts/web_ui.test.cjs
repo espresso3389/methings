@@ -1577,6 +1577,12 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
       };
     },
     '/peer/d_full/ui/cli/select': (o) => { calls.push({ url: '/peer/d_full/ui/cli/select', body: JSON.parse(o?.body || '{}') }); return { ok: true }; },
+    '/peer/d_full/ui/app_update/check': () => { calls.push({ url: '/peer/d_full/ui/app_update/check' }); return { ok: true, has_update: true, latest_version: '2.0.0-alpha999', notes: 'Remote OTA test' }; },
+    '/peer/d_full/ui/app_update/install': () => { calls.push({ url: '/peer/d_full/ui/app_update/install' }); return { ok: true, installing: true }; },
+    '/peer/d_full/ui/cli/check_updates': () => { calls.push({ url: '/peer/d_full/ui/cli/check_updates' }); return { ok: true }; },
+    '/peer/d_full/ui/linux/backend': (o) => { calls.push({ url: '/peer/d_full/ui/linux/backend', body: JSON.parse(o?.body || '{}') }); return { ok: true }; },
+    '/peer/d_full/ui/adb/test': () => { calls.push({ url: '/peer/d_full/ui/adb/test' }); return { ok: true, output: 'uid=2000(shell)' }; },
+    '/peer/d_full/ui/prefs': (o) => { calls.push({ url: '/peer/d_full/ui/prefs', body: JSON.parse(o?.body || '{}') }); return { ok: true }; },
     '/peer/d_safe/sessions': () => ({ sessions: [{ id: 's1', title: 'Safe Peer Chat', active: true, updated_at_ms: Date.now() }] }),
     '/peer/d_safe/sessions/switch': () => ({ ok: true }),
     '/peer/d_safe/peer/chat_state': () => ({
@@ -1670,17 +1676,36 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/tool' && c.name === 'serial_list'));
 
-  // Open Settings -> fetches secret-free /peer/d_full/peer/device_settings and opens unified picker
+  // Open Settings -> fetches secret-free /peer/d_full/peer/device_settings and supports OTA, CLI, Backend, ADB & Identity!
+  assert.doesNotMatch(doc.getElementById('drawerStatusChips').textContent, /claude-opus-4-6/);
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/peer/device_settings'));
   assert.match(doc.getElementById('settingsContent').textContent, /Google Pixel 9a/);
-  doc.getElementById('btnRemoteOpenPicker').click();
+  doc.getElementById('btnRemoteOtaCheck').click();
   await tick();
-  assert.ok(doc.getElementById('modalWrap').classList.contains('open'));
-  doc.getElementById('btnClosePicker')?.click();
   await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/app_update/check'));
+  assert.ok(doc.getElementById('btnRemoteOtaInstall'), 'OTA install button should appear after remote check finds update');
+  doc.getElementById('btnRemoteOtaInstall').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/app_update/install'));
+  doc.getElementById('btnRemoteCliCheck').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/cli/check_updates'));
+  doc.querySelector('[data-rbackend="termux"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/linux/backend' && c.body?.backend === 'termux'));
+  doc.getElementById('btnRemoteAdbTest').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/adb/test'));
+  assert.match(doc.getElementById('settingsContent').textContent, /uid=2000/);
+  doc.getElementById('remoteHandleInput').value = 'desk9a';
+  doc.getElementById('btnRemoteIdentitySave').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/prefs' && c.body?.handle === 'desk9a'));
 
   // Switch to Safe remote peer (Fold8): Full tools/pages disabled, Map/Camera/Screen enabled!
   doc.querySelector('[data-peer-id="d_safe"][data-peer-sidx="0"]').click();
