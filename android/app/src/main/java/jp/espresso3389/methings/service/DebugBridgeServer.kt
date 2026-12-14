@@ -298,6 +298,12 @@ class DebugBridgeServer(
                 handleLinuxFsDownload(query)
             } else if (path.startsWith("/proxy/")) {
                 handleVmPortProxy(method, path, query, contentTypeHeader, input, contentLength)
+            } else if (path.startsWith("/peer/") && path != "/peer/chat_state") {
+                if (peerIdHeader.isNotEmpty()) {
+                    jsonResp(403, JSONObject().put("ok", false).put("error", "peer_proxy_forbidden").toString())
+                } else {
+                    handlePeerHttpProxy(method, path, query, contentTypeHeader, input, contentLength)
+                }
             } else {
                 val bodyStr = if (contentLength > 0 && contentLength <= 8 * 1024 * 1024) {
                     val buf = ByteArray(contentLength)
@@ -1729,6 +1735,33 @@ class DebugBridgeServer(
                         .toString()
                 }
 
+                method == "GET" && path == "/peer/chat_state" -> {
+                    val st = buildStatusJson()
+                    val t = app.termuxBootstrap.status.value
+                    val bat = buildBatteryJson()
+                    val selCli = t.selectedCli.id
+                    val selModel = t.selectedModels[t.selectedCli].orEmpty()
+                    val agentReady = (t.linuxReady || t.baseUbuntuReady) && t.authenticatedClis.isNotEmpty() ||
+                        app.settingsStore.settings.value.apiKey.isNotBlank()
+                    val out = JSONObject().apply {
+                        put("ok", true)
+                        put("device_name", st.optString("device_name", getDeviceName()))
+                        put("app_version", BuildConfig.VERSION_NAME)
+                        put("running", st.optBoolean("running", false))
+                        put("status_text", st.optString("status_text", ""))
+                        put("active_session_id", st.optString("active_session_id", ""))
+                        put("active_session_title", st.optString("active_session_title", ""))
+                        put("entries_count", st.optInt("entries_count", 0))
+                        put("entries_rev", st.optString("entries_rev", ""))
+                        put("selected_cli", selCli)
+                        put("selected_model", selModel)
+                        put("agent_ready", agentReady)
+                        if (bat.has("level_pct")) put("battery_pct", bat.optInt("level_pct"))
+                        if (bat.has("charging")) put("charging", bat.optBoolean("charging"))
+                    }
+                    200 to out.toString()
+                }
+
                 method == "GET" && path == "/ui/state" -> 200 to buildUiStateJson().toString()
 
                 method == "POST" && path == "/ui/cli/select" -> {
@@ -2988,6 +3021,58 @@ class DebugBridgeServer(
         } catch (e: Exception) {
             jsonResp(500, JSONObject().put("error", e.message ?: "decode error").toString())
         }
+    }
+
+    private fun handlePeerHttpProxy(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        contentTypeHeader: String,
+        input: BufferedInputStream,
+        contentLength: Int,
+    ): HttpResp {
+        val rest = path.removePrefix("/peer/")
+        val slash = rest.indexOf('/')
+        if (slash <= 0) {
+            return jsonResp(400, JSONObject().put("ok", false).put("error", "invalid_peer_proxy_path").toString())
+        }
+        val peerId = java.net.URLDecoder.decode(rest.substring(0, slash), "UTF-8").trim()
+        val subPath = rest.substring(slash).ifBlank { "/" }
+        if (peerId.isEmpty()) {
+            return jsonResp(400, JSONObject().put("ok", false).put("error", "missing_peer_id").toString())
+        }
+        val qs = if (query.isEmpty()) "" else query.entries.joinToString("&") { (k, v) ->
+            "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
+        }
+        val reqBytes = if (contentLength in 1..(8 * 1024 * 1024)) {
+            val buf = ByteArray(contentLength)
+            var read = 0
+            while (read < contentLength) {
+                val n = input.read(buf, read, contentLength - read)
+                if (n <= 0) break
+                read += n
+            }
+            buf.copyOf(read)
+        } else null
+        val res = app.peerMeshController.proxyHttpToPeer(
+            idOrName = peerId,
+            method = method,
+            path = subPath,
+            query = qs,
+            bodyBytes = reqBytes,
+            contentType = contentTypeHeader.takeIf { it.isNotBlank() },
+            timeoutSec = 35,
+        )
+        return res.fold(
+            onSuccess = { rpc ->
+                val ct = rpc.headers.optString("content-type", "")
+                    .ifBlank { rpc.headers.optString("Content-Type", "application/json; charset=utf-8") }
+                HttpResp(rpc.status, ct, rpc.bodyBytes)
+            },
+            onFailure = { e ->
+                jsonResp(502, JSONObject().put("ok", false).put("error", e.message ?: "peer_unreachable").toString())
+            },
+        )
     }
 
     private fun handleVmPortProxy(

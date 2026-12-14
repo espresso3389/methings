@@ -210,6 +210,7 @@
     if (topAct) topAct.style.display = tab === 'agent' ? 'flex' : 'none';
     const titleBtn = $('chatTitleBtn');
     if (titleBtn) titleBtn.style.visibility = tab === 'agent' ? 'visible' : 'hidden';
+    if (typeof syncRemoteChromeUi === 'function') syncRemoteChromeUi();
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
     if (tab === 'settings') {

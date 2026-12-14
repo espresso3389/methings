@@ -72,8 +72,8 @@
     if (!bar) return;
     bar.innerHTML = wsTabs.map((t) => `
       <div class="ws-tab ${t.id === activeWsTab ? 'active' : ''}" data-wst="${esc(t.id)}">
-        <span>${esc(t.title)}</span>
         <span class="ws-tab-x" data-wsx="${esc(t.id)}">✕</span>
+        <span>${esc(t.title)}</span>
       </div>
     `).join('');
     bar.querySelectorAll('[data-wst]').forEach((el) => {

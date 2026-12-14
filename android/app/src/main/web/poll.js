@@ -39,6 +39,10 @@
       switchTab('agent');
       return true;
     }
+    if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
+      exitRemotePeerChat();
+      return true;
+    }
     return false;
   };
 
@@ -61,16 +65,19 @@
     const remote = isE2eeRemote();
     try {
       let st, ent;
+      const isViewingPeer = !!(typeof activeRemotePeer !== 'undefined' && activeRemotePeer);
       if (remote) {
         st = await api('/ui/state');
-        const rev = st?.status?.entries_rev || '';
-        const needEntries = activeTab === 'agent' && (!rev || rev !== lastFetchedEntriesRev || lastEntriesSig === null);
-        ent = needEntries ? await api('/entries?last=120') : null;
-        if (ent && rev) lastFetchedEntriesRev = rev;
+        if (!isViewingPeer) {
+          const rev = st?.status?.entries_rev || '';
+          const needEntries = activeTab === 'agent' && (!rev || rev !== lastFetchedEntriesRev || lastEntriesSig === null);
+          ent = needEntries ? await api('/entries?last=120') : null;
+          if (ent && rev) lastFetchedEntriesRev = rev;
+        }
       } else {
         [st, ent] = await Promise.all([
           api('/ui/state'),
-          activeTab === 'agent' ? api('/entries?last=120') : Promise.resolve(null),
+          (!isViewingPeer && activeTab === 'agent') ? api('/entries?last=120') : Promise.resolve(null),
         ]);
       }
       pollConsecutiveErrors = 0;
@@ -82,7 +89,9 @@
       }
       uiState = st;
       checkInstallBlocker(st);
-      switchDraft(st.status.active_session_id);
+      if (!activeRemotePeer) {
+        switchDraft(st.status.active_session_id);
+      }
       observeModels?.(st.termux);
       if (st.ui_prefs) applyUiPrefs(st.ui_prefs, true);
 
@@ -129,12 +138,39 @@
       syncTopUpdateUi(st);
       if (typeof syncPeerPairingModals === 'function') syncPeerPairingModals(st);
       syncDrawerInfo(st);
+      // Keep sidebar remote peer groups synced whenever paired peer list or presence changes
+      const peersList = Array.isArray(st.peers?.peers) ? st.peers.peers : [];
+      const peersSig = JSON.stringify(peersList.map((p) => [p.id, p.name, p.handle, p.online, p.via, p.scope, p.lan_available]));
+      if (peersSig !== lastDrawerPeersSig) {
+        lastDrawerPeersSig = peersSig;
+        if (activeRemotePeer) {
+          const upd = peersList.find((p) => p.id === activeRemotePeer.id);
+          if (!upd) {
+            exitRemotePeerChat({ skipPoll: true });
+          } else {
+            activeRemotePeer.name = upd.name || upd.handle || upd.id;
+            activeRemotePeer.handle = upd.handle || upd.id;
+            activeRemotePeer.scope = upd.scope || 'safe';
+            activeRemotePeer.via = upd.via || (upd.lan_available ? 'lan' : 'relay');
+            activeRemotePeer.online = upd.online !== false;
+            syncRemoteChromeUi();
+          }
+        }
+        if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
+          renderSidebarFromCache();
+          for (const p of peersList) {
+            const on = p.online === true;
+            const col = collapsedDeviceGroups[p.id] !== undefined ? !!collapsedDeviceGroups[p.id] : !on;
+            if (on && !col) fetchPeerSessions(p.id, false);
+          }
+        }
+      }
       if (st.status.active_session_id && st.status.active_session_id !== lastDrawerSessionId) {
         const prevSid = lastDrawerSessionId;
         lastDrawerSessionId = st.status.active_session_id;
         if (prevSid && isDrawerVisible()) {
           renderDrawerSessions($('sessionSearchInput')?.value || '');
-        } else if (prevSid) {
+        } else if (prevSid && !activeRemotePeer) {
           refreshActiveSessionMeta();
         }
       }
@@ -233,7 +269,60 @@
         }
       }
 
-      if (ent && (!ent.session_id || ent.session_id === st.status.active_session_id)) renderChatEntries(ent.entries || []);
+      // If viewing a remote me.me peer's chat, poll its chat_state & entries via /peer/<id>/...
+      const rp = activeRemotePeer;
+      if (rp && activeTab === 'agent') {
+        const pBase = `/peer/${encodeURIComponent(rp.id)}`;
+        try {
+          const rState = await api(`${pBase}/peer/chat_state`);
+          if (activeRemotePeer?.id !== rp.id) return;
+          if (rState && rState.ok) {
+            remotePeerState = rState;
+            if (rState.active_session_id) {
+              rp.sessionId = rState.active_session_id;
+              switchDraft(`peer:${rp.id}:${rState.active_session_id}`);
+              syncActiveChatTitle({ id: rState.active_session_id, title: rState.active_session_title || tr('new_chat_title') });
+            } else {
+              syncRemoteChromeUi();
+            }
+            const rRev = rState.entries_rev || '';
+            const needRemoteEnt = !rRev || rRev !== lastRemoteEntriesRev || lastEntriesSig === null;
+            if (needRemoteEnt) {
+              const rEnt = await api(`${pBase}/entries?last=120`);
+              if (activeRemotePeer?.id !== rp.id) return;
+              if (rEnt && Array.isArray(rEnt.entries)) {
+                if (rRev) lastRemoteEntriesRev = rRev;
+                renderChatEntries(rEnt.entries);
+              }
+            }
+            const rRunning = !!rState.running;
+            const rCliObj = CLIS.find((c) => c.id === rState.selected_cli) || cliObj;
+            ci.disabled = false;
+            ci.placeholder = tr('peer_chat_ph', { name: rp.name, handle: rp.handle || rp.id });
+            $('btnSend').disabled = sending;
+            $('btnAttach').disabled = false;
+            $('btnMentionAt').disabled = false;
+            if (rRunning) {
+              if (!runStartedAt) runStartedAt = Date.now();
+              const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
+              $('thinkingBar').classList.add('visible');
+              $('thinkingIcon').src = rCliObj.icon;
+              $('thinkingText').textContent = rState.status_text || tr('cli_thinking', { cli: rCliObj.short });
+              $('thinkingElapsed').textContent = `${elapsed}s`;
+            } else {
+              runStartedAt = 0;
+              $('thinkingBar').classList.remove('visible');
+            }
+            $('btnStop').classList.toggle('visible', rRunning);
+          }
+        } catch (_) {
+          if (activeRemotePeer?.id === rp.id) {
+            $('chatNotice').textContent = tr('peer_unreachable_err', { name: rp.name });
+          }
+        }
+      } else if (ent && (!ent.session_id || ent.session_id === st.status.active_session_id)) {
+        renderChatEntries(ent.entries || []);
+      }
       if (activeTab === 'settings') renderSettings(st, false);
       if (activeTab === 'programs') loadPrograms(false);
       if (wizOpen) renderSetupWizard(st, false);
@@ -250,7 +339,7 @@
     const st = uiState?.status;
     const termux = uiState?.termux;
     const refreshing = termux?.model_refresh && Object.values(termux.model_refresh).some((v) => String(v || '').endsWith(':pending'));
-    const active = !!(st?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || refreshing);
+    const active = !!(st?.running || remotePeerState?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || refreshing);
     return active ? 1500 : 4000;
   }
 

@@ -1189,3 +1189,144 @@ test('HTML app card Source button opens code viewer and Markdown files render ri
   assert.ok(doc.getElementById('wsCodeBox'));
   assert.match(doc.getElementById('wsCodeBox').textContent, /# Guide/);
 });
+
+test('me.me remote chat lists peer sessions in sidebar, switches to chat tab, proxies chat/media, and returns to local', async t => {
+  const calls = [];
+  const state = {
+    status: {
+      active_session_id: 'loc1',
+      active_session_title: 'Local Chat',
+      running: false,
+      device_name: 'Pixel 11 Pro',
+      app_version: '2.0.0-alpha251',
+    },
+    permissions: {},
+    peers: {
+      local_device_id: 'd_local',
+      local_device_name: 'Pixel 11 Pro',
+      local_handle: 'pixel11pro',
+      peer_count: 2,
+      peers: [
+        { id: 'd_fold8', name: 'Fold8', handle: 'fold8', scope: 'full', online: true, via: 'lan', lan_available: true },
+        { id: 'd_a142', name: 'A142', handle: 'a142', scope: 'safe', online: false, via: 'relay', lan_available: false },
+      ],
+    },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        let body = null;
+        if (opts && typeof opts.body === 'string') {
+          try { body = JSON.parse(opts.body); } catch (_) { body = opts.body; }
+        }
+        calls.push({ url, method: opts?.method || 'GET', body });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 'loc1', title: 'Local Chat', active: true, updated_at_ms: Date.now() }] }) };
+        }
+        if (url.startsWith('/entries?')) {
+          return { ok: true, json: async () => ({ session_id: 'loc1', entries: [{ id: 1, role: 'ASSISTANT', text: 'Local hi' }] }) };
+        }
+        if (url === '/peer/d_fold8/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 'f1', title: 'Desk Camera', active: true, cli: 'claude', model: 'opus', updated_at_ms: Date.now() }] }) };
+        }
+        if (url === '/peer/d_fold8/peer/chat_state') {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              device_name: 'Fold8',
+              running: false,
+              active_session_id: 'f1',
+              active_session_title: 'Desk Camera',
+              entries_rev: 'f1:2',
+              selected_cli: 'claude',
+              selected_model: 'opus',
+              agent_ready: true,
+              battery_pct: 91,
+              charging: false,
+            }),
+          };
+        }
+        if (url.startsWith('/peer/d_fold8/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'f1',
+              entries: [{ id: 42, role: 'ASSISTANT', text: 'Photo from Fold8', has_image: true }],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+  // Sidebar displays local group and remote me.me peer groups
+  assert.ok(doc.querySelector('[data-dev-group="local"]'), 'local device group should appear');
+  assert.ok(doc.querySelector('[data-dev-group="d_fold8"]'), 'online peer group Fold8 should appear');
+  assert.ok(doc.querySelector('[data-dev-group="d_a142"]'), 'offline peer group A142 should appear');
+  assert.ok(doc.querySelector('[data-dev-group="d_a142"]').classList.contains('collapsed'), 'offline peer should start collapsed');
+
+  // Switch to Settings tab first, then click Fold8 remote session -> must force switch back to Chat tab!
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  assert.ok(doc.getElementById('page-settings').classList.contains('active'));
+
+  const foldSessBtn = doc.querySelector('[data-peer-id="d_fold8"][data-peer-sidx="0"]');
+  assert.ok(foldSessBtn, 'Fold8 remote session row should be rendered');
+  foldSessBtn.click();
+  await tick();
+  await tick();
+  await tick();
+
+  assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking remote session must switch to Chat tab');
+  assert.ok(doc.querySelector('[data-drawer-tab="agent"]').classList.contains('active'), 'left rail Chat button must become active');
+  assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
+  assert.match(doc.getElementById('remotePeerPill').textContent, /Fold8/);
+  assert.ok(doc.getElementById('remoteChatSubbar').classList.contains('visible'));
+  assert.match(doc.getElementById('remoteChatSubbar').textContent, /@fold8/);
+  assert.match(doc.getElementById('remoteChatSubbar').textContent, /91%/);
+
+  // Remote image URL must be rewritten to /peer/d_fold8/entry/image?id=42
+  const img = doc.querySelector('#chatList img.msg-img');
+  assert.ok(img, 'remote assistant photo should render');
+  assert.equal(img.getAttribute('src'), '/peer/d_fold8/entry/image?id=42');
+
+  // Sending a message routes to /peer/d_fold8/chat (not local /chat)
+  const input = doc.getElementById('chatInput');
+  input.value = 'Take a photo';
+  doc.getElementById('btnSend').click();
+  await tick();
+  await tick();
+  const peerChatCall = calls.find((c) => c.url === '/peer/d_fold8/chat' && c.method === 'POST');
+  assert.ok(peerChatCall, 'remote chat send must POST to /peer/<id>/chat');
+  assert.equal(peerChatCall.body?.prompt, 'Take a photo');
+  assert.ok(!calls.some((c) => c.url === '/chat'), 'must not send remote chat message to local /chat');
+
+  // Clicking "Back to this device" exits remote chat cleanly; clicking local session from Settings switches back to Chat tab
+  doc.getElementById('btnExitRemoteChat').click();
+  await tick();
+  await tick();
+  assert.ok(!doc.getElementById('mainTopStrip').classList.contains('is-remote'));
+  assert.ok(!doc.getElementById('remoteChatSubbar').classList.contains('visible'));
+
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  assert.ok(doc.getElementById('page-settings').classList.contains('active'));
+  doc.querySelector('[data-session="0"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.getElementById('page-agent').classList.contains('active'), 'clicking local session from Settings must switch to Chat tab');
+});

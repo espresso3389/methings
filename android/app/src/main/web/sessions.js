@@ -1,9 +1,156 @@
-  /* Drawer & Docked Left Pane (Status + Navigation + Quick Tools + Sessions) */
+  /* Drawer & Docked Left Pane (Status + Navigation + Quick Tools + Local & me.me Remote Sessions) */
+  var activeRemotePeer = null; // null | { id, name, handle, scope, via, online, sessionId }
+  var remotePeerState = null;
+  var lastRemoteEntriesRev = null;
+  var remotePeerSessionsCache = {}; // { [peerId]: { sessions, loading, error, fetchedAt } }
+  var collapsedDeviceGroups = {}; // { local?: boolean, [peerId]?: boolean }
+  var lastDrawerPeersSig = '';
   let sessionSearchTimer = null;
   let drawerRequest = 0;
   let lastDrawerInfoSig = '';
   let lastDrawerSessionId = '';
   let activeSessionMeta = null;
+  let cachedLocalSessions = [];
+
+  function peerApiPrefix(peerId) {
+    const id = peerId || activeRemotePeer?.id || '';
+    return id ? `/peer/${encodeURIComponent(id)}` : '';
+  }
+
+  function peerUrl(path, peerId) {
+    const s = String(path || '');
+    const id = peerId || activeRemotePeer?.id || '';
+    if (!id || !s.startsWith('/') || s.startsWith('//') || s.startsWith('/peer/')) return s;
+    return `/peer/${encodeURIComponent(id)}${s}`;
+  }
+
+  function syncRemoteChromeUi() {
+    const isRemote = !!activeRemotePeer;
+    const strip = $('mainTopStrip');
+    const pill = $('remotePeerPill');
+    const sub = $('remoteChatSubbar');
+    const compBox = $('composerBox');
+    if (strip) strip.classList.toggle('is-remote', isRemote && activeTab === 'agent');
+    if (pill) {
+      pill.textContent = isRemote ? `📡 ${activeRemotePeer.name || activeRemotePeer.handle || activeRemotePeer.id}` : '';
+    }
+    if (compBox) compBox.classList.toggle('is-remote', isRemote);
+    if (sub) {
+      if (isRemote && activeTab === 'agent') {
+        const rs = remotePeerState || {};
+        const handle = activeRemotePeer.handle || activeRemotePeer.id;
+        const viaLabel = activeRemotePeer.via === 'lan' ? 'LAN' : 'Mesh';
+        const cliObj = CLIS.find((c) => c.id === rs.selected_cli);
+        const cliLabel = cliObj ? cliObj.short : (rs.selected_cli || '');
+        const scopeLabel = activeRemotePeer.scope === 'full' ? 'Full' : 'Safe';
+        const infoParts = [viaLabel, cliLabel, scopeLabel].filter(Boolean).join(' · ');
+        const batHtml = typeof rs.battery_pct === 'number'
+          ? `<span>🔋 ${rs.battery_pct}%${rs.charging ? '+' : ''}</span>`
+          : '';
+        sub.innerHTML = `<span>${esc(tr('peer_connected_sub', { handle, info: infoParts }))}</span>${batHtml}`;
+        sub.classList.add('visible');
+      } else {
+        sub.classList.remove('visible');
+      }
+    }
+  }
+
+  async function fetchPeerSessions(peerId, force = false) {
+    if (!peerId) return;
+    const prev = remotePeerSessionsCache[peerId] || { sessions: [], loading: false, error: '', fetchedAt: 0 };
+    if (prev.loading) return;
+    if (!force && prev.fetchedAt && Date.now() - prev.fetchedAt < 20000) return;
+    remotePeerSessionsCache[peerId] = { ...prev, loading: true, error: '' };
+    if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
+      renderSidebarFromCache();
+    }
+    try {
+      const data = await api(`/peer/${encodeURIComponent(peerId)}/sessions`);
+      if (!Array.isArray(data?.sessions)) throw new Error(data?.error || 'invalid_sessions');
+      remotePeerSessionsCache[peerId] = {
+        sessions: data.sessions,
+        loading: false,
+        error: '',
+        fetchedAt: Date.now(),
+      };
+    } catch (err) {
+      remotePeerSessionsCache[peerId] = {
+        sessions: prev.sessions || [],
+        loading: false,
+        error: err?.message || 'unreachable',
+        fetchedAt: Date.now(),
+      };
+    }
+    if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
+      renderSidebarFromCache();
+    }
+  }
+
+  async function enterRemotePeerChat(peer, sessionId = '', opts = {}) {
+    if (!peer || !peer.id) return;
+    const prevPeerId = activeRemotePeer?.id || '';
+    activeRemotePeer = {
+      id: peer.id,
+      name: peer.name || peer.handle || peer.id,
+      handle: peer.handle || peer.id,
+      scope: peer.scope || 'safe',
+      via: peer.via || (peer.lan_available ? 'lan' : 'relay'),
+      online: peer.online !== false,
+      sessionId: sessionId || '',
+    };
+    if (typeof switchTab === 'function' && activeTab !== 'agent') {
+      switchTab('agent');
+    }
+    if (!opts.keepDrawerOpen) closeDrawerIfOverlay();
+    remotePeerState = null;
+    lastEntriesSig = null;
+    lastRemoteEntriesRev = null;
+    syncRemoteChromeUi();
+    const cachedList = remotePeerSessionsCache[peer.id]?.sessions || [];
+    const targetSess = sessionId ? cachedList.find((s) => s.id === sessionId) : cachedList.find((s) => s.active) || cachedList[0];
+    if (targetSess) {
+      syncActiveChatTitle(targetSess);
+      switchDraft(`peer:${peer.id}:${targetSess.id}`);
+    } else if (sessionId) {
+      switchDraft(`peer:${peer.id}:${sessionId}`);
+    } else {
+      switchDraft(`peer:${peer.id}`);
+    }
+    if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
+      renderSidebarFromCache();
+    }
+    try {
+      if (opts.createNew) {
+        const created = await checkedApi(`/peer/${encodeURIComponent(peer.id)}/sessions/new`, {});
+        if (created?.session_id) activeRemotePeer.sessionId = created.session_id;
+      } else if (sessionId && (!targetSess || !targetSess.active || prevPeerId !== peer.id)) {
+        await checkedApi(`/peer/${encodeURIComponent(peer.id)}/sessions/switch`, { id: sessionId });
+      }
+      await fetchPeerSessions(peer.id, true);
+      await pollOnce();
+    } catch (err) {
+      $('chatNotice').textContent = tr('peer_unreachable_err', { name: activeRemotePeer.name });
+    }
+  }
+
+  function exitRemotePeerChat(opts = {}) {
+    if (!activeRemotePeer) return;
+    activeRemotePeer = null;
+    remotePeerState = null;
+    lastEntriesSig = null;
+    lastFetchedEntriesRev = null;
+    lastRemoteEntriesRev = null;
+    $('chatNotice').textContent = '';
+    syncRemoteChromeUi();
+    if (uiState?.status?.active_session_id) {
+      switchDraft(uiState.status.active_session_id);
+    }
+    refreshActiveSessionMeta();
+    if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
+      renderSidebarFromCache();
+    }
+    if (!opts.skipPoll) pollOnce();
+  }
   const WIDE_SIDEBAR_MQ = '(min-width: 960px)';
   let sidebarDockedOpen = (() => {
     try {
@@ -37,6 +184,7 @@
     const label = (!raw || raw === 'New Chat') ? tr('new_chat_title') : raw;
     titleEl.textContent = label;
     if (btn) btn.style.visibility = activeTab === 'agent' ? 'visible' : 'hidden';
+    syncRemoteChromeUi();
   }
 
   async function refreshActiveSessionMeta() {
@@ -123,11 +271,21 @@
 
   async function changeSession(path, body, method, opts = {}) {
     try {
-      await checkedApi(path, body, method);
+      if (activeRemotePeer && !opts.remotePeerId) {
+        exitRemotePeerChat({ skipPoll: true });
+      }
+      if (!opts.keepTab && typeof switchTab === 'function' && activeTab !== 'agent') {
+        switchTab('agent');
+      }
+      const prefix = opts.remotePeerId ? `/peer/${encodeURIComponent(opts.remotePeerId)}` : '';
+      await checkedApi(prefix + path, body, method);
       if (!opts.keepDrawerOpen) closeDrawerIfOverlay();
       lastEntriesSig = null;
+      lastRemoteEntriesRev = null;
       await pollOnce();
-      if (isDrawerVisible()) {
+      if (opts.remotePeerId) {
+        await fetchPeerSessions(opts.remotePeerId, true);
+      } else if (isDrawerVisible()) {
         renderDrawerSessions($('sessionSearchInput')?.value || '');
       }
       return true;
@@ -137,13 +295,15 @@
     }
   }
 
-  function sessionMenu(session) {
+  function sessionMenu(session, peer = null) {
     const title = session.title || tr('new_chat_title');
+    const canDelete = !peer || peer.scope === 'full';
+    const prefix = peer ? `/peer/${encodeURIComponent(peer.id)}` : '';
     openModal(`
       <h3>${esc(tr('actions'))}</h3>
       <label>${esc(tr('rename'))}<input id="sessionTitle" class="field" maxlength="80" value="${esc(title)}"></label>
       <div class="btn-row">
-        <button id="sessionDelete" class="btn outline" style="color:var(--red)">${esc(tr('delete'))}</button>
+        ${canDelete ? `<button id="sessionDelete" class="btn outline" style="color:var(--red)">${esc(tr('delete'))}</button>` : ''}
         <button id="sessionCancel" class="btn outline">${esc(tr('cancel'))}</button>
         <button id="sessionSave" class="btn primary grow">${esc(tr('save'))}</button>
       </div>`);
@@ -152,18 +312,190 @@
       const name = $('sessionTitle').value.trim();
       if (!name) return;
       try {
-        await checkedApi('/sessions/rename', { id: session.id, title: name });
+        await checkedApi(`${prefix}/sessions/rename`, { id: session.id, title: name });
         closeModal();
-        renderDrawerSessions($('sessionSearchInput')?.value || '');
+        if (peer) {
+          await fetchPeerSessions(peer.id, true);
+          if (activeRemotePeer?.id === peer.id) {
+            syncActiveChatTitle({ ...session, title: name });
+          }
+        } else {
+          renderDrawerSessions($('sessionSearchInput')?.value || '');
+        }
       } catch (err) { alert(failureText(err)); }
     };
-    $('sessionDelete').onclick = async () => {
-      if (!confirmDelete(title)) return;
-      if (await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE', { keepDrawerOpen: true })) {
-        forgetSession(session.id);
-        closeModal();
+    if ($('sessionDelete')) {
+      $('sessionDelete').onclick = async () => {
+        if (!confirmDelete(title)) return;
+        if (await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE', {
+          keepDrawerOpen: true,
+          keepTab: true,
+          remotePeerId: peer?.id || '',
+        })) {
+          forgetSession(peer ? `peer:${peer.id}:${session.id}` : session.id);
+          closeModal();
+        }
+      };
+    }
+  }
+
+  function renderLocalSessionsHtml(sessions) {
+    let previous = '';
+    return sessions.map((session, i) => {
+      const group = sessionGroup(session.updated_at_ms);
+      const heading = group === previous ? '' : `<div class="section-label">${esc(tr(group))}</div>`;
+      previous = group;
+      const cli = CLIS.find(c => c.id === session.cli);
+      const model = session.model || tr('default_model');
+      const isActive = !activeRemotePeer && !!session.active;
+      return `${heading}<div class="sess-item ${isActive ? 'active' : ''}">
+        <button class="sess-main" data-session="${i}">
+          <span class="sess-info">
+            <span class="sess-title">${esc(session.title === 'New Chat' ? tr('new_chat_title') : session.title)}</span>
+            <small>${cli ? esc(cli.short + ' · ' + model) : esc(new Date(session.updated_at_ms).toLocaleDateString())}</small>
+          </span>
+        </button>
+        <button class="icon-btn ghost sess-more" data-actions="${i}" aria-label="${esc(tr('actions'))}">…</button>
+      </div>`;
+    }).join('');
+  }
+
+  function renderSidebarFromCache() {
+    const list = $('sessionsList');
+    if (!list) return;
+    const localSessions = cachedLocalSessions || [];
+    const peers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    const localDevName = (uiState?.status?.device_name || uiState?.peers?.local_device_name || '').trim();
+    const localTitle = localDevName ? `${tr('peer_local_this_device')} (${localDevName})` : tr('peer_local_this_device');
+
+    if (!peers.length) {
+      list.innerHTML = renderLocalSessionsHtml(localSessions);
+      list.querySelectorAll('[data-session]').forEach(b => b.onclick = () =>
+        changeSession('/sessions/switch', { id: localSessions[b.dataset.session].id }));
+      list.querySelectorAll('[data-actions]').forEach(b => b.onclick = () =>
+        sessionMenu(localSessions[b.dataset.actions]));
+      return;
+    }
+
+    const localCollapsed = !!collapsedDeviceGroups.local;
+    let html = `
+      <div class="dev-group ${localCollapsed ? 'collapsed' : ''}" data-dev-group="local">
+        <div class="dev-head" data-dev-toggle="local">
+          <span class="dev-chev">▾</span>
+          <span class="dev-dot local"></span>
+          <span class="dev-name">${esc(localTitle)}</span>
+          <button type="button" class="dev-add" data-dev-new="local" title="${esc(tr('new_chat_title'))}">＋</button>
+        </div>
+        <div class="dev-items">
+          ${renderLocalSessionsHtml(localSessions)}
+        </div>
+      </div>
+      <div class="sb-peer-divider">${esc(tr('peer_remote_devices'))}</div>
+    `;
+
+    for (const p of peers) {
+      const online = p.online === true;
+      const isCollapsed = collapsedDeviceGroups[p.id] !== undefined ? !!collapsedDeviceGroups[p.id] : !online;
+      const cache = remotePeerSessionsCache[p.id] || { sessions: [], loading: false, error: '', fetchedAt: 0 };
+      const viaBadge = online
+        ? `<span class="dev-badge ${p.via === 'lan' || p.lan_available ? 'lan' : ''}">${p.via === 'lan' || p.lan_available ? 'LAN' : 'Mesh'}</span>`
+        : `<span class="dev-badge">${esc(tr('peer_offline'))}</span>`;
+      const peerSessions = cache.sessions || [];
+      let itemsHtml = '';
+      if (cache.loading && !peerSessions.length) {
+        itemsHtml = `<div class="dev-empty">${esc(tr('peer_loading_chats'))}</div>`;
+      } else if (peerSessions.length) {
+        itemsHtml = peerSessions.map((s, si) => {
+          const isCur = activeRemotePeer?.id === p.id && (
+            (activeRemotePeer.sessionId && activeRemotePeer.sessionId === s.id) ||
+            (!activeRemotePeer.sessionId && s.active)
+          );
+          const isPeerRunning = activeRemotePeer?.id === p.id && !!remotePeerState?.running && (remotePeerState?.active_session_id === s.id);
+          const cli = CLIS.find(c => c.id === s.cli);
+          const subText = cli ? `${cli.short}${s.model ? ' · ' + s.model : ''}` : (s.updated_at_ms ? new Date(s.updated_at_ms).toLocaleDateString() : '');
+          return `<div class="sess-item remote ${isCur ? 'active' : ''}">
+            <button class="sess-main" data-peer-id="${esc(p.id)}" data-peer-sidx="${si}">
+              <span class="sess-info">
+                <span class="sess-title" style="display:flex;align-items:center;gap:6px">${isPeerRunning ? '<span class="sess-run-dot"></span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(!s.title || s.title === 'New Chat' ? tr('new_chat_title') : s.title)}</span></span>
+                ${subText ? `<small>${esc(subText)}</small>` : ''}
+              </span>
+            </button>
+            <button class="icon-btn ghost sess-more" data-peer-act-id="${esc(p.id)}" data-peer-act-sidx="${si}" aria-label="${esc(tr('actions'))}">…</button>
+          </div>`;
+        }).join('');
+      } else if (cache.error || !online) {
+        itemsHtml = `<div class="dev-empty">${esc(tr('peer_offline_tap'))}</div>`;
+      } else {
+        itemsHtml = `<div class="dev-empty">${esc(tr('peer_no_chats'))}</div>`;
       }
-    };
+
+      html += `
+        <div class="dev-group ${isCollapsed ? 'collapsed' : ''}" data-dev-group="${esc(p.id)}">
+          <div class="dev-head" data-dev-toggle="${esc(p.id)}">
+            <span class="dev-chev">▾</span>
+            <span class="dev-dot ${online ? 'online' : 'offline'}"></span>
+            <span class="dev-name">${esc(p.name || p.handle || p.id)}</span>
+            ${viaBadge}
+            ${online ? `<button type="button" class="dev-add" data-dev-new="${esc(p.id)}" title="${esc(tr('peer_new_chat_title', { name: p.name || p.handle || p.id }))}">＋</button>` : ''}
+          </div>
+          <div class="dev-items">${itemsHtml}</div>
+        </div>
+      `;
+    }
+
+    list.innerHTML = html;
+
+    list.querySelectorAll('[data-dev-toggle]').forEach((h) => {
+      h.onclick = (ev) => {
+        if (ev.target.closest('[data-dev-new]')) return;
+        const gid = h.dataset.devToggle;
+        const p = peers.find((x) => x.id === gid);
+        const curCollapsed = collapsedDeviceGroups[gid] !== undefined
+          ? !!collapsedDeviceGroups[gid]
+          : (gid !== 'local' && p && p.online !== true);
+        collapsedDeviceGroups[gid] = !curCollapsed;
+        renderSidebarFromCache();
+        if (!collapsedDeviceGroups[gid] && gid !== 'local') {
+          fetchPeerSessions(gid, true);
+        }
+      };
+    });
+    list.querySelectorAll('[data-dev-new]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const gid = b.dataset.devNew;
+        if (gid === 'local') {
+          collapsedDeviceGroups.local = false;
+          changeSession('/sessions/new');
+          return;
+        }
+        const p = peers.find((x) => x.id === gid);
+        if (p) {
+          collapsedDeviceGroups[p.id] = false;
+          enterRemotePeerChat(p, '', { createNew: true });
+        }
+      };
+    });
+    list.querySelectorAll('[data-session]').forEach((b) => {
+      b.onclick = () => changeSession('/sessions/switch', { id: localSessions[b.dataset.session].id });
+    });
+    list.querySelectorAll('[data-actions]').forEach((b) => {
+      b.onclick = () => sessionMenu(localSessions[b.dataset.actions]);
+    });
+    list.querySelectorAll('[data-peer-id]').forEach((b) => {
+      b.onclick = () => {
+        const p = peers.find((x) => x.id === b.dataset.peerId);
+        const s = remotePeerSessionsCache[b.dataset.peerId]?.sessions?.[Number(b.dataset.peerSidx)];
+        if (p && s) enterRemotePeerChat(p, s.id);
+      };
+    });
+    list.querySelectorAll('[data-peer-act-id]').forEach((b) => {
+      b.onclick = () => {
+        const p = peers.find((x) => x.id === b.dataset.peerActId);
+        const s = remotePeerSessionsCache[b.dataset.peerActId]?.sessions?.[Number(b.dataset.peerActSidx)];
+        if (p && s) sessionMenu(s, p);
+      };
+    });
   }
 
   async function renderDrawerSessions(searchQuery = '') {
@@ -208,34 +540,28 @@
       return;
     }
     if (request !== drawerRequest) return;
+    cachedLocalSessions = data.sessions;
     const countEl = $('drawerSessionCount');
     if (countEl) {
       countEl.textContent = String(data.sessions.length);
       countEl.style.display = data.sessions.length ? 'inline-flex' : 'none';
     }
-    const activeId = uiState?.status?.active_session_id;
-    const activeSess = data.sessions.find((s) => s.active || (activeId && s.id === activeId)) || data.sessions[0] || null;
-    if (activeSess) syncActiveChatTitle(activeSess);
-    let previous = '';
-    list.innerHTML = data.sessions.map((session, i) => {
-      const group = sessionGroup(session.updated_at_ms);
-      const heading = group === previous ? '' : `<div class="section-label">${esc(tr(group))}</div>`;
-      previous = group;
-      const cli = CLIS.find(c => c.id === session.cli);
-      const model = session.model || tr('default_model');
-      return `${heading}<div class="sess-item ${session.active ? 'active' : ''}">
-        <button class="sess-main" data-session="${i}">
-          <span class="sess-info">
-            <span class="sess-title">${esc(session.title === 'New Chat' ? tr('new_chat_title') : session.title)}</span>
-            <small>${cli ? esc(cli.short + ' · ' + model) : esc(new Date(session.updated_at_ms).toLocaleDateString())}</small>
-          </span>
-        </button>
-        <button class="icon-btn ghost sess-more" data-actions="${i}" aria-label="${esc(tr('actions'))}">…</button>
-      </div>`;
-    }).join('');
-    list.querySelectorAll('[data-session]').forEach(b => b.onclick = () =>
-      changeSession('/sessions/switch', { id: data.sessions[b.dataset.session].id }));
-    list.querySelectorAll('[data-actions]').forEach(b => b.onclick = () => sessionMenu(data.sessions[b.dataset.actions]));
+    if (!activeRemotePeer) {
+      const activeId = uiState?.status?.active_session_id;
+      const activeSess = data.sessions.find((s) => s.active || (activeId && s.id === activeId)) || data.sessions[0] || null;
+      if (activeSess) syncActiveChatTitle(activeSess);
+    }
+    renderSidebarFromCache();
+
+    // Lazily load session lists for online expanded me.me peers
+    const peers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    for (const p of peers) {
+      const online = p.online === true;
+      const isCollapsed = collapsedDeviceGroups[p.id] !== undefined ? !!collapsedDeviceGroups[p.id] : !online;
+      if (online && !isCollapsed) {
+        fetchPeerSessions(p.id, false);
+      }
+    }
   }
   function syncDrawerFooterControls() {
     const resolved = resolveTheme(uiPrefsState.theme);
@@ -454,8 +780,9 @@
   });
   $('btnDrawerCollapse')?.addEventListener('click', openDrawer);
   $('chatTitleBtn')?.addEventListener('click', () => {
-    if (activeSessionMeta) sessionMenu(activeSessionMeta);
+    if (activeSessionMeta) sessionMenu(activeSessionMeta, activeRemotePeer || null);
   });
+  $('btnExitRemoteChat')?.addEventListener('click', () => exitRemotePeerChat());
   $('btnDrawerStatusToggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const card = $('drawerStatusCard');

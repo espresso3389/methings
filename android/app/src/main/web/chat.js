@@ -8,8 +8,13 @@
   }
 
   function renderChatEntries(entries) {
-    const sid = uiState?.status?.active_session_id || '';
-    const ready = isAgentReady(uiState);
+    const isRemoteChat = !!activeRemotePeer;
+    const peerKey = isRemoteChat ? `peer:${activeRemotePeer.id}` : 'local';
+    const sid = isRemoteChat
+      ? (remotePeerState?.active_session_id || activeRemotePeer.sessionId || '')
+      : (uiState?.status?.active_session_id || '');
+    const curRunning = isRemoteChat ? !!remotePeerState?.running : !!uiState?.status?.running;
+    const ready = isRemoteChat ? (remotePeerState ? !!remotePeerState.agent_ready : true) : isAgentReady(uiState);
     const hasActionBadges = entries.some((e) => !!parseActionBadge(e));
     const hasSettingsCards = entries.some((e) => !!parseSettingsCard(e));
     const capSig = (hasActionBadges || hasSettingsCards) && uiState ? JSON.stringify([
@@ -28,7 +33,7 @@
       hasSettingsCards ? aiCoreTestOutput : null,
       actionBadgeErrors,
     ]) : '';
-    const sig = String(uiState.status.running) + sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + (document.body.dataset.theme || 'dark') + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}:${e.created_at_ms}:${e.duration_ms}`).join('|');
+    const sig = peerKey + '::' + String(curRunning) + sid + '::' + (ready ? '1' : '0') + '::' + currentLang() + '::' + (document.body.dataset.theme || 'dark') + '::' + capSig + '::' + entries.map((e) => `${e.id}:${(e.text || '').length}:${e.has_image}:${e.created_at_ms}:${e.duration_ms}`).join('|');
     if (sig === lastEntriesSig) return;
     const isInitialLoad = lastEntriesSig === null;
     lastEntriesSig = sig;
@@ -180,6 +185,7 @@
         : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
       const mime = String(fc.mime_type || '').toLowerCase();
       const fname = String(fc.filename || 'file');
+      const resolvedUrl = typeof peerUrl === 'function' ? peerUrl(fc.url) : fc.url;
       const kind = fc.kind || (
         mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname) ? 'audio'
         : mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname) ? 'video'
@@ -187,38 +193,38 @@
       );
       if (kind === 'audio') {
         return `
-          <div class="media-card" data-media-url="${esc(fc.url)}">
+          <div class="media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
               <span class="file-card-icon">🎵</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
                 <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
               </div>
-              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
             </div>
-            <audio controls preload="metadata" src="${esc(fc.url)}"></audio>
+            <audio controls preload="metadata" src="${esc(resolvedUrl)}"></audio>
           </div>
         `;
       }
       if (kind === 'video') {
         return `
-          <div class="media-card" data-media-url="${esc(fc.url)}">
+          <div class="media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
               <span class="file-card-icon">🎬</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
                 <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
               </div>
-              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
             </div>
-            <video controls playsinline preload="metadata" src="${esc(fc.url)}"></video>
+            <video controls playsinline preload="metadata" src="${esc(resolvedUrl)}"></video>
           </div>
         `;
       }
       if (/^\/files\/[a-zA-Z0-9_.-]+$/.test(fc.url) && isSourceFile(fname, mime)) {
         const type = /\.ino$/i.test(fname) ? 'Arduino' : fname.split('.').pop().toUpperCase();
         return `
-          <button type="button" class="file-card source-card" data-source-url="${esc(fc.url)}" data-source-name="${esc(fname)}">
+          <button type="button" class="file-card source-card" data-source-url="${esc(resolvedUrl)}" data-source-name="${esc(fname)}">
             <span class="source-symbol" aria-hidden="true">&lt;/&gt;</span>
             <span class="file-card-info">
               <span class="file-card-name">${esc(fname)}</span>
@@ -236,7 +242,7 @@
             <div class="file-card-name">${esc(fname)}</div>
             <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
           </div>
-          <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(fc.url)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+          <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
         </div>
       `;
     }
@@ -297,7 +303,8 @@
           </div>
         `);
       }
-      const imgHtml = e.has_image ? `<img class="tool-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}` : '';
+      const entryImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
+      const imgHtml = e.has_image ? `<img class="tool-img" src="${esc(entryImgSrc)}" data-lb="${esc(entryImgSrc)}" />${renderSlamBadge(e)}` : '';
       return `
         <div class="tool-card ${e.has_image ? 'has-img' : ''}" data-tool-id="${esc(e.id)}">
           <div class="tool-head" onclick="this.parentElement.classList.toggle('open')">
@@ -343,7 +350,8 @@
       }
       const e = b.entry;
       if (e.role === 'USER') {
-        const imgHtml = e.has_image ? `<div class="img-card"><img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" />${renderSlamBadge(e)}</div>` : '';
+        const uImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
+        const imgHtml = e.has_image ? `<div class="img-card"><img class="msg-img" src="${esc(uImgSrc)}" data-lb="${esc(uImgSrc)}" />${renderSlamBadge(e)}</div>` : '';
         const { clean, cards } = splitMediaMarkers(e.text);
         const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
         const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
@@ -355,7 +363,8 @@
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
-        const imgHtml = e.has_image ? `<div class="card-flow"><div class="img-card"><img class="msg-img" src="/entry/image?id=${e.id}" data-lb="/entry/image?id=${e.id}" /></div></div>` : '';
+        const aImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
+        const imgHtml = e.has_image ? `<div class="card-flow"><div class="img-card"><img class="msg-img" src="${esc(aImgSrc)}" data-lb="${esc(aImgSrc)}" /></div></div>` : '';
         const bodyHtml = e.text ? `<div class="bubble-assistant md">${renderMd(e.text)}</div>` : '';
         return `<div class="msg-row assistant">${tag}${imgHtml}${bodyHtml}${entryMeta(e)}</div>`;
       }
@@ -421,7 +430,8 @@
       btn.onclick = () => {
         const appId = btn.dataset.viewAppSrc;
         if (!appId || typeof openSharedSource !== 'function') return;
-        openSharedSource(`/apps/${encodeURIComponent(appId)}`, `${appId}.html`);
+        const appUrl = typeof peerUrl === 'function' ? peerUrl(`/apps/${encodeURIComponent(appId)}`) : `/apps/${encodeURIComponent(appId)}`;
+        openSharedSource(appUrl, `${appId}.html`);
       };
     });
     list.querySelectorAll('[data-launch-app]').forEach((btn) => {
@@ -430,7 +440,12 @@
         if (!appId) return;
         btn.disabled = true;
         try {
-          if (typeof launchHtmlApp === 'function') {
+          if (activeRemotePeer) {
+            await api(`${peerApiPrefix()}/ui/apps/show`, {
+              method: 'POST',
+              body: JSON.stringify({ id: appId, fullscreen: true, host: 'phone' }),
+            });
+          } else if (typeof launchHtmlApp === 'function') {
             await launchHtmlApp(appId);
           } else {
             const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true, host: getAppHostId() }) });

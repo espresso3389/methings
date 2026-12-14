@@ -312,6 +312,7 @@ class PeerMeshController internal constructor(
 
         private val BLOCKED_PEER_PATHS = listOf(
             "/ui/relay/", "/ui/remote/", "/ui/peers/", "/ui/app_update/", "/ui/adb/pair", "/ui/adb/config",
+            "/peer/",
         )
 
         fun computePairingSasCode(
@@ -410,13 +411,27 @@ class PeerMeshController internal constructor(
 
         fun isPeerRequestAllowed(scope: String, method: String, path: String, toolName: String? = null): Boolean {
             if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
+            if (path == "/peer/chat_state") return method.equals("GET", ignoreCase = true)
             if (BLOCKED_PEER_PATHS.any { path.startsWith(it) }) return false
+            val isRemoteChatPath =
+                path == "/agent/info" ||
+                    path == "/chat" ||
+                    path == "/entries" ||
+                    path == "/cancel" ||
+                    path == "/compact" ||
+                    (path == "/sessions" && method.equals("GET", ignoreCase = true)) ||
+                    path == "/sessions/new" ||
+                    path == "/new_session" ||
+                    path == "/sessions/switch" ||
+                    path == "/sessions/rename" ||
+                    path == "/sessions/search" ||
+                    path == "/ui/upload" ||
+                    path.startsWith("/files/") ||
+                    path == "/entry/image" ||
+                    ((path == "/apps" || path.startsWith("/apps/")) && method.equals("GET", ignoreCase = true))
             return when (scope) {
                 SCOPE_FULL -> true
-                SCOPE_CHAT_ONLY -> {
-                    path == "/agent/info" || path == "/chat" || path == "/entries" ||
-                        path == "/ui/upload" || path.startsWith("/files/") || path == "/entry/image"
-                }
+                SCOPE_CHAT_ONLY -> isRemoteChatPath
                 SCOPE_SAFE -> {
                     when {
                         path == "/tool" -> {
@@ -424,10 +439,7 @@ class PeerMeshController internal constructor(
                             t.isNotEmpty() && SAFE_TOOL_PREFIXES.any { t.startsWith(it) }
                         }
                         path == "/mcp" -> false
-                        else -> {
-                            path == "/agent/info" || path == "/tools" || path == "/chat" || path == "/entries" ||
-                                path == "/ui/upload" || path.startsWith("/files/") || path == "/entry/image"
-                        }
+                        else -> isRemoteChatPath || path == "/tools"
                     }
                 }
                 else -> false
@@ -1537,6 +1549,33 @@ class PeerMeshController internal constructor(
         } catch (e: Exception) {
             updatePeerPresence(peer.id, online = false)
             throw e
+        }
+    }
+
+    /**
+     * Transparent E2EE / Same-LAN HTTP proxy to a paired peer (used by local `/peer/<id>/<subpath>`).
+     */
+    fun proxyHttpToPeer(
+        idOrName: String,
+        method: String,
+        path: String,
+        query: String = "",
+        bodyBytes: ByteArray? = null,
+        contentType: String? = null,
+        timeoutSec: Int = 30,
+    ): Result<PeerRpcResponse> {
+        val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+        val cleanPath = if (path.startsWith("/")) path else "/$path"
+        return runCatching {
+            callPeerRaw(
+                peer = peer,
+                method = method,
+                path = cleanPath,
+                query = query,
+                bodyBytes = bodyBytes,
+                contentType = contentType,
+                timeoutSec = timeoutSec,
+            )
         }
     }
 

@@ -23,6 +23,7 @@
     return list;
   }
   function canUseComposer(st) {
+    if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) return true;
     return isAgentReady(st) || Number(st?.peers?.peer_count || 0) > 0;
   }
   function startPeerMention(handle) {
@@ -371,12 +372,15 @@
   });
 
   async function sendPrompt(overrideText, opts = {}) {
-    if (sending || !draftId) return;
-    const sid = draftId;
-    const cli = uiState.termux.selected_cli;
+    const rp = typeof activeRemotePeer !== 'undefined' ? activeRemotePeer : null;
+    if (sending || (!rp && !draftId)) return;
+    const base = rp ? `/peer/${encodeURIComponent(rp.id)}` : '';
+    const sid = rp ? (remotePeerState?.active_session_id || rp.sessionId || '') : draftId;
+    const draftKeyId = draftId;
+    const cli = rp ? (remotePeerState?.selected_cli || '') : uiState.termux.selected_cli;
     const original = chatInput.value;
     const attachment = opts.retry ? null : pendingAttachment;
-    const isRunning = !!uiState.status.running;
+    const isRunning = rp ? !!remotePeerState?.running : !!uiState.status.running;
     const text = (overrideText ?? original).trim();
     const captureNow = !!opts.captureNow;
     if (!text && !attachment && !captureNow) return;
@@ -386,14 +390,14 @@
     $('chatNotice').textContent = '';
     try {
       const payload = {
-        session_id: sid,
-        selected_cli: cli,
         prompt: text,
         sender: '@user',
         wait: false,
         interrupt: opts.interrupt ?? isRunning,
         capture_now: captureNow,
       };
+      if (sid) payload.session_id = sid;
+      if (cli) payload.selected_cli = cli;
       if (attachment?.image_base64) {
         payload.image_base64 = attachment.image_base64;
         payload.image_name = attachment.name;
@@ -406,14 +410,14 @@
         const mimeType = att.mime || 'application/octet-stream';
         const CHUNK_BYTES = 384 * 1024;
         let upJson = null;
-        if (window.__mtE2eeRemote && rawBytes.byteLength > CHUNK_BYTES) {
+        if ((window.__mtE2eeRemote || !!rp) && rawBytes.byteLength > CHUNK_BYTES) {
           const totalChunks = Math.ceil(rawBytes.byteLength / CHUNK_BYTES);
           const uploadId = `u${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
           setAttachUploadUi(true, 0, rawBytes.byteLength, false);
           for (let i = 0; i < totalChunks; i++) {
             const end = Math.min(rawBytes.byteLength, (i + 1) * CHUNK_BYTES);
             const slice = rawBytes.subarray(i * CHUNK_BYTES, end);
-            const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${i}&total_chunks=${totalChunks}`;
+            const upUrl = `${base}/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${i}&total_chunks=${totalChunks}`;
             const upRes = await fetch(upUrl, {
               method: 'POST',
               headers: { 'Content-Type': mimeType },
@@ -425,7 +429,7 @@
           }
         } else {
           setAttachUploadUi(true, 0, rawBytes.byteLength, true);
-          const upUrl = `/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}`;
+          const upUrl = `${base}/ui/upload?filename=${encodeURIComponent(att.name)}&mime=${encodeURIComponent(mimeType)}`;
           const upRes = await fetch(upUrl, {
             method: 'POST',
             headers: { 'Content-Type': mimeType },
@@ -446,23 +450,24 @@
         const marker = `[[MEDIA_ATTACHMENT:${JSON.stringify(meta)}]]`;
         payload.prompt = text ? `${text}\n\n${marker}` : marker;
       }
-      await checkedApi('/chat', payload);
-      if (sid === draftId) {
+      await checkedApi(`${base}/chat`, payload);
+      if (draftKeyId === draftId) {
         if ((overrideText == null || captureNow) && chatInput.value === original) {
           chatInput.value = '';
           chatInput.dispatchEvent(new Event('input'));
         }
         if (attachment && pendingAttachment === attachment) $('btnClearAttach').click();
-      } else if (overrideText == null && drafts.get(sid) === original) {
-        writeDraft(sid, '');
+      } else if (overrideText == null && drafts.get(draftKeyId) === original) {
+        writeDraft(draftKeyId, '');
       }
+      if (rp) lastRemoteEntriesRev = null;
       pollOnce();
     } catch (err) {
       setAttachUploadUi(false);
       if (attachment && pendingAttachment === attachment) $('attachName').textContent = attachment.label || attachment.name;
       const notice = $('chatNotice');
       notice.textContent = failureText(err) + ' ';
-      if (sid === draftId && !captureNow && !opts.retry && overrideText == null) {
+      if (draftKeyId === draftId && !captureNow && !opts.retry && overrideText == null) {
         const retry = document.createElement('button');
         retry.className = 'btn outline';
         retry.textContent = tr('retry_send');
@@ -476,7 +481,10 @@
   }
   $('btnSend').addEventListener('click', () => sendPrompt());
   $('btnStop').addEventListener('click', async () => {
-    await api('/cancel', { method: 'POST' });
+    const base = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer)
+      ? `/peer/${encodeURIComponent(activeRemotePeer.id)}`
+      : '';
+    await api(`${base}/cancel`, { method: 'POST' });
     pollOnce();
   });
   $('btnSnapNow').addEventListener('click', () => {
