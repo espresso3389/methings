@@ -50,7 +50,7 @@
     if (pageLbl) {
       pageLbl.classList.toggle('visible', !isChatTab);
       if (!isChatTab) {
-        const keyMap = { programs: 'drawer_nav_programs', usb: 'drawer_nav_usb', settings: 'drawer_nav_settings' };
+        const keyMap = { programs: 'drawer_nav_programs', usb: 'drawer_nav_usb', brain: 'drawer_nav_brain', settings: 'drawer_nav_settings' };
         pageLbl.textContent = tr(keyMap[activeTab] || 'drawer_nav_agent');
       }
     }
@@ -122,6 +122,7 @@
     lastEntriesSig = null;
     lastRemoteEntriesRev = null;
     if (typeof lastProgramsSig !== 'undefined') lastProgramsSig = '';
+    if (typeof lastBrainSig !== 'undefined') lastBrainSig = '';
     if (typeof remoteDeviceSettings !== 'undefined') remoteDeviceSettings = null;
     if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
     if (prevPeerId !== peer.id && typeof resetWorkspaceToolsForDeviceSwitch === 'function') {
@@ -163,6 +164,7 @@
     lastFetchedEntriesRev = null;
     lastRemoteEntriesRev = null;
     if (typeof lastProgramsSig !== 'undefined') lastProgramsSig = '';
+    if (typeof lastBrainSig !== 'undefined') lastBrainSig = '';
     if (typeof remoteDeviceSettings !== 'undefined') remoteDeviceSettings = null;
     if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
     if (typeof resetWorkspaceToolsForDeviceSwitch === 'function') {
@@ -176,6 +178,7 @@
     refreshActiveSessionMeta();
     if (activeTab === 'programs' && typeof loadPrograms === 'function') loadPrograms(true);
     else if (activeTab === 'usb' && typeof renderUsb === 'function') renderUsb();
+    else if (activeTab === 'brain' && typeof loadBrain === 'function') loadBrain(true);
     else if (activeTab === 'settings' && uiState && typeof renderSettings === 'function') renderSettings(uiState, true);
     if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
       renderSidebarFromCache();
@@ -398,18 +401,116 @@
     }
   }
 
+  const SVG_ACT_COPY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+  const SVG_ACT_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
+  const SVG_ACT_DEL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
+
+  function buildExtendedMentionRef(session, peer = null) {
+    const rawH = peer
+      ? (peer.handle || peer.id || '').trim()
+      : (uiState?.peers?.local_handle || 'local').trim();
+    const cleanH = rawH.replace(/^@+/, '') || 'local';
+    return `@${cleanH}#${session.id}`;
+  }
+
+  function copyExtendedMention(session, peer = null) {
+    const ref = buildExtendedMentionRef(session, peer);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(ref).catch(() => {});
+      }
+    } catch (_) {}
+    const notice = $('chatNotice');
+    if (notice) {
+      notice.textContent = tr('session_copied_mention', { ref });
+      setTimeout(() => { if (notice.textContent === tr('session_copied_mention', { ref })) notice.textContent = ''; }, 2400);
+    }
+    return ref;
+  }
+
+  function summonSessionInComposer(session, peer = null) {
+    const rawH = peer
+      ? (peer.handle || peer.id || '').trim()
+      : (uiState?.peers?.local_handle || 'local').trim();
+    const title = (!session.title || session.title === 'New Chat') ? tr('new_chat_title') : session.title;
+    if (typeof addPendingSummon === 'function') {
+      addPendingSummon({
+        handle: rawH,
+        peerId: peer ? peer.id : '',
+        sessionId: session.id,
+        sessionTitle: title,
+        writeMode: 'readonly',
+      });
+    }
+    if (typeof switchTab === 'function' && activeTab !== 'agent') switchTab('agent');
+    closeDrawerIfOverlay();
+    $('chatInput')?.focus();
+  }
+
+  async function deleteSessionDirectly(session, peer = null) {
+    const title = (!session.title || session.title === 'New Chat') ? tr('new_chat_title') : session.title;
+    if (!confirmDelete(title)) return false;
+    const ok = await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE', {
+      keepDrawerOpen: true,
+      keepTab: true,
+      remotePeerId: peer?.id || '',
+    });
+    if (ok) {
+      forgetSession(peer ? `peer:${peer.id}:${session.id}` : session.id);
+    }
+    return ok;
+  }
+
+  function attachLongPress(el, onLongPress) {
+    if (!el) return;
+    let timer = null;
+    let fired = false;
+    el.addEventListener('touchstart', () => {
+      fired = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        fired = true;
+        onLongPress();
+      }, 480);
+    }, { passive: true });
+    const cancel = () => { clearTimeout(timer); };
+    el.addEventListener('touchmove', cancel, { passive: true });
+    el.addEventListener('touchend', (ev) => {
+      clearTimeout(timer);
+      if (fired) {
+        ev.preventDefault();
+        fired = false;
+      }
+    });
+    el.addEventListener('touchcancel', cancel);
+    el.addEventListener('contextmenu', (ev) => {
+      if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+        ev.preventDefault();
+        onLongPress();
+      }
+    });
+  }
+
   function sessionMenu(session, peer = null) {
     const title = session.title || tr('new_chat_title');
     const canDelete = !peer || peer.scope === 'full';
     const prefix = peer ? `/peer/${encodeURIComponent(peer.id)}` : '';
+    const refStr = buildExtendedMentionRef(session, peer);
     openModal(`
       <h3>${esc(tr('actions'))}</h3>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button type="button" id="sessionCopyRef" class="btn outline grow" title="${esc(refStr)}">${esc(tr('session_copy_mention'))}</button>
+        <button type="button" id="sessionSummonBtn" class="btn outline grow">${esc(tr('session_summon_btn'))}</button>
+      </div>
+      <div class="muted" style="font-family:var(--font-mono);font-size:11px;margin-bottom:10px;word-break:break-all">${esc(refStr)}</div>
       <label>${esc(tr('rename'))}<input id="sessionTitle" class="field" maxlength="80" value="${esc(title)}"></label>
       <div class="btn-row">
         ${canDelete ? `<button id="sessionDelete" class="btn outline" style="color:var(--red)">${esc(tr('delete'))}</button>` : ''}
         <button id="sessionCancel" class="btn outline">${esc(tr('cancel'))}</button>
         <button id="sessionSave" class="btn primary grow">${esc(tr('save'))}</button>
       </div>`);
+    $('sessionCopyRef').onclick = () => { copyExtendedMention(session, peer); closeModal(); };
+    $('sessionSummonBtn').onclick = () => { closeModal(); summonSessionInComposer(session, peer); };
     $('sessionCancel').onclick = closeModal;
     $('sessionSave').onclick = async () => {
       const name = $('sessionTitle').value.trim();
@@ -429,13 +530,7 @@
     };
     if ($('sessionDelete')) {
       $('sessionDelete').onclick = async () => {
-        if (!confirmDelete(title)) return;
-        if (await changeSession(`/sessions?id=${encodeURIComponent(session.id)}`, undefined, 'DELETE', {
-          keepDrawerOpen: true,
-          keepTab: true,
-          remotePeerId: peer?.id || '',
-        })) {
-          forgetSession(peer ? `peer:${peer.id}:${session.id}` : session.id);
+        if (await deleteSessionDirectly(session, peer)) {
           closeModal();
         }
       };
@@ -451,16 +546,46 @@
       const cli = CLIS.find(c => c.id === session.cli);
       const model = session.model || tr('default_model');
       const isActive = !activeRemotePeer && !!session.active;
-      return `${heading}<div class="sess-item ${isActive ? 'active' : ''}">
+      return `${heading}<div class="sess-item ${isActive ? 'active' : ''}" data-local-row="${i}">
         <button class="sess-main" data-session="${i}">
           <span class="sess-info">
             <span class="sess-title">${esc(session.title === 'New Chat' ? tr('new_chat_title') : session.title)}</span>
             <small>${cli ? esc(cli.short + ' · ' + model) : esc(new Date(session.updated_at_ms).toLocaleDateString())}</small>
           </span>
         </button>
-        <button class="icon-btn ghost sess-more" data-actions="${i}" aria-label="${esc(tr('actions'))}">…</button>
+        <div class="drawer-item-actions">
+          <button type="button" class="mono-act-btn" data-copy-local="${i}" title="${esc(tr('session_copy_mention'))}" aria-label="${esc(tr('session_copy_mention'))}">${SVG_ACT_COPY}</button>
+          <button type="button" class="mono-act-btn" data-actions="${i}" title="${esc(tr('rename'))}" aria-label="${esc(tr('actions'))}">${SVG_ACT_EDIT}</button>
+          <button type="button" class="mono-act-btn danger" data-del-local="${i}" title="${esc(tr('delete'))}" aria-label="${esc(tr('delete'))}">${SVG_ACT_DEL}</button>
+        </div>
       </div>`;
     }).join('');
+  }
+
+  function bindLocalSessionActions(list, localSessions) {
+    list.querySelectorAll('[data-session]').forEach((b) => {
+      const s = localSessions[Number(b.dataset.session)];
+      b.onclick = () => changeSession('/sessions/switch', { id: s.id });
+      attachLongPress(b, () => sessionMenu(s, null));
+    });
+    list.querySelectorAll('[data-copy-local]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        copyExtendedMention(localSessions[Number(b.dataset.copyLocal)], null);
+      };
+    });
+    list.querySelectorAll('[data-actions]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        sessionMenu(localSessions[Number(b.dataset.actions)], null);
+      };
+    });
+    list.querySelectorAll('[data-del-local]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        deleteSessionDirectly(localSessions[Number(b.dataset.delLocal)], null);
+      };
+    });
   }
 
   function renderSidebarFromCache() {
@@ -473,10 +598,7 @@
 
     if (!peers.length) {
       list.innerHTML = renderLocalSessionsHtml(localSessions);
-      list.querySelectorAll('[data-session]').forEach(b => b.onclick = () =>
-        changeSession('/sessions/switch', { id: localSessions[b.dataset.session].id }));
-      list.querySelectorAll('[data-actions]').forEach(b => b.onclick = () =>
-        sessionMenu(localSessions[b.dataset.actions]));
+      bindLocalSessionActions(list, localSessions);
       return;
     }
 
@@ -516,6 +638,7 @@
           const isPeerRunning = activeRemotePeer?.id === p.id && !!remotePeerState?.running && (remotePeerState?.active_session_id === s.id);
           const cli = CLIS.find(c => c.id === s.cli);
           const subText = cli ? `${cli.short}${s.model ? ' · ' + s.model : ''}` : (s.updated_at_ms ? new Date(s.updated_at_ms).toLocaleDateString() : '');
+          const canDel = p.scope === 'full';
           return `<div class="sess-item remote ${isCur ? 'active' : ''}">
             <button class="sess-main" data-peer-id="${esc(p.id)}" data-peer-sidx="${si}">
               <span class="sess-info">
@@ -523,7 +646,11 @@
                 ${subText ? `<small>${esc(subText)}</small>` : ''}
               </span>
             </button>
-            <button class="icon-btn ghost sess-more" data-peer-act-id="${esc(p.id)}" data-peer-act-sidx="${si}" aria-label="${esc(tr('actions'))}">…</button>
+            <div class="drawer-item-actions">
+              <button type="button" class="mono-act-btn" data-peer-copy-id="${esc(p.id)}" data-peer-copy-sidx="${si}" title="${esc(tr('session_copy_mention'))}" aria-label="${esc(tr('session_copy_mention'))}">${SVG_ACT_COPY}</button>
+              <button type="button" class="mono-act-btn" data-peer-act-id="${esc(p.id)}" data-peer-act-sidx="${si}" title="${esc(tr('rename'))}" aria-label="${esc(tr('actions'))}">${SVG_ACT_EDIT}</button>
+              ${canDel ? `<button type="button" class="mono-act-btn danger" data-peer-del-id="${esc(p.id)}" data-peer-del-sidx="${si}" title="${esc(tr('delete'))}" aria-label="${esc(tr('delete'))}">${SVG_ACT_DEL}</button>` : ''}
+            </div>
           </div>`;
         }).join('');
       } else if (cache.error || !online) {
@@ -579,24 +706,35 @@
         }
       };
     });
-    list.querySelectorAll('[data-session]').forEach((b) => {
-      b.onclick = () => changeSession('/sessions/switch', { id: localSessions[b.dataset.session].id });
-    });
-    list.querySelectorAll('[data-actions]').forEach((b) => {
-      b.onclick = () => sessionMenu(localSessions[b.dataset.actions]);
-    });
+    bindLocalSessionActions(list, localSessions);
     list.querySelectorAll('[data-peer-id]').forEach((b) => {
-      b.onclick = () => {
-        const p = peers.find((x) => x.id === b.dataset.peerId);
-        const s = remotePeerSessionsCache[b.dataset.peerId]?.sessions?.[Number(b.dataset.peerSidx)];
-        if (p && s) enterRemotePeerChat(p, s.id);
+      const p = peers.find((x) => x.id === b.dataset.peerId);
+      const s = remotePeerSessionsCache[b.dataset.peerId]?.sessions?.[Number(b.dataset.peerSidx)];
+      b.onclick = () => { if (p && s) enterRemotePeerChat(p, s.id); };
+      if (p && s) attachLongPress(b, () => sessionMenu(s, p));
+    });
+    list.querySelectorAll('[data-peer-copy-id]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const p = peers.find((x) => x.id === b.dataset.peerCopyId);
+        const s = remotePeerSessionsCache[b.dataset.peerCopyId]?.sessions?.[Number(b.dataset.peerCopySidx)];
+        if (p && s) copyExtendedMention(s, p);
       };
     });
     list.querySelectorAll('[data-peer-act-id]').forEach((b) => {
-      b.onclick = () => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
         const p = peers.find((x) => x.id === b.dataset.peerActId);
         const s = remotePeerSessionsCache[b.dataset.peerActId]?.sessions?.[Number(b.dataset.peerActSidx)];
         if (p && s) sessionMenu(s, p);
+      };
+    });
+    list.querySelectorAll('[data-peer-del-id]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const p = peers.find((x) => x.id === b.dataset.peerDelId);
+        const s = remotePeerSessionsCache[b.dataset.peerDelId]?.sessions?.[Number(b.dataset.peerDelSidx)];
+        if (p && s) deleteSessionDirectly(s, p);
       };
     });
   }

@@ -359,14 +359,31 @@
       if (e.role === 'USER') {
         const uImgSrc = typeof peerUrl === 'function' ? peerUrl(`/entry/image?id=${e.id}`) : `/entry/image?id=${e.id}`;
         const imgHtml = e.has_image ? `<div class="img-card"><img class="msg-img" src="${esc(uImgSrc)}" data-lb="${esc(uImgSrc)}" />${renderSlamBadge(e)}</div>` : '';
-        const { clean, cards } = splitMediaMarkers(e.text);
+        let rawUserTxt = String(e.text || '');
+        let summonChipsHtml = '';
+        const sm = rawUserTxt.match(/^\[\[SUMMON_CHIPS:(\[[^\n]*\])\]\]\n?/);
+        if (sm) {
+          rawUserTxt = rawUserTxt.slice(sm[0].length);
+          try {
+            const arr = JSON.parse(sm[1]);
+            if (Array.isArray(arr) && arr.length) {
+              const phoneIco = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
+              summonChipsHtml = `<div class="msg-summon-chips">${arr.map((s) => {
+                const lbl = s.session_title ? `@${s.handle} · ${s.session_title}` : (s.session_id ? `@${s.handle}#${s.session_id}` : `@${s.handle}`);
+                const wm = s.write_mode === 'append' ? ` · ${tr('summon_mode_append')}` : '';
+                return `<span class="msg-summon-chip">${phoneIco}<span>${esc(lbl + wm)}</span></span>`;
+              }).join('')}</div>`;
+            }
+          } catch (_) {}
+        }
+        const { clean, cards } = splitMediaMarkers(rawUserTxt);
         const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
         const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
-          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${summonChipsHtml}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
         }
-        return `<div class="msg-row user">${attachFlow}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
+        return `<div class="msg-row user">${attachFlow}${summonChipsHtml}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';

@@ -3373,8 +3373,20 @@ class ToolRegistry(
                     val wait = args.optBoolean("wait", true)
                     val timeoutSec = args.optInt("timeout_sec", 90).coerceIn(5, 180)
                     val interrupt = args.optBoolean("interrupt", false)
+                    val targetSessionId = args.optString("session_id", "").trim()
+                    val writeMode = args.optString("write_mode", "readonly").trim()
                     val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        mesh.callPeerChat(peerRef, prompt, wait, timeoutSec, interrupt)
+                        if (wait) {
+                            mesh.invokePeerChat(
+                                idOrName = peerRef,
+                                prompt = prompt,
+                                targetSessionId = targetSessionId,
+                                writeMode = writeMode,
+                                timeoutSec = timeoutSec,
+                            )
+                        } else {
+                            mesh.callPeerChat(peerRef, prompt, false, timeoutSec, interrupt)
+                        }
                     }
                     res.fold(
                         onSuccess = { ok(call, it.toString(2)) },

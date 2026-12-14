@@ -573,7 +573,35 @@
       drawer_nav_agent: 'Agent',
       drawer_nav_programs: 'Programs',
       drawer_nav_usb: 'USB/M5',
+      drawer_nav_brain: 'Memory & Prompt',
       drawer_nav_settings: 'Settings',
+      brain_prompt_title: 'Device System Prompt',
+      brain_prompt_desc: 'Defines this device\'s role, persona, and instructions. Automatically injected into new chats, normal @mentions, and extended summons.',
+      brain_prompt_ph: 'e.g. You are the desk research assistant on Fold8. Be concise and focus on architecture & UX.',
+      brain_mem_title: 'Long-Term Memory ({n})',
+      brain_mem_desc: 'Persistent facts shared across all sessions and cross-device mentions on this device.',
+      brain_mem_empty: 'No saved memories yet. Add facts manually or ask the agent to remember them.',
+      brain_mem_add_h3: 'Add Memory',
+      brain_mem_edit: 'Edit Memory',
+      brain_mem_key_lbl: 'Key',
+      brain_mem_val_lbl: 'Value',
+      brain_mem_val_ph: 'Enter a persistent fact or preference...',
+      brain_mem_clear_confirm: 'Clear all saved memories on this device?',
+      mention_pick_chat: 'Chats',
+      mention_back_devices: 'Back',
+      mention_recent_sec: 'Recent extended mentions',
+      mention_devices_sec: 'Devices',
+      mention_all_online: 'Expand all {n} online paired devices as chips',
+      mention_all_paired: 'Expand all {n} paired devices as chips',
+      mention_loading_chats: 'Loading chats...',
+      mention_no_chats: 'No matching chats',
+      mention_self_label: 'This device',
+      session_copy_mention: 'Copy @mention',
+      session_copied_mention: 'Copied {ref}',
+      session_summon_btn: 'Summon in chat',
+      summon_mode_readonly: 'Read-only',
+      summon_mode_append: 'Append',
+      summon_mode_title: 'Click to toggle Read-only / Append to target chat',
       drawer_tools_label: 'Quick Tools',
       drawer_tool_term: 'Terminal',
       drawer_tool_files: 'Files',
@@ -1200,7 +1228,35 @@
       drawer_nav_agent: 'チャット',
       drawer_nav_programs: 'プログラム',
       drawer_nav_usb: 'USB/M5',
+      drawer_nav_brain: 'メモリ・設定文',
       drawer_nav_settings: '設定',
+      brain_prompt_title: 'デバイス固有システムプロンプト',
+      brain_prompt_desc: 'この端末の役割・性格・方針を設定します。新規チャット、通常メンション、拡張メンションすべてに自動適用されます。',
+      brain_prompt_ph: '例：あなたは Fold8 専属の設計・リサーチ担当です。簡潔かつ構造的に回答し、UX視点を重視してください。',
+      brain_mem_title: '長期メモリ ({n}件)',
+      brain_mem_desc: 'この端末の全チャットや他端末からのメンション呼び出しで常時共有される記憶です。',
+      brain_mem_empty: '保存済みのメモリはまだありません。手動で追加するか、エージェントに記憶を依頼できます。',
+      brain_mem_add_h3: 'メモリを追加',
+      brain_mem_edit: 'メモリを編集',
+      brain_mem_key_lbl: 'キー',
+      brain_mem_val_lbl: '内容',
+      brain_mem_val_ph: '記憶させたい前提や好みを入力...',
+      brain_mem_clear_confirm: 'この端末の長期メモリをすべて消去しますか？',
+      mention_pick_chat: 'チャット選択',
+      mention_back_devices: '戻る',
+      mention_recent_sec: '最近の拡張メンション',
+      mention_devices_sec: '端末',
+      mention_all_online: 'オンラインの全ペア端末 ({n}台) をチップ展開',
+      mention_all_paired: '全ペア端末 ({n}台) をチップ展開',
+      mention_loading_chats: 'チャット読込中...',
+      mention_no_chats: '一致するチャットなし',
+      mention_self_label: 'この端末',
+      session_copy_mention: '拡張メンションをコピー',
+      session_copied_mention: 'コピーしました: {ref}',
+      session_summon_btn: '入力欄に召喚',
+      summon_mode_readonly: '参照のみ',
+      summon_mode_append: '追記',
+      summon_mode_title: 'クリックで 参照のみ / 相手チャットに追記 を切替',
       drawer_tools_label: 'クイックツール',
       drawer_tool_term: '端末',
       drawer_tool_files: 'ファイル',
@@ -1375,24 +1431,28 @@
       const lTab = wsTabs.find((x) => x.id === 'live');
       const pTab = wsTabs.find((x) => x.id === 'programs');
       const uTab = wsTabs.find((x) => x.id === 'usb');
+      const bTab = wsTabs.find((x) => x.id === 'brain');
       const sTab = wsTabs.find((x) => x.id === 'settings');
       if (mTab) mTab.title = tr('tab_map') + suf;
       if (fTab) fTab.title = tr('tab_files') + suf;
       if (tTab) tTab.title = tr('tab_term') + suf;
       if (lTab) lTab.title = tr('tab_live') + suf;
-      if (pTab) pTab.title = `▶ ${tr('drawer_nav_programs')}${suf}`;
-      if (uTab) uTab.title = `🔌 ${tr('drawer_nav_usb')}${suf}`;
-      if (sTab) sTab.title = `⚙ ${tr('drawer_nav_settings')}${suf}`;
+      if (pTab) pTab.title = tr('drawer_nav_programs') + suf;
+      if (uTab) uTab.title = tr('drawer_nav_usb') + suf;
+      if (bTab) bTab.title = tr('drawer_nav_brain') + suf;
+      if (sTab) sTab.title = tr('drawer_nav_settings') + suf;
       if (typeof renderWsTabs === 'function') renderWsTabs();
     }
     lastEntriesSig = null;
     lastSettingsSig = '';
     lastProgramsSig = '';
+    if (typeof lastBrainSig !== 'undefined') lastBrainSig = '';
     if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
     if (uiState) {
       if (activeTab === 'settings' || (typeof isDevicePageActive === 'function' && isDevicePageActive('settings'))) renderSettings(uiState, true);
       if (activeTab === 'programs' || (typeof isDevicePageActive === 'function' && isDevicePageActive('programs'))) loadPrograms(true);
       if (activeTab === 'usb' || (typeof isDevicePageActive === 'function' && isDevicePageActive('usb'))) renderUsb();
+      if ((activeTab === 'brain' || (typeof isDevicePageActive === 'function' && isDevicePageActive('brain'))) && typeof loadBrain === 'function') loadBrain(true);
       pollOnce();
     }
   }

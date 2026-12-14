@@ -1,25 +1,182 @@
-  /* Composer, @Mention Popup & Attachments */
+  /* Composer, 2-Step @Mention Picker (Keyboard + Recent Extended Mentions), Summon Chips & Attachments */
+  const RECENT_SUMMONS_KEY = 'methings.recent_summons.v1';
+  var pendingSummons = []; // [{ handle, peerId, sessionId, sessionTitle, writeMode: 'readonly'|'append' }]
+  let mentionPopupStep = 'devices'; // 'devices' | 'sessions'
+  let mentionSelectedDevice = null; // { handle, peerId, name, isLocal }
+  let mentionFocusIdx = 0;
+  let mentionFlatItems = []; // [{ kind: 'recent'|'device'|'cli'|'session', ... }]
+
+  const SVG_PHONE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
+  const SVG_ALL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>`;
+  const SVG_CHAT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  const SVG_CLOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
+  const SVG_CHEV_R = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+  const SVG_CHEV_L = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
+
+  function loadRecentSummons() {
+    try {
+      const raw = localStorage.getItem(RECENT_SUMMONS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => x && x.handle && x.sessionId).slice(0, 8) : [];
+    } catch (_) { return []; }
+  }
+  function saveRecentSummon(item) {
+    if (!item || !item.handle || !item.sessionId) return;
+    const clean = {
+      handle: String(item.handle).replace(/^@+/, '').trim(),
+      peerId: item.peerId || '',
+      sessionId: String(item.sessionId).trim(),
+      sessionTitle: String(item.sessionTitle || '').trim(),
+      writeMode: item.writeMode === 'append' ? 'append' : 'readonly',
+      usedAt: Date.now(),
+    };
+    const key = `${clean.handle.toLowerCase()}#${clean.sessionId}`;
+    const list = loadRecentSummons().filter((x) => `${x.handle.toLowerCase()}#${x.sessionId}` !== key);
+    list.unshift(clean);
+    try { localStorage.setItem(RECENT_SUMMONS_KEY, JSON.stringify(list.slice(0, 8))); } catch (_) {}
+  }
+
+  function resolveSessionTitleByRef(handle, sessionId) {
+    const cleanH = String(handle || '').replace(/^@+/, '').toLowerCase();
+    const localH = String(uiState?.peers?.local_handle || '').toLowerCase();
+    if (localH && cleanH === localH) {
+      const hit = (cachedLocalSessions || []).find((s) => s.id === sessionId);
+      if (hit) return { peerId: '', sessionTitle: hit.title === 'New Chat' ? tr('new_chat_title') : (hit.title || sessionId) };
+    }
+    const peers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    const peer = peers.find((p) => (p.handle || p.id || '').toLowerCase() === cleanH);
+    if (peer) {
+      const list = remotePeerSessionsCache?.[peer.id]?.sessions || [];
+      const hit = list.find((s) => s.id === sessionId);
+      return { peerId: peer.id, sessionTitle: hit ? (hit.title === 'New Chat' ? tr('new_chat_title') : (hit.title || sessionId)) : '' };
+    }
+    const rec = loadRecentSummons().find((r) => r.handle.toLowerCase() === cleanH && r.sessionId === sessionId);
+    if (rec) return { peerId: rec.peerId || '', sessionTitle: rec.sessionTitle || '' };
+    return { peerId: '', sessionTitle: '' };
+  }
+
+  function addPendingSummon(item) {
+    if (!item || !item.handle) return;
+    const cleanHandle = String(item.handle).replace(/^@+/, '').trim();
+    const sid = String(item.sessionId || '').trim();
+    const resolved = (!item.sessionTitle && sid) ? resolveSessionTitleByRef(cleanHandle, sid) : null;
+    const next = {
+      handle: cleanHandle,
+      peerId: item.peerId || resolved?.peerId || '',
+      sessionId: sid,
+      sessionTitle: (item.sessionTitle || resolved?.sessionTitle || '').trim(),
+      writeMode: item.writeMode === 'append' ? 'append' : 'readonly',
+    };
+    const key = `${next.handle.toLowerCase()}#${next.sessionId}`;
+    const idx = pendingSummons.findIndex((x) => `${x.handle.toLowerCase()}#${x.sessionId}` === key);
+    if (idx >= 0) pendingSummons[idx] = next;
+    else pendingSummons.push(next);
+    renderSummonChips();
+    syncComposerHasDraft();
+  }
+
+  function clearPendingSummons() {
+    pendingSummons = [];
+    renderSummonChips();
+    syncComposerHasDraft();
+  }
+
+  function renderSummonChips() {
+    const bar = $('summonChipsBar');
+    if (!bar) return;
+    if (!pendingSummons.length) {
+      bar.classList.remove('visible');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.innerHTML = pendingSummons.map((s, i) => {
+      const lbl = s.sessionTitle ? `@${s.handle} · ${s.sessionTitle}` : (s.sessionId ? `@${s.handle}#${s.sessionId}` : `@${s.handle}`);
+      const isApp = s.writeMode === 'append';
+      const modeBtn = s.sessionId
+        ? `<button type="button" class="summon-mode-btn ${isApp ? 'append' : ''}" data-summon-mode="${i}" title="${esc(tr('summon_mode_title'))}">${esc(tr(isApp ? 'summon_mode_append' : 'summon_mode_readonly'))}</button>`
+        : '';
+      return `
+        <span class="summon-chip" data-summon-idx="${i}">
+          ${SVG_PHONE}
+          <span class="summon-chip-lbl" title="${esc(lbl)}">${esc(lbl)}</span>
+          ${modeBtn}
+          <button type="button" class="summon-chip-x" data-summon-del="${i}" aria-label="Remove">✕</button>
+        </span>
+      `;
+    }).join('');
+    bar.classList.add('visible');
+    bar.querySelectorAll('[data-summon-mode]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const idx = Number(b.dataset.summonMode);
+        if (pendingSummons[idx]) {
+          pendingSummons[idx].writeMode = pendingSummons[idx].writeMode === 'append' ? 'readonly' : 'append';
+          renderSummonChips();
+        }
+      };
+    });
+    bar.querySelectorAll('[data-summon-del]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const idx = Number(b.dataset.summonDel);
+        if (idx >= 0 && idx < pendingSummons.length) {
+          pendingSummons.splice(idx, 1);
+          renderSummonChips();
+          syncComposerHasDraft();
+        }
+      };
+    });
+  }
+
   function getMentions() {
     const list = [];
     const peers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    const onlinePeers = peers.filter((p) => p.online === true);
+    if (peers.length > 0) {
+      const targetPeers = onlinePeers.length > 0 ? onlinePeers : peers;
+      list.push({
+        kind: 'all',
+        handle: '@all',
+        rawHandle: 'all',
+        peers: targetPeers,
+        desc: onlinePeers.length > 0
+          ? tr('mention_all_online', { n: onlinePeers.length })
+          : tr('mention_all_paired', { n: peers.length }),
+        icon: null,
+        badge: null,
+      });
+    }
+    const localHandle = (uiState?.peers?.local_handle || '').trim();
+    const localName = (uiState?.status?.device_name || uiState?.peers?.local_device_name || tr('mention_self_label')).trim();
+    if (localHandle) {
+      list.push({
+        kind: 'device',
+        handle: '@' + localHandle,
+        rawHandle: localHandle,
+        peerId: '',
+        name: localName,
+        isLocal: true,
+        desc: `${tr('mention_self_label')} · ${localName}`,
+        icon: null,
+        badge: 'me',
+      });
+    }
     for (const p of peers) {
       const h = (p.handle || p.id || '').trim();
       if (!h) continue;
-      const onlineMark = p.online === true ? ' 🟢' : '';
+      const onlineMark = p.online === true ? ' · online' : '';
       list.push({
+        kind: 'device',
         handle: '@' + h,
+        rawHandle: h,
+        peerId: p.id,
+        name: p.name || h,
+        isLocal: false,
         desc: `me.me · ${p.name || h}${onlineMark}`,
         icon: null,
         badge: 'me',
       });
     }
-    list.push(
-      { handle: '@dev', desc: tr('mention_dev'), icon: null, badge: '@' },
-      { handle: '@agy', desc: 'Antigravity CLI', icon: '/icons/agy.png', badge: null },
-      { handle: '@claude', desc: 'Claude Code', icon: '/icons/claude.png', badge: null },
-      { handle: '@codex', desc: 'OpenAI Codex', icon: '/icons/codex.png', badge: null },
-      { handle: '@all', desc: tr('mention_all'), icon: null, badge: '@' },
-    );
     return list;
   }
   function canUseComposer(st) {
@@ -84,40 +241,251 @@
   function hideMentionPopup() {
     mentionPopup.classList.remove('visible');
     mentionTriggerStart = -1;
+    mentionPopupStep = 'devices';
+    mentionSelectedDevice = null;
+    mentionFocusIdx = 0;
+    mentionFlatItems = [];
+  }
+
+  function removeActiveMentionToken() {
+    const val = chatInput.value;
+    const pos = chatInput.selectionStart ?? val.length;
+    if (mentionTriggerStart >= 0 && mentionTriggerStart <= pos) {
+      const before = val.slice(0, mentionTriggerStart);
+      const after = val.slice(pos);
+      chatInput.value = `${before}${after}`;
+      chatInput.setSelectionRange(before.length, before.length);
+      chatInput.dispatchEvent(new Event('input'));
+    }
+  }
+
+  function applyMentionSelection(item) {
+    if (!item) return;
+    if (item.kind === 'all') {
+      removeActiveMentionToken();
+      const targetPeers = Array.isArray(item.peers) ? item.peers : [];
+      for (const p of targetPeers) {
+        const h = (p.handle || p.id || '').trim();
+        if (!h) continue;
+        addPendingSummon({
+          handle: h,
+          peerId: p.id || '',
+          sessionId: '',
+          sessionTitle: '',
+          writeMode: 'readonly',
+        });
+      }
+      hideMentionPopup();
+      chatInput.focus();
+      return;
+    }
+    if (item.kind === 'recent' || item.kind === 'session') {
+      removeActiveMentionToken();
+      addPendingSummon({
+        handle: item.rawHandle,
+        peerId: item.peerId || '',
+        sessionId: item.sessionId,
+        sessionTitle: item.sessionTitle || '',
+        writeMode: item.writeMode || 'readonly',
+      });
+      hideMentionPopup();
+      chatInput.focus();
+      return;
+    }
+    const handle = item.handle;
+    const val = chatInput.value;
+    const pos = chatInput.selectionStart ?? val.length;
+    if (mentionTriggerStart >= 0) {
+      const before = val.slice(0, mentionTriggerStart);
+      const after = val.slice(pos);
+      chatInput.value = `${before}${handle} ${after}`;
+      const nextPos = before.length + handle.length + 1;
+      chatInput.setSelectionRange(nextPos, nextPos);
+    } else {
+      const prefix = val.length && !val.endsWith(' ') ? ' ' : '';
+      chatInput.value = `${val}${prefix}${handle} `;
+    }
+    hideMentionPopup();
+    chatInput.dispatchEvent(new Event('input'));
+    chatInput.focus();
+  }
+
+  function syncMentionFocusDom() {
+    const opts = mentionPopup.querySelectorAll('[data-midx]');
+    opts.forEach((el) => {
+      const on = Number(el.dataset.midx) === mentionFocusIdx;
+      el.classList.toggle('focused', on);
+      if (on && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  async function openMentionSessionStep(dev, filterQuery = '') {
+    if (!dev) return;
+    mentionPopupStep = 'sessions';
+    mentionSelectedDevice = dev;
+    mentionFocusIdx = 0;
+    const renderSessionsStep = (sessions, loading = false) => {
+      if (mentionPopupStep !== 'sessions' || mentionSelectedDevice?.rawHandle !== dev.rawHandle) return;
+      const fq = (filterQuery || '').toLowerCase();
+      const filtered = (sessions || []).filter((s) => {
+        const title = (!s.title || s.title === 'New Chat') ? tr('new_chat_title') : s.title;
+        return !fq || title.toLowerCase().includes(fq) || String(s.id || '').toLowerCase().includes(fq);
+      }).slice(0, 14);
+      mentionFlatItems = filtered.map((s) => ({
+        kind: 'session',
+        rawHandle: dev.rawHandle,
+        peerId: dev.peerId || '',
+        sessionId: s.id,
+        sessionTitle: (!s.title || s.title === 'New Chat') ? tr('new_chat_title') : s.title,
+        updatedAt: s.updated_at_ms || 0,
+      }));
+      if (mentionFocusIdx >= mentionFlatItems.length) mentionFocusIdx = 0;
+      const rowsHtml = loading && !mentionFlatItems.length
+        ? `<div class="muted" style="padding:10px;font-size:12px">${esc(tr('mention_loading_chats'))}</div>`
+        : !mentionFlatItems.length
+        ? `<div class="muted" style="padding:10px;font-size:12px">${esc(tr('mention_no_chats'))}</div>`
+        : mentionFlatItems.map((it, idx) => `
+            <div class="mention-opt ${idx === mentionFocusIdx ? 'focused' : ''}" data-midx="${idx}">
+              <span class="mention-opt-ico">${SVG_CHAT}</span>
+              <span class="mention-opt-handle" style="font-weight:600;color:var(--ink)">${esc(it.sessionTitle)}</span>
+              <span class="mention-opt-desc" style="font-family:var(--font-mono);font-size:10.5px">#${esc(it.sessionId)}</span>
+            </div>
+          `).join('');
+      mentionPopup.innerHTML = `
+        <div class="mention-step-head">
+          <button type="button" class="mention-step-back" id="btnMentionStepBack">${SVG_CHEV_L}<span>@${esc(dev.rawHandle)}</span></button>
+          <span class="muted" style="font-weight:500">${esc(tr('mention_pick_chat'))}</span>
+        </div>
+        ${rowsHtml}
+      `;
+      mentionPopup.classList.add('visible');
+      $('btnMentionStepBack')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        mentionPopupStep = 'devices';
+        mentionSelectedDevice = null;
+        showMentionPopup('@');
+        chatInput.focus();
+      });
+      mentionPopup.querySelectorAll('[data-midx]').forEach((el) => {
+        el.onmouseenter = () => { mentionFocusIdx = Number(el.dataset.midx); syncMentionFocusDom(); };
+        el.onclick = () => applyMentionSelection(mentionFlatItems[Number(el.dataset.midx)]);
+      });
+    };
+
+    if (dev.isLocal) {
+      if (cachedLocalSessions && cachedLocalSessions.length) {
+        renderSessionsStep(cachedLocalSessions, false);
+      } else {
+        renderSessionsStep([], true);
+        try {
+          const data = await api('/sessions');
+          if (Array.isArray(data?.sessions)) cachedLocalSessions = data.sessions;
+        } catch (_) {}
+        renderSessionsStep(cachedLocalSessions || [], false);
+      }
+      return;
+    }
+    const cached = remotePeerSessionsCache?.[dev.peerId]?.sessions || [];
+    renderSessionsStep(cached, !cached.length);
+    if (dev.peerId && typeof fetchPeerSessions === 'function') {
+      await fetchPeerSessions(dev.peerId, !cached.length);
+      renderSessionsStep(remotePeerSessionsCache?.[dev.peerId]?.sessions || [], false);
+    }
   }
 
   function showMentionPopup(queryText) {
-    const q = (queryText || '').toLowerCase();
-    const matched = getMentions().filter((m) => m.handle.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q));
-    if (!matched.length) { hideMentionPopup(); return; }
-    mentionPopup.innerHTML = matched.map((m) => `
-      <div class="mention-opt" data-mh="${esc(m.handle)}">
-        ${m.icon
+    const raw = String(queryText || '');
+    // Direct step-2 shortcut: "@handle/filter" or "@handle#filter"
+    const subMatch = raw.match(/^@([a-zA-Z0-9_-]+)[/#](.*)$/);
+    if (subMatch) {
+      const hLow = subMatch[1].toLowerCase();
+      const dev = getMentions().find((m) => m.kind === 'device' && m.rawHandle.toLowerCase() === hLow);
+      if (dev) {
+        openMentionSessionStep(dev, subMatch[2] || '');
+        return;
+      }
+    }
+    mentionPopupStep = 'devices';
+    mentionSelectedDevice = null;
+    const qClean = raw.replace(/^@/, '').toLowerCase();
+    const qFull = raw.toLowerCase();
+    const recentAll = loadRecentSummons();
+    const recentMatched = recentAll.filter((r) =>
+      !qClean ||
+      r.handle.toLowerCase().includes(qClean) ||
+      (r.sessionTitle || '').toLowerCase().includes(qClean) ||
+      r.sessionId.toLowerCase().includes(qClean)
+    ).slice(0, 4);
+    const baseMatched = getMentions().filter((m) =>
+      !qClean || m.handle.toLowerCase().includes(qFull) || m.desc.toLowerCase().includes(qClean)
+    );
+
+    mentionFlatItems = [];
+    let html = '';
+    if (recentMatched.length) {
+      html += `<div class="mention-sec-lbl">${esc(tr('mention_recent_sec'))}</div>`;
+      for (const r of recentMatched) {
+        const idx = mentionFlatItems.length;
+        mentionFlatItems.push({
+          kind: 'recent',
+          rawHandle: r.handle,
+          peerId: r.peerId || '',
+          sessionId: r.sessionId,
+          sessionTitle: r.sessionTitle || r.sessionId,
+          writeMode: r.writeMode || 'readonly',
+        });
+        html += `
+          <div class="mention-opt" data-midx="${idx}" data-mrecent="${esc(r.handle)}#${esc(r.sessionId)}">
+            <span class="mention-opt-ico">${SVG_CLOCK}</span>
+            <span class="mention-opt-handle">@${esc(r.handle)}</span>
+            <span class="mention-opt-desc">${esc(r.sessionTitle || '#' + r.sessionId)}</span>
+          </div>
+        `;
+      }
+    }
+    if (baseMatched.length) {
+      if (recentMatched.length) html += `<div class="mention-sec-lbl">${esc(tr('mention_devices_sec'))}</div>`;
+      for (const m of baseMatched) {
+        const idx = mentionFlatItems.length;
+        mentionFlatItems.push(m);
+        const icoHtml = m.icon
           ? `<img src="${m.icon}" alt="" />`
-          : `<span class="mention-opt-badge"${m.badge === 'me' ? ' style="background:rgba(34,211,238,0.18);color:var(--cyan);font-size:10px;font-weight:700"' : ''}>${esc(m.badge || '@')}</span>`}
-        <span class="mention-opt-handle">${esc(m.handle)}</span>
-        <span class="mention-opt-desc">${esc(m.desc)}</span>
-      </div>
-    `).join('');
+          : (m.kind === 'device'
+            ? `<span class="mention-opt-ico">${SVG_PHONE}</span>`
+            : m.kind === 'all'
+            ? `<span class="mention-opt-ico">${SVG_ALL}</span>`
+            : `<span class="mention-opt-badge">${esc(m.badge || '@')}</span>`);
+        const subBtn = m.kind === 'device'
+          ? `<button type="button" class="mention-opt-sub" data-msub="${idx}"><span>${esc(tr('mention_pick_chat'))}</span>${SVG_CHEV_R}</button>`
+          : '';
+        html += `
+          <div class="mention-opt" data-midx="${idx}" data-mh="${esc(m.handle)}">
+            ${icoHtml}
+            <span class="mention-opt-handle">${esc(m.handle)}</span>
+            <span class="mention-opt-desc">${esc(m.desc)}</span>
+            ${subBtn}
+          </div>
+        `;
+      }
+    }
+    if (!mentionFlatItems.length) { hideMentionPopup(); return; }
+    if (mentionFocusIdx >= mentionFlatItems.length || mentionFocusIdx < 0) mentionFocusIdx = 0;
+    mentionPopup.innerHTML = html;
     mentionPopup.classList.add('visible');
-    mentionPopup.querySelectorAll('[data-mh]').forEach((el) => {
-      el.onclick = () => {
-        const handle = el.dataset.mh;
-        const val = chatInput.value;
-        const pos = chatInput.selectionStart ?? val.length;
-        if (mentionTriggerStart >= 0) {
-          const before = val.slice(0, mentionTriggerStart);
-          const after = val.slice(pos);
-          chatInput.value = `${before}${handle} ${after}`;
-          const nextPos = before.length + handle.length + 1;
-          chatInput.setSelectionRange(nextPos, nextPos);
-        } else {
-          const prefix = val.length && !val.endsWith(' ') ? ' ' : '';
-          chatInput.value = `${val}${prefix}${handle} `;
+    syncMentionFocusDom();
+    mentionPopup.querySelectorAll('[data-midx]').forEach((el) => {
+      el.onmouseenter = () => { mentionFocusIdx = Number(el.dataset.midx); syncMentionFocusDom(); };
+      el.onclick = (ev) => {
+        const sub = ev.target.closest('[data-msub]');
+        if (sub) {
+          ev.stopPropagation();
+          openMentionSessionStep(mentionFlatItems[Number(sub.dataset.msub)], '');
+          chatInput.focus();
+          return;
         }
-        hideMentionPopup();
-        chatInput.dispatchEvent(new Event('input'));
-        chatInput.focus();
+        applyMentionSelection(mentionFlatItems[Number(el.dataset.midx)]);
       };
     });
   }
@@ -158,8 +526,28 @@
     const hasText = !!(chatInput.value && chatInput.value.trim().length > 0);
     const hasAttach = !!$('attachPreview')?.classList.contains('visible');
     const hasQuote = !!$('quotePreview')?.classList.contains('visible');
-    $('composerBox')?.classList.toggle('has-draft', hasText || hasAttach || hasQuote);
+    const hasSummons = pendingSummons.length > 0;
+    $('composerBox')?.classList.toggle('has-draft', hasText || hasAttach || hasQuote || hasSummons);
   }
+  chatInput.addEventListener('paste', (e) => {
+    const clip = e.clipboardData?.getData('text') || '';
+    const re = /@([a-zA-Z0-9][a-zA-Z0-9_-]{0,23})#([a-zA-Z0-9_-]{3,48})/g;
+    const matches = [...clip.matchAll(re)];
+    if (!matches.length) return;
+    e.preventDefault();
+    for (const m of matches) {
+      addPendingSummon({ handle: m[1], sessionId: m[2] });
+    }
+    const rest = clip.replace(re, '').replace(/[ \t]{2,}/g, ' ').trim();
+    if (rest) {
+      const start = chatInput.selectionStart ?? chatInput.value.length;
+      const end = chatInput.selectionEnd ?? start;
+      const val = chatInput.value;
+      chatInput.value = val.slice(0, start) + rest + val.slice(end);
+      chatInput.setSelectionRange(start + rest.length, start + rest.length);
+      chatInput.dispatchEvent(new Event('input'));
+    }
+  });
   chatInput.addEventListener('input', () => {
     writeDraft(draftId, chatInput.value);
     syncComposerHasDraft();
@@ -169,19 +557,54 @@
     updateMdDraftPreview();
     const pos = chatInput.selectionStart ?? chatInput.value.length;
     const before = chatInput.value.slice(0, pos);
-    const m = before.match(/(^|\s)(@[a-zA-Z0-9_-]*)$/);
+    const m = before.match(/(^|\s)(@[a-zA-Z0-9_/#-]*)$/);
     if (m) {
       mentionTriggerStart = pos - m[2].length;
+      mentionFocusIdx = 0;
       showMentionPopup(m[2]);
     } else {
       hideMentionPopup();
     }
   });
   chatInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && mentionPopup.classList.contains('visible')) {
-      e.preventDefault();
-      hideMentionPopup();
-      return;
+    if (mentionPopup.classList.contains('visible') && !e.isComposing) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        hideMentionPopup();
+        return;
+      }
+      if (e.key === 'ArrowDown' && mentionFlatItems.length) {
+        e.preventDefault();
+        mentionFocusIdx = (mentionFocusIdx + 1) % mentionFlatItems.length;
+        syncMentionFocusDom();
+        return;
+      }
+      if (e.key === 'ArrowUp' && mentionFlatItems.length) {
+        e.preventDefault();
+        mentionFocusIdx = (mentionFocusIdx - 1 + mentionFlatItems.length) % mentionFlatItems.length;
+        syncMentionFocusDom();
+        return;
+      }
+      if (e.key === 'ArrowRight' && mentionPopupStep === 'devices') {
+        const cur = mentionFlatItems[mentionFocusIdx];
+        if (cur && cur.kind === 'device') {
+          e.preventDefault();
+          openMentionSessionStep(cur, '');
+          return;
+        }
+      }
+      if (e.key === 'ArrowLeft' && mentionPopupStep === 'sessions') {
+        e.preventDefault();
+        mentionPopupStep = 'devices';
+        mentionSelectedDevice = null;
+        showMentionPopup('@');
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && mentionFlatItems.length) {
+        e.preventDefault();
+        applyMentionSelection(mentionFlatItems[mentionFocusIdx]);
+        return;
+      }
     }
     if ((e.ctrlKey || e.metaKey) && !e.isComposing) {
       const k = e.key.toLowerCase();
@@ -490,10 +913,11 @@
     const original = chatInput.value;
     const attachment = opts.retry ? null : pendingAttachment;
     const quote = (opts.retry || overrideText != null) ? null : pendingQuote;
+    const summons = (opts.retry || overrideText != null) ? [] : pendingSummons.slice();
     const isRunning = rp ? !!remotePeerState?.running : !!uiState.status.running;
     const text = (overrideText ?? original).trim();
     const captureNow = !!opts.captureNow;
-    if (!text && !attachment && !quote && !captureNow) return;
+    if (!text && !attachment && !quote && !summons.length && !captureNow) return;
     if (opts.retry && isRunning) return alert(tr('session_busy'));
     sending = true;
     $('btnSend').disabled = true;
@@ -510,6 +934,15 @@
         interrupt: opts.interrupt ?? isRunning,
         capture_now: captureNow,
       };
+      if (summons.length) {
+        payload.summons = summons.map((s) => ({
+          handle: s.handle,
+          peer_id: s.peerId || '',
+          session_id: s.sessionId || '',
+          session_title: s.sessionTitle || '',
+          write_mode: s.writeMode === 'append' ? 'append' : 'readonly',
+        }));
+      }
       if (sid) payload.session_id = sid;
       if (cli) payload.selected_cli = cli;
       if (attachment?.image_base64) {
@@ -573,6 +1006,10 @@
         } catch (_) {}
       }
       await checkedApi(`${base}/chat`, payload);
+      if (summons.length) {
+        for (const s of summons) saveRecentSummon(s);
+        clearPendingSummons();
+      }
       if (quote && pendingQuote === quote) setPendingQuote(null);
       if (draftKeyId === draftId) {
         if ((overrideText == null || captureNow) && chatInput.value === original) {

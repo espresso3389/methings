@@ -298,7 +298,7 @@ class DebugBridgeServer(
                 handleLinuxFsDownload(query)
             } else if (path.startsWith("/proxy/")) {
                 handleVmPortProxy(method, path, query, contentTypeHeader, input, contentLength)
-            } else if (path.startsWith("/peer/") && path != "/peer/chat_state" && path != "/peer/device_settings") {
+            } else if (path.startsWith("/peer/") && path != "/peer/chat_state" && path != "/peer/device_settings" && path != "/peer/invoke") {
                 if (peerIdHeader.isNotEmpty()) {
                     jsonResp(403, JSONObject().put("ok", false).put("error", "peer_proxy_forbidden").toString())
                 } else {
@@ -805,6 +805,29 @@ class DebugBridgeServer(
                             }
                         }
                     }
+                    val summonsList = mutableListOf<jp.espresso3389.methings.agent.SummonTarget>()
+                    val summonsArr = json.optJSONArray("summons")
+                    if (summonsArr != null) {
+                        for (i in 0 until summonsArr.length()) {
+                            val o = summonsArr.optJSONObject(i) ?: continue
+                            val h = o.optString("handle", "").trim().removePrefix("@")
+                            val pid = o.optString("peer_id", "").trim()
+                            val sid = o.optString("session_id", "").trim()
+                            val stitle = o.optString("session_title", "").trim()
+                            val wm = if (o.optString("write_mode", "readonly").equals("append", ignoreCase = true)) "append" else "readonly"
+                            if (h.isNotEmpty() || pid.isNotEmpty()) {
+                                summonsList.add(
+                                    jp.espresso3389.methings.agent.SummonTarget(
+                                        handle = h,
+                                        peerId = pid,
+                                        sessionId = sid,
+                                        sessionTitle = stitle,
+                                        writeMode = wm,
+                                    )
+                                )
+                            }
+                        }
+                    }
                     val rejection = app.agentRunner.sendUserMessage(
                         prompt = prompt,
                         attachment = attachment,
@@ -814,6 +837,7 @@ class DebugBridgeServer(
                         captureNow = captureNow,
                         expectedSession = json.optString("session_id").takeIf { it.isNotBlank() },
                         expectedCli = json.optString("selected_cli").takeIf { it.isNotBlank() },
+                        summons = summonsList,
                     )
                     if (rejection != null) return conflict(rejection)
                     if (!wait) {
@@ -1798,6 +1822,99 @@ class DebugBridgeServer(
                         if (bat.has("charging")) put("charging", bat.optBoolean("charging"))
                     }
                     200 to out.toString()
+                }
+
+                method == "GET" && path == "/ui/brain" -> {
+                    val s = app.settingsStore.settings.value
+                    val memArr = JSONArray().apply {
+                        for (m in app.memoryStore.items.value) {
+                            put(
+                                JSONObject()
+                                    .put("key", m.key)
+                                    .put("value", m.value)
+                                    .put("updated_at_ms", m.updatedAtMs)
+                            )
+                        }
+                    }
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("device_name", getDeviceName())
+                        .put("handle", app.peerMeshController.getLocalHandle())
+                        .put("system_prompt", s.deviceSystemPrompt)
+                        .put("memories", memArr)
+                        .toString()
+                }
+
+                method == "POST" && path == "/ui/brain/prompt" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val nextPrompt = req.optString("system_prompt", "").take(8000)
+                    val cur = app.settingsStore.settings.value
+                    app.settingsStore.update(cur.copy(deviceSystemPrompt = nextPrompt))
+                    200 to JSONObject().put("ok", true).put("system_prompt", nextPrompt).toString()
+                }
+
+                method == "POST" && path == "/ui/brain/memory" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val key = req.optString("key", "").trim()
+                    val value = req.optString("value", "").trim()
+                    if (key.isEmpty()) {
+                        400 to JSONObject().put("ok", false).put("error", "Memory key is required").toString()
+                    } else {
+                        val saved = app.memoryStore.save(key, value)
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("key", saved.key)
+                            .put("value", saved.value)
+                            .put("updated_at_ms", saved.updatedAtMs)
+                            .toString()
+                    }
+                }
+
+                method == "DELETE" && path == "/ui/brain/memory" -> {
+                    val key = (query["key"] ?: "").trim()
+                    if (key.isEmpty()) {
+                        400 to JSONObject().put("ok", false).put("error", "key query parameter is required").toString()
+                    } else {
+                        val deleted = app.memoryStore.delete(key)
+                        200 to JSONObject().put("ok", true).put("deleted", deleted).toString()
+                    }
+                }
+
+                method == "POST" && path == "/ui/brain/memory/clear" -> {
+                    app.memoryStore.clearAll()
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/peer/invoke" -> {
+                    val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val prompt = json.optString("prompt", "").trim()
+                    val sender = json.optString("sender", "@peer").trim().ifEmpty { "@peer" }
+                    val targetSessionId = json.optString("target_session_id", "").trim()
+                    val writeMode = json.optString("write_mode", "readonly").trim()
+                    val timeoutMs = json.optLong("timeout_ms", 110_000L).coerceIn(5_000L, 180_000L)
+                    val imgB64 = json.optString("image_base64", "").trim().takeIf { it.isNotEmpty() }
+                    val imgName = json.optString("image_name", "shared.jpg").trim().ifEmpty { "shared.jpg" }
+                    if (prompt.isEmpty() && imgB64 == null) {
+                        return 400 to JSONObject().put("ok", false).put("error", "empty prompt").toString()
+                    }
+                    val attachment = imgB64?.let {
+                        jp.espresso3389.methings.agent.PendingAttachment(
+                            name = imgName,
+                            mimeType = "image/jpeg",
+                            imageBase64Jpeg = it,
+                        )
+                    }
+                    val result = runBlocking {
+                        app.agentRunner.runIsolatedTurn(
+                            prompt = prompt,
+                            sender = sender,
+                            targetSessionId = targetSessionId,
+                            writeMode = writeMode,
+                            attachment = attachment,
+                            timeoutMs = timeoutMs,
+                        )
+                    }
+                    200 to result.toString()
                 }
 
                 method == "GET" && path == "/peer/device_settings" -> {

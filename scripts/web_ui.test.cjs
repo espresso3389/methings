@@ -1737,3 +1737,220 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_safe/ui/slam_map.json'));
 });
+
+test('Brain UI, 2-step keyboard @mention picker, @all chip expansion, recent summons, and sidebar hover actions', async t => {
+  const calls = [];
+  const brainLocal = {
+    ok: true,
+    device_name: 'Pixel 11 Pro',
+    handle: 'pixel11pro',
+    system_prompt: 'Be concise.',
+    memories: [{ key: 'pref', value: 'Japanese' }],
+  };
+  const brainRemote = {
+    ok: true,
+    device_name: 'Fold8',
+    handle: 'fold8',
+    system_prompt: 'UI reviewer',
+    memories: [{ key: 'role', value: 'Design' }],
+  };
+  const state = {
+    status: { active_session_id: 'loc1', running: false, device_name: 'Pixel 11 Pro', app_version: '2.0.0-alpha257' },
+    permissions: {},
+    termux: {
+      selected_cli: 'agy',
+      authenticated_clis: ['agy'],
+      selected_models: { agy: 'gemini-4' },
+      base_ubuntu_ready: true,
+      linux_ready: true,
+      stage: 'READY',
+      model_refresh: {},
+    },
+    peers: {
+      local_handle: 'pixel11pro',
+      local_device_name: 'Pixel 11 Pro',
+      peer_count: 2,
+      peers: [
+        { id: 'd_fold8', name: 'Fold8', handle: 'fold8', scope: 'full', online: true, via: 'lan' },
+        { id: 'd_p9a', name: 'Pixel 9a', handle: 'pixel9a', scope: 'safe', online: true, via: 'relay' },
+      ],
+    },
+  };
+  const copiedTexts = [];
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.confirm = () => true;
+      w.alert = () => {};
+      w.navigator.clipboard = { writeText: async (txt) => { copiedTexts.push(txt); } };
+      w.fetch = async (url, opts) => {
+        const body = opts?.body ? JSON.parse(opts.body) : null;
+        calls.push({ url, method: opts?.method || 'GET', body });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'loc1',
+              entries: [
+                {
+                  id: 1,
+                  role: 'USER',
+                  sender: '@user',
+                  text: '[[SUMMON_CHIPS:[{"handle":"fold8","session_id":"s_ui01","session_title":"UI Design","write_mode":"readonly"}]]]\nReview this',
+                  created_at_ms: Date.now(),
+                },
+              ],
+            }),
+          };
+        }
+        if (url === '/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 'loc1', title: 'Main Chat', active: true, updated_at_ms: Date.now() }] }) };
+        }
+        if (url === '/peer/d_fold8/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 's_ui01', title: 'UI Design', active: true, updated_at_ms: Date.now() }] }) };
+        }
+        if (url === '/peer/d_p9a/sessions') {
+          return { ok: true, json: async () => ({ sessions: [{ id: 's_hw02', title: 'Hardware Lab', active: true, updated_at_ms: Date.now() }] }) };
+        }
+        if (url === '/peer/d_fold8/peer/chat_state') {
+          return { ok: true, json: async () => ({ ok: true, active_session_id: 's_ui01', running: false, agent_ready: true }) };
+        }
+        if (url.startsWith('/peer/d_fold8/entries?')) {
+          return { ok: true, json: async () => ({ session_id: 's_ui01', entries: [] }) };
+        }
+        if (url === '/ui/brain') return { ok: true, json: async () => structuredClone(brainLocal) };
+        if (url === '/ui/brain/prompt') {
+          brainLocal.system_prompt = body.system_prompt;
+          return { ok: true, json: async () => ({ ok: true, system_prompt: body.system_prompt }) };
+        }
+        if (url === '/ui/brain/memory' && opts?.method === 'POST') {
+          brainLocal.memories.push({ key: body.key, value: body.value });
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        if (url.startsWith('/ui/brain/memory?key=') && opts?.method === 'DELETE') {
+          const k = decodeURIComponent(url.split('key=')[1]);
+          brainLocal.memories = brainLocal.memories.filter((m) => m.key !== k);
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        if (url === '/peer/d_fold8/ui/brain') return { ok: true, json: async () => structuredClone(brainRemote) };
+        if (url === '/chat') return { ok: true, json: async () => ({ ok: true }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+
+  // 1. Timeline renders [[SUMMON_CHIPS:...]] as chip badges without raw marker text
+  assert.match(doc.getElementById('chatList').innerHTML, /msg-summon-chip/);
+  assert.doesNotMatch(doc.getElementById('chatList').textContent, /SUMMON_CHIPS/);
+
+  // 2. Sidebar hover mini-toolbar replaces '...' button and copies @handle#session_id
+  assert.equal(doc.querySelector('.sess-more'), null);
+  const copyBtn = doc.querySelector('[data-peer-copy-id="d_fold8"][data-peer-copy-sidx="0"]');
+  assert.ok(copyBtn, 'expected hover copy button on remote session row');
+  copyBtn.click();
+  await tick();
+  assert.ok(copiedTexts.includes('@fold8#s_ui01'), `expected @fold8#s_ui01 copied, got ${copiedTexts}`);
+
+  // 3. @ mention popup excludes @agy/@claude/@codex/@dev and includes @all + devices
+  const chatInput = doc.getElementById('chatInput');
+  chatInput.value = '@';
+  chatInput.setSelectionRange(1, 1);
+  chatInput.dispatchEvent(new dom.window.Event('input'));
+  await tick();
+  assert.equal(doc.querySelector('#mentionPopup [data-mh="@agy"]'), null);
+  assert.equal(doc.querySelector('#mentionPopup [data-mh="@claude"]'), null);
+  assert.equal(doc.querySelector('#mentionPopup [data-mh="@codex"]'), null);
+  assert.equal(doc.querySelector('#mentionPopup [data-mh="@dev"]'), null);
+  assert.ok(doc.querySelector('#mentionPopup [data-mh="@all"]'), 'expected @all in mention popup');
+  assert.ok(doc.querySelector('#mentionPopup [data-mh="@fold8"]'), 'expected @fold8 in mention popup');
+
+  // 4. Selecting @all expands online paired devices into device-only chips (no readonly/append mode toggle)
+  doc.querySelector('#mentionPopup [data-mh="@all"]').click();
+  await tick();
+  const allChips = doc.querySelectorAll('#summonChipsBar .summon-chip');
+  assert.equal(allChips.length, 2, 'expected 2 online paired devices expanded from @all');
+  assert.equal(doc.querySelector('#summonChipsBar .summon-mode-btn'), null, 'device-only chips must not show readonly/append toggle');
+  // Remove both chips
+  while (doc.querySelector('#summonChipsBar [data-summon-del]')) {
+    doc.querySelector('#summonChipsBar [data-summon-del]').click();
+  }
+  await tick();
+  assert.equal(doc.querySelectorAll('#summonChipsBar .summon-chip').length, 0);
+
+  // 5. Keyboard navigation: @fo -> ArrowRight drills into Fold8's chats -> Enter adds extended mention chip
+  chatInput.value = '@fo';
+  chatInput.setSelectionRange(3, 3);
+  chatInput.dispatchEvent(new dom.window.Event('input'));
+  await tick();
+  chatInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await tick();
+  await tick();
+  assert.match(doc.getElementById('mentionPopup').textContent, /UI Design/);
+  chatInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await tick();
+  assert.equal(doc.querySelectorAll('#summonChipsBar .summon-chip').length, 1);
+  const modeBtn = doc.querySelector('#summonChipsBar [data-summon-mode="0"]');
+  assert.ok(modeBtn, 'chat-level extended mention chip should have readonly/append toggle');
+  modeBtn.click();
+  await tick();
+  assert.ok(doc.querySelector('#summonChipsBar [data-summon-mode="0"]').classList.contains('append'));
+
+  // 6. Sending message includes summons array and persists into Recent Extended Mentions
+  chatInput.value = 'Thoughts?';
+  doc.getElementById('btnSend').click();
+  await tick();
+  await tick();
+  const chatCall = calls.find((c) => c.url === '/chat');
+  assert.ok(chatCall && Array.isArray(chatCall.body?.summons) && chatCall.body.summons.length === 1);
+  assert.equal(chatCall.body.summons[0].handle, 'fold8');
+  assert.equal(chatCall.body.summons[0].session_id, 's_ui01');
+  assert.equal(chatCall.body.summons[0].write_mode, 'append');
+
+  // Typing @ now surfaces the recent extended mention at the top
+  chatInput.value = '@';
+  chatInput.setSelectionRange(1, 1);
+  chatInput.dispatchEvent(new dom.window.Event('input'));
+  await tick();
+  assert.ok(doc.querySelector('#mentionPopup [data-mrecent="fold8#s_ui01"]'), 'expected recent extended mention in popup');
+
+  // 7. Brain (Memory & Prompt) docks in right Workspace pane on wide screen & supports Prompt + Memory CRUD
+  doc.querySelector('[data-drawer-tab="brain"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.getElementById('wsBodyBrain').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodyBrain').contains(doc.getElementById('brainContent')));
+  assert.equal(doc.getElementById('brainPromptInput').value, 'Be concise.');
+  doc.getElementById('brainPromptInput').value = 'Always structure output.';
+  doc.getElementById('btnBrainPromptSave').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/brain/prompt' && c.body?.system_prompt === 'Always structure output.'));
+  doc.getElementById('btnBrainMemAdd').click();
+  await tick();
+  doc.getElementById('bmKey').value = 'style';
+  doc.getElementById('bmVal').value = 'Monochrome icons';
+  doc.getElementById('bmSave').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/brain/memory' && c.method === 'POST' && c.body?.key === 'style'));
+  doc.querySelector('[data-mem-del="pref"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/brain/memory?key=pref' && c.method === 'DELETE'));
+
+  // 8. Switch to remote Full peer (Fold8) and open Brain -> routes to /peer/d_fold8/ui/brain
+  doc.querySelector('[data-peer-id="d_fold8"][data-peer-sidx="0"]').click();
+  await tick();
+  await tick();
+  doc.querySelector('[data-drawer-tab="brain"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_fold8/ui/brain'));
+  assert.equal(doc.getElementById('brainPromptInput').value, 'UI reviewer');
+});

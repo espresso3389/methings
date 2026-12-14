@@ -377,6 +377,7 @@
       }
       if (activeTab === 'settings' || (mapOpen && activeWsTab === 'settings')) renderSettings(st, false);
       if (activeTab === 'programs' || (mapOpen && activeWsTab === 'programs')) loadPrograms(false);
+      if ((activeTab === 'brain' || (mapOpen && activeWsTab === 'brain')) && typeof loadBrain === 'function') loadBrain(false);
       if (wizOpen) renderSetupWizard(st, false);
     } catch (e) {
       if (remote) pollConsecutiveErrors = Math.min(pollConsecutiveErrors + 1, 6);

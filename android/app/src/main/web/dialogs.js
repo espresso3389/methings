@@ -211,6 +211,7 @@
   function activateDevicePageData(tab) {
     if (tab === 'programs') loadPrograms(true);
     if (tab === 'usb') renderUsb();
+    if (tab === 'brain' && typeof loadBrain === 'function') loadBrain(true);
     if (tab === 'settings') {
       if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
         if (typeof loadRemoteDeviceSettings === 'function') loadRemoteDeviceSettings(true);
@@ -224,7 +225,7 @@
   function switchTab(tab) {
     if (typeof closeDeviceToolsPopover === 'function') closeDeviceToolsPopover();
     if (typeof closeStatusPopover === 'function') closeStatusPopover();
-    const isDevicePage = tab === 'programs' || tab === 'usb' || tab === 'settings';
+    const isDevicePage = tab === 'programs' || tab === 'usb' || tab === 'brain' || tab === 'settings';
     if (isDevicePage && isWideRightPane() && typeof openToolTab === 'function') {
       activeTab = 'agent';
       document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
@@ -256,11 +257,11 @@
   try {
     window.matchMedia?.(WIDE_RIGHT_PANE_MQ)?.addEventListener?.('change', () => {
       if (isWideRightPane()) {
-        if (activeTab === 'programs' || activeTab === 'usb' || activeTab === 'settings') {
+        if (activeTab === 'programs' || activeTab === 'usb' || activeTab === 'brain' || activeTab === 'settings') {
           switchTab(activeTab);
         }
       } else if (typeof mapOpen !== 'undefined' && mapOpen && typeof activeWsTab !== 'undefined') {
-        if (activeWsTab === 'programs' || activeWsTab === 'usb' || activeWsTab === 'settings') {
+        if (activeWsTab === 'programs' || activeWsTab === 'usb' || activeWsTab === 'brain' || activeWsTab === 'settings') {
           const target = activeWsTab;
           if (typeof closeWorkspaceTab === 'function') closeWorkspaceTab(target);
           switchTab(target);

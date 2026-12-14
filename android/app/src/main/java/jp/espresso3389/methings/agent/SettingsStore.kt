@@ -78,9 +78,15 @@ data class AgentSettings(
     val model: String = LlmProvider.ANTHROPIC.defaultModel,
     val fastModel: String = "",
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    val deviceSystemPrompt: String = "",
     val updateServerUrl: String = DEFAULT_UPDATE_SERVER_URL,
     val autonomousMode: Boolean = true,
 ) {
+    fun formatDeviceSystemPromptForInjection(): String {
+        val clean = deviceSystemPrompt.trim()
+        if (clean.isEmpty()) return ""
+        return "[Device System Prompt / Role]\n$clean"
+    }
     /**
      * Resolves the fast/lightweight model for in-script `ask_ai()` / `ask_ai_async()` callbacks.
      * If `fastModel` is blank, automatically picks `gemini-flash-latest` when using Google Gemini
@@ -133,6 +139,7 @@ class SettingsStore(context: Context) {
             fastModel = prefs.getString("fast_model", "") ?: "",
             systemPrompt = prefs.getString("system_prompt", AgentSettings.DEFAULT_SYSTEM_PROMPT)
                 ?: AgentSettings.DEFAULT_SYSTEM_PROMPT,
+            deviceSystemPrompt = prefs.getString("device_system_prompt", "") ?: "",
             updateServerUrl = prefs.getString("update_server_url", AgentSettings.DEFAULT_UPDATE_SERVER_URL)
                 ?.takeIf { it.isNotBlank() } ?: AgentSettings.DEFAULT_UPDATE_SERVER_URL,
             autonomousMode = prefs.getBoolean("autonomous_mode", true),
@@ -147,6 +154,7 @@ class SettingsStore(context: Context) {
             .putString("model", newSettings.model.trim())
             .putString("fast_model", newSettings.fastModel.trim())
             .putString("system_prompt", newSettings.systemPrompt)
+            .putString("device_system_prompt", newSettings.deviceSystemPrompt)
             .putString("update_server_url", newSettings.updateServerUrl.trim())
             .putBoolean("autonomous_mode", newSettings.autonomousMode)
             .apply()

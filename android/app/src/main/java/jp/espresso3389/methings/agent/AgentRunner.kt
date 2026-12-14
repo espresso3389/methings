@@ -3,6 +3,7 @@ package jp.espresso3389.methings.agent
 import jp.espresso3389.methings.service.CliHarness
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,12 +11,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ChatRole { USER, ASSISTANT, TOOL, ERROR }
 
@@ -43,6 +50,23 @@ data class PendingAttachment(
     val sizeBytes: Long = 0L,
 )
 
+data class SummonTarget(
+    val handle: String,
+    val peerId: String = "",
+    val sessionId: String = "",
+    val sessionTitle: String = "",
+    val writeMode: String = "readonly", // "readonly" | "append"
+)
+
+private class IsolatedCliRun(
+    val runId: String,
+    val done: CompletableDeferred<Pair<Int, String>> = CompletableDeferred(),
+    val textParts: MutableList<String> = mutableListOf(),
+    val streamBuf: StringBuilder = StringBuilder(),
+    @Volatile var finalFallback: String = "",
+    @Volatile var errorText: String = "",
+)
+
 class AgentRunner(
     private val settingsStore: SettingsStore,
     private val llmClient: LlmClient,
@@ -60,6 +84,7 @@ class AgentRunner(
     private var voiceStream: Channel<String>? = null
     private var claudePartial = false
     private val toolTimes = CliToolTimes()
+    private val isolatedRuns = ConcurrentHashMap<String, IsolatedCliRun>()
     private var activeRunId: String? = null
     private var activeRunCliId: String? = null
     private var activeRunStartedAtMs: Long = 0L
@@ -347,6 +372,24 @@ class AgentRunner(
         if (!stream.trySend(delta).isSuccess) stream.close(IllegalStateException("voice_backlog"))
     }
 
+    private fun extractInlineExtendedMentions(text: String): Pair<List<SummonTarget>, String> {
+        val re = Regex("""@([a-zA-Z0-9][a-zA-Z0-9_-]{0,23})#([a-zA-Z0-9_-]{3,48})""")
+        val found = mutableListOf<SummonTarget>()
+        val seen = mutableSetOf<String>()
+        for (m in re.findAll(text)) {
+            val h = m.groupValues[1]
+            val sid = m.groupValues[2]
+            val key = "${h.lowercase()}#$sid"
+            if (seen.add(key)) {
+                found.add(SummonTarget(handle = h, sessionId = sid))
+            }
+        }
+        val cleaned = if (found.isNotEmpty()) {
+            re.replace(text, "").replace(Regex("[ \\t]{2,}"), " ").trim()
+        } else text
+        return found to cleaned
+    }
+
     @Synchronized
     fun sendUserMessage(
         prompt: String,
@@ -359,6 +402,7 @@ class AgentRunner(
         expectedSession: String? = null,
         expectedCli: String? = null,
         voiceInput: Boolean = false,
+        summons: List<SummonTarget> = emptyList(),
     ): String? {
         if (expectedSession != null && expectedSession != _activeSessionId.value) return "session_changed"
         val trimmed = prompt.trim()
@@ -366,18 +410,47 @@ class AgentRunner(
         val normalizedSender = sender.trim().ifEmpty { "@user" }
         val lower = trimmed.lowercase()
 
+        val (inlineSummons, promptWithoutInline) = if (summons.isEmpty()) {
+            val allMatch = Regex("""^@all(?:\s+([\s\S]*))?$""", RegexOption.IGNORE_CASE).matchEntire(trimmed)
+            val mesh = toolRegistry.peerMeshController
+            if (allMatch != null && mesh != null) {
+                val peers = mesh.listPeers()
+                val online = peers.filter { it.lastOnline == true }
+                val targets = (if (online.isNotEmpty()) online else peers).map { p ->
+                    SummonTarget(
+                        handle = p.effectiveHandle,
+                        peerId = p.id,
+                        sessionId = "",
+                        sessionTitle = "",
+                        writeMode = "readonly",
+                    )
+                }
+                if (targets.isNotEmpty()) {
+                    targets to allMatch.groupValues[1].trim()
+                } else {
+                    emptyList<SummonTarget>() to trimmed
+                }
+            } else {
+                extractInlineExtendedMentions(trimmed)
+            }
+        } else {
+            emptyList<SummonTarget>() to trimmed
+        }
+        val effectiveSummons = if (summons.isNotEmpty()) summons else inlineSummons
+
         // Smart @mention routing:
         // - Messages explicitly addressed to external agents (@dev / @pc / @ext) without addressing an on-device CLI
         //   are recorded and wake up waiting external listeners without unnecessarily firing the local CLI.
-        val targetsExternalOnly = (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
+        val targetsExternalOnly = effectiveSummons.isEmpty() &&
+            (lower.startsWith("@dev") || lower.startsWith("@pc") || lower.startsWith("@ext")) &&
             !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")
-        val directPeerTarget = if (!targetsExternalOnly && !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")) {
+        val directPeerTarget = if (effectiveSummons.isEmpty() && !targetsExternalOnly && !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")) {
             toolRegistry.peerMeshController?.findDirectPeerMention(trimmed)
         } else null
         val shouldTriggerCli = triggerCli ?: !targetsExternalOnly
 
         val state = termuxBootstrap?.status?.value
-        if (shouldTriggerCli && directPeerTarget == null && state != null) {
+        if (shouldTriggerCli && directPeerTarget == null && effectiveSummons.isEmpty() && state != null) {
             if (expectedCli != null && expectedCli != state.selectedCli.id) return "session_changed"
             if (!state.linuxReady || requestedCli(trimmed, state.selectedCli) !in state.authenticatedClis) {
                 return "agent_unavailable"
@@ -414,7 +487,7 @@ class AgentRunner(
                     if (pendingTurn !== token) return@launch
                     if (wasRunning && interrupt) cancel(stopSlam = false, silent = true)
                     dispatchUserMessageInternal(
-                        trimmed = effectivePrompt,
+                        trimmed = if (effectiveSummons.isNotEmpty() && summons.isEmpty()) promptWithoutInline else effectivePrompt,
                         attachment = finalAttachment,
                         maxSteps = maxSteps,
                         normalizedSender = normalizedSender,
@@ -422,6 +495,7 @@ class AgentRunner(
                         snap = snap,
                         wasInterrupt = wasRunning && interrupt,
                         directPeerTarget = directPeerTarget,
+                        summons = effectiveSummons,
                     )
                 }
             }.invokeOnCompletion {
@@ -433,7 +507,7 @@ class AgentRunner(
         }
 
         dispatchUserMessageInternal(
-            trimmed = trimmed,
+            trimmed = if (effectiveSummons.isNotEmpty() && summons.isEmpty()) promptWithoutInline else trimmed,
             attachment = attachment,
             maxSteps = maxSteps,
             normalizedSender = normalizedSender,
@@ -442,6 +516,7 @@ class AgentRunner(
             wasInterrupt = false,
             voiceInput = voiceInput,
             directPeerTarget = directPeerTarget,
+            summons = effectiveSummons,
         )
         return null
     }
@@ -457,6 +532,7 @@ class AgentRunner(
         wasInterrupt: Boolean,
         voiceInput: Boolean = false,
         directPeerTarget: Pair<jp.espresso3389.methings.device.PairedPeer, String>? = null,
+        summons: List<SummonTarget> = emptyList(),
     ) {
         // Auto-title session from the first user prompt
         if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
@@ -486,7 +562,22 @@ class AgentRunner(
             }
         }
 
+        val summonChipPrefix = if (summons.isNotEmpty()) {
+            val arr = JSONArray()
+            for (s in summons) {
+                arr.put(
+                    JSONObject()
+                        .put("handle", s.handle)
+                        .put("session_id", s.sessionId)
+                        .put("session_title", s.sessionTitle)
+                        .put("write_mode", s.writeMode)
+                )
+            }
+            "[[SUMMON_CHIPS:${arr}]]\n"
+        } else ""
+
         val displayText = buildString {
+            if (summonChipPrefix.isNotEmpty()) append(summonChipPrefix)
             if (trimmed.isNotEmpty()) append(trimmed)
             if (attachment?.textContent != null) {
                 if (isNotEmpty()) append("\n\n")
@@ -523,8 +614,159 @@ class AgentRunner(
 
         if (!shouldTriggerCli) return
 
-        // Direct @<peer_handle> mention routing via me.me E2EE relay (no local LLM roundtrip)
+        // Multi-target summon (@handle#session_id chips or @all broadcast)
         val mesh = toolRegistry.peerMeshController
+        if (summons.isNotEmpty()) {
+            val basePrompt = buildString {
+                if (trimmed.isNotEmpty()) append(trimmed)
+                if (attachment?.textContent != null) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Attached file `${attachment.name}`:\n```\n${attachment.textContent}\n```")
+                }
+            }.ifBlank { if (attachment?.imageBase64Jpeg != null) "添付した画像を確認してください。" else "この話題について意見を聞かせてください。" }
+            val localHandle = mesh?.getLocalHandle().orEmpty()
+            val runParallel = summons.size > 1 && summons.all { it.sessionId.isBlank() }
+            activeJob = scope.launch {
+                _isRunning.value = true
+                val priorReplies = mutableListOf<Pair<String, String>>()
+                try {
+                    suspend fun invokeOne(target: SummonTarget, turnPrompt: String): Pair<String, String>? {
+                        val cleanHandle = target.handle.trim().removePrefix("@")
+                        val isLocalTarget = target.peerId.isBlank() &&
+                            localHandle.isNotBlank() &&
+                            cleanHandle.equals(localHandle, ignoreCase = true)
+                        val resolvedPeer = if (!isLocalTarget && mesh != null) {
+                            mesh.resolvePeer(target.peerId.ifBlank { cleanHandle }).getOrNull()
+                        } else null
+                        val dispHandle = resolvedPeer?.effectiveHandle ?: cleanHandle.ifEmpty { "peer" }
+                        val dispTitle = target.sessionTitle.ifBlank {
+                            if (target.sessionId.isNotBlank() && isLocalTarget) {
+                                sessionStore.loadSession(target.sessionId)?.title.orEmpty()
+                            } else ""
+                        }
+                        val badge = if (dispTitle.isNotBlank()) "@$dispHandle · $dispTitle"
+                            else if (target.sessionId.isNotBlank()) "@$dispHandle#${target.sessionId}"
+                            else "@$dispHandle"
+
+                        val res: Result<JSONObject> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            if (isLocalTarget) {
+                                runCatching {
+                                    runIsolatedTurn(
+                                        prompt = turnPrompt,
+                                        sender = normalizedSender,
+                                        targetSessionId = target.sessionId,
+                                        writeMode = target.writeMode,
+                                        attachment = attachment,
+                                        timeoutMs = 120_000L,
+                                    )
+                                }
+                            } else if (resolvedPeer != null && mesh != null) {
+                                mesh.invokePeerChat(
+                                    idOrName = resolvedPeer.id,
+                                    prompt = turnPrompt,
+                                    targetSessionId = target.sessionId,
+                                    writeMode = target.writeMode,
+                                    timeoutSec = 120,
+                                    imageBase64 = attachment?.imageBase64Jpeg,
+                                    imageName = attachment?.name,
+                                )
+                            } else {
+                                Result.failure(IllegalArgumentException("Unknown target @$dispHandle"))
+                            }
+                        }
+
+                        var pairOut: Pair<String, String>? = null
+                        res.fold(
+                            onSuccess = { obj ->
+                                val finalTitle = obj.optString("session_title", "").trim().ifEmpty { dispTitle }
+                                val finalBadge = if (finalTitle.isNotBlank()) "@$dispHandle · $finalTitle"
+                                    else if (target.sessionId.isNotBlank()) "@$dispHandle#${target.sessionId}"
+                                    else "@$dispHandle"
+                                val reply = obj.optString("reply", "").trim()
+                                val replyImg = obj.optString("reply_image_base64_jpeg", "").trim().takeIf { it.isNotEmpty() }
+                                val textOut = reply.ifEmpty {
+                                    if (replyImg != null) "📷 $finalBadge から画像を受信しました。"
+                                    else "（$finalBadge からの応答テキストなし）"
+                                }
+                                pairOut = finalBadge to textOut
+                                synchronized(this@AgentRunner) {
+                                    history.add(ConversationMessage.Assistant("[$finalBadge] $textOut", emptyList()))
+                                    appendEntry(
+                                        ChatEntry(
+                                            role = ChatRole.ASSISTANT,
+                                            sender = finalBadge,
+                                            text = textOut,
+                                            imageBase64Jpeg = replyImg,
+                                        )
+                                    )
+                                    persistActiveSession()
+                                    notifyMentionWaiters()
+                                }
+                            },
+                            onFailure = { ex ->
+                                synchronized(this@AgentRunner) {
+                                    appendEntry(
+                                        ChatEntry(
+                                            role = ChatRole.ERROR,
+                                            title = "me.me $badge",
+                                            text = ex.message ?: "呼び出しに失敗しました",
+                                        )
+                                    )
+                                    persistActiveSession()
+                                }
+                            },
+                        )
+                        return pairOut
+                    }
+
+                    if (runParallel) {
+                        val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
+                        _statusText.value = "me.me (0/${summons.size}): 並列一斉応答待ち..."
+                        coroutineScope {
+                            summons.map { target ->
+                                async {
+                                    invokeOne(target, basePrompt)
+                                    val c = doneCount.incrementAndGet()
+                                    if (c < summons.size) {
+                                        _statusText.value = "me.me ($c/${summons.size}): 並列一斉応答待ち..."
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    } else {
+                        for ((idx, target) in summons.withIndex()) {
+                            val cleanHandle = target.handle.trim().removePrefix("@")
+                            val badge = if (target.sessionTitle.isNotBlank()) "@$cleanHandle · ${target.sessionTitle}"
+                                else if (target.sessionId.isNotBlank()) "@$cleanHandle#${target.sessionId}"
+                                else "@$cleanHandle"
+                            _statusText.value = "me.me (${idx + 1}/${summons.size}): $badge 応答待ち..."
+
+                            val turnPrompt = if (priorReplies.isEmpty()) {
+                                basePrompt
+                            } else {
+                                buildString {
+                                    appendLine(basePrompt)
+                                    appendLine()
+                                    appendLine("[Earlier replies in this discussion]")
+                                    for ((who, msg) in priorReplies) {
+                                        appendLine("- $who: ${msg.take(1200)}")
+                                    }
+                                    appendLine()
+                                    append("Please respond concisely from your own perspective, engaging with the earlier replies where relevant.")
+                                }
+                            }
+                            invokeOne(target, turnPrompt)?.let { priorReplies.add(it) }
+                        }
+                    }
+                } finally {
+                    _isRunning.value = false
+                    _statusText.value = "Idle"
+                }
+            }
+            return
+        }
+
+        // Direct @<peer_handle> mention routing via non-polluting /peer/invoke (carries peer's Device Prompt + Memory)
         if (directPeerTarget != null && mesh != null) {
             val (peer, remainder) = directPeerTarget
             val peerPrompt = buildString {
@@ -539,12 +781,12 @@ class AgentRunner(
                 _statusText.value = "me.me: @${peer.effectiveHandle} (${peer.name}) 応答待ち..."
                 try {
                     val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        mesh.callPeerChat(
+                        mesh.invokePeerChat(
                             idOrName = peer.id,
                             prompt = peerPrompt,
-                            wait = true,
+                            targetSessionId = "",
+                            writeMode = "readonly",
                             timeoutSec = 120,
-                            interrupt = wasInterrupt,
                             imageBase64 = attachment?.imageBase64Jpeg,
                             imageName = attachment?.name,
                         )
@@ -641,8 +883,9 @@ class AgentRunner(
                 "[From: $normalizedSender]\n$llmText"
             }
             val promptForCli = if (existingCliSession.isNullOrBlank()) {
+                val devPrompt = settingsStore.settings.value.formatDeviceSystemPromptForInjection()
                 val mem = memoryStore.formatForSystemPrompt().trim()
-                if (mem.isNotEmpty()) "$mem\n\n$taggedInput" else taggedInput
+                listOf(devPrompt, mem, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
             } else {
                 taggedInput
             }
@@ -711,8 +954,12 @@ class AgentRunner(
                         """.trimIndent()
                     } else ""
 
+                    val devExtra = baseSettings.formatDeviceSystemPromptForInjection()
                     val effectiveSettings = baseSettings.copy(
-                        systemPrompt = baseSettings.systemPrompt + autonomousDirective + memoryStore.formatForSystemPrompt()
+                        systemPrompt = baseSettings.systemPrompt +
+                            (if (devExtra.isNotEmpty()) "\n\n$devExtra" else "") +
+                            autonomousDirective +
+                            memoryStore.formatForSystemPrompt()
                     )
                     val requestMessages = buildLlmWindow(history.toList(), maxMessages = 180, maxImages = 2)
                     val resp = llmClient.complete(effectiveSettings, requestMessages, toolRegistry.specs)
@@ -814,7 +1061,238 @@ class AgentRunner(
      * Receives real-time JSONL stream events from Termux (Antigravity / Claude Code / Codex)
      * via POST /termux/chat_event and updates the chat timeline live.
      */
+    private fun formatSessionContextForInvocation(targetSessionId: String): Pair<String, String> {
+        if (targetSessionId.isBlank()) return "" to ""
+        val (title, entries) = synchronized(this) {
+            if (targetSessionId == _activeSessionId.value) {
+                _activeSessionTitle.value to _chatEntries.value
+            } else {
+                val loaded = sessionStore.loadSession(targetSessionId)
+                (loaded?.title ?: "") to (loaded?.entries ?: emptyList())
+            }
+        }
+        val dialog = entries.filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }.takeLast(24)
+        if (dialog.isEmpty()) return title to ""
+        val sb = StringBuilder()
+        sb.appendLine("[Referenced Chat Context: \"${title.ifBlank { targetSessionId }}\" (session_id=$targetSessionId)]")
+        sb.appendLine("You are responding from the perspective and accumulated context of this chat session.")
+        var budget = 11_000
+        for (e in dialog) {
+            val cleanTxt = e.text.replace(Regex("""^\[\[SUMMON_CHIPS:[^\n]*\]\]\n?"""), "").trim().take(800)
+            if (cleanTxt.isEmpty()) continue
+            val who = e.sender?.takeIf { it.isNotBlank() } ?: e.role.name
+            val line = "- $who: $cleanTxt\n"
+            if (budget - line.length < 0) break
+            sb.append(line)
+            budget -= line.length
+        }
+        return title to sb.toString().trim()
+    }
+
+    private fun appendToTargetSession(targetSessionId: String, sender: String, prompt: String, reply: String, replySender: String) {
+        if (targetSessionId.isBlank()) return
+        synchronized(this) {
+            val uEntry = ChatEntry(role = ChatRole.USER, sender = sender, text = prompt)
+            val aEntry = ChatEntry(role = ChatRole.ASSISTANT, sender = replySender, text = reply)
+            if (targetSessionId == _activeSessionId.value) {
+                history.add(ConversationMessage.User(prompt, null))
+                history.add(ConversationMessage.Assistant(reply, emptyList()))
+                appendEntry(uEntry)
+                appendEntry(aEntry)
+                persistActiveSession()
+                notifyMentionWaiters()
+            } else {
+                val existing = sessionStore.loadSession(targetSessionId) ?: return
+                val updated = existing.copy(
+                    updatedAtMs = System.currentTimeMillis(),
+                    entries = existing.entries + uEntry + aEntry,
+                )
+                sessionStore.saveSession(updated)
+                refreshSessionList()
+            }
+        }
+    }
+
+    /**
+     * Runs an isolated, non-polluting single turn (used for normal @peer mentions and extended
+     * @handle#session_id summons). Always injects the Device System Prompt + Long-Term Memory,
+     * optionally loads referenced session context, and only writes back when writeMode == "append".
+     */
+    suspend fun runIsolatedTurn(
+        prompt: String,
+        sender: String = "@peer",
+        targetSessionId: String = "",
+        writeMode: String = "readonly",
+        attachment: PendingAttachment? = null,
+        timeoutMs: Long = 110_000L,
+    ): JSONObject {
+        val cleanPrompt = prompt.trim()
+        val normWrite = if (writeMode.equals("append", ignoreCase = true)) "append" else "readonly"
+        val (sessionTitle, sessionCtx) = formatSessionContextForInvocation(targetSessionId)
+        val devPrompt = settingsStore.settings.value.formatDeviceSystemPromptForInjection()
+        val mem = memoryStore.formatForSystemPrompt().trim()
+        val meshCtx = toolRegistry.peerMeshController?.formatMeshPromptContext().orEmpty()
+        val fullPrompt = listOf(
+            devPrompt,
+            mem,
+            meshCtx,
+            sessionCtx,
+            "[From: $sender]\n$cleanPrompt",
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
+
+        val bootstrap = termuxBootstrap
+        val st = bootstrap?.status?.value
+        if (bootstrap != null && st != null && st.linuxReady && st.selectedCli in st.authenticatedClis) {
+            val chosenCli = st.selectedCli
+            val runId = "iso_" + UUID.randomUUID().toString().replace("-", "").take(12)
+            val iso = IsolatedCliRun(runId = runId)
+            isolatedRuns[runId] = iso
+            try {
+                val startRes = bootstrap.runCliChatTurn(
+                    cli = chosenCli,
+                    streamSpeech = false,
+                    runId = runId,
+                    prompt = fullPrompt,
+                    cliSessionId = null,
+                    attachmentName = attachment?.name,
+                    attachmentBase64 = attachment?.imageBase64Jpeg,
+                    attachmentText = attachment?.textContent,
+                )
+                if (startRes.isFailure) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", startRes.exceptionOrNull()?.message ?: "CLI launch failed")
+                }
+                val donePair = withTimeoutOrNull(timeoutMs) { iso.done.await() }
+                val replyText = synchronized(iso) {
+                    val joined = iso.textParts.joinToString("\n\n").trim()
+                    when {
+                        joined.isNotEmpty() -> joined
+                        iso.streamBuf.isNotEmpty() -> iso.streamBuf.toString().trim()
+                        else -> iso.finalFallback.trim()
+                    }
+                }
+                if (donePair == null && replyText.isEmpty()) {
+                    return JSONObject().put("ok", false).put("error", "Timed out waiting for agent reply")
+                }
+                if (donePair != null && donePair.first != 0 && replyText.isEmpty()) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", iso.errorText.ifBlank { donePair.second }.ifBlank { "CLI exited with rc=${donePair.first}" })
+                }
+                if (normWrite == "append" && targetSessionId.isNotBlank() && replyText.isNotEmpty()) {
+                    val senderTag = when (chosenCli) {
+                        CliHarness.ANTIGRAVITY -> "Antigravity"
+                        CliHarness.CLAUDE -> "Claude"
+                        CliHarness.CODEX -> "Codex"
+                    }
+                    appendToTargetSession(targetSessionId, sender, cleanPrompt, replyText, senderTag)
+                }
+                return JSONObject()
+                    .put("ok", true)
+                    .put("completed", donePair != null)
+                    .put("reply", replyText)
+                    .put("session_id", targetSessionId)
+                    .put("session_title", sessionTitle)
+                    .put("write_mode", normWrite)
+            } finally {
+                isolatedRuns.remove(runId)
+            }
+        }
+
+        // Fallback: built-in LLM client if configured
+        val baseSettings = settingsStore.settings.value
+        if (baseSettings.apiKey.isBlank()) {
+            return JSONObject().put("ok", false).put("error", "agent_unavailable")
+        }
+        val sys = listOf(baseSettings.systemPrompt, devPrompt, mem, sessionCtx).filter { it.isNotBlank() }.joinToString("\n\n")
+        val replyRes = runCatching {
+            val r = llmClient.complete(
+                settings = baseSettings.copy(systemPrompt = sys),
+                messages = listOf(ConversationMessage.User("[From: $sender]\n$cleanPrompt", attachment?.imageBase64Jpeg)),
+                tools = emptyList(),
+            )
+            r.text.trim()
+        }
+        return replyRes.fold(
+            onSuccess = { replyText ->
+                if (normWrite == "append" && targetSessionId.isNotBlank() && replyText.isNotEmpty()) {
+                    appendToTargetSession(targetSessionId, sender, cleanPrompt, replyText, "Assistant")
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("completed", true)
+                    .put("reply", replyText)
+                    .put("session_id", targetSessionId)
+                    .put("session_title", sessionTitle)
+                    .put("write_mode", normWrite)
+            },
+            onFailure = { ex ->
+                JSONObject().put("ok", false).put("error", ex.message ?: "LLM request failed")
+            },
+        )
+    }
+
+    private fun handleIsolatedCliEvent(iso: IsolatedCliRun, json: JSONObject) {
+        synchronized(iso) {
+            if (json.optBoolean("_methings_done", false)) {
+                val rc = json.optInt("rc", 0)
+                val errTail = json.optString("stderr_tail", "").trim()
+                if (errTail.isNotEmpty()) iso.errorText = errTail
+                iso.done.complete(rc to errTail)
+                return
+            }
+            val agyEvent = json.opt("event") as? String ?: ""
+            if (agyEvent.isNotEmpty()) {
+                when (agyEvent) {
+                    "step_update" -> {
+                        val su = json.optJSONObject("step_update") ?: return
+                        if (su.optString("step_type", "") == "agent_response") {
+                            val delta = su.optString("text_delta", "")
+                            if (delta.isNotEmpty()) iso.streamBuf.append(delta)
+                        }
+                    }
+                    "result" -> {
+                        val finalResp = json.optJSONObject("result")?.optString("response", "").orEmpty().trim()
+                        if (finalResp.isNotEmpty()) iso.finalFallback = finalResp
+                    }
+                }
+                return
+            }
+            when (json.optString("type", "")) {
+                "assistant" -> {
+                    val arr = json.optJSONObject("message")?.optJSONArray("content") ?: return
+                    for (i in 0 until arr.length()) {
+                        val b = arr.optJSONObject(i) ?: continue
+                        if (b.optString("type", "") == "text") {
+                            val txt = b.optString("text", "").trim()
+                            if (txt.isNotEmpty()) iso.textParts.add(txt)
+                        }
+                    }
+                }
+                "item.completed" -> {
+                    val item = json.optJSONObject("item") ?: return
+                    if (item.optString("type", "") == "agent_message") {
+                        val txt = item.optString("text", "").trim()
+                        if (txt.isNotEmpty()) iso.textParts.add(txt)
+                    }
+                }
+                "result" -> {
+                    val isErr = json.optBoolean("is_error", false)
+                    val resText = json.optString("result", "").trim()
+                    if (isErr && resText.isNotEmpty()) iso.errorText = resText
+                    else if (resText.isNotEmpty()) iso.finalFallback = resText
+                }
+            }
+        }
+    }
+
     fun onCliStreamEvent(runId: String, cliId: String, json: JSONObject) {
+        val iso = isolatedRuns[runId]
+        if (iso != null) {
+            handleIsolatedCliEvent(iso, json)
+            return
+        }
         synchronized(this) {
             if (activeRunId == null || runId != activeRunId) return
             val cliName = CliHarness.entries.firstOrNull { it.id == cliId }?.displayName ?: cliId

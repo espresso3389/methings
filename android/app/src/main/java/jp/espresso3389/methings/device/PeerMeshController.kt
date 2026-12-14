@@ -412,6 +412,7 @@ class PeerMeshController internal constructor(
         fun isPeerRequestAllowed(scope: String, method: String, path: String, toolName: String? = null): Boolean {
             if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
             if (path == "/peer/chat_state") return method.equals("GET", ignoreCase = true)
+            if (path == "/peer/invoke") return method.equals("POST", ignoreCase = true) && scope in VALID_SCOPES
             if (path == "/peer/device_settings") return scope == SCOPE_FULL && method.equals("GET", ignoreCase = true)
             if (scope == SCOPE_FULL && method.equals("POST", ignoreCase = true) && (
                     path == "/ui/app_update/check" ||
@@ -1664,6 +1665,67 @@ class PeerMeshController internal constructor(
             }
             parsed.put("peer_id", peer.id)
             parsed.put("peer_name", peer.name)
+            parsed
+        }
+    }
+
+    fun invokePeerChat(
+        idOrName: String,
+        prompt: String,
+        targetSessionId: String = "",
+        writeMode: String = "readonly",
+        timeoutSec: Int = 110,
+        imageBase64: String? = null,
+        imageName: String? = null,
+    ): Result<JSONObject> {
+        val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty() && imageBase64.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("prompt is required"))
+        }
+        val clampedTimeoutSec = timeoutSec.coerceIn(5, 180)
+        val normWrite = if (writeMode.trim().equals("append", ignoreCase = true)) "append" else "readonly"
+        val reqBody = JSONObject().apply {
+            put("prompt", cleanPrompt)
+            put("sender", "@${getLocalHandle()}")
+            put("target_session_id", targetSessionId.trim())
+            put("write_mode", normWrite)
+            put("timeout_ms", clampedTimeoutSec * 1000L)
+            if (!imageBase64.isNullOrBlank()) {
+                put("image_base64", imageBase64)
+                put("image_name", imageName?.ifBlank { "shared.jpg" } ?: "shared.jpg")
+            }
+        }
+        return runCatching {
+            val res = callPeerRaw(
+                peer = peer,
+                method = "POST",
+                path = "/peer/invoke",
+                bodyBytes = reqBody.toString().toByteArray(StandardCharsets.UTF_8),
+                contentType = "application/json",
+                timeoutSec = clampedTimeoutSec + 15,
+            )
+            // Backward-compatible fallback if target peer runs an older APK without /peer/invoke
+            if (res.status == 404 && targetSessionId.isBlank()) {
+                return callPeerChat(
+                    idOrName = idOrName,
+                    prompt = prompt,
+                    wait = true,
+                    timeoutSec = clampedTimeoutSec,
+                    interrupt = false,
+                    imageBase64 = imageBase64,
+                    imageName = imageName,
+                )
+            }
+            val parsed = runCatching { JSONObject(res.bodyText) }.getOrElse {
+                JSONObject().put("ok", false).put("error", res.bodyText.take(400))
+            }
+            if (res.status !in 200..299 || !parsed.optBoolean("ok", true)) {
+                throw IllegalStateException(parsed.optString("error", "Remote invoke failed (HTTP ${res.status})"))
+            }
+            parsed.put("peer_id", peer.id)
+            parsed.put("peer_name", peer.name)
+            parsed.put("peer_handle", peer.effectiveHandle)
             parsed
         }
     }
