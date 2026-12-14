@@ -231,6 +231,8 @@ class PeerMeshControllerTest {
 
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/chat"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/peer/chat_state"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/ui/cli/select"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/ui/cli/refresh_models"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/peer/device_settings"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/ui/slam_map.json"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", "/sessions"))

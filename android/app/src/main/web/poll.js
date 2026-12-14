@@ -101,8 +101,8 @@
       checkInstallBlocker(st);
       if (!activeRemotePeer) {
         switchDraft(st.status.active_session_id);
+        observeModels?.(st.termux);
       }
-      observeModels?.(st.termux);
       if (st.ui_prefs) applyUiPrefs(st.ui_prefs, true);
 
       // Auto-reload remote web UI when the Android app updates to a new version
@@ -296,8 +296,6 @@
           $('btnSend').disabled = sending;
           $('btnAttach').disabled = false;
           $('btnMentionAt').disabled = false;
-          $('btnAgentPicker').style.display = 'none';
-          if ($('composerModel')) $('composerModel').hidden = true;
         }
         const pBase = `/peer/${encodeURIComponent(rp.id)}`;
         try {
@@ -305,6 +303,28 @@
           if (activeRemotePeer?.id !== rp.id) return;
           if (rState && rState.ok) {
             remotePeerState = rState;
+            observeModels?.(rState);
+            if (activeTab === 'agent') {
+              const rAuthed = Array.isArray(rState.authenticated_clis)
+                ? rState.authenticated_clis
+                : (rState.selected_cli ? [rState.selected_cli] : []);
+              const rCliId = rState.selected_cli || 'agy';
+              const rCliMeta = CLIS.find((c) => c.id === rCliId) || CLIS[0];
+              const rModel = rState.selected_model || rState.selected_models?.[rCliId] || tr('default_model');
+              const rReady = rState.agent_ready !== false;
+              const rLabel = $('composerModel');
+              const rFullTitle = rCliMeta.short + ' · ' + rModel + (rAuthed.includes(rCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+              if (rLabel) {
+                rLabel.textContent = rModel + (rAuthed.includes(rCliId) ? '' : ' · ' + tr('not_signed_in_pill'));
+                rLabel.title = rFullTitle;
+                rLabel.hidden = !rReady;
+              }
+              if ($('btnAgentPicker')) {
+                $('btnAgentPicker').title = rFullTitle;
+                $('btnAgentPicker').style.display = rReady ? '' : 'none';
+              }
+              if ($('activeAgentIcon')) $('activeAgentIcon').src = rCliMeta.icon;
+            }
             if (rState.active_session_id) {
               rp.sessionId = rState.active_session_id;
               switchDraft(`peer:${rp.id}:${rState.active_session_id}`);

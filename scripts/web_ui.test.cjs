@@ -1544,6 +1544,8 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
       entries_rev: 'f1:0',
       selected_cli: 'claude',
       selected_model: 'claude-opus-4-6',
+      authenticated_clis: ['claude', 'codex'],
+      selected_models: { claude: 'claude-opus-4-6', codex: 'gpt-5.4' },
       agent_ready: true,
       usb_open: true,
       usb_devices: 2,
@@ -1625,6 +1627,19 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
   await tick();
   await tick();
 
+  // Composer model picker works identically for remote peer chat!
+  assert.notEqual(doc.getElementById('btnAgentPicker').style.display, 'none');
+  assert.equal(doc.getElementById('composerModel').hidden, false);
+  assert.match(doc.getElementById('composerModel').textContent, /claude-opus-4-6/);
+  doc.getElementById('btnAgentPicker').click();
+  await tick();
+  assert.ok(doc.getElementById('modalWrap').classList.contains('open'));
+  doc.querySelector('#modalBox [data-pick-cli="codex"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/cli/select' && c.body?.cli === 'codex'));
+  doc.getElementById('btnClosePicker')?.click();
+  await tick();
+
   // Remote on Android: Screen tile must now be VISIBLE, and Full tools/pages ENABLED!
   doc.getElementById('btnDeviceTools').click();
   await tick();
@@ -1655,15 +1670,17 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/tool' && c.name === 'serial_list'));
 
-  // Open Settings -> fetches secret-free /peer/d_full/peer/device_settings and can switch CLI!
+  // Open Settings -> fetches secret-free /peer/d_full/peer/device_settings and opens unified picker
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/peer/device_settings'));
   assert.match(doc.getElementById('settingsContent').textContent, /Google Pixel 9a/);
-  doc.querySelector('[data-rcli="codex"]').click();
+  doc.getElementById('btnRemoteOpenPicker').click();
   await tick();
-  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/cli/select' && c.body?.cli === 'codex'));
+  assert.ok(doc.getElementById('modalWrap').classList.contains('open'));
+  doc.getElementById('btnClosePicker')?.click();
+  await tick();
 
   // Switch to Safe remote peer (Fold8): Full tools/pages disabled, Map/Camera/Screen enabled!
   doc.querySelector('[data-peer-id="d_safe"][data-peer-sidx="0"]').click();

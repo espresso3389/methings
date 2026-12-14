@@ -788,6 +788,20 @@
       if (summaryEl) summaryEl.innerHTML = icons.join('');
       const chipsWrap = $('drawerStatusChips');
       if (chipsWrap) chipsWrap.innerHTML = chips.join('');
+
+      const rAgIcon = $('drawerAgentIcon');
+      const rAgName = $('drawerAgentName');
+      const rAgModel = $('drawerAgentModel');
+      const rAuthed = Array.isArray(rs.authenticated_clis) ? rs.authenticated_clis : (rs.selected_cli ? [rs.selected_cli] : []);
+      const rCliObjSafe = rCliObj || CLIS[0];
+      const rModStr = rs.selected_model || rs.selected_models?.[rCliObjSafe.id] || tr('default_model');
+      if (rAgIcon) rAgIcon.src = rCliObjSafe.icon;
+      if (rAgName) rAgName.textContent = rReady ? rCliObjSafe.short : tr('setup_needed');
+      if (rAgModel) {
+        rAgModel.textContent = rReady
+          ? (rModStr + (rAuthed.includes(rCliObjSafe.id) ? '' : ' · ' + tr('not_signed_in_pill')))
+          : tr('drawer_setup_action');
+      }
       return;
     }
 
@@ -1044,7 +1058,9 @@
     closeDrawerIfOverlay();
   });
   $('btnDrawerAgent')?.addEventListener('click', () => {
-    if (uiState && typeof isAgentReady === 'function' && isAgentReady(uiState)) {
+    if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
+      if (remotePeerState) openAgentPicker();
+    } else if (uiState && typeof isAgentReady === 'function' && isAgentReady(uiState)) {
       openAgentPicker();
     } else if (typeof openSetupWizard === 'function') {
       openSetupWizard();

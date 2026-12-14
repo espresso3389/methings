@@ -1759,6 +1759,21 @@ class DebugBridgeServer(
                         put("entries_rev", st.optString("entries_rev", ""))
                         put("selected_cli", selCli)
                         put("selected_model", selModel)
+                        put("authenticated_clis", JSONArray(t.authenticatedClis.map { it.id }))
+                        put("selected_models", JSONObject().apply {
+                            for ((k, v) in t.selectedModels) put(k.id, v)
+                        })
+                        put("model_refresh", JSONObject(app.termuxBootstrap.modelRefresh.toMap()))
+                        put("available_agy_models", JSONArray().apply {
+                            for ((id, label) in t.availableAgyModels) {
+                                put(JSONObject().put("id", id).put("label", label))
+                            }
+                        })
+                        put("available_codex_models", JSONArray().apply {
+                            for ((id, label) in t.availableCodexModels) {
+                                put(JSONObject().put("id", id).put("label", label))
+                            }
+                        })
                         put("agent_ready", agentReady)
                         put("backend", t.backend.id)
                         put("linux_ready", linuxReady)

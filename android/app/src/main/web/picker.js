@@ -1,15 +1,40 @@
-  /* Agent & Model Picker Modal */
+  /* Agent & Model Picker Modal (Unified for Local & Remote me.me Peers) */
   let observeModels = null;
   function openAgentPicker() {
-    if (!uiState) return;
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const isRemote = !!rp;
+    if (!isRemote && !uiState) return;
+    if (isRemote && !remotePeerState) return;
     observeModels = null;
-    const sid = uiState.status.active_session_id;
-    const t = { ...uiState.termux, selected_models: { ...uiState.termux.selected_models } };
+    const apiBase = isRemote ? `/peer/${encodeURIComponent(rp.id)}` : '';
+    const sid = isRemote
+      ? (remotePeerState?.active_session_id || rp.sessionId || '')
+      : uiState.status.active_session_id;
+    const srcTermux = isRemote
+      ? {
+          selected_cli: remotePeerState.selected_cli || 'agy',
+          selected_models: remotePeerState.selected_models
+            ? { ...remotePeerState.selected_models }
+            : (remotePeerState.selected_cli ? { [remotePeerState.selected_cli]: remotePeerState.selected_model || '' } : {}),
+          authenticated_clis: Array.isArray(remotePeerState.authenticated_clis)
+            ? remotePeerState.authenticated_clis
+            : (remotePeerState.selected_cli ? [remotePeerState.selected_cli] : []),
+          available_agy_models: remotePeerState.available_agy_models || [],
+          available_codex_models: remotePeerState.available_codex_models || [],
+          model_refresh: remotePeerState.model_refresh || {},
+        }
+      : { ...uiState.termux, selected_models: { ...uiState.termux.selected_models } };
+    const t = srcTermux;
     let saving = false;
     let notice = '';
     function current(button) {
-      return button.isConnected && $('modalWrap').classList.contains('open') &&
-        uiState.status.active_session_id === sid;
+      if (!button.isConnected || !$('modalWrap').classList.contains('open')) return false;
+      if (isRemote) {
+        return activeRemotePeer?.id === rp.id &&
+          (!sid || !remotePeerState?.active_session_id || remotePeerState.active_session_id === sid);
+      }
+      return !(typeof activeRemotePeer !== 'undefined' && activeRemotePeer) &&
+        uiState?.status?.active_session_id === sid;
     }
     async function refresh(button) {
       const cli = selCli;
@@ -22,14 +47,14 @@
         status.textContent = tr('refresh_failed');
       };
       try {
-        const reply = await checkedApi('/ui/cli/refresh_models', { cli });
+        const reply = await checkedApi(`${apiBase}/ui/cli/refresh_models`, { cli });
         const id = reply.requests[cli];
         if (!current(button)) return;
         if (!id) return fail();
         const deadline = Date.now() + 30000;
         observeModels = state => {
           if (!current(button)) { observeModels = null; return; }
-          const result = state.model_refresh?.[cli];
+          const result = state?.model_refresh?.[cli];
           if (result === id + ':ok') {
             observeModels = null;
             const input = $('customModelInput');
@@ -80,8 +105,9 @@
           ];
 
       const cliLabel = CLIS.find(x => x.id === selCli)?.name || selCli;
+      const modalTitle = isRemote ? `${tr('agent_model_h3')} (${rp.name})` : tr('agent_model_h3');
       openModal(`
-        <h3>${esc(tr('agent_model_h3'))}</h3>
+        <h3>${esc(modalTitle)}</h3>
         <div class="section-label">${esc(tr('agent_label'))}</div>
         ${CLIS.map((c) => {
           const ok = authed.has(c.id);
@@ -128,10 +154,17 @@
         saving = true;
         observeModels = null;
         try {
-          await checkedApi('/ui/cli/select', { cli, model, session_id: sid });
+          await checkedApi(`${apiBase}/ui/cli/select`, { cli, model, session_id: sid });
           if (!current(input)) return;
           selCli = cli;
           if (model !== undefined) t.selected_models[cli] = model;
+          if (isRemote && remotePeerState) {
+            remotePeerState.selected_cli = cli;
+            if (model !== undefined) {
+              remotePeerState.selected_model = model;
+              remotePeerState.selected_models = { ...(remotePeerState.selected_models || {}), [cli]: model };
+            }
+          }
           notice = model === undefined ? '' : tr('saved_model');
           if (close) {
             closeModal();

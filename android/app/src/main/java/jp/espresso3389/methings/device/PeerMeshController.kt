@@ -426,6 +426,8 @@ class PeerMeshController internal constructor(
                     path == "/sessions/switch" ||
                     path == "/sessions/rename" ||
                     path == "/sessions/search" ||
+                    path == "/ui/cli/select" ||
+                    path == "/ui/cli/refresh_models" ||
                     path == "/ui/upload" ||
                     path.startsWith("/files/") ||
                     path == "/entry/image" ||

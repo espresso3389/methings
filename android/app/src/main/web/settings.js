@@ -326,19 +326,12 @@
           <span class="pill ${t.linux_ready || t.base_ubuntu_ready ? 'ok' : 'warn'}">${esc(t.backend === 'linux_terminal' ? 'AVF' : (t.base_ubuntu_ready ? 'Termux' : 'Off'))}</span>
         </div>
         <p class="muted" style="margin:0 0 10px 0">${esc(tr('remote_settings_cli_desc', { name: rp.name }))}</p>
-        <div class="btn-row" style="flex-wrap:wrap;margin-bottom:10px">
-          ${(typeof CLIS !== 'undefined' ? CLIS : []).map((c) => {
-            const active = c.id === selCli;
-            const ok = authed.has(c.id);
-            const ver = t.cli_versions?.[c.id] ? ` v${t.cli_versions[c.id]}` : '';
-            return `<button type="button" class="btn ${active ? 'cyan' : 'outline'}" data-rcli="${esc(c.id)}" style="font-size:12px;padding:6px 10px">
-              ${esc(c.short)}${ver}${ok ? '' : (installed.has(c.id) ? ' (!)' : '')}
-            </button>`;
-          }).join('')}
-        </div>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input class="field" id="remoteModelInput" value="${esc(selModel)}" placeholder="${esc(tr('custom_model_ph'))}" style="flex:1;margin:0" />
-          <button type="button" class="btn primary" id="btnRemoteModelSave" style="padding:7px 12px;font-size:12px">${esc(tr('save'))}</button>
+        <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border)">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:700">${esc((CLIS.find((c) => c.id === selCli) || { name: selCli }).name)}</div>
+            <div class="muted" style="font-size:11.5px;font-family:var(--font-mono)">${esc(selModel || tr('default_model'))}</div>
+          </div>
+          <button type="button" class="btn primary" id="btnRemoteOpenPicker" style="padding:7px 12px;font-size:12px;flex-shrink:0">${esc(tr('agent_picker_title'))}</button>
         </div>
         ${cliUpdates.length ? `
           <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:9px;background:var(--surface);border:1px solid var(--border)">
@@ -374,19 +367,8 @@
       </div>
     `;
 
-    wrap.querySelectorAll('[data-rcli]').forEach((b) => {
-      b.onclick = async () => {
-        const cli = b.dataset.rcli;
-        await api(`${base}/ui/cli/select`, { method: 'POST', body: JSON.stringify({ cli }) }).catch(() => {});
-        loadRemoteDeviceSettings(true);
-        pollOnce();
-      };
-    });
-    $('btnRemoteModelSave')?.addEventListener('click', async () => {
-      const model = ($('remoteModelInput')?.value || '').trim();
-      await api(`${base}/ui/cli/select`, { method: 'POST', body: JSON.stringify({ cli: selCli, model }) }).catch(() => {});
-      loadRemoteDeviceSettings(true);
-      pollOnce();
+    $('btnRemoteOpenPicker')?.addEventListener('click', () => {
+      if (typeof openAgentPicker === 'function') openAgentPicker();
     });
     $('btnRemoteCliUpdateAll')?.addEventListener('click', async (ev) => {
       ev.currentTarget.disabled = true;
