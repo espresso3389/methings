@@ -123,6 +123,7 @@ class RemoteRelayController(private val context: Context) {
     @Volatile var localAuthTokenProvider: (() -> String)? = null
     @Volatile var onPeerRequestAudited: ((peerId: String, peerName: String, method: String, path: String, status: Int) -> Unit)? = null
     @Volatile var onMeshConnected: (() -> Unit)? = null
+    @Volatile var onGitHubWakeup: ((repo: String, issueNumber: Int) -> Unit)? = null
 
     private val wsDesired: Boolean get() = enabled || peerStandbyNeeded
 
@@ -419,9 +420,56 @@ class RemoteRelayController(private val context: Context) {
         }
     }
 
+    /**
+     * Requests a short, opaque, HMAC-signed `mt1.<payload>.<sig>` notification token from the
+     * Cloudflare Worker so GitHub Issues can route Signal-Only Wakeups without exposing
+     * `relaySid` or E2EE keys.
+     */
+    fun requestSignedNotifyToken(
+        githubUser: String,
+        handle: String,
+        sessionId: String,
+    ): String? {
+        val mySid: String
+        val dk: String
+        synchronized(lock) {
+            ensureIdentityLocked()
+            saveStateLocked()
+            mySid = this.sessionId
+            dk = this.deviceKey
+        }
+        if (mySid.isBlank() || dk.isBlank()) return null
+        val url = "$RELAY_BASE_HTTPS/r/$mySid/notify/token?dk=${java.net.URLEncoder.encode(dk, "UTF-8")}"
+        val payload = JSONObject().apply {
+            put("gh", githubUser.trim())
+            put("h", handle.trim().removePrefix("@"))
+            put("s", sessionId.trim())
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                .build()
+            localClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val j = JSONObject(resp.body?.string().orEmpty())
+                j.optString("token", "").trim().takeIf { it.startsWith("mt1.") }
+            }
+        }.getOrNull()
+    }
+
     private fun handleWsMessage(ws: WebSocket, sid: String, text: String) {
         val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
-        if (msg.optString("type") != "e2ee_req") return
+        val type = msg.optString("type")
+        if (type == "github_wakeup") {
+            val repo = msg.optString("repo", "").trim()
+            val issue = msg.optInt("issue", 0)
+            if (repo.isNotEmpty() && issue > 0) {
+                runCatching { onGitHubWakeup?.invoke(repo, issue) }
+            }
+            return
+        }
+        if (type != "e2ee_req") return
         val id = msg.optString("id", "")
         if (id.isEmpty()) return
 

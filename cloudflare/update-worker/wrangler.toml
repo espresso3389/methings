@@ -34,5 +34,7 @@ class_name = "RelaySession"
 tag = "v1"
 new_sqlite_classes = ["RelaySession"]
 
-# Set PUBLISH_TOKEN as a secret before publishing:
+# Set secrets before publishing:
 #   wrangler secret put PUBLISH_TOKEN
+#   wrangler secret put NOTIFY_SIGNING_SECRET
+#   wrangler secret put GITHUB_WEBHOOK_SECRET

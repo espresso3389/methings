@@ -1223,6 +1223,33 @@
           `}
         `;
       }
+      const tracked = Array.isArray(gh.tracked_issues) ? gh.tracked_issues : [];
+      const extSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+      const xSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      const trackedHtml = (tracked.length > 0 || ghAuth) ? `
+        <div class="gh-tracked-box">
+          <div class="gh-tracked-head">
+            <span style="font-size:11.5px;font-weight:700;color:var(--ink-secondary)">${esc(tr('gh_tracked_title', { count: tracked.length }))}</span>
+            ${tracked.length > 0 ? `<button type="button" class="btn outline" id="btnGhCheckIssues" style="padding:4px 9px;font-size:11px">${esc(tr('gh_check_now_btn'))}</button>` : ''}
+          </div>
+          <div id="ghCheckStatus" class="muted" style="font-size:11px;display:none"></div>
+          ${tracked.length === 0 ? `<div class="muted" style="font-size:11.5px">${esc(tr('gh_tracked_empty'))}</div>` : `
+            <div class="gh-tracked-list">
+              ${tracked.map((it) => `
+                <div class="gh-tracked-row">
+                  <span class="gh-tracked-dot ${it.state === 'closed' ? 'closed' : ''}"></span>
+                  <div class="gh-tracked-info">
+                    <div class="gh-tracked-ref">${esc(it.repo)}#${esc(it.number)}</div>
+                    ${it.title ? `<div class="gh-tracked-title">${esc(it.title)}</div>` : ''}
+                  </div>
+                  <button type="button" class="gh-tracked-icon-btn" data-gh-open-issue="${esc(it.url || `https://github.com/${it.repo}/issues/${it.number}`)}" title="${esc(tr('gh_notify_open'))}" aria-label="${esc(tr('gh_notify_open'))}">${extSvg}</button>
+                  <button type="button" class="gh-tracked-icon-btn danger" data-gh-untrack-repo="${esc(it.repo)}" data-gh-untrack-num="${esc(it.number)}" title="${esc(tr('gh_untrack_title'))}" aria-label="${esc(tr('gh_untrack_title'))}">${xSvg}</button>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      ` : '';
       return `
         <div class="card">
           <div class="card-header">
@@ -1239,6 +1266,7 @@
           ${gh.error_text ? `<p class="muted" style="color:var(--red);font-size:12px;margin:0 0 8px 0">${esc(gh.error_text)}</p>` : ''}
           ${!gh.error_text && gh.status_text && !ghInstBusy && !ghAuthBusy ? `<p class="muted" style="color:var(--green);font-size:11.5px;margin:0 0 8px 0">${esc(gh.status_text)}</p>` : ''}
           ${bodyHtml}
+          ${trackedHtml}
         </div>
       `;
     })();
@@ -2039,6 +2067,39 @@
       await api('/ui/github/signout', { method: 'POST', body: '{}' }).catch(() => {});
       refreshViews();
     };
+    if (q('btnGhCheckIssues')) q('btnGhCheckIssues').onclick = async () => {
+      const btn = q('btnGhCheckIssues');
+      const statusEl = q('ghCheckStatus');
+      btn.disabled = true;
+      try {
+        const r = await api('/ui/github/issues/check', { method: 'POST', body: '{}' });
+        const cnt = Number(r?.count || 0);
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.textContent = cnt > 0 ? tr('gh_check_done_some', { count: cnt }) : tr('gh_check_done_none');
+        }
+      } catch (_) {}
+      btn.disabled = false;
+      setTimeout(() => { lastSettingsSig = ''; lastEntriesSig = null; pollOnce(); }, 700);
+    };
+    wrap.querySelectorAll('[data-gh-open-issue]').forEach((b) => {
+      b.onclick = () => {
+        const u = b.dataset.ghOpenIssue;
+        if (!u) return;
+        if (bridge()?.openUrl) bridge().openUrl(u);
+        else window.open(u, '_blank');
+      };
+    });
+    wrap.querySelectorAll('[data-gh-untrack-repo]').forEach((b) => {
+      b.onclick = async () => {
+        const repo = b.dataset.ghUntrackRepo;
+        const number = Number(b.dataset.ghUntrackNum || 0);
+        if (!repo || !number) return;
+        b.disabled = true;
+        await api('/ui/github/issues/untrack', { method: 'POST', body: JSON.stringify({ repo, number }) }).catch(() => {});
+        refreshViews();
+      };
+    });
 
     // Bind Settings actions
     wrap.querySelectorAll('[data-set-backend]').forEach((b) => {

@@ -13,6 +13,7 @@ import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
+import jp.espresso3389.methings.device.GitHubIssueWatcher
 import jp.espresso3389.methings.device.isAdbDiscoveryFailure
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.program.AgentProgram
@@ -2176,6 +2177,57 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).toString()
                 }
 
+                method == "POST" && path == "/ui/github/issues/check" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val repo = req.optString("repo", "").trim()
+                    val num = req.optInt("number", 0)
+                    val notes = app.githubIssueWatcher.checkNow(repoFilter = repo, numberFilter = num)
+                    val arr = JSONArray().apply { notes.forEach { put(it.toJson()) } }
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("count", notes.size)
+                        .put("notifications", arr)
+                        .put("tracked_issues", app.githubIssueWatcher.toPublicJsonArray())
+                        .toString()
+                }
+
+                method == "POST" && path == "/ui/github/issues/track" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val repo = req.optString("repo", "").trim()
+                        .ifEmpty { app.termuxBootstrap.status.value.github.defaultRepo.ifBlank { "espresso3389/methings" } }
+                    val num = req.optInt("number", 0)
+                    val item = app.githubIssueWatcher.trackIssue(
+                        repoRaw = repo,
+                        number = num,
+                        title = req.optString("title", ""),
+                        url = req.optString("url", ""),
+                        sessionId = req.optString("session_id", "").ifBlank { app.agentRunner.activeSessionId.value },
+                        originHandle = app.peerMeshController.getLocalHandle(),
+                        newlyCreated = req.optBoolean("newly_created", false),
+                    )
+                    if (item == null) {
+                        400 to JSONObject().put("ok", false).put("error", "invalid_repo_or_number").toString()
+                    } else {
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("issue", item.toJson())
+                            .put("tracked_issues", app.githubIssueWatcher.toPublicJsonArray())
+                            .toString()
+                    }
+                }
+
+                method == "POST" && path == "/ui/github/issues/untrack" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val repo = req.optString("repo", "").trim()
+                    val num = req.optInt("number", 0)
+                    val removed = app.githubIssueWatcher.untrackIssue(repo, num)
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("removed", removed)
+                        .put("tracked_issues", app.githubIssueWatcher.toPublicJsonArray())
+                        .toString()
+                }
+
                 method == "POST" && path == "/ui/termux/install_base" -> {
                     val r = app.termuxBootstrap.installBaseUbuntu()
                     200 to JSONObject().put("ok", r.isSuccess).toString()
@@ -2548,6 +2600,7 @@ class DebugBridgeServer(
                 put("auth_url", g.authUrl ?: JSONObject.NULL)
                 put("status_text", g.statusText)
                 put("error_text", g.errorText ?: JSONObject.NULL)
+                put("tracked_issues", app.githubIssueWatcher.toPublicJsonArray())
             })
         }
         return JSONObject().apply {
@@ -3120,6 +3173,93 @@ class DebugBridgeServer(
                         put("settings_card", true)
                         put("card", card)
                         put("reason", reason)
+                    }
+                }
+
+                "github_issue_footer" -> {
+                    val handle = app.peerMeshController.getLocalHandle()
+                    val sid = args.optString("session_id", "").trim().ifEmpty { app.agentRunner.activeSessionId.value }
+                    val appVer = BuildConfig.VERSION_NAME
+                    val ghUser = app.termuxBootstrap.status.value.github.username.trim()
+                    val signNotify = args.optBoolean("sign_notify", true)
+                    val notifyToken = if (signNotify && ghUser.isNotEmpty()) {
+                        app.remoteRelayController.requestSignedNotifyToken(
+                            githubUser = ghUser,
+                            handle = handle,
+                            sessionId = sid,
+                        ).orEmpty()
+                    } else {
+                        ""
+                    }
+                    val footer = GitHubIssueWatcher.buildIssueOriginFooter(
+                        handle = handle,
+                        sessionId = sid,
+                        appVersion = appVer,
+                        notifyToken = notifyToken,
+                    )
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("footer", footer)
+                        put("notify_token_signed", notifyToken.isNotEmpty())
+                        put("handle", handle)
+                        put("session_id", sid)
+                        put("app_version", appVer)
+                        put("github_user", ghUser)
+                    }
+                }
+
+                "github_issue_track" -> {
+                    val repo = args.optString("repo", "").trim()
+                        .ifEmpty { app.termuxBootstrap.status.value.github.defaultRepo.ifBlank { "espresso3389/methings" } }
+                    val number = args.optInt("number", 0)
+                    val title = args.optString("title", "").trim()
+                    val url = args.optString("url", "").trim()
+                    val sid = args.optString("session_id", "").trim().ifEmpty { app.agentRunner.activeSessionId.value }
+                    val newlyCreated = args.optBoolean("newly_created", true)
+                    val item = app.githubIssueWatcher.trackIssue(
+                        repoRaw = repo,
+                        number = number,
+                        title = title,
+                        url = url,
+                        sessionId = sid,
+                        originHandle = app.peerMeshController.getLocalHandle(),
+                        newlyCreated = newlyCreated,
+                    )
+                    if (item == null) {
+                        JSONObject().put("ok", false).put("error", "Valid repo ('owner/repo') and positive issue number are required.")
+                    } else {
+                        JSONObject().apply {
+                            put("ok", true)
+                            put("tracked", item.toJson())
+                            put("total_tracked", app.githubIssueWatcher.listTrackedIssues().size)
+                        }
+                    }
+                }
+
+                "github_issue_untrack" -> {
+                    val repo = args.optString("repo", "").trim()
+                        .ifEmpty { app.termuxBootstrap.status.value.github.defaultRepo.ifBlank { "espresso3389/methings" } }
+                    val number = args.optInt("number", 0)
+                    val removed = app.githubIssueWatcher.untrackIssue(repo, number)
+                    JSONObject().put("ok", true).put("removed", removed)
+                }
+
+                "github_issue_list" -> {
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("issues", app.githubIssueWatcher.toPublicJsonArray())
+                    }
+                }
+
+                "github_issue_check" -> {
+                    val repo = args.optString("repo", "").trim()
+                    val number = args.optInt("number", 0)
+                    val notes = app.githubIssueWatcher.checkNow(repoFilter = repo, numberFilter = number)
+                    val arr = JSONArray().apply { notes.forEach { put(it.toJson()) } }
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("count", notes.size)
+                        put("notifications", arr)
                     }
                 }
 

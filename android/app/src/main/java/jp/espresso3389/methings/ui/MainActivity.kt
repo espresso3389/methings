@@ -233,6 +233,7 @@ class MainActivity : ComponentActivity() {
             it.syncRealCliStates(force = false)
             it.checkCliUpdatesIfDue(force = false)
         }
+        (application as? MethingsApp)?.githubIssueWatcher?.onAppForeground()
     }
 
     override fun onPause() {

@@ -1,5 +1,6 @@
 package jp.espresso3389.methings.agent
 
+import jp.espresso3389.methings.device.GitHubNotificationPayload
 import jp.espresso3389.methings.service.CliHarness
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import kotlinx.coroutines.CancellationException
@@ -1725,6 +1726,39 @@ class AgentRunner(
             }
             persistActiveSession()
             notifyMentionWaiters()
+        }
+    }
+
+    /**
+     * Appends an inert, read-only GitHub issue update notification card to the originating
+     * chat session. NEVER invokes the AI agent or mutates LLM conversation history automatically
+     * (prompt-injection defense: external GitHub comments require an explicit user click).
+     */
+    fun appendGitHubNotificationCard(ev: GitHubNotificationPayload) {
+        val entry = ChatEntry(
+            role = ChatRole.TOOL,
+            title = "GitHub ${ev.repo}#${ev.number}",
+            text = "[[GITHUB_NOTIFY:${ev.toJson()}]]",
+        )
+        synchronized(this) {
+            val targetId = ev.sessionId.trim()
+            if (targetId.isBlank() || targetId == _activeSessionId.value) {
+                appendEntry(entry)
+                persistActiveSession()
+                return
+            }
+            val existing = sessionStore.loadSession(targetId)
+            if (existing != null) {
+                val updated = existing.copy(
+                    entries = existing.entries + entry,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                sessionStore.saveSession(updated)
+                refreshSessionList()
+            } else {
+                appendEntry(entry)
+                persistActiveSession()
+            }
         }
     }
 

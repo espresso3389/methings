@@ -114,7 +114,7 @@
         previousDay = date.toDateString();
         blocks.push({ type: 'day', label: dayLabel.format(date) });
       }
-      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e)) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e) && !parseGitHubNotify(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
           last.items.push(e);
@@ -270,6 +270,45 @@
       const card = html => `<div class="timed-card">${html}${entryMeta(e)}</div>`;
       const act = parseActionBadge(e);
       if (act) return card(renderActionBadge(e, act));
+      const gn = parseGitHubNotify(e);
+      if (gn) {
+        const trust = gn.latest_author_trust === 'owner' ? 'owner' : (gn.latest_author_trust === 'self' ? 'self' : 'external');
+        const trustLabel = trust === 'owner' ? tr('gh_trust_owner') : (trust === 'self' ? tr('gh_trust_self') : tr('gh_trust_external'));
+        const openUrl = gn.latest_comment_url || gn.url || `https://github.com/${gn.repo}/issues/${gn.number}`;
+        const summaryParts = [];
+        if (gn.new_comment_count > 0) {
+          summaryParts.push(tr('gh_notify_new_comments', { author: gn.latest_author || 'unknown', count: gn.new_comment_count }));
+        }
+        if (gn.state_changed) {
+          summaryParts.push(tr('gh_notify_state_changed', { state: String(gn.state || '').toUpperCase() }));
+        }
+        const bellSvg = '<svg class="gh-notify-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+        const askPrompt = currentLang() === 'ja'
+          ? `GitHub Issue ${gn.repo}#${gn.number} (${openUrl}) に届いた最新コメントを確認して、内容の要約と必要な対応案を教えてください。`
+          : `Please review the latest update on GitHub Issue ${gn.repo}#${gn.number} (${openUrl}) and suggest next steps.`;
+        return card(`
+          <div class="gh-notify-card trust-${trust}" data-gh-notify="${esc(gn.repo)}#${esc(gn.number)}">
+            <div class="gh-notify-head">
+              <div class="gh-notify-title-wrap">
+                ${bellSvg}
+                <span class="gh-notify-repo">${esc(gn.repo)}#${esc(gn.number)}</span>
+              </div>
+              <div class="gh-notify-badges">
+                <span class="gh-notify-trust ${trust}">${esc(trustLabel)}</span>
+                <span class="pill ${gn.state === 'closed' ? '' : 'ok'}">${esc(String(gn.state || 'open').toUpperCase())}</span>
+              </div>
+            </div>
+            ${gn.title ? `<div class="gh-notify-issue-title">${esc(gn.title)}</div>` : ''}
+            ${summaryParts.length ? `<div class="gh-notify-meta">${esc(summaryParts.join(' · '))}</div>` : ''}
+            ${gn.latest_body_excerpt ? `<div class="gh-notify-excerpt">${esc(gn.latest_body_excerpt)}</div>` : ''}
+            <div class="gh-notify-readonly">${esc(tr('gh_notify_readonly'))}</div>
+            <div class="gh-notify-actions">
+              <button type="button" class="btn outline" data-gh-ask="${esc(askPrompt)}">${esc(tr('gh_notify_ask_ai'))}</button>
+              <button type="button" class="btn cyan" data-gh-open="${esc(openUrl)}">${esc(tr('gh_notify_open'))}</button>
+            </div>
+          </div>
+        `);
+      }
       const sc = parseSettingsCard(e);
       if (sc && uiState) {
         const cardHtml = renderSettingsCardComponent(sc.card, uiState);
@@ -578,6 +617,24 @@
         }
         lastEntriesSig = null;
         pollOnce();
+      };
+    });
+    list.querySelectorAll('[data-gh-open]').forEach((btn) => {
+      btn.onclick = () => {
+        const u = btn.dataset.ghOpen;
+        if (!u) return;
+        if (bridge()?.openUrl) bridge().openUrl(u);
+        else window.open(u, '_blank');
+      };
+    });
+    list.querySelectorAll('[data-gh-ask]').forEach((btn) => {
+      btn.onclick = () => {
+        const prompt = btn.dataset.ghAsk || '';
+        const inp = $('chatInput');
+        if (!inp || !prompt) return;
+        inp.value = prompt;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.focus();
       };
     });
     if (uiState) {

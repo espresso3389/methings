@@ -11,6 +11,8 @@
  *   GET  /.well-known/assetlinks.json -> Verified Android App Links for me.me QR pairing
  *   GET  /m/pair                      -> me.me QR App Link fallback page
  *   *    /r/<sid>/*                   -> Zero-Knowledge E2EE Remote Relay (DO Hibernation)
+ *   POST /r/<sid>/notify/token        -> Mint HMAC-signed mt1 push-wakeup token (deviceKey auth)
+ *   POST /webhook/github              -> Verified GitHub webhook -> Signal-only wakeup to DO
  *   GET  /e2ee-agent.md, /llms.txt    -> Agent-readable E2EE protocol & project overview
  *   PUT  /admin/publish-chunk         -> Uploads a single binary chunk (?filename=...&index=0)
  *   POST /admin/publish-commit        -> Finalizes release metadata & updates latest.json
@@ -172,6 +174,10 @@ export default {
 
     if (request.method === "POST" && path === "/admin/publish-commit") {
       return handlePublishCommit(request, url, env);
+    }
+
+    if (request.method === "POST" && path === "/webhook/github") {
+      return handleGitHubWebhook(request, env);
     }
 
     if (path.startsWith("/r/")) {
@@ -1137,6 +1143,10 @@ async function handleRelayRoute(request, url, env) {
     return Response.redirect(`${url.origin}/r/${sid}/`, 302);
   }
   const subPath = slashIdx === -1 ? "/" : (rest.slice(slashIdx) || "/");
+  // Internal-only DO endpoint must never be directly reachable from public clients
+  if (subPath === "/__notify_wakeup") {
+    return jsonResponse({ error: "not_found" }, 404);
+  }
   // Agent-readable E2EE protocol & device API guide (no Durable Object hit)
   if (request.method === "GET" && subPath === "/agent.md") {
     return new Response(renderE2eeAgentGuideMd(url.origin, sid), {
@@ -1824,6 +1834,7 @@ export class RelaySession extends DurableObject {
     super(ctx, env);
     this.reqSeq = 0;
     this.pending = new Map();
+    this.lastWakeups = new Map();
     // Auto-respond to exact JSON pings without waking the hibernated Durable Object.
     this.ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}')
@@ -1891,8 +1902,102 @@ export class RelaySession extends DurableObject {
       const server = pair[1];
       this.ctx.acceptWebSocket(server, ["device"]);
       server.serializeAttachment({ role: "device", dk });
+      await this.ctx.storage.put("owner_dk", dk);
 
       return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // 1b) Mint HMAC-signed mt1 push-wakeup token: POST /r/<sid>/notify/token?dk=...
+    if (request.method === "POST" && subPath === "/notify/token") {
+      if (!this.env.NOTIFY_SIGNING_SECRET || !this.env.RELEASES_KV) {
+        return jsonResponse({ error: "notify_signing_not_configured" }, 503);
+      }
+      const dk = (url.searchParams.get("dk") || "").trim();
+      if (dk.length < 16) {
+        return jsonResponse({ error: "missing_device_key" }, 400);
+      }
+      const activeAtt = this.getDeviceSocket()?.deserializeAttachment();
+      const storedDk = activeAtt?.dk || (await this.ctx.storage.get("owner_dk"));
+      if (storedDk && !timingSafeEqualStr(String(storedDk), dk)) {
+        return jsonResponse({ error: "invalid_device_key" }, 403);
+      }
+      if (!storedDk) {
+        await this.ctx.storage.put("owner_dk", dk);
+      }
+      let bodyObj = {};
+      try {
+        bodyObj = JSON.parse(await request.text() || "{}");
+      } catch (_) {
+        return jsonResponse({ error: "invalid_json" }, 400);
+      }
+      const gh = String(bodyObj.gh || "").trim().slice(0, 64);
+      const h = String(bodyObj.h || "").trim().replace(/^@+/, "").slice(0, 48);
+      const s = String(bodyObj.s || "").trim().slice(0, 64);
+      if (!gh || !/^[a-zA-Z0-9-]{1,39}$/.test(gh)) {
+        return jsonResponse({ error: "invalid_github_user" }, 400);
+      }
+      const sid = (slashIdx === -1 ? rest : rest.slice(0, slashIdx)).trim();
+      let topic = await this.ctx.storage.get("notify_topic");
+      if (!topic || typeof topic !== "string") {
+        const rnd = new Uint8Array(18);
+        crypto.getRandomValues(rnd);
+        topic = bytesToBase64Url(rnd);
+        await this.ctx.storage.put("notify_topic", topic);
+      }
+      const ttlSec = 90 * 24 * 3600;
+      await this.env.RELEASES_KV.put(`notify_topic:${topic}`, sid, { expirationTtl: ttlSec });
+      const payload = {
+        t: topic,
+        gh,
+        h,
+        s,
+        exp: Math.floor(Date.now() / 1000) + ttlSec,
+      };
+      const token = await signNotifyToken(payload, this.env.NOTIFY_SIGNING_SECRET);
+      return jsonResponse({ ok: true, token, expires_in_sec: ttlSec }, 200);
+    }
+
+    // 1c) Internal Signal-Only GitHub wakeup dispatch from verified POST /webhook/github
+    if (request.method === "POST" && subPath === "/__notify_wakeup") {
+      const secret = this.env.NOTIFY_SIGNING_SECRET || "";
+      const hdr = request.headers.get("x-methings-internal-wakeup") || "";
+      if (!secret || !timingSafeEqualStr(hdr, secret)) {
+        return jsonResponse({ error: "forbidden" }, 403);
+      }
+      let wakeObj = {};
+      try {
+        wakeObj = JSON.parse(await request.text() || "{}");
+      } catch (_) {
+        return jsonResponse({ error: "invalid_json" }, 400);
+      }
+      const repo = String(wakeObj.repo || "").trim();
+      const issue = Number(wakeObj.issue || 0);
+      const sessionId = String(wakeObj.session_id || "").trim();
+      if (!repo || !Number.isInteger(issue) || issue <= 0) {
+        return jsonResponse({ error: "invalid_wakeup" }, 400);
+      }
+      const key = `${repo.toLowerCase()}#${issue}`;
+      const now = Date.now();
+      const prev = this.lastWakeups.get(key) || 0;
+      if (now - prev < 60_000) {
+        return jsonResponse({ ok: true, delivered: false, debounced: true }, 200);
+      }
+      const deviceWs = this.getDeviceSocket();
+      if (!deviceWs) {
+        return jsonResponse({ ok: true, delivered: false, offline: true }, 200);
+      }
+      this.lastWakeups.set(key, now);
+      try {
+        deviceWs.send(JSON.stringify({
+          type: "github_wakeup",
+          repo,
+          issue,
+          session_id: sessionId,
+        }));
+        return jsonResponse({ ok: true, delivered: true }, 200);
+      } catch (e) {
+        return jsonResponse({ ok: false, delivered: false, error: String(e?.message || e) }, 502);
+      }
     }
 
     // 2) Browser WebSocket multiplex (Hibernation API): GET /r/<sid>/client-ws
@@ -2059,5 +2164,179 @@ export class RelaySession extends DurableObject {
   async webSocketError(ws) {
     this.cleanupSocket(ws);
     try { ws.close(1011, "websocket_error"); } catch (_) {}
+  }
+}
+
+function bytesToBase64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(b64u) {
+  const pad = b64u.length % 4 === 0 ? "" : "=".repeat(4 - (b64u.length % 4));
+  const b64 = b64u.replace(/-/g, "+").replace(/_/g, "/") + pad;
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToHex(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function timingSafeEqualBytes(a, b) {
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array) || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  return timingSafeEqualBytes(enc.encode(String(a || "")), enc.encode(String(b || "")));
+}
+
+async function hmacSha256(secret, dataBytes) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, dataBytes);
+  return new Uint8Array(sig);
+}
+
+async function signNotifyToken(payloadObj, secret) {
+  const enc = new TextEncoder();
+  const payloadB64 = bytesToBase64Url(enc.encode(JSON.stringify(payloadObj)));
+  const sigInput = enc.encode(`mt1.${payloadB64}`);
+  const sigBytes = await hmacSha256(secret, sigInput);
+  return `mt1.${payloadB64}.${bytesToBase64Url(sigBytes)}`;
+}
+
+async function verifyNotifyToken(token, secret) {
+  if (typeof token !== "string") return null;
+  const parts = token.trim().split(".");
+  if (parts.length !== 3 || parts[0] !== "mt1") return null;
+  const [, payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+  try {
+    const enc = new TextEncoder();
+    const expectedSig = await hmacSha256(secret, enc.encode(`mt1.${payloadB64}`));
+    const actualSig = base64UrlToBytes(sigB64);
+    if (!timingSafeEqualBytes(expectedSig, actualSig)) return null;
+    const jsonText = new TextDecoder().decode(base64UrlToBytes(payloadB64));
+    const obj = JSON.parse(jsonText);
+    if (!obj || typeof obj !== "object") return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (typeof obj.exp !== "number" || obj.exp <= nowSec) return null;
+    if (typeof obj.t !== "string" || !obj.t || typeof obj.gh !== "string" || !obj.gh) return null;
+    return obj;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function handleGitHubWebhook(request, env) {
+  const webhookSecret = env.GITHUB_WEBHOOK_SECRET || "";
+  const signingSecret = env.NOTIFY_SIGNING_SECRET || "";
+  if (!webhookSecret || !signingSecret || !env.RELEASES_KV || !env.RELAY_DO) {
+    return jsonResponse({ error: "webhook_not_configured" }, 503);
+  }
+  const sigHeader = (request.headers.get("x-hub-signature-256") || "").trim();
+  if (!sigHeader.startsWith("sha256=")) {
+    return jsonResponse({ error: "missing_signature" }, 401);
+  }
+  const rawBuf = await request.arrayBuffer();
+  if (rawBuf.byteLength > 2 * 1024 * 1024) {
+    return jsonResponse({ error: "payload_too_large" }, 413);
+  }
+  const computedHex = bytesToHex(await hmacSha256(webhookSecret, new Uint8Array(rawBuf)));
+  if (!timingSafeEqualStr(`sha256=${computedHex}`, sigHeader.toLowerCase())) {
+    return jsonResponse({ error: "invalid_signature" }, 401);
+  }
+
+  const event = (request.headers.get("x-github-event") || "").trim().toLowerCase();
+  if (event === "ping") {
+    return jsonResponse({ ok: true, pong: true }, 200);
+  }
+  let payload;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(rawBuf));
+  } catch (_) {
+    return jsonResponse({ error: "invalid_json" }, 400);
+  }
+
+  const action = String(payload?.action || "").toLowerCase();
+  const isCommentCreated = event === "issue_comment" && action === "created";
+  const isIssueStateChange = event === "issues" && (action === "closed" || action === "reopened");
+  if (!isCommentCreated && !isIssueStateChange) {
+    return jsonResponse({ ok: true, ignored: "unsupported_event" }, 200);
+  }
+
+  const issue = payload?.issue;
+  const repo = String(payload?.repository?.full_name || "").trim();
+  const issueNum = Number(issue?.number || 0);
+  const issueBody = String(issue?.body || "");
+  if (!repo || !Number.isInteger(issueNum) || issueNum <= 0 || !issueBody) {
+    return jsonResponse({ ok: true, ignored: "missing_issue_fields" }, 200);
+  }
+
+  const match = issueBody.match(/<!--\s*methings-notify:\s*(mt1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\s*-->/);
+  if (!match) {
+    return jsonResponse({ ok: true, ignored: "no_notify_token" }, 200);
+  }
+  const tokenData = await verifyNotifyToken(match[1], signingSecret);
+  if (!tokenData) {
+    return jsonResponse({ ok: true, ignored: "invalid_or_expired_token" }, 200);
+  }
+
+  // Anti-replay check: issue author MUST match the GitHub user bound into the signed token
+  const issueAuthor = String(issue?.user?.login || "").trim().toLowerCase();
+  if (!issueAuthor || issueAuthor !== String(tokenData.gh).trim().toLowerCase()) {
+    return jsonResponse({ ok: true, ignored: "author_mismatch" }, 200);
+  }
+
+  // Skip waking the device when the user comments on their own issue
+  if (isCommentCreated) {
+    const commentAuthor = String(payload?.comment?.user?.login || "").trim().toLowerCase();
+    if (commentAuthor && commentAuthor === issueAuthor) {
+      return jsonResponse({ ok: true, ignored: "self_comment" }, 200);
+    }
+  }
+
+  const sid = await env.RELEASES_KV.get(`notify_topic:${tokenData.t}`);
+  if (!sid) {
+    return jsonResponse({ ok: true, ignored: "unknown_topic" }, 200);
+  }
+
+  try {
+    const id = env.RELAY_DO.idFromName(sid);
+    const stub = env.RELAY_DO.get(id);
+    const wakeRes = await stub.fetch(`https://relay.internal/r/${sid}/__notify_wakeup`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-methings-internal-wakeup": signingSecret,
+      },
+      body: JSON.stringify({
+        repo,
+        issue: issueNum,
+        session_id: String(tokenData.s || ""),
+      }),
+    });
+    const wakeJson = await wakeRes.json().catch(() => ({ ok: wakeRes.ok }));
+    return jsonResponse({ ok: true, wakeup: wakeJson }, 200);
+  } catch (e) {
+    return jsonResponse({ ok: false, error: String(e?.message || e) }, 502);
   }
 }

@@ -592,6 +592,49 @@ class ToolRegistry(
             ),
             listOf("card"),
         ),
+        tool(
+            "github_issue_footer",
+            "Generate the safe public markdown footer (methings-origin + optional HMAC-signed mt1 notification token) to append to a GitHub Issue body before running `gh issue create`. Never contains relay SIDs, E2EE keys, or access tokens.",
+            obj(
+                "session_id" to prop("string", "Optional chat session_id to route updates back to (defaults to current active session)."),
+                "sign_notify" to prop("boolean", "Request a signed mt1 push-wakeup token from the relay if available (default true)."),
+            ),
+        ),
+        tool(
+            "github_issue_track",
+            "Register a GitHub Issue for hybrid tracking (offline-safe ETag polling on startup/3h + online signal-only push wakeup). New comments or state changes arrive as read-only notification cards in the originating chat session.",
+            obj(
+                "repo" to prop("string", "Repository 'owner/repo' (defaults to configured default_repo, e.g. 'espresso3389/methings')."),
+                "number" to prop("integer", "Issue number (e.g. 42)."),
+                "title" to prop("string", "Optional issue title."),
+                "url" to prop("string", "Optional issue HTML URL."),
+                "session_id" to prop("string", "Optional originating chat session_id (defaults to current active session)."),
+                "newly_created" to prop("boolean", "True when tracking a brand-new issue you just filed so the very first comment alerts immediately (default true)."),
+            ),
+            listOf("number"),
+        ),
+        tool(
+            "github_issue_untrack",
+            "Stop tracking a GitHub Issue for updates.",
+            obj(
+                "repo" to prop("string", "Repository 'owner/repo' (defaults to configured default_repo)."),
+                "number" to prop("integer", "Issue number."),
+            ),
+            listOf("number"),
+        ),
+        tool(
+            "github_issue_list",
+            "List all currently tracked GitHub Issues on this device.",
+            obj(),
+        ),
+        tool(
+            "github_issue_check",
+            "Immediately check tracked GitHub Issues (or a specific repo/number) for new comments or state changes using conditional ETag requests.",
+            obj(
+                "repo" to prop("string", "Optional 'owner/repo' filter."),
+                "number" to prop("integer", "Optional issue number filter."),
+            ),
+        ),
         // --- Interactive Fullscreen HTML Apps (Robot Face, Dashboards, Demos) ---
         tool(
             "ui_app_create",
@@ -1681,6 +1724,7 @@ class ToolRegistry(
                 "program_list", "program_save", "program_run", "program_stop", "program_delete",
                 "session_list", "session_read", "session_create", "session_rename", "session_delete",
                 "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card",
+                "github_issue_footer", "github_issue_track", "github_issue_untrack", "github_issue_list", "github_issue_check",
                 "ui_app_create", "ui_app_show", "ui_app_hide", "ui_app_list", "ui_app_delete" -> {
                     val handler = appActionHandler
                         ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"app action handler unavailable"}""", isError = true)

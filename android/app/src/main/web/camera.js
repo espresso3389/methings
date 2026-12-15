@@ -307,6 +307,17 @@
     return null;
   }
 
+  function parseGitHubNotify(e) {
+    if (!e || e.role !== 'TOOL' || !e.text) return null;
+    const m = String(e.text).match(/\[\[GITHUB_NOTIFY:(\{[^\n]+\})\]\]/);
+    if (!m) return null;
+    try {
+      const j = JSON.parse(m[1]);
+      if (j && j.repo && j.number) return j;
+    } catch (_) {}
+    return null;
+  }
+
   function getActionBadgeMeta(target, st) {
     const p = st?.permissions || {};
     const r = st?.remote || {};

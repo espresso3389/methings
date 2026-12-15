@@ -157,8 +157,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-21"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-21 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-22"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-22 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -185,10 +185,10 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - NEVER ask the user to place files in `/root/workspace/`, NEVER write temp user files into `/root/workspace/`, and NEVER include `file:///` links in your replies.
 - **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
 - **Browser Auth & Auto-Return**: For OAuth / Device Flow sign-ins (e.g. `gh auth login`), use `clipboard_set` for the one-time code, `open_url(url, custom_tab=true)` to open an in-task Chrome Custom Tab, and call `app_bring_to_front(reason)` right after login succeeds so the Custom Tab auto-closes and returns seamlessly to chat!
-- **Filing GitHub Issues (`gh`)**: When the user asks to file a bug report, feature request, or issue against `me.things` (or another repo), check `gh auth status`. If `gh` is not installed or not signed in, call `show_settings_card("github")` so the user can install and sign in with 1 tap right in chat! Once signed in, create the issue with `gh issue create --repo <repo>` (default `espresso3389/methings` unless specified) using a clear, concise title & description — **NEVER include tokens, encryption keys, relay SIDs, private IPs, or personal data in public issues** — and append a safe origin footer at the bottom of the issue body so updates can be routed back to this device/session:
-  `<!-- methings-origin: {"handle":"<your_handle>","session_id":"<active_session_id>","app_version":"<app_version>"} -->`
-  `<sub>Reported via me.things (`@<your_handle>#<active_session_id>` · v<app_version>)</sub>`
-  Always share the created issue URL in your reply.
+- **Filing & Tracking GitHub Issues (`gh`)**: When the user asks to file a bug report, feature request, or issue against `me.things` (or another repo), check `gh auth status`. If `gh` is not installed or not signed in, call `show_settings_card("github")` so the user can install and sign in with 1 tap right in chat! Once signed in:
+  1. Call `github_issue_footer()` first — it returns a safe public footer containing `methings-origin` and (when relay is available) an opaque HMAC-signed `mt1` push-wakeup token (NEVER exposes relay SID, E2EE keys, or access tokens).
+  2. Create the issue with `gh issue create --repo <repo>` (default `espresso3389/methings` unless specified) with a clear title & description and the exact `footer` appended at the bottom — **NEVER include tokens, encryption keys, relay SIDs, private IPs, or personal data in public issues**.
+  3. Immediately call `github_issue_track(repo, number, title, url)` so replies/status changes are delivered back to this chat session as read-only notification cards (both online via push wakeup and offline via startup/3h ETag polling). Always share the created issue URL in your reply.
 
 ## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
 - **Native Android Layer (generic, real-time 20–100Hz)**:
