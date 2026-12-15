@@ -7,6 +7,91 @@
     return Math.floor(ms / 60000) + ' min ' + Math.floor((ms % 60000) / 1000) + ' s';
   }
 
+  const ogpCache = new Map();
+  const ogpInFlight = new Map();
+
+  function renderOgpCardHtml(ogp, fallbackUrl) {
+    if (!ogp || !ogp.ok || !ogp.title) return '';
+    const href = ogp.url || fallbackUrl;
+    const site = ogp.site_name || ogp.host || '';
+    const desc = ogp.description || '';
+    const img = ogp.image || '';
+    const globeSvg = '<svg class="ogp-site-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+    return `
+      <a class="ogp-card" href="${esc(href)}" data-ogp-url="${esc(href)}" target="_blank" rel="noopener noreferrer">
+        <div class="ogp-body">
+          ${site ? `<div class="ogp-site">${globeSvg}<span>${esc(site)}</span></div>` : ''}
+          <div class="ogp-title">${esc(ogp.title)}</div>
+          ${desc ? `<div class="ogp-desc">${esc(desc)}</div>` : ''}
+        </div>
+        ${img ? `<img class="ogp-thumb" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ''}
+      </a>
+    `;
+  }
+
+  function renderOgpListHtml(urls) {
+    if (!Array.isArray(urls) || !urls.length) return '';
+    const initial = urls.map((u) => renderOgpCardHtml(ogpCache.get(u), u)).filter(Boolean).join('');
+    return `<div class="ogp-list${initial ? ' has-cards' : ''}" data-ogp-urls="${esc(JSON.stringify(urls))}">${initial}</div>`;
+  }
+
+  function bindChatExternalLinks(root) {
+    if (!root) return;
+    root.querySelectorAll('a.chat-link[href], a.ogp-card[href]').forEach((a) => {
+      if (a.dataset.linkBound) return;
+      a.dataset.linkBound = '1';
+      a.addEventListener('click', (ev) => {
+        const href = a.getAttribute('href');
+        if (!href) return;
+        const b = bridge();
+        if (b && typeof b.openUrl === 'function') {
+          ev.preventDefault();
+          b.openUrl(href);
+        }
+      });
+    });
+  }
+
+  function hydrateOgpCards(root) {
+    if (!root) return;
+    const lists = Array.from(root.querySelectorAll('.ogp-list[data-ogp-urls]'));
+    if (!lists.length) return;
+    const missing = new Set();
+    for (const el of lists) {
+      let urls = [];
+      try { urls = JSON.parse(el.dataset.ogpUrls || '[]'); } catch (_) {}
+      for (const u of urls) {
+        if (!ogpCache.has(u) && !ogpInFlight.has(u)) missing.add(u);
+      }
+    }
+    const refreshContainers = () => {
+      for (const el of root.querySelectorAll('.ogp-list[data-ogp-urls]')) {
+        let urls = [];
+        try { urls = JSON.parse(el.dataset.ogpUrls || '[]'); } catch (_) {}
+        const html = urls.map((u) => renderOgpCardHtml(ogpCache.get(u), u)).filter(Boolean).join('');
+        if (el.innerHTML !== html) {
+          el.innerHTML = html;
+          el.classList.toggle('has-cards', !!html);
+          bindChatExternalLinks(el);
+        }
+      }
+    };
+    for (const u of missing) {
+      const p = api(`/ui/ogp?url=${encodeURIComponent(u)}`)
+        .then((res) => {
+          ogpCache.set(u, res && typeof res === 'object' ? res : { ok: false, url: u });
+        })
+        .catch(() => {
+          ogpCache.set(u, { ok: false, url: u });
+        })
+        .finally(() => {
+          ogpInFlight.delete(u);
+          if (root.isConnected) refreshContainers();
+        });
+      ogpInFlight.set(u, p);
+    }
+  }
+
   function renderChatEntries(entries) {
     const isRemoteChat = !!activeRemotePeer;
     const peerKey = isRemoteChat ? `peer:${activeRemotePeer.id}` : 'local';
@@ -301,9 +386,9 @@
             ${gn.title ? `<div class="gh-notify-issue-title">${esc(gn.title)}</div>` : ''}
             ${summaryParts.length ? `<div class="gh-notify-meta">${esc(summaryParts.join(' · '))}</div>` : ''}
             ${gn.latest_body_excerpt ? `<div class="gh-notify-excerpt">${esc(gn.latest_body_excerpt)}</div>` : ''}
-            <div class="gh-notify-readonly">${esc(tr('gh_notify_readonly'))}</div>
+            <div class="gh-notify-readonly">${esc(gn.auto_reacted ? tr('gh_notify_auto_reacted') : tr('gh_notify_readonly'))}</div>
             <div class="gh-notify-actions">
-              <button type="button" class="btn outline" data-gh-ask="${esc(askPrompt)}">${esc(tr('gh_notify_ask_ai'))}</button>
+              ${gn.auto_reacted ? '' : `<button type="button" class="btn outline" data-gh-ask="${esc(askPrompt)}">${esc(tr('gh_notify_ask_ai'))}</button>`}
               <button type="button" class="btn cyan" data-gh-open="${esc(openUrl)}">${esc(tr('gh_notify_open'))}</button>
             </div>
           </div>
@@ -418,11 +503,12 @@
         const { clean, cards } = splitMediaMarkers(rawUserTxt);
         const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
         const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
+        const ogpHtml = clean && typeof extractPreviewUrls === 'function' ? renderOgpListHtml(extractPreviewUrls(clean)) : '';
         const isExt = e.sender && e.sender !== '@user';
         if (isExt) {
-          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${summonChipsHtml}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
+          return `<div class="msg-row assistant"><span class="sender-tag ext">${esc(e.sender)}</span>${attachFlow}${summonChipsHtml}${clean ? `<div class="bubble-ext md">${renderMd(clean)}</div>` : ''}${ogpHtml}${entryMeta(e, false, entryIdx)}</div>`;
         }
-        return `<div class="msg-row user">${attachFlow}${summonChipsHtml}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${entryMeta(e, false, entryIdx)}</div>`;
+        return `<div class="msg-row user">${attachFlow}${summonChipsHtml}${clean ? `<div class="bubble-user md">${renderMd(clean)}</div>` : ''}${ogpHtml}${entryMeta(e, false, entryIdx)}</div>`;
       }
       if (e.role === 'ASSISTANT') {
         const tag = e.sender ? `<span class="sender-tag ai">${esc(e.sender)}</span>` : '';
@@ -432,7 +518,8 @@
         const mediaHtml = cards.map(renderMediaAttachmentCard).join('');
         const attachFlow = (imgHtml || mediaHtml) ? `<div class="card-flow">${imgHtml}${mediaHtml}</div>` : '';
         const bodyHtml = clean ? `<div class="bubble-assistant md">${renderMd(clean)}</div>` : '';
-        return `<div class="msg-row assistant">${tag}${attachFlow}${bodyHtml}${entryMeta(e, false, entryIdx)}</div>`;
+        const ogpHtml = clean && typeof extractPreviewUrls === 'function' ? renderOgpListHtml(extractPreviewUrls(clean)) : '';
+        return `<div class="msg-row assistant">${tag}${attachFlow}${bodyHtml}${ogpHtml}${entryMeta(e, false, entryIdx)}</div>`;
       }
       if (e.role === 'ERROR') {
         return `<div class="msg-row error"><div class="bubble-error">${e.title ? `<strong>${esc(e.title)}</strong>\n` : ''}${esc(e.text)}
@@ -642,6 +729,8 @@
         bindSettingsContainer(cardEl, uiState);
       });
     }
+    bindChatExternalLinks(list);
+    hydrateOgpCards(list);
     renderMermaidCards(list);
     if (nearBottom) {
       list.scrollTop = list.scrollHeight;

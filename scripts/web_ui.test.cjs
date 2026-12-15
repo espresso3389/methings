@@ -2247,6 +2247,10 @@ test('GitHub read-only notification card defends against prompt injection and Se
         if (url === '/ui/github/issues/check') {
           return { ok: true, json: async () => ({ ok: true, count: 0, notifications: [], tracked_issues: state.termux.github.tracked_issues }) };
         }
+        if (url === '/ui/github/auto_react') {
+          state.termux.github.auto_react_owner = !!body.enabled;
+          return { ok: true, json: async () => ({ ok: true, auto_react_owner: state.termux.github.auto_react_owner }) };
+        }
         if (url === '/ui/github/issues/untrack') {
           state.termux.github.tracked_issues = state.termux.github.tracked_issues.filter(
             (x) => !(x.repo === body.repo && x.number === body.number)
@@ -2281,10 +2285,17 @@ test('GitHub read-only notification card defends against prompt injection and Se
   assert.match(doc.getElementById('chatInput').value, /espresso3389\/methings#42/);
   assert.ok(!calls.some((c) => c.url === '/prompt'), 'Ask AI button should pre-fill composer for human confirmation');
 
-  // 4. Settings -> GitHub card lists tracked issues, supports Check Now & Untrack
+  // 4. Settings -> GitHub card lists tracked issues, supports auto-react toggle (default OFF), Check Now & Untrack
   doc.querySelector('[data-drawer-tab="settings"]').click();
   await tick();
   assert.match(doc.getElementById('settingsContent').textContent, /espresso3389\/methings#42/);
+  const arToggle = doc.getElementById('btnGhAutoReactToggle');
+  assert.equal(arToggle?.getAttribute('aria-checked'), 'false');
+  arToggle.click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/github/auto_react' && c.body?.enabled === true));
+  assert.equal(doc.getElementById('btnGhAutoReactToggle')?.getAttribute('aria-checked'), 'true');
   doc.getElementById('btnGhCheckIssues').click();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/github/issues/check'));
@@ -2294,4 +2305,174 @@ test('GitHub read-only notification card defends against prompt injection and Se
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/github/issues/untrack' && c.body?.number === 42));
   assert.equal(doc.querySelector('[data-gh-untrack-repo="espresso3389/methings"]'), null);
+});
+
+test('E2EE remote mode live-updates inline chat GitHub card when uiState changes without entries_rev change', async t => {
+  let entriesFetchCount = 0;
+  let nextTickFn = null;
+  const state = {
+    status: { active_session_id: 'remgh1', running: false, entries_rev: 'rev-1', app_version: '2.0.0-alpha263' },
+    permissions: {},
+    termux: {
+      stage: 'READY',
+      linux_ready: true,
+      selected_cli: 'agy',
+      authenticated_clis: ['agy'],
+      selected_models: {},
+      model_refresh: {},
+      github: {
+        installed: true,
+        version: '2.107.0',
+        authenticated: false,
+        username: '',
+        installing: false,
+        authenticating: true,
+        device_code: null,
+        auth_url: null,
+        status_text: 'GitHub ワンタイムコードを発行中...',
+        tracked_issues: [],
+      },
+    },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.__mtE2eeRemote = true;
+      Object.defineProperty(w.document, 'hidden', { value: false, configurable: true });
+      w.setTimeout = (fn, ms) => {
+        if (ms === 1500 || ms === 4000) { nextTickFn = fn; return 1; }
+        return setTimeout(fn, ms);
+      };
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async (url) => {
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'remgh1', title: 'GH', active: true }] }) };
+        if (url.startsWith('/entries?')) {
+          entriesFetchCount++;
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'remgh1',
+              entries: [
+                {
+                  id: 1,
+                  role: 'TOOL',
+                  title: '⚡ show_settings_card',
+                  text: JSON.stringify({ ok: true, settings_card: true, card: 'github', reason: 'Sign in' }),
+                  created_at_ms: Date.now(),
+                },
+              ],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+
+  assert.equal(entriesFetchCount, 1);
+  assert.match(doc.querySelector('[data-inline-card="github"]').textContent, /発行中/);
+
+  // Device emits one-time code; entries_rev stays rev-1!
+  state.termux.github.device_code = 'WXYZ-9876';
+  state.termux.github.auth_url = 'https://github.com/login/device';
+  await nextTickFn();
+  await tick();
+  assert.equal(entriesFetchCount, 1, 'must NOT re-fetch /entries when entries_rev is unchanged');
+  assert.equal(doc.querySelector('[data-inline-card="github"] [data-sc="ghDeviceCodeText"]')?.textContent, 'WXYZ-9876');
+
+  // Sign-in completes; entries_rev still rev-1!
+  state.termux.github.authenticating = false;
+  state.termux.github.authenticated = true;
+  state.termux.github.username = 'espresso3389';
+  state.termux.github.device_code = null;
+  await nextTickFn();
+  await tick();
+  assert.equal(entriesFetchCount, 1);
+  assert.match(doc.querySelector('[data-inline-card="github"]').textContent, /@espresso3389/);
+});
+
+test('chat auto-links bare URLs outside code spans/blocks, opens via bridge.openUrl, and renders OGP cards', async t => {
+  const ogpCalls = [];
+  const openedUrls = [];
+  const state = {
+    status: { active_session_id: 'lnk1', running: false, app_version: '2.0.0-alpha263' },
+    permissions: {},
+    termux: { stage: 'READY', linux_ready: true, selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, model_refresh: {} },
+  };
+  const entries = [
+    {
+      id: 1,
+      role: 'ASSISTANT',
+      text: [
+        'Issueを作成しました: https://github.com/espresso3389/methings/issues/42。',
+        'コード内はリンクにしない: `https://code.example.com/inline`',
+        '```bash',
+        'curl https://code.example.com/block',
+        '```',
+        'プライベートリレーはOGP取得しない: https://methings.org/r/0469ec9bed479fd0/#k=secret',
+      ].join('\n'),
+      created_at_ms: Date.now(),
+    },
+  ];
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => 1;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.MethingsBridge = { openUrl(u) { openedUrls.push(u); } };
+      w.fetch = async (url) => {
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'lnk1', title: 'Links', active: true }] }) };
+        if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'lnk1', entries }) };
+        if (url.startsWith('/ui/ogp?url=')) {
+          const target = decodeURIComponent(url.slice('/ui/ogp?url='.length));
+          ogpCalls.push(target);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              url: target,
+              title: 'Test Issue #42 · espresso3389/methings',
+              description: 'Hybrid GitHub issue tracking test',
+              site_name: 'GitHub',
+              host: 'github.com',
+              image: 'https://opengraph.githubassets.com/test/42',
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+
+  // 1. Bare URL outside code becomes clickable link (without trailing Japanese period)
+  const links = Array.from(doc.querySelectorAll('.bubble-assistant a.chat-link'));
+  const hrefs = links.map((a) => a.getAttribute('href'));
+  assert.ok(hrefs.includes('https://github.com/espresso3389/methings/issues/42'), `expected auto-linked issue URL in ${JSON.stringify(hrefs)}`);
+  assert.ok(!hrefs.some((h) => h.includes('code.example.com')), 'URLs inside inline code or fenced blocks must NOT be linkified');
+  assert.equal(doc.querySelector('.bubble-assistant code')?.textContent, 'https://code.example.com/inline');
+
+  // 2. Clicking link routes through MethingsBridge.openUrl (Chrome Custom Tabs)
+  const issueLink = links.find((a) => a.getAttribute('href') === 'https://github.com/espresso3389/methings/issues/42');
+  issueLink.click();
+  assert.deepEqual(openedUrls, ['https://github.com/espresso3389/methings/issues/42']);
+
+  // 3. OGP fetched ONLY for public non-code, non-relay URL and renders sleek card
+  assert.deepEqual(ogpCalls, ['https://github.com/espresso3389/methings/issues/42']);
+  const ogpCard = doc.querySelector('.ogp-card');
+  assert.ok(ogpCard, 'expected OGP preview card');
+  assert.match(ogpCard.querySelector('.ogp-title').textContent, /Test Issue #42/);
+  assert.equal(ogpCard.querySelector('.ogp-thumb')?.getAttribute('referrerpolicy'), 'no-referrer');
+  ogpCard.click();
+  assert.equal(openedUrls.length, 2);
 });

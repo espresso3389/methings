@@ -1730,9 +1730,11 @@ class AgentRunner(
     }
 
     /**
-     * Appends an inert, read-only GitHub issue update notification card to the originating
-     * chat session. NEVER invokes the AI agent or mutates LLM conversation history automatically
-     * (prompt-injection defense: external GitHub comments require an explicit user click).
+     * Delivers a GitHub issue update notification card to the originating chat session.
+     * - For untrusted external commenters (`autoReacted == false`), stays strictly READ-ONLY
+     *   (never auto-invokes the AI agent; requires an explicit human click).
+     * - For trusted user/owner comments or state changes (`autoReacted == true`), automatically
+     *   wakes the originating session's AI agent so it reads, understands, and responds!
      */
     fun appendGitHubNotificationCard(ev: GitHubNotificationPayload) {
         val entry = ChatEntry(
@@ -1740,24 +1742,84 @@ class AgentRunner(
             title = "GitHub ${ev.repo}#${ev.number}",
             text = "[[GITHUB_NOTIFY:${ev.toJson()}]]",
         )
+        var targetIsActive = false
+        var targetExists = false
+        val targetId = ev.sessionId.trim()
         synchronized(this) {
-            val targetId = ev.sessionId.trim()
             if (targetId.isBlank() || targetId == _activeSessionId.value) {
+                targetIsActive = true
+                targetExists = true
                 appendEntry(entry)
                 persistActiveSession()
-                return
-            }
-            val existing = sessionStore.loadSession(targetId)
-            if (existing != null) {
-                val updated = existing.copy(
-                    entries = existing.entries + entry,
-                    updatedAtMs = System.currentTimeMillis(),
-                )
-                sessionStore.saveSession(updated)
-                refreshSessionList()
             } else {
-                appendEntry(entry)
-                persistActiveSession()
+                val existing = sessionStore.loadSession(targetId)
+                if (existing != null) {
+                    targetExists = true
+                    val updated = existing.copy(
+                        entries = existing.entries + entry,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                    sessionStore.saveSession(updated)
+                    refreshSessionList()
+                } else {
+                    targetIsActive = true
+                    targetExists = true
+                    appendEntry(entry)
+                    persistActiveSession()
+                }
+            }
+        }
+
+        if (!ev.autoReacted || !targetExists) return
+
+        val summaryLine = when {
+            ev.newCommentCount > 0 && ev.stateChanged ->
+                "@${ev.latestAuthor} (${ev.latestAuthorTrust}) から新規コメント (+${ev.newCommentCount}件) および Issue 状態変更 (${ev.state.uppercase()})"
+            ev.newCommentCount > 0 ->
+                "@${ev.latestAuthor} (${ev.latestAuthorTrust}) から新規コメント (+${ev.newCommentCount}件)"
+            else ->
+                "Issue の状態が ${ev.state.uppercase()} に変更されました"
+        }
+        val bodySection = ev.latestBodyFull.ifBlank { ev.latestBodyExcerpt }.trim()
+        val reactPrompt = buildString {
+            appendLine("[GitHub Issue 更新通知] ${ev.repo}#${ev.number} (${ev.title})")
+            appendLine("URL: ${ev.latestCommentUrl}")
+            appendLine("更新内容: $summaryLine")
+            if (bodySection.isNotEmpty()) {
+                appendLine()
+                appendLine("コメント本文:")
+                appendLine(bodySection)
+            }
+            appendLine()
+            appendLine("[安全制約: 読み取り・報告・提案モード]")
+            append("この自動反応ターンでは、内容の要約・状況確認（読み取り専用ツールのみ）・対応案の提案までをこのチャットに報告してください。")
+            append("ファイルの変更・破壊的/変更を伴うコマンド実行・ハードウェア/ロボット操作・GitHub への返信やクローズ等の外部アクションは実行せず、必ずユーザーの明示的な承認を待ってください。")
+            append("（※ユーザー承認後に GitHub へ返信コメントを投稿する場合は、無限ループ防止のため `github_issue_footer()` の出力を末尾に付与してください）")
+        }
+
+        if (targetIsActive) {
+            scope.launch(Dispatchers.IO) {
+                // Wait briefly if another turn is finishing so we don't collide
+                var waits = 0
+                while (_isRunning.value && waits < 30) {
+                    kotlinx.coroutines.delay(1000L)
+                    waits++
+                }
+                if (!_isRunning.value) {
+                    sendUserMessage(prompt = reactPrompt, sender = "@github")
+                }
+            }
+        } else {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    runIsolatedTurn(
+                        prompt = reactPrompt,
+                        sender = "@github",
+                        targetSessionId = targetId,
+                        writeMode = "append",
+                        timeoutMs = 120_000L,
+                    )
+                }
             }
         }
     }

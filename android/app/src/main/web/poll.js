@@ -68,6 +68,8 @@
   let pollInFlight = false;
   let pollConsecutiveErrors = 0;
   let lastFetchedEntriesRev = null;
+  let lastCachedLocalEntries = null;
+  let lastCachedLocalSessionId = '';
   let remotePollTimer = null;
 
   async function pollOnce() {
@@ -80,7 +82,9 @@
         st = await api('/ui/state');
         if (!isViewingPeer) {
           const rev = st?.status?.entries_rev || '';
-          const needEntries = activeTab === 'agent' && (!rev || rev !== lastFetchedEntriesRev || lastEntriesSig === null);
+          const curSid = st?.status?.active_session_id || '';
+          const haveCached = !!(lastCachedLocalEntries && lastCachedLocalSessionId === curSid);
+          const needEntries = activeTab === 'agent' && (!rev || rev !== lastFetchedEntriesRev || !haveCached);
           ent = needEntries ? await api('/entries?last=120') : null;
           if (ent && rev) lastFetchedEntriesRev = rev;
         }
@@ -373,7 +377,12 @@
           }
         }
       } else if (ent && (!ent.session_id || ent.session_id === st.status.active_session_id)) {
-        renderChatEntries(ent.entries || []);
+        lastCachedLocalEntries = ent.entries || [];
+        lastCachedLocalSessionId = st.status.active_session_id || '';
+        renderChatEntries(lastCachedLocalEntries);
+      } else if (!ent && activeTab === 'agent' && lastCachedLocalEntries && lastCachedLocalSessionId === (st.status.active_session_id || '')) {
+        // Re-evaluate inline settings cards / action badges when uiState changes even if entries_rev is unchanged.
+        renderChatEntries(lastCachedLocalEntries);
       }
       if (activeTab === 'settings' || (mapOpen && activeWsTab === 'settings')) renderSettings(st, false);
       if (activeTab === 'programs' || (mapOpen && activeWsTab === 'programs')) loadPrograms(false);
@@ -392,7 +401,7 @@
     const st = uiState?.status;
     const termux = uiState?.termux;
     const refreshing = termux?.model_refresh && Object.values(termux.model_refresh).some((v) => String(v || '').endsWith(':pending'));
-    const active = !!(st?.running || remotePeerState?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || refreshing);
+    const active = !!(st?.running || remotePeerState?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || termux?.github?.installing || termux?.github?.authenticating || refreshing);
     return active ? 1500 : 4000;
   }
 

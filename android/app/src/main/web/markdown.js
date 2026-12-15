@@ -68,6 +68,77 @@
     }).join('');
   }
 
+  function trimEscapedUrl(raw) {
+    let url = String(raw || '');
+    let trailing = '';
+    while (url.length > 0) {
+      const last = url[url.length - 1];
+      if (last === ';') {
+        if (/&(?:amp|lt|gt|quot|#39|#x27);$/i.test(url)) break;
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+      } else if ('.,:!?'.includes(last)) {
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+      } else if (last === ')' || last === ']' || last === '}') {
+        const open = last === ')' ? '(' : (last === ']' ? '[' : '{');
+        const opens = (url.match(new RegExp('\\' + open, 'g')) || []).length;
+        const closes = (url.match(new RegExp('\\' + last, 'g')) || []).length;
+        if (closes > opens) {
+          trailing = last + trailing;
+          url = url.slice(0, -1);
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    return { url, trailing };
+  }
+
+  function isPreviewablePublicUrl(raw) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      const h = (u.hostname || '').toLowerCase();
+      if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return false;
+      if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h)) return false;
+      if (h === '::1' || h === '[::1]') return false;
+      if ((h === 'methings.org' || h === 'www.methings.org') && (u.pathname.startsWith('/r/') || u.pathname === '/m/pair' || u.pathname.startsWith('/m/pair/'))) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function extractPreviewUrls(raw, maxCount = 3) {
+    let s = String(raw || '');
+    if (!s || !/https?:\/\//i.test(s)) return [];
+    // Strip fenced code blocks and inline code spans so URLs inside code never render OGP cards
+    s = s.replace(/(?:```|''')([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)(?:```|''')/g, ' ');
+    s = s.replace(/`[^`]+`/g, ' ');
+    const found = [];
+    const seen = new Set();
+    const add = (candidate) => {
+      if (found.length >= maxCount) return;
+      const { url } = trimEscapedUrl(candidate);
+      if (!url || seen.has(url)) return;
+      if (!isPreviewablePublicUrl(url)) return;
+      seen.add(url);
+      found.push(url);
+    };
+    const rx = /https?:\/\/[^\s<>"'\u0000\u3000-\u303F\uFF00-\uFFEF]+/gi;
+    let m;
+    while ((m = rx.exec(s)) !== null) {
+      add(m[0]);
+      if (found.length >= maxCount) break;
+    }
+    return found;
+  }
+
   /* Simple, clean Markdown renderer */
   function renderMd(raw) {
     let text = String(raw || '');
@@ -98,6 +169,16 @@
     };
     const inline = (s) => {
       const codeSpans = [];
+      const linkSpans = [];
+      const pushLink = (href, label) => {
+        const idx = linkSpans.length;
+        linkSpans.push(`<a class="chat-link" href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        return `\u0000LK${idx}\u0000`;
+      };
+      const formatEmphasis = (v) => v
+        .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>');
       let out = esc(s).replace(/`([^`]+)`/g, (_, code) => {
         const idx = codeSpans.length;
         codeSpans.push(`<code>${code}</code>`);
@@ -105,10 +186,17 @@
       });
       out = out
         .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
-        .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, href) => pushLink(href, formatEmphasis(label)))
+        .replace(/&lt;(https?:\/\/[^\s<>]+)&gt;/g, (_, href) => {
+          const { url, trailing } = trimEscapedUrl(href);
+          return url ? pushLink(url, url) + trailing : `&lt;${href}&gt;`;
+        })
+        .replace(/https?:\/\/[^\s<>"'\u0000\u3000-\u303F\uFF00-\uFFEF]+/g, (rawUrl) => {
+          const { url, trailing } = trimEscapedUrl(rawUrl);
+          return url ? pushLink(url, url) + trailing : rawUrl;
+        });
+      out = formatEmphasis(out)
+        .replace(/\u0000LK(\d+)\u0000/g, (_, i) => linkSpans[Number(i)])
         .replace(/\u0000IC(\d+)\u0000/g, (_, i) => codeSpans[Number(i)]);
       return out;
     };

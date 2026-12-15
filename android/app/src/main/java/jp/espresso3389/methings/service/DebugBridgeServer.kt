@@ -2181,7 +2181,7 @@ class DebugBridgeServer(
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val repo = req.optString("repo", "").trim()
                     val num = req.optInt("number", 0)
-                    val notes = app.githubIssueWatcher.checkNow(repoFilter = repo, numberFilter = num)
+                    val notes = app.githubIssueWatcher.checkNow(repoFilter = repo, numberFilter = num, bypassEtag = true)
                     val arr = JSONArray().apply { notes.forEach { put(it.toJson()) } }
                     200 to JSONObject()
                         .put("ok", true)
@@ -2189,6 +2189,13 @@ class DebugBridgeServer(
                         .put("notifications", arr)
                         .put("tracked_issues", app.githubIssueWatcher.toPublicJsonArray())
                         .toString()
+                }
+
+                method == "POST" && path == "/ui/github/auto_react" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val enabled = req.optBoolean("enabled", false)
+                    app.termuxBootstrap.setGitHubAutoReactOwner(enabled)
+                    200 to JSONObject().put("ok", true).put("auto_react_owner", enabled).toString()
                 }
 
                 method == "POST" && path == "/ui/github/issues/track" -> {
@@ -2226,6 +2233,16 @@ class DebugBridgeServer(
                         .put("removed", removed)
                         .put("tracked_issues", app.githubIssueWatcher.toPublicJsonArray())
                         .toString()
+                }
+
+                method == "GET" && path == "/ui/ogp" -> {
+                    val targetUrl = query["url"]?.trim().orEmpty()
+                    if (targetUrl.isEmpty()) {
+                        400 to JSONObject().put("ok", false).put("error", "missing_url").toString()
+                    } else {
+                        val preview = app.ogpPreviewFetcher.fetch(targetUrl)
+                        200 to preview.toJson().toString()
+                    }
                 }
 
                 method == "POST" && path == "/ui/termux/install_base" -> {
@@ -2594,6 +2611,7 @@ class DebugBridgeServer(
                 put("git_name", g.gitName)
                 put("git_email", g.gitEmail)
                 put("default_repo", g.defaultRepo)
+                put("auto_react_owner", g.autoReactOwner)
                 put("installing", g.installing)
                 put("authenticating", g.authenticating)
                 put("device_code", g.deviceCode ?: JSONObject.NULL)

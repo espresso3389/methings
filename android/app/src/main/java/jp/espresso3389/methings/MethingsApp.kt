@@ -9,6 +9,7 @@ import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.GitHubIssueWatcher
+import jp.espresso3389.methings.device.OgpPreviewFetcher
 import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
@@ -54,6 +55,8 @@ class MethingsApp : Application() {
     lateinit var triggerEngine: TriggerEngine
         private set
     lateinit var githubIssueWatcher: GitHubIssueWatcher
+        private set
+    lateinit var ogpPreviewFetcher: OgpPreviewFetcher
         private set
 
     override fun onCreate() {
@@ -112,6 +115,8 @@ class MethingsApp : Application() {
         githubIssueWatcher = GitHubIssueWatcher(
             context = this,
             myGitHubUsernameProvider = { termuxBootstrap.status.value.github.username },
+            localHandleProvider = { peerMeshController.getLocalHandle() },
+            autoReactEnabledProvider = { termuxBootstrap.status.value.github.autoReactOwner },
             onNotification = { ev -> agentRunner.appendGitHubNotificationCard(ev) },
         ).also { watcher ->
             remoteRelayController.onGitHubWakeup = { repo, issueNum ->
@@ -119,5 +124,6 @@ class MethingsApp : Application() {
             }
             watcher.startPeriodicPolling()
         }
+        ogpPreviewFetcher = OgpPreviewFetcher()
     }
 }

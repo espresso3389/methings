@@ -1979,7 +1979,7 @@ export class RelaySession extends DurableObject {
       const key = `${repo.toLowerCase()}#${issue}`;
       const now = Date.now();
       const prev = this.lastWakeups.get(key) || 0;
-      if (now - prev < 60_000) {
+      if (now - prev < 10_000) {
         return jsonResponse({ ok: true, delivered: false, debounced: true }, 200);
       }
       const deviceWs = this.getDeviceSocket();
@@ -2306,13 +2306,9 @@ async function handleGitHubWebhook(request, env) {
     return jsonResponse({ ok: true, ignored: "author_mismatch" }, 200);
   }
 
-  // Skip waking the device when the user comments on their own issue
-  if (isCommentCreated) {
-    const commentAuthor = String(payload?.comment?.user?.login || "").trim().toLowerCase();
-    if (commentAuthor && commentAuthor === issueAuthor) {
-      return jsonResponse({ ok: true, ignored: "self_comment" }, 200);
-    }
-  }
+  // Note: Do NOT drop comments where commentAuthor === issueAuthor here; the human owner often
+  // replies from GitHub Web under the same login as the phone's `gh` CLI. The device inspects the
+  // comment's `methings-origin` marker after pulling from GitHub API and ignores its own agent actions.
 
   const sid = await env.RELEASES_KV.get(`notify_topic:${tokenData.t}`);
   if (!sid) {

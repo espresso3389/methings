@@ -1224,10 +1224,18 @@
         `;
       }
       const tracked = Array.isArray(gh.tracked_issues) ? gh.tracked_issues : [];
+      const autoReactOn = !!gh.auto_react_owner;
       const extSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
       const xSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
       const trackedHtml = (tracked.length > 0 || ghAuth) ? `
         <div class="gh-tracked-box">
+          <div class="peer-self-row" style="margin-bottom:4px">
+            <div style="min-width:0">
+              <div style="font-size:12px;font-weight:600">${esc(tr('gh_auto_react_label'))}</div>
+              <div class="muted" style="font-size:11px;margin-top:1px">${esc(autoReactOn ? tr('gh_auto_react_on_sub') : tr('gh_auto_react_off_sub'))}</div>
+            </div>
+            <button type="button" class="mt-switch ${autoReactOn ? 'on' : ''}" id="btnGhAutoReactToggle" role="switch" aria-checked="${autoReactOn ? 'true' : 'false'}" aria-label="${esc(tr('gh_auto_react_label'))}"></button>
+          </div>
           <div class="gh-tracked-head">
             <span style="font-size:11.5px;font-weight:700;color:var(--ink-secondary)">${esc(tr('gh_tracked_title', { count: tracked.length }))}</span>
             ${tracked.length > 0 ? `<button type="button" class="btn outline" id="btnGhCheckIssues" style="padding:4px 9px;font-size:11px">${esc(tr('gh_check_now_btn'))}</button>` : ''}
@@ -2065,6 +2073,12 @@
     if (q('btnGhSignOut')) q('btnGhSignOut').onclick = async () => {
       if (!(await uiConfirm(tr('gh_signout_confirm'), { danger: true, okText: tr('sign_out_title') }))) return;
       await api('/ui/github/signout', { method: 'POST', body: '{}' }).catch(() => {});
+      refreshViews();
+    };
+    if (q('btnGhAutoReactToggle')) q('btnGhAutoReactToggle').onclick = async () => {
+      const curOn = !!t.github?.auto_react_owner;
+      q('btnGhAutoReactToggle').disabled = true;
+      await api('/ui/github/auto_react', { method: 'POST', body: JSON.stringify({ enabled: !curOn }) }).catch(() => {});
       refreshViews();
     };
     if (q('btnGhCheckIssues')) q('btnGhCheckIssues').onclick = async () => {
