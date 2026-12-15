@@ -641,7 +641,7 @@
       align-items: center;
       gap: 10px;
       margin: 0;
-      width: min(260px, 100%);
+      width: min(320px, 100%);
       flex: 0 0 auto;
     }
     .img-card {
@@ -878,7 +878,79 @@
     .file-card-icon { font-size: 20px; flex-shrink: 0; }
     .file-card-info { flex: 1; min-width: 0; }
     .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 5px; }
+    .ftype-ico {
+      width: 38px;
+      height: 40px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 5px;
+      flex-shrink: 0;
+      transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.18s cubic-bezier(.22, 1, .36, 1);
+    }
+    .ftype-ext {
+      margin-top: auto;
+      margin-bottom: 3px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--border-strong);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      line-height: 1.25;
+      max-width: 34px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+    .ext-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      height: 16px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      flex-shrink: 0;
+    }
+    .file-card:hover .ftype-ico,
+    .media-card:hover .ftype-ico,
+    .ws-img-bar:hover .ftype-ico {
+      color: var(--cyan);
+      border-color: rgba(6, 182, 212, 0.42);
+      background: rgba(6, 182, 212, 0.09);
+      transform: translateY(-1px);
+    }
+    .file-card:hover .ftype-ext,
+    .media-card:hover .ftype-ext,
+    .ws-img-bar:hover .ftype-ext {
+      background: var(--cyan);
+      color: #04131d;
+    }
+    .ws-img-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      min-width: 0;
+    }
     .card-head-actions {
       display: inline-flex;
       align-items: center;
@@ -950,7 +1022,7 @@
     }
     .card-popover-menu {
       position: fixed;
-      z-index: 950;
+      z-index: 1050;
       min-width: 212px;
       max-width: min(260px, calc(100vw - 16px));
       background: var(--bg-raised);
@@ -2719,7 +2791,7 @@
     .msg-row > .entry-meta { margin:-3px 3px 0; }
     .timed-card > .entry-meta { margin:4px 3px 0; }
     .card-flow > .timed-card { width:min(260px,100%); min-width:0; }
-    .card-flow > .timed-card:has(.source-card, .media-card, .app-card) { width:min(320px,100%); }
+    .card-flow > .timed-card:has(.file-card, .source-card, .media-card, .app-card) { width:min(320px,100%); }
     .msg-meta-row {
       display: inline-flex;
       align-items: center;
@@ -4475,6 +4547,38 @@
       gap: 8px;
       pointer-events: none;
     }
+    .lightbox-actions {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .lightbox-actions .lb-act-btn {
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      text-decoration: none;
+      backdrop-filter: blur(8px);
+    }
+    .lightbox-actions .lb-act-btn.icon-only {
+      width: 34px;
+      padding: 0;
+    }
+    .lightbox-actions .lb-act-btn:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
     .lightbox-title {
       pointer-events: auto;
       max-width: 65%;
@@ -5360,14 +5464,17 @@
 <div class="lightbox" id="lightbox">
   <div class="lightbox-top">
     <span class="lightbox-title" id="lightboxTitle"></span>
-    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Close">✕</button>
+    <div class="lightbox-actions">
+      <button type="button" class="lb-act-btn" id="lbPrimaryAct" style="display:none"></button>
+      <button type="button" class="lb-act-btn icon-only" id="lbMoreBtn" style="display:none" aria-label="More actions"></button>
+      <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Close">✕</button>
+    </div>
   </div>
   <img id="lightboxImg" alt="preview" />
   <div class="img-zoom-hud" id="lightboxZoomHud">
     <button type="button" id="lbZoomOut" title="Zoom out">−</button>
     <button type="button" class="zoom-pct" id="lbZoomReset" title="Reset zoom">100%</button>
     <button type="button" id="lbZoomIn" title="Zoom in">+</button>
-    <a id="lbDownload" style="display:none" title="Download">⬇</a>
   </div>
 </div>
 

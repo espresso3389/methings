@@ -468,6 +468,7 @@
   }
 
   let lightboxPanZoom = null;
+  let lightboxMeta = null;
   function ensureLightboxPanZoom() {
     if (!lightboxPanZoom && $('lightbox') && $('lightboxImg')) {
       lightboxPanZoom = attachImagePanZoom($('lightbox'), $('lightboxImg'), { pctEl: $('lbZoomReset') });
@@ -481,24 +482,83 @@
     if (!lb || !img) return;
     const pz = ensureLightboxPanZoom();
     img.src = src;
+    const dlUrl = opts.downloadUrl || src || '';
+    const dlName = opts.downloadName || opts.title || 'image.jpg';
+    const rawUrl = opts.rawUrl || (dlUrl.startsWith('/files/') ? dlUrl : '');
+    lightboxMeta = { url: dlUrl, rawUrl, name: dlName };
     if ($('lightboxTitle')) $('lightboxTitle').textContent = opts.title || '';
-    const dl = $('lbDownload');
-    if (dl) {
-      if (opts.downloadUrl) {
-        dl.href = opts.downloadUrl;
-        dl.download = opts.downloadName || 'image';
-        dl.style.display = 'inline-flex';
+    const primaryBtn = $('lbPrimaryAct');
+    const moreBtn = $('lbMoreBtn');
+    const useShare = typeof hasNativeShare === 'function' && hasNativeShare();
+    if (primaryBtn) {
+      if (dlUrl) {
+        primaryBtn.style.display = 'inline-flex';
+        primaryBtn.innerHTML = useShare
+          ? `${uiIco('share', 13)}<span>${esc(tr('action_share'))}</span>`
+          : `${uiIco('download', 13)}<span>${esc(tr('file_download'))}</span>`;
       } else {
-        dl.style.display = 'none';
+        primaryBtn.style.display = 'none';
+      }
+    }
+    if (moreBtn) {
+      if (dlUrl) {
+        moreBtn.style.display = 'inline-flex';
+        moreBtn.innerHTML = uiIco('more', 16);
+        moreBtn.title = tr('action_more');
+      } else {
+        moreBtn.style.display = 'none';
       }
     }
     lb.classList.add('open');
     pz?.reset();
   }
   function closeLightbox() {
+    if (typeof closeCardMenu === 'function') closeCardMenu();
     $('lightbox')?.classList.remove('open');
     lightboxPanZoom?.reset();
   }
+  $('lbPrimaryAct')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!lightboxMeta?.url) return;
+    if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+      shareArtifactUrl(lightboxMeta.url, lightboxMeta.name, 'image/*');
+    } else if (typeof saveArtifactUrl === 'function') {
+      saveArtifactUrl(lightboxMeta.url, lightboxMeta.name, 'image/*');
+    }
+  });
+  $('lbMoreBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!lightboxMeta?.url || typeof openCardMenu !== 'function') return;
+    const items = [];
+    if (lightboxMeta.rawUrl && lightboxMeta.rawUrl.startsWith('/files/') && typeof openCreationTransferModal === 'function') {
+      items.push({
+        id: 'send_peer',
+        icon: 'send',
+        label: tr('action_send_peer_dots'),
+        hint: 'me.me',
+        onClick: () => {
+          closeLightbox();
+          openCreationTransferModal({ kind: 'file', path: lightboxMeta.rawUrl, name: lightboxMeta.name, title: lightboxMeta.name });
+        },
+      });
+    }
+    if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+      items.push({
+        id: 'share',
+        icon: 'share',
+        label: tr('action_share_dots'),
+        hint: 'Android',
+        onClick: () => shareArtifactUrl(lightboxMeta.url, lightboxMeta.name, 'image/*'),
+      });
+    }
+    items.push({
+      id: 'save',
+      icon: 'download',
+      label: tr('action_save_device'),
+      onClick: () => saveArtifactUrl(lightboxMeta.url, lightboxMeta.name, 'image/*'),
+    });
+    openCardMenu($('lbMoreBtn'), items);
+  });
   $('lightboxClose')?.addEventListener('click', (e) => { e.stopPropagation(); closeLightbox(); });
   $('lbZoomIn')?.addEventListener('click', (e) => { e.stopPropagation(); ensureLightboxPanZoom()?.zoomBy(1.5); });
   $('lbZoomOut')?.addEventListener('click', (e) => { e.stopPropagation(); ensureLightboxPanZoom()?.zoomBy(1 / 1.5); });

@@ -293,18 +293,22 @@
         return `<div class="card-head-actions">${primaryBtn}${moreBtn}</div>`;
       };
 
+      const badge = typeof renderFileTypeBadge === 'function' ? renderFileTypeBadge(fname, mime, kind) : `<span class="creation-ico-box">${uiIco('file', 16)}</span>`;
+      const extPill = typeof renderFileExtPill === 'function' ? renderFileExtPill(fname, mime, kind) : '';
+      const metaHtml = `${extPill}<span>${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</span>`;
+
       if (kind === 'image') {
         return `
           <div class="media-card image-media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
-              <span class="creation-ico-box">${uiIco('image', 16)}</span>
+              ${badge}
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
-                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+                <div class="file-card-meta">${metaHtml}</div>
               </div>
               ${renderFileHeadActions('outline')}
             </div>
-            <img class="media-card-img" src="${esc(resolvedUrl)}" data-lb="${esc(resolvedUrl)}" data-lb-title="${esc(fname)}" data-lb-download="${esc(resolvedUrl)}" data-lb-filename="${esc(fname)}" alt="${esc(fname)}" loading="lazy" />
+            <img class="media-card-img" src="${esc(resolvedUrl)}" data-lb="${esc(resolvedUrl)}" data-lb-title="${esc(fname)}" data-lb-download="${esc(resolvedUrl)}" data-lb-raw-url="${esc(rawUrl)}" data-lb-filename="${esc(fname)}" alt="${esc(fname)}" loading="lazy" />
           </div>
         `;
       }
@@ -312,10 +316,10 @@
         return `
           <div class="media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
-              <span class="creation-ico-box">${uiIco('music', 16)}</span>
+              ${badge}
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
-                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+                <div class="file-card-meta">${metaHtml}</div>
               </div>
               ${renderFileHeadActions('outline')}
             </div>
@@ -327,10 +331,10 @@
         return `
           <div class="media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
-              <span class="creation-ico-box">${uiIco('video', 16)}</span>
+              ${badge}
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
-                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+                <div class="file-card-meta">${metaHtml}</div>
               </div>
               ${renderFileHeadActions('outline')}
             </div>
@@ -339,13 +343,12 @@
         `;
       }
       if (/^\/files\/[a-zA-Z0-9_.-]+$/.test(rawUrl) && isSourceFile(fname, mime)) {
-        const type = /\.ino$/i.test(fname) ? 'Arduino' : fname.split('.').pop().toUpperCase();
         return `
           <div class="file-card source-card" data-source-url="${esc(resolvedUrl)}" data-source-name="${esc(fname)}" role="button" tabindex="0">
-            <span class="creation-ico-box">${uiIco('code', 16)}</span>
+            ${badge}
             <span class="file-card-info">
               <span class="file-card-name">${esc(fname)}</span>
-              <span class="file-card-meta">${esc(type)} · ${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</span>
+              <span class="file-card-meta">${metaHtml}</span>
             </span>
             <div class="card-head-actions">
               <span class="source-action">${esc(tr('preview_file'))} ›</span>
@@ -354,17 +357,12 @@
           </div>
         `;
       }
-      const icoName = /\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/i.test(fname)
-        ? 'archive'
-        : /\.(pdf|txt|md|csv|json|xml|html|log)$/i.test(fname)
-          ? 'fileText'
-          : 'file';
       return `
         <div class="file-card">
-          <span class="creation-ico-box">${uiIco(icoName, 16)}</span>
+          ${badge}
           <div class="file-card-info">
             <div class="file-card-name">${esc(fname)}</div>
-            <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+            <div class="file-card-meta">${metaHtml}</div>
           </div>
           ${renderFileHeadActions('cyan')}
         </div>
@@ -640,12 +638,13 @@
         const src = img.dataset.lb;
         const customTitle = img.dataset.lbTitle || '';
         const dlUrl = img.dataset.lbDownload || src;
+        const rawUrl = img.dataset.lbRawUrl || '';
         const dlName = img.dataset.lbFilename || '';
         const m = src.match(/id=([^&]+)/);
         const tagId = m ? m[1].slice(-4) : 'img';
         const title = customTitle || tr('image_tab_title', { id: tagId });
         if (typeof isWideRightPane === 'function' && !isWideRightPane() && typeof showLightbox === 'function') {
-          showLightbox(src, { title, downloadUrl: dlUrl, downloadName: dlName || title });
+          showLightbox(src, { title, downloadUrl: dlUrl, rawUrl, downloadName: dlName || title });
           return;
         }
         openWorkspaceTab({
@@ -653,6 +652,7 @@
           title,
           kind: 'image',
           url: src,
+          rawUrl,
           subtitle: customTitle || src,
           downloadUrl: dlUrl,
           downloadName: dlName || `${tagId}.jpg`,
@@ -727,7 +727,7 @@
             id: 'expand',
             icon: 'maximize',
             label: tr('action_expand'),
-            onClick: () => showLightbox(resolvedUrl, { title: fname, downloadUrl: resolvedUrl, downloadName: fname }),
+            onClick: () => showLightbox(resolvedUrl, { title: fname, downloadUrl: resolvedUrl, rawUrl, downloadName: fname }),
           });
         }
         openCardMenu(btn, items);

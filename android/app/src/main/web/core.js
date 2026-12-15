@@ -64,6 +64,8 @@
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
     fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
     archive: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+    archiveZip: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M10 11h1m-1 3h1m-1 3h1m1-7h1m-1 3h1m-1 3h1"/>',
+    apk: '<rect x="5" y="9" width="14" height="10" rx="2"/><path d="M8 9V7a4 4 0 0 1 8 0v2"/><line x1="9" y1="4" x2="10.5" y2="6"/><line x1="15" y1="4" x2="13.5" y2="6"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
     music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
     video: '<rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/>',
@@ -86,6 +88,66 @@
   function uiIco(name, size = 14, cls = '') {
     const body = UI_SVG_PATHS[name] || UI_SVG_PATHS.file;
     return `<svg class="ui-ico ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+
+  function getFileFormatInfo(filename, mime = '', kindHint = '') {
+    const fn = String(filename || '').trim();
+    const lower = fn.toLowerCase();
+    const m = String(mime || '').toLowerCase();
+    const compounds = [
+      { suf: '.mtapp.zip', icon: 'layers', shortExt: 'APP', fullExt: '.mtapp.zip' },
+      { suf: '.trigger.json', icon: 'bolt', shortExt: 'JSON', fullExt: '.trigger.json' },
+      { suf: '.tar.gz', icon: 'archiveZip', shortExt: 'TGZ', fullExt: '.tar.gz' },
+      { suf: '.tar.bz2', icon: 'archiveZip', shortExt: 'TBZ', fullExt: '.tar.bz2' },
+      { suf: '.tar.xz', icon: 'archiveZip', shortExt: 'TXZ', fullExt: '.tar.xz' },
+      { suf: '.tar.zst', icon: 'archiveZip', shortExt: 'TZST', fullExt: '.tar.zst' },
+    ];
+    for (const c of compounds) {
+      if (lower.endsWith(c.suf)) return c;
+    }
+    const dot = lower.lastIndexOf('.');
+    const rawExt = (dot > 0 && dot < lower.length - 1) ? lower.slice(dot + 1) : '';
+    const cleanExt = rawExt.replace(/[^a-z0-9]/g, '');
+    const fullExt = cleanExt ? `.${cleanExt}` : '';
+    const shortFromExt = (fallback) => {
+      if (!cleanExt) return fallback;
+      if (cleanExt === 'jpeg') return 'JPG';
+      if (cleanExt === 'markdown') return 'MD';
+      if (cleanExt === 'yaml') return 'YML';
+      if (cleanExt === 'javascript') return 'JS';
+      if (cleanExt === 'python') return 'PY';
+      return cleanExt.slice(0, 4).toUpperCase();
+    };
+    if (cleanExt === 'apk') return { icon: 'apk', shortExt: 'APK', fullExt: '.apk' };
+    if (/^(zip|tgz|tbz2?|txz|gz|bz2|xz|7z|rar|tar|zst)$/.test(cleanExt) || /zip|gzip|tar|compressed|archive/.test(m)) {
+      return { icon: 'archiveZip', shortExt: shortFromExt('ZIP'), fullExt: fullExt || '.zip' };
+    }
+    if (kindHint === 'image' || m.startsWith('image/') || /^(jpe?g|png|webp|gif|bmp|avif|svg|heic|ico)$/.test(cleanExt)) {
+      return { icon: 'image', shortExt: shortFromExt('IMG'), fullExt: fullExt || '.img' };
+    }
+    if (kindHint === 'audio' || m.startsWith('audio/') || /^(mp3|m4a|wav|ogg|opus|aac|flac)$/.test(cleanExt)) {
+      return { icon: 'music', shortExt: shortFromExt('AUD'), fullExt: fullExt || '.audio' };
+    }
+    if (kindHint === 'video' || m.startsWith('video/') || /^(mp4|m4v|webm|mov|mkv|avi)$/.test(cleanExt)) {
+      return { icon: 'video', shortExt: shortFromExt('VID'), fullExt: fullExt || '.mp4' };
+    }
+    if (/^(js|mjs|cjs|ts|tsx|jsx|py|kt|kts|java|c|cpp|h|hpp|ino|rs|go|sh|bash|zsh|json|html?|css|xml|ya?ml|toml|sql|md|markdown)$/.test(cleanExt)) {
+      return { icon: 'code', shortExt: shortFromExt('CODE'), fullExt };
+    }
+    if (/^(pdf|txt|log|csv|tsv|rtf|docx?|xlsx?|pptx?)$/.test(cleanExt) || m.startsWith('text/') || m === 'application/pdf') {
+      return { icon: 'fileText', shortExt: shortFromExt('TXT'), fullExt: fullExt || '.txt' };
+    }
+    return { icon: 'file', shortExt: shortFromExt('FILE'), fullExt };
+  }
+
+  function renderFileTypeBadge(filename, mime = '', kindHint = '') {
+    const info = getFileFormatInfo(filename, mime, kindHint);
+    return `<span class="ftype-ico" title="${esc(info.fullExt || info.shortExt)}">${uiIco(info.icon, 16)}<span class="ftype-ext">${esc(info.shortExt)}</span></span>`;
+  }
+
+  function renderFileExtPill(filename, mime = '', kindHint = '') {
+    const info = getFileFormatInfo(filename, mime, kindHint);
+    return info.fullExt ? `<span class="ext-pill">${esc(info.fullExt)}</span>` : '';
   }
 
   function hasNativeShare() {

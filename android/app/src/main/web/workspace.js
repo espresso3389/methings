@@ -239,8 +239,29 @@
     }
     prev.classList.add('active');
     if (tab.kind === 'image') {
+      const imgFileName = tab.downloadName || tab.title || 'image.jpg';
+      const imgDlUrl = tab.downloadUrl || tab.url || '';
+      const imgRawUrl = tab.rawUrl || (imgDlUrl.startsWith('/files/') ? imgDlUrl : '');
+      const useShare = typeof hasNativeShare === 'function' && hasNativeShare();
+      const badge = typeof renderFileTypeBadge === 'function' ? renderFileTypeBadge(imgFileName, 'image/jpeg', 'image') : '';
+      const extPill = typeof renderFileExtPill === 'function' ? renderFileExtPill(imgFileName, 'image/jpeg', 'image') : '';
+      const primaryActHtml = imgDlUrl ? (
+        useShare
+          ? `<button type="button" class="btn outline card-act-sm" id="wsImgPrimaryAct">${uiIco('share', 12)}<span>${esc(tr('action_share'))}</span></button>`
+          : `<a class="btn outline card-act-sm" id="wsImgPrimaryAct" href="${esc(imgDlUrl)}" download="${esc(imgFileName)}">${uiIco('download', 12)}<span>${esc(tr('file_download'))}</span></a>`
+      ) : '';
+      const moreBtnHtml = imgDlUrl
+        ? `<button type="button" class="icon-btn ghost card-more-btn" id="wsImgMoreBtn" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>`
+        : '';
       prev.innerHTML = `
-        ${tab.subtitle ? `<div class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tab.subtitle)}</div>` : ''}
+        <div class="ws-img-bar">
+          ${badge}
+          <div class="file-card-info">
+            <div class="file-card-name">${esc(tab.title || imgFileName)}</div>
+            <div class="file-card-meta">${extPill}${tab.subtitle && tab.subtitle !== tab.title ? `<span>${esc(tab.subtitle)}</span>` : ''}</div>
+          </div>
+          <div class="card-head-actions">${primaryActHtml}${moreBtnHtml}</div>
+        </div>
         <div class="ws-img-stage" id="wsImgStage">
           ${tab.url ? `<img id="wsImgView" src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
           ${tab.url ? `
@@ -252,11 +273,52 @@
             </div>
           ` : ''}
         </div>
-        <div class="btn-row">
-          ${tab.downloadUrl ? `<a class="btn outline grow" href="${esc(tab.downloadUrl)}" download="${esc(tab.downloadName || 'file')}">⬇ Download</a>` : ''}
-          ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>` : ''}
-        </div>
+        ${tab.goPrompt ? `<div class="btn-row"><button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button></div>` : ''}
       `;
+      if (useShare && $('wsImgPrimaryAct')) {
+        $('wsImgPrimaryAct').onclick = () => shareArtifactUrl(imgDlUrl, imgFileName, 'image/*');
+      }
+      if ($('wsImgMoreBtn')) {
+        $('wsImgMoreBtn').onclick = (ev) => {
+          ev.stopPropagation();
+          if (typeof openCardMenu !== 'function') return;
+          const items = [];
+          if (imgRawUrl.startsWith('/files/') && typeof openCreationTransferModal === 'function') {
+            items.push({
+              id: 'send_peer',
+              icon: 'send',
+              label: tr('action_send_peer_dots'),
+              hint: 'me.me',
+              onClick: () => openCreationTransferModal({ kind: 'file', path: imgRawUrl, name: imgFileName, title: imgFileName }),
+            });
+          }
+          if (useShare) {
+            items.push({
+              id: 'share',
+              icon: 'share',
+              label: tr('action_share_dots'),
+              hint: 'Android',
+              onClick: () => shareArtifactUrl(imgDlUrl, imgFileName, 'image/*'),
+            });
+          }
+          items.push({
+            id: 'save',
+            icon: 'download',
+            label: tr('action_save_device'),
+            onClick: () => saveArtifactUrl(imgDlUrl, imgFileName, 'image/*'),
+          });
+          if (tab.url && typeof showLightbox === 'function') {
+            items.push({ sep: true });
+            items.push({
+              id: 'expand',
+              icon: 'maximize',
+              label: tr('action_expand'),
+              onClick: () => showLightbox(tab.url, { title: tab.title, downloadUrl: imgDlUrl, rawUrl: imgRawUrl, downloadName: imgFileName }),
+            });
+          }
+          openCardMenu($('wsImgMoreBtn'), items);
+        };
+      }
       if (tab.url && $('wsImgStage') && $('wsImgView') && typeof attachImagePanZoom === 'function') {
         const pz = attachImagePanZoom($('wsImgStage'), $('wsImgView'), { pctEl: $('wsImgZoomReset') });
         if ($('wsImgZoomIn')) $('wsImgZoomIn').onclick = () => pz.zoomBy(1.5);
@@ -264,7 +326,7 @@
         if ($('wsImgZoomReset')) $('wsImgZoomReset').onclick = () => pz.reset();
         if ($('wsImgFullscreen')) $('wsImgFullscreen').onclick = () => {
           if (typeof showLightbox === 'function') {
-            showLightbox(tab.url, { title: tab.title, downloadUrl: tab.downloadUrl || tab.url, downloadName: tab.downloadName || 'image.jpg' });
+            showLightbox(tab.url, { title: tab.title, downloadUrl: imgDlUrl, rawUrl: imgRawUrl, downloadName: imgFileName });
           }
         };
       }
@@ -288,7 +350,7 @@
               <button type="button" class="${isEditing ? 'active' : ''}" id="btnWsLinuxEdit">✎ Edit</button>
             </div>
             ${isEditing ? `<button class="btn emerald" style="padding:4px 10px;font-size:11.5px" id="btnWsLinuxSave">💾 ${esc(tr('save'))}</button>` : ''}
-            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none" href="${esc(tab.peerBase || '')}/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">⬇ Download</a>
+            <a class="btn outline" style="padding:4px 9px;font-size:11.5px;text-decoration:none;display:inline-flex;align-items:center;gap:4px" href="${esc(tab.peerBase || '')}/ui/linux/fs/download?path=${encodeURIComponent(tab.path || '')}" download="${esc(tab.name || 'file')}">${uiIco('download', 12)}<span>${esc(tr('file_download'))}</span></a>
             <button class="btn outline" style="padding:4px 9px;font-size:11.5px" id="btnWsLinuxAsk">💬 Ask Agent</button>
           </div>
         </div>

@@ -2662,11 +2662,23 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
   stage.dispatchEvent(makeTouchEv('touchend', []));
   assert.match(view.style.transform, /translate3d\(-120(?:\.0)?px, 0(?:\.0)?px, 0(?:px)?\)/, '1-finger drag must pan horizontally while locking narrow vertical axis');
 
-  // Fullscreen button opens Lightbox with title, download, and reset zoom
+  // Workspace image viewer renders unified header bar (no ugly raw "⬇ Download" footer bar)
+  assert.doesNotMatch(doc.getElementById('wsBodyPreview').textContent, /⬇\s*Download/, 'workspace image viewer must not show raw unlocalized Download link');
+  assert.ok(doc.getElementById('wsImgPrimaryAct'), 'workspace image viewer must expose unified primary action button');
+  assert.ok(doc.getElementById('wsImgMoreBtn'), 'workspace image viewer must expose unified overflow menu button');
+  doc.getElementById('wsImgMoreBtn').click();
+  await tick();
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]'), 'workspace image viewer overflow menu must allow me.me transfer');
+  doc.body.click();
+  await tick();
+
+  // Fullscreen button opens Lightbox with unified top-bar actions, title, and reset zoom
   doc.getElementById('wsImgFullscreen').click();
   await tick();
   assert.ok(doc.getElementById('lightbox').classList.contains('open'));
   assert.equal(doc.getElementById('lightboxTitle').textContent, 'insta360-link-panorama.jpg');
+  assert.equal(doc.getElementById('lbPrimaryAct').style.display, 'inline-flex');
+  assert.equal(doc.getElementById('lbMoreBtn').style.display, 'inline-flex');
   assert.equal(doc.getElementById('lbZoomReset').textContent, '100%');
   doc.getElementById('lbZoomIn').click();
   assert.equal(doc.getElementById('lbZoomReset').textContent, '150%');
@@ -2811,10 +2823,13 @@ test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consi
   doc.getElementById('btnCloseXfer').click();
   await tick();
 
-  // 2. General archive & image file cards use monochrome SVG icons (no colorful emojis) and expose ⋯ menu with me.me Send
+  // 2. General archive & image file cards use monochrome format-specific SVG badges + extension pills (no colorful emojis)
   assert.doesNotMatch(doc.getElementById('chatList').innerHTML, /🗜️|🖼️/, 'file and image cards must use monochrome SVGs instead of emojis');
   const zipMenuBtn = doc.querySelector('[data-file-menu="/files/kit.tar.gz"]');
   assert.ok(zipMenuBtn, 'archive file card must expose overflow menu button');
+  const zipCard = zipMenuBtn.closest('.file-card');
+  assert.equal(zipCard.querySelector('.ftype-ext')?.textContent, 'TGZ', '.tar.gz icon badge must show TGZ');
+  assert.equal(zipCard.querySelector('.ext-pill')?.textContent, '.tar.gz', '.tar.gz meta row must show full compound extension pill');
   zipMenuBtn.click();
   await tick();
   assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]'), 'file overflow menu must expose Send to Peer');
