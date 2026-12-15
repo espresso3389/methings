@@ -24,16 +24,86 @@
       'var pf=window.parent&&window.parent.fetch?window.parent.fetch.bind(window.parent):window.fetch.bind(window);' +
       'var rw=' + rewriteFlag + ';' +
       'var bp=' + bpJson + ';' +
+      'var isE2ee=!!(window.parent&&window.parent.__mtE2eeRemote);' +
+      'var needsBlob=!!(isE2ee||bp);' +
       'function mapUrl(u){' +
       '  if(typeof u!=="string")return u;' +
       '  if(rw||bp){' +
       '    var m=u.match(/^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}):(\\d+)(\\/.*)?$/i);' +
-      '    if(m){var p=parseInt(m[1],10);if(p>=1024&&p<=65535&&p!==33390)return bp+"/proxy/"+p+(m[2]||"/");}' +
+      '    if(m){' +
+      '      var p=parseInt(m[1],10);' +
+      '      if(p===33390)return bp+(m[2]||"/");' +
+      '      if(p>=1024&&p<=65535)return bp+"/proxy/"+p+(m[2]||"/");' +
+      '    }' +
       '  }' +
       '  if(bp&&u.startsWith("/")&&!u.startsWith("//")&&!u.startsWith(bp+"/"))return bp+u;' +
       '  return u;' +
       '}' +
       'window.fetch=function(i,init){var s=typeof i==="string"?i:(i&&i.url?i.url:"");var mapped=mapUrl(s);return pf(mapped||i,init);};' +
+      'if(needsBlob||rw){' +
+      '  var blobRing=[];' +
+      '  function trackBlob(u){blobRing.push(u);while(blobRing.length>12){try{URL.revokeObjectURL(blobRing.shift());}catch(_){}}}' +
+      '  window.addEventListener("unload",function(){while(blobRing.length){try{URL.revokeObjectURL(blobRing.shift());}catch(_){}}});' +
+      '  var imgDesc=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");' +
+      '  var origSetAttr=Element.prototype.setAttribute;' +
+      '  function loadImgViaFetch(el,raw){' +
+      '    var mapped=mapUrl(raw);' +
+      '    if(!needsBlob){imgDesc.set.call(el,mapped);return;}' +
+      '    var seq=(el.__mtImgSeq=(el.__mtImgSeq||0)+1);' +
+      '    pf(mapped,{cache:"no-store"}).then(function(r){' +
+      '      if(!r||!r.ok)throw new Error("http_"+(r?r.status:0));' +
+      '      return r.blob();' +
+      '    }).then(function(b){' +
+      '      if(el.__mtImgSeq!==seq)return;' +
+      '      var ou=URL.createObjectURL(b);' +
+      '      trackBlob(ou);' +
+      '      imgDesc.set.call(el,ou);' +
+      '    }).catch(function(){' +
+      '      if(el.__mtImgSeq!==seq)return;' +
+      '      try{el.dispatchEvent(new Event("error"));}catch(_){}' +
+      '    });' +
+      '  }' +
+      '  function isProxyableSrc(v){' +
+      '    if(typeof v!=="string")return false;' +
+      '    var s=v.trim();' +
+      '    if(!s||/^(?:blob:|data:|javascript:|#)/i.test(s))return false;' +
+      '    var m=mapUrl(s);' +
+      '    if(m!==s)return true;' +
+      '    return !!(needsBlob&&s.startsWith("/")&&!s.startsWith("//"));' +
+      '  }' +
+      '  if(imgDesc&&imgDesc.set){' +
+      '    Object.defineProperty(HTMLImageElement.prototype,"src",{' +
+      '      configurable:true,enumerable:true,' +
+      '      get:function(){return imgDesc.get.call(this);},' +
+      '      set:function(v){' +
+      '        if(isProxyableSrc(v)){loadImgViaFetch(this,String(v));return;}' +
+      '        this.__mtImgSeq=(this.__mtImgSeq||0)+1;' +
+      '        imgDesc.set.call(this,v);' +
+      '      }' +
+      '    });' +
+      '    HTMLImageElement.prototype.setAttribute=function(n,v){' +
+      '      if(String(n).toLowerCase()==="src"&&isProxyableSrc(v)){this.src=String(v);return;}' +
+      '      return origSetAttr.call(this,n,v);' +
+      '    };' +
+      '    var origRemAttr=Element.prototype.removeAttribute;' +
+      '    HTMLImageElement.prototype.removeAttribute=function(n){' +
+      '      if(String(n).toLowerCase()==="src"){this.__mtImgSeq=(this.__mtImgSeq||0)+1;}' +
+      '      return origRemAttr.call(this,n);' +
+      '    };' +
+      '  }' +
+      '  function scanImg(el){' +
+      '    if(!el||el.tagName!=="IMG")return;' +
+      '    var raw=el.getAttribute("src");' +
+      '    if(isProxyableSrc(raw))loadImgViaFetch(el,raw);' +
+      '  }' +
+      '  if(typeof MutationObserver!=="undefined"&&document.documentElement){' +
+      '    var imo=new MutationObserver(function(ms){ms.forEach(function(m){' +
+      '      m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType!==1)return;if(n.tagName==="IMG")scanImg(n);n.querySelectorAll&&n.querySelectorAll("img[src]").forEach(scanImg);});' +
+      '    });});' +
+      '    imo.observe(document.documentElement,{childList:true,subtree:true});' +
+      '  }' +
+      '  document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll("img[src]").forEach(scanImg);});' +
+      '}' +
       'window.methings={' +
       '  tool:async function(name,args){' +
       '    var r=await pf(bp+"/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,arguments:args||{}})});' +

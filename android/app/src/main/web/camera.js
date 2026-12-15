@@ -195,6 +195,7 @@
       xtermPollGen++;
       stopCamLoop();
       stopScrLoop();
+      if (typeof stopStandbyMirrorLoop === 'function') stopStandbyMirrorLoop();
       for (let i = wsTabs.length - 1; i >= 0; i--) {
         const t = wsTabs[i];
         if (!t || t.kind !== 'htmlapp') continue;

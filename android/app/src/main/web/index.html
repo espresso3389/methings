@@ -436,6 +436,128 @@
     .ws-app-standby-title { font-size: 15px; font-weight: 700; color: var(--ink); max-width: 100%; word-break: break-word; }
     .ws-app-standby-desc { font-size: 12px; line-height: 1.55; max-width: 300px; margin: 2px 0 4px; }
     .ws-app-standby-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px; }
+    .ws-app-standby.is-mirror {
+      position: relative;
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+      background: #04070e;
+    }
+    .ws-app-mirror-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .ws-app-mirror-fallback {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 24px 20px 120px;
+      color: #94a3b8;
+      font-size: 12px;
+      text-align: center;
+    }
+    .ws-app-mirror-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #e2e8f0;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      pointer-events: none;
+    }
+    .ws-app-mirror-badge .mirror-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748b;
+      flex-shrink: 0;
+    }
+    .ws-app-mirror-badge.live .mirror-dot {
+      background: #22c55e;
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+    }
+    .ws-app-floating-bar {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+      text-align: left;
+      color: #f8fafc;
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+    .ws-app-floating-bar:hover {
+      background: rgba(15, 23, 42, 0.9);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+    .ws-app-floating-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .ws-app-floating-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+      min-width: 100px;
+    }
+    .ws-app-floating-note {
+      font-size: 11px;
+      line-height: 1.4;
+      color: #cbd5e1;
+      margin: 0;
+    }
+    .ws-app-floating-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .ws-app-floating-actions .btn {
+      padding: 5px 10px;
+      font-size: 11.5px;
+    }
+    .ws-app-floating-actions .btn.outline {
+      color: #e2e8f0;
+      border-color: rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .ws-app-floating-actions .btn.outline:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
     .app-ov-hint {
       position: fixed;
       top: max(18px, env(safe-area-inset-top));

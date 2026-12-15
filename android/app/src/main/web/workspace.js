@@ -45,6 +45,59 @@
   let wsScrAuto = false;
   let wsScrTimer = null;
   let wsScrBusy = false;
+  let wsStandbyMirrorTimer = null;
+  let wsStandbyMirrorGen = 0;
+
+  function stopStandbyMirrorLoop() {
+    wsStandbyMirrorGen++;
+    if (wsStandbyMirrorTimer) {
+      clearTimeout(wsStandbyMirrorTimer);
+      wsStandbyMirrorTimer = null;
+    }
+  }
+
+  function startStandbyMirrorLoop(tabId, peerBase = '') {
+    stopStandbyMirrorLoop();
+    const myGen = wsStandbyMirrorGen;
+    const toolUrl = `${peerBase || (typeof peerApiPrefix === 'function' ? peerApiPrefix() : '')}/tool`;
+    const tick = async () => {
+      if (myGen !== wsStandbyMirrorGen || !mapOpen || activeWsTab !== tabId) return;
+      if (document.hidden) {
+        wsStandbyMirrorTimer = setTimeout(tick, 2200);
+        return;
+      }
+      let nextDelay = 2200;
+      try {
+        const r = await api(toolUrl, {
+          method: 'POST',
+          body: JSON.stringify({ name: 'screen_capture', arguments: { max_edge: 720 } }),
+        });
+        if (myGen !== wsStandbyMirrorGen || !mapOpen || activeWsTab !== tabId) return;
+        const img = $('wsAppMirrorImg');
+        const fb = $('wsAppMirrorFallback');
+        const badge = $('wsAppMirrorBadge');
+        if (r && r.image_base64_jpeg && img) {
+          img.src = `data:image/jpeg;base64,${r.image_base64_jpeg}`;
+          img.style.display = 'block';
+          if (fb) fb.style.display = 'none';
+          if (badge) badge.classList.add('live');
+        } else {
+          nextDelay = 5000;
+          if (badge) badge.classList.remove('live');
+          const msg = $('wsAppMirrorStatus');
+          if (msg && r?.text) msg.textContent = r.text;
+        }
+      } catch (_) {
+        nextDelay = 5000;
+        const badge = $('wsAppMirrorBadge');
+        if (badge) badge.classList.remove('live');
+      }
+      if (myGen === wsStandbyMirrorGen && mapOpen && activeWsTab === tabId) {
+        wsStandbyMirrorTimer = setTimeout(tick, nextDelay);
+      }
+    };
+    tick();
+  }
 
   function wsApiBase() {
     return typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
@@ -84,6 +137,7 @@
   }
 
   function resetWorkspaceToolsForDeviceSwitch() {
+    stopStandbyMirrorLoop();
     if (typeof resetTerminalForDeviceSwitch === 'function') resetTerminalForDeviceSwitch();
     if (typeof resetCamAndScreenForDeviceSwitch === 'function') resetCamAndScreenForDeviceSwitch();
     wsLinuxCurPath = '';
@@ -150,6 +204,7 @@
     if (activeWsTab !== 'terminal' || !mapOpen) xtermPollGen++;
     if (activeWsTab !== 'camera' || !mapOpen) stopCamLoop();
     if (activeWsTab !== 'screen' || !mapOpen) stopScrLoop();
+    stopStandbyMirrorLoop();
 
     const prev = $('wsBodyPreview');
     const tab = wsTabs.find((t) => t.id === activeWsTab);
@@ -352,20 +407,49 @@
       } else {
         const isPhoneHost = !tab.appHost || tab.appHost === 'phone';
         const hostLabel = isPhoneHost ? tr('app_running_on_phone') : tr('app_running_on_other_browser');
-        prev.innerHTML = `
-          <div class="ws-app-standby" id="wsAppStandby">
-            <div class="ws-app-standby-icon">${isPhoneHost ? '📱' : '🖥️'}</div>
-            <div class="ws-app-standby-title">${esc(tab.appTitle || tab.appId)}</div>
-            <span class="pill ok">${esc(hostLabel)}</span>
-            <p class="muted ws-app-standby-desc">${esc(tr('app_exclusive_note'))}</p>
-            <div class="ws-app-standby-actions">
-              <button type="button" class="btn cyan" id="btnWsAppTakeover">▶ ${esc(tr('app_takeover_here'))}</button>
-              <button type="button" class="btn outline" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
-              <button type="button" class="btn outline" style="color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(isPhoneHost ? tr('app_stop_on_phone') : tr('app_stop'))}</button>
+        if (isPhoneHost) {
+          prev.innerHTML = `
+            <div class="ws-app-standby is-mirror" id="wsAppStandby">
+              <div class="ws-app-mirror-badge" id="wsAppMirrorBadge">
+                <span class="mirror-dot"></span>
+                <span>${esc(tr('app_mirror_live'))}</span>
+              </div>
+              <img id="wsAppMirrorImg" class="ws-app-mirror-img" alt="${esc(tab.appTitle || tab.appId)}" style="display:none" />
+              <div class="ws-app-mirror-fallback" id="wsAppMirrorFallback">
+                <div class="ws-app-standby-icon">📱</div>
+                <span id="wsAppMirrorStatus">${esc(tr('app_mirror_loading'))}</span>
+              </div>
+              <div class="ws-app-floating-bar" id="wsAppFloatingBar">
+                <div class="ws-app-floating-head">
+                  <span class="ws-app-floating-title">${esc(tab.appTitle || tab.appId)}</span>
+                  <span class="pill ok" style="flex-shrink:0">${esc(hostLabel)}</span>
+                </div>
+                <p class="ws-app-floating-note">${esc(tr('app_exclusive_note'))}</p>
+                <div class="ws-app-floating-actions">
+                  <button type="button" class="btn cyan" id="btnWsAppTakeover">▶ ${esc(tr('app_takeover_here'))}</button>
+                  <button type="button" class="btn outline" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+                  <button type="button" class="btn outline" style="color:#fca5a5;border-color:rgba(248,113,113,0.45)" id="btnWsAppStopPhone">${esc(tr('app_stop_on_phone'))}</button>
+                </div>
+              </div>
             </div>
-          </div>
-        `;
+          `;
+        } else {
+          prev.innerHTML = `
+            <div class="ws-app-standby" id="wsAppStandby">
+              <div class="ws-app-standby-icon">🖥️</div>
+              <div class="ws-app-standby-title">${esc(tab.appTitle || tab.appId)}</div>
+              <span class="pill ok">${esc(hostLabel)}</span>
+              <p class="muted ws-app-standby-desc">${esc(tr('app_exclusive_note'))}</p>
+              <div class="ws-app-standby-actions">
+                <button type="button" class="btn cyan" id="btnWsAppTakeover">▶ ${esc(tr('app_takeover_here'))}</button>
+                <button type="button" class="btn outline" id="btnWsAppSource">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+                <button type="button" class="btn outline" style="color:var(--red);border-color:rgba(239,68,68,0.4)" id="btnWsAppStopPhone">${esc(tr('app_stop'))}</button>
+              </div>
+            </div>
+          `;
+        }
         if ($('btnWsAppTakeover')) $('btnWsAppTakeover').onclick = async () => {
+          stopStandbyMirrorLoop();
           const btn = $('btnWsAppTakeover');
           if (btn) btn.disabled = true;
           try { await launchHtmlApp(tab.appId, getAppHostId()); } catch (_) {}
@@ -377,8 +461,12 @@
           }
         };
         if ($('btnWsAppStopPhone')) $('btnWsAppStopPhone').onclick = () => {
+          stopStandbyMirrorLoop();
           closeHtmlAppOverlay(true);
         };
+        if (isPhoneHost && mapOpen) {
+          startStandbyMirrorLoop(tab.id, tab.peerBase || '');
+        }
       }
     } else if (tab.kind === 'port_preview') {
       const pBase = tab.peerBase || '';
@@ -522,6 +610,7 @@
     }
     wsTabs.splice(idx, 1);
     if (!wsTabs.length) {
+      stopStandbyMirrorLoop();
       activeWsTab = '';
       if ($('wsBodyPreview')) {
         $('wsBodyPreview').classList.remove('active');

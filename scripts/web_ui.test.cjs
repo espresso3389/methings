@@ -1031,6 +1031,9 @@ test('HTML apps enforce exclusive single-host execution between phone and remote
           desktopState.active_app = null;
           return { ok: true, json: async () => ({ ok: true, hidden: true }) };
         }
+        if (url === '/tool' && body?.name === 'screen_capture') {
+          return { ok: true, json: async () => ({ ok: true, image_base64_jpeg: '/9j/4AAQSkZJRg==' }) };
+        }
         if (url.startsWith('/apps/face')) return { ok: true, text: async () => '<html><head></head><body><h1>Face</h1></body></html>' };
         return { ok: true, json: async () => ({ ok: true }) };
       };
@@ -1046,6 +1049,12 @@ test('HTML apps enforce exclusive single-host execution between phone and remote
   assert.equal(dDoc.getElementById('wsHtmlAppFrame'), null, 'remote browser must NOT run duplicate HTML app while phone owns host');
   assert.ok(!desktopCalls.some((c) => c.url.startsWith('/apps/face')), 'must not fetch HTML source in standby');
   assert.ok(dDoc.getElementById('wsAppStandby'), 'standby card should appear when phone owns host');
+  assert.ok(dDoc.getElementById('wsAppStandby').classList.contains('is-mirror'), 'phone-hosted standby must render low-rate mirror view');
+  assert.ok(dDoc.getElementById('wsAppFloatingBar'), 'bottom floating glass bar must overlay the mirror view');
+  assert.ok(desktopCalls.some((c) => c.url === '/tool' && c.body?.name === 'screen_capture' && c.body?.arguments?.max_edge === 720), 'standby must fetch low-res screen_capture mirror');
+  assert.equal(dDoc.getElementById('wsAppMirrorImg').style.display, 'block', 'mirror image should render once frame arrives');
+  assert.match(dDoc.getElementById('wsAppMirrorImg').src, /^data:image\/jpeg;base64,/);
+  assert.ok(dDoc.getElementById('wsAppMirrorBadge').classList.contains('live'));
 
   // Closing the standby tab dismisses locally WITHOUT stopping the phone app
   dDoc.querySelector('[data-wsx="htmlapp:face"]').click();
@@ -1113,6 +1122,9 @@ test('HTML apps enforce exclusive single-host execution between phone and remote
         if (url === '/ui/state') return { ok: true, json: async () => structuredClone(mobileState) };
         if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'ha2', entries: [] }) };
         if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'ha2', title: 'HA2', active: true }] }) };
+        if (url === '/tool' && body?.name === 'screen_capture') {
+          return { ok: true, json: async () => ({ ok: true, image_base64_jpeg: '/9j/4AAQSkZJRg==' }) };
+        }
         if (url.startsWith('/apps/face')) return { ok: true, text: async () => '<html><head></head><body><h1>Face</h1></body></html>' };
         return { ok: true, json: async () => ({ ok: true }) };
       };
@@ -2473,4 +2485,98 @@ test('chat auto-links bare URLs outside code spans/blocks, opens via bridge.open
   assert.equal(ogpCard.querySelector('.ogp-thumb')?.getAttribute('referrerpolicy'), 'no-referrer');
   ogpCard.click();
   assert.equal(openedUrls.length, 2);
+});
+
+test('HTML app srcdoc transparently proxies img.src and new Image().src through E2EE parent.fetch to Blob URLs', async t => {
+  const fetchedUrls = [];
+  const createdBlobs = [];
+  const revokedBlobs = [];
+  let hostClaimed = 'phone';
+  const appHtml = [
+    '<!doctype html><html><head></head><body>',
+    '<img id="staticImg" src="/proxy/33400/thumb.jpg">',
+    '<img id="extImg" src="https://example.com/logo.png">',
+    '<img id="liveImg">',
+    '<script>',
+    'window.__events = [];',
+    'window.__loader = new Image();',
+    'window.__loader.onerror = function(){ window.__events.push("err"); };',
+    'window.__loader.src = "/proxy/33400/snapshot.jpg?t=1";',
+    'window.__errLoader = new Image();',
+    'window.__errLoader.onerror = function(){ window.__events.push("err404"); };',
+    'window.__errLoader.src = "/proxy/33400/missing.jpg";',
+    '</script></body></html>',
+  ].join('');
+
+  const state = {
+    status: { active_session_id: 'img1', running: false, app_version: '2.0.0-alpha265' },
+    permissions: {},
+    active_app: { id: 'insta360_link', title: 'Insta360 Link', url: '/apps/insta360_link', fullscreen: true, host: 'phone', updated_at_ms: 100, show_seq: 1 },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'https://methings.org/r/test/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.__mtE2eeRemote = true;
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      Object.defineProperty(w.document, 'hidden', { value: false, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts) => {
+        const u = String(url || '');
+        fetchedUrls.push(u);
+        if (u.startsWith('/ui/state')) return { ok: true, json: async () => structuredClone({ ...state, active_app: { ...state.active_app, host: hostClaimed } }) };
+        if (u.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'img1', entries: [] }) };
+        if (u === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'img1', title: 'IMG1', active: true }] }) };
+        if (u === '/ui/apps/show') {
+          const body = JSON.parse(opts?.body || '{}');
+          hostClaimed = body.host || 'web:test';
+          return { ok: true, json: async () => ({ ok: true, active_app: { ...state.active_app, host: hostClaimed, show_seq: 2 } }) };
+        }
+        if (u.startsWith('/apps/insta360_link')) return { ok: true, text: async () => appHtml };
+        if (u.startsWith('/proxy/33400/missing.jpg')) return { ok: false, status: 404, blob: async () => new w.Blob([]) };
+        if (u.startsWith('/proxy/33400/')) return { ok: true, status: 200, blob: async () => new w.Blob(['fake-jpeg'], { type: 'image/jpeg' }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  dom.window.document.getElementById('btnWsAppTakeover').click();
+  await tick();
+  await tick();
+  await tick();
+
+  const frame = dom.window.document.getElementById('wsHtmlAppFrame');
+  assert.ok(frame && frame.srcdoc, 'live HTML app iframe should be mounted');
+
+  // Execute the generated srcdoc in a child JSDOM wired to window.parent = dom.window
+  let blobSeq = 0;
+  const childDom = new JSDOM(frame.srcdoc, {
+    url: 'https://methings.org/r/test/',
+    runScripts: 'dangerously',
+    beforeParse(cw) {
+      Object.defineProperty(cw, 'parent', { value: dom.window, configurable: true });
+      cw.URL.createObjectURL = (b) => {
+        const u = `blob:https://methings.org/test-${++blobSeq}`;
+        createdBlobs.push({ u, type: b?.type || '' });
+        return u;
+      };
+      cw.URL.revokeObjectURL = (u) => revokedBlobs.push(u);
+    },
+  });
+  t.after(() => childDom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  assert.ok(fetchedUrls.includes('/proxy/33400/snapshot.jpg?t=1'), 'detached new Image().src must be fetched through parent E2EE fetch');
+  assert.ok(fetchedUrls.includes('/proxy/33400/thumb.jpg'), 'static <img src="/proxy/..."> must be fetched through parent E2EE fetch');
+  assert.ok(!fetchedUrls.some((u) => u.includes('example.com')), 'external https:// images must not be intercepted');
+  assert.match(childDom.window.__loader.src, /^blob:https:\/\/methings\.org\/test-/, 'detached loader.src must resolve to Blob URL');
+  assert.match(childDom.window.document.getElementById('staticImg').src, /^blob:https:\/\/methings\.org\/test-/, 'static img.src must resolve to Blob URL');
+  assert.ok(childDom.window.__events.includes('err404'), 'HTTP 404 from proxied image fetch must fire img.onerror');
+  assert.equal(revokedBlobs.length, 0, 'recent blob URLs stay alive within ring buffer for img.src = loader.src handoff');
 });
