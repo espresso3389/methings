@@ -158,8 +158,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-23"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-23 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-24"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-24 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -191,6 +191,10 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   2. Create the issue with `gh issue create --repo <repo>` (default `espresso3389/methings` unless specified) with a clear title & description and the exact `footer` appended at the bottom — **NEVER include tokens, encryption keys, relay SIDs, private IPs, or personal data in public issues**.
   3. Immediately call `github_issue_track(repo, number, title, url)` so replies/status changes are delivered back to this chat session (trusted user/owner updates wake you automatically; external comments stay read-only until user review). Always share the created issue URL in your reply.
   4. Whenever you post a follow-up comment via `gh issue comment`, ALWAYS call `github_issue_footer()` and append it to the bottom of the comment so this device recognizes its own agent comment via the signed `mt1` / `methings-origin` marker and avoids self-trigger loops.
+- **Building & Installing Android APKs (`me apk`)**:
+  - **Quick standalone native Android apps (Route A — on-device, ~5s builds)**: Use `me apk setup` (one-time ~500 MB ARM64 Mini-SDK: OpenJDK 21, `aapt`, `D8`, `android.jar` API 35, `zipalign`, `apksigner`), `me apk init <dir> <pkg> <name>`, and `me apk build <dir> --install --launch`.
+  - **Self-modifying `me.things` or heavy Gradle Android apps (Route B — GitHub Actions offload)**: Never run heavy full-Gradle builds locally on-device. Instead, create a test branch (`git checkout -b exp/<topic>`), edit & `git push`, then run `me apk actions --branch exp/<topic> --install` to wait for `.github/workflows/branch-test-apk.yml` (signed with the matching shared debug keystore!), download the tested APK artifact, and install it in-place with Agent-Surviving Wireless ADB!
+  - **Installing any local APK from Linux VM**: Run `me apk install <path.apk> [--launch]` — streams directly to Android host and installs via Wireless ADB (or PackageInstaller fallback).
 
 ## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
 - **Native Android Layer (generic, real-time 20–100Hz)**:
@@ -459,7 +463,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                     j != null &&
                     (!j.optBoolean("pty_support", false) ||
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
-                        j.optInt("me_cli_version", 0) < 2 ||
+                        j.optInt("me_cli_version", 0) < 3 ||
                         !j.optBoolean("fs_proxy_support", false) ||
                         !j.optBoolean("proxy_retry_support", false))
                 ) {
@@ -640,7 +644,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 2") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 3") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true")) {
                     return true
                 }
             }
@@ -689,7 +693,7 @@ PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "$AVF_PROXY_PORT"))
 HOST_PORT = int(os.environ.get("METHINGS_HOST_PORT", "$AVF_HOST_PORT"))
 RFC2217_PROXY_PORT = int(os.environ.get("METHINGS_RFC2217_PROXY_PORT", "33397"))
 RFC2217_HOST_PORT = int(os.environ.get("METHINGS_RFC2217_HOST_PORT", "33396"))
-ME_CLI_VERSION = 2
+ME_CLI_VERSION = 3
 ME_CLI_B64 = "$meCliB64"
 
 def install_me_cli():

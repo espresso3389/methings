@@ -21,7 +21,7 @@
 
 ---
 
-**me.things v2** is a self-hosted, standalone Android 14+ agent environment that brings together **Zero-Knowledge E2EE Remote Access**, **`me.me` multi-device E2EE mesh**, **agent-surviving OTA self-updates via Built-in Wireless ADB**, **150+ native Android MCP tools**, **hands-free Voice Chat**, **Interactive Fullscreen AI HTML Apps**, **ARCore 6-DoF SLAM**, **USB-Serial / MicroPython / Arduino / RP2040 UF2 flashing & rootless USB Ethernet (CDC-ECM)**, and **Android Linux Terminal (AVF) / Termux + `me` CLI + QuickJS + Android AICore** inside a single Android app.
+**me.things v2** is a self-hosted, standalone Android 14+ agent environment that brings together **Zero-Knowledge E2EE Remote Access**, **`me.me` multi-device E2EE mesh & remote chat**, **GitHub CLI (`gh`) + signed hybrid Issue tracking**, **on-device & GitHub Actions APK building (`me apk`)**, **agent-surviving OTA self-updates via Built-in Wireless ADB**, **150+ native Android MCP tools**, **hands-free Voice Chat**, **Interactive AI HTML Apps**, **ARCore 6-DoF SLAM**, **USB-Serial / MicroPython / Arduino / RP2040 UF2 flashing & rootless USB Ethernet (CDC-ECM)**, and **Android Linux Terminal (AVF) / Termux + `me` CLI + QuickJS + Android AICore** inside a single Android app.
 
 ---
 
@@ -32,7 +32,7 @@
 3. Follow the built-in 4-step wizard:
    - **Step 1 — Built-in Wireless ADB**: Pair once with Android Wireless Debugging via notification inline-reply (standalone on-device Wireless ADB).
    - **Step 2 — Environment & AI Harnesses**: Choose **Termux (Ubuntu)** or **Android Linux Terminal (AVF)** (automatically shown on AVF-capable devices), and check one or more AI CLI harnesses (**Antigravity CLI**, **Claude Code**, **OpenAI Codex**).
-   - **Step 3 — Automatic Setup & Permissions**: Automatically grants Android permissions, Accessibility, Notification Listener, battery whitelist, and Phantom Process Killer fixes; installs Termux + Ubuntu (or connects Linux Terminal); and installs your selected CLIs with a live progress log.
+   - **Step 3 — Automatic Setup & Permissions**: Automatically grants Android permissions (Camera, Mic, Location, Bluetooth, Photos, Accessibility, Notification Listener, battery whitelist, and Phantom Process Killer fixes); automates Android Linux Terminal (AVF) bootstrap or installs Termux + Ubuntu; and installs your selected CLIs with a live progress log.
    - **Step 4 — Sign In**: Sign in to at least one harness (OAuth / Device Code / API key — works both on-device and from a PC browser) and start chatting.
 
 <details>
@@ -63,13 +63,14 @@ curl -fsSL https://methings.org/install.sh | bash
 | Area | Highlights |
 | --- | --- |
 | **Zero-Knowledge E2EE Remote Web UI** | Access and control your phone from any PC or tablet browser over end-to-end encryption — the relay server never sees your keys or data. Supports drag-and-drop file uploads up to 25 MB, custom device names, flexible session lifetimes (up to unlimited), automatic reconnect across restarts & OTA, and LAN QR access. |
-| **`me.me` Multi-Device E2EE Mesh** | Pair multiple Android phones by scanning a one-time QR with the stock Camera app and confirming a **6-digit verification code (SAS)** on both screens. Uses **same-LAN E2EE direct** on Wi-Fi with automatic **E2EE Relay fallback** anywhere else. Address devices via `@handle` mentions in chat or `peer_*` MCP tools, with per-device permission scopes (`Chat only` / `Safe` / `Full`), automatic `@handle` & display-name sync, and instant key revocation. |
+| **`me.me` Multi-Device Mesh & Remote Chat** | Pair multiple Android phones via stock-camera QR and a **6-digit verification code (SAS)**. Uses **same-LAN E2EE direct** on Wi-Fi with automatic **E2EE Relay fallback**. Browse and operate paired phones' chats, tools, Programs, USB, and Settings directly from the unified sidebar, summon specific sessions with `@handle#session_id` or parallel `@all`, carry **portable quote chips** across chats/devices, and receive `peer_file_send` photos inline automatically. Per-device permission scopes (`Chat only` / `Safe` / `Full`), **Device Brain** (System Prompt & Long-Term Memory), and instant key revocation. |
+| **GitHub CLI (`gh`) & Hybrid Issue Tracking** | 1-tap `gh` install and Device Flow sign-in via in-task **Chrome Custom Tabs** (auto-returns to chat on completion). AI agents file issues with safe `methings-origin` + HMAC-signed `mt1` push-wakeup tokens (no relay SIDs or keys exposed, anti-replay author check) and track replies via hybrid **ETag polling + online signal-only push**. External comments stay strictly **read-only notification cards** to prevent prompt injection; an opt-in owner auto-react toggle (OFF by default) restricts automatic turns to read-only reporting and proposals. |
 | **Agent-Surviving OTA & Wireless ADB** | Standalone on-device Wireless ADB powers silent self-updates that revive even while locked. External Linux CLI agents stay alive across APK restarts, while active hardware tasks safely defer updates with an optional Force Interrupt override. |
-| **150+ Local MCP Device Tools** | Full Android control: `camera_capture`, `camera_record_video` (H.264/AAC MP4), `audio_record` (M4A), `device_state`, volume/ringer/media controls, clipboard, recent photos, **BLE GATT** scan/connect/read/write, **Accessibility** screen tree & gestures, **`peer_*` multi-device mesh tools**, and persistent **Event Triggers** (notification, battery, power, Wi-Fi, USB). |
-| **Hands-Free Voice Chat & Multimodal Chat** | Talk hands-free from PC browsers or natively on Android (`ja-JP` / `en-US`, up to **4.0×** playback speed, sentence-level streaming TTS, one-tap interrupt). Includes `@` mention autocomplete (CLIs & paired `me.me` phones), drag-and-drop & clipboard paste attachments (up to 25 MB), per-chat agent/model memory, live model discovery, PC browser CLI sign-in, and fullscreen AI HTML apps. See [speech tools](user/docs/api/voice.md). |
+| **150+ Local MCP Device Tools** | Full Android control: `camera_capture`, `camera_record_video` (H.264/AAC MP4), `audio_record` (M4A), `device_state`, volume/ringer/media controls, clipboard, recent photos, **BLE GATT** scan/connect/read/write, **Accessibility** screen tree & gestures, **`peer_*` multi-device mesh tools**, **`github_issue_*` tools**, in-task browser & `app_bring_to_front`, and persistent **Event Triggers** (notification, battery, power, Wi-Fi, USB). |
+| **Hands-Free Voice & Rich Multimodal Chat** | Talk hands-free from PC browsers or natively on Android (`ja-JP` / `en-US`, up to **4.0×** playback speed, sentence-level streaming TTS, one-tap interrupt). Includes 2-step keyboard `@` mention picker with recent summons, auto-linked URLs (skipping code spans/blocks) with SSRF-safe **OGP link preview cards**, drag-and-drop & clipboard paste attachments (up to 25 MB), per-chat agent/model memory, live model discovery, rich Markdown file previews, and single-host exclusive **AI HTML apps** with source viewer. See [speech tools](user/docs/api/voice.md). |
 | **Arduino, MicroPython, RP2040 & USB Ethernet** | First-class `usb-serial-for-android` (`CP210x`, `CH34x/CH9102`, `FTDI`, native `CDC-ACM`), MicroPython Raw REPL, an isolated **RFC2217 serial bridge** (Termux & Android Linux Terminal AVF) to compile & flash Arduino/ESP32 firmware from the phone, **RP2040 / RP2350 PICOBOOT UF2 flashing** (`usb_rp2_flash_uf2`), plus a rootless **userspace USB Ethernet (CDC-ECM) VpnService bridge** for TinyUSB/RP2040 network devices. |
 | **ARCore 6-DoF SLAM** | Real-time 2D occupancy grid, geo-tagged photo keyframes, correlative scan matching, and deferred SE(2) submap merging. |
-| **Linux Terminal (AVF), Termux, `me` CLI & QuickJS** | Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu with the auto-installed **`me` CLI** (`~/.local/bin/me`) to chat, send files, or invoke Android MCP tools from bash — plus ES2023+ QuickJS scripts with Bitmap CV and optional offline **Android AICore (Gemini Nano)** inference. |
+| **Linux Terminal (AVF), Termux, `me` CLI & On-Device/CI APK Builds** | Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu with the auto-installed **`me` CLI** (`~/.local/bin/me`) to chat, send files, invoke Android MCP tools, build standalone mini Android APKs on-device in seconds (`me apk setup/init/build`), or offload full `me.things` branch builds to GitHub Actions and self-install in-place (`me apk actions --install`) — plus ES2023+ QuickJS scripts with Bitmap CV and optional offline **Android AICore (Gemini Nano)** inference. |
 
 ---
 
@@ -80,10 +81,11 @@ Connect multiple Android phones running **me.things v2** into a private, zero-kn
 1. **QR-only physical pairing**: Tap **Show Pairing QR** inside **Settings → me.me** on one phone and scan it with the other phone's stock Camera app (opens **me.things v2** directly via verified Android App Links). Closing the QR modal immediately revokes the one-time invite key.
 2. **6-digit verification code (SAS) & explicit approval**: Both phones independently derive the same 6-digit code (`NNN-NNN`). The receiving phone confirms the code and picks the initial permission level (**`Chat only`**, **`Safe`** [default], or **`Full`**) before issuing independent per-direction encryption keys.
 3. **Same-LAN direct + E2EE relay fallback**: Peers on the same Wi-Fi automatically discover each other locally for low-latency direct E2EE communication, falling back transparently to the E2EE Relay anywhere else.
-4. **`@handle` mentions & multi-device agent tools**:
-   - Type **`@pixel9a take a photo`** in Chat to message a paired phone directly (any captured photo is rendered inline in your chat).
-   - Mentioning `@pixel9a` mid-sentence lets your local agent coordinate across phones via **`peer_list`**, **`peer_status`**, **`peer_tool`**, **`peer_chat`**, and **`peer_file_send`**.
-   - Editing your device's display name or `@handle` automatically syncs to paired peers (with automatic collision disambiguation and local nickname protection).
+4. **Remote Chat, `@handle#session_id` Mentions & Portable Quotes**:
+   - Open any paired phone's chats, tools, Programs, USB, or Settings directly from the unified sidebar (distinct amber remote chrome shows which device you're controlling).
+   - Type **`@pixel9a take a photo`** for direct peer routing, **`@pixel9a#session_id`** to summon a specific conversation, or **`@all`** for parallel multi-device broadcast (captured photos and `peer_file_send` attachments render inline automatically).
+   - Use **Quote** on any message to carry a compact **portable quote chip** (with optional surrounding context or photo) into another chat or another device without bloating context.
+   - Configure per-device **System Prompt** and **Long-Term Memory** in the **Brain** view. Editing your device's display name or `@handle` syncs automatically across paired phones.
 
 ---
 
@@ -106,6 +108,17 @@ me tool device_volume_set stream=music level=40
 me tool camera_record_video duration_sec=5 lens=back
 me tool peer_list
 
+# Build & install standalone mini Android APKs on-device in seconds (Route A)
+me apk setup                                  # One-time ~500 MB ARM64 Mini-SDK
+me apk init /tmp/clock com.methings.clock "Desk Clock"
+me apk build /tmp/clock --install --launch
+
+# Offload full me.things branch builds to GitHub Actions & self-install (Route B)
+me apk actions --branch exp/my-feature --install
+
+# Stream & install any local APK from Linux VM via Wireless ADB
+me apk install /tmp/app-debug.apk --launch
+
 # Everyday shortcuts
 me status                                     # App version, CLI, network & ADB
 me state                                      # Battery, screen, volume, media
@@ -127,7 +140,8 @@ me photo out.jpg                              # Capture device camera photo
 ### Repository Layout
 
 - [`android/`](android/) — Android 14+ application (Kotlin, Jetpack Compose, modular WebView UI in `app/src/main/web/` & Easy Setup Wizard, 150+ MCP tools, `me.me` PeerMesh + Same-LAN transport, ARCore, QuickJS, Built-in Wireless ADB, E2EE Relay Client, RFC2217 / PICOBOOT / CDC-ECM USB stack, `me_cli.py`, AICore)
-- [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker + Durable Objects hosting [`https://methings.org/`](https://methings.org/), Zero-Knowledge E2EE Remote Relay (`/r/<sid>/`), `me.me` App Links (`/.well-known/assetlinks.json`, `/m/pair`), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
+- [`.github/workflows/`](.github/workflows/) — Branch test APK CI (`branch-test-apk.yml`) running Android unit tests, bundled Web UI tests, and signed debug APK artifact packaging with the shared debug keystore
+- [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker + Durable Objects hosting [`https://methings.org/`](https://methings.org/), Zero-Knowledge E2EE Remote Relay (`/r/<sid>/`), signed GitHub Issue push-wakeup webhook (`/webhook/github`), `me.me` App Links (`/.well-known/assetlinks.json`, `/m/pair`), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
 - [`scripts/`](scripts/) — Cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`), release publisher (`publish_release.ps1`), and bundled Web UI test suite (`web_ui.test.cjs`)
 - [`user/docs/api/`](user/docs/api/) & [`docs/`](docs/) — Agent-facing MCP API references, design notes, architecture diagram, and debugging guides
 

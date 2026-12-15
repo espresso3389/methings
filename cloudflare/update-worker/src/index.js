@@ -860,7 +860,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="eyebrow">Android 14+ · Autonomous AI Agent</div>
       <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
       <p class="sub">
-        Zero-Knowledge E2EE Remote Access from any browser, <code>me.me</code> multi-device E2EE mesh, agent-surviving Wireless ADB OTA, hands-free Voice Chat, Linux Terminal &amp; <code>me</code> CLI, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps — all in one Android app.
+        Zero-Knowledge E2EE Remote Access from any browser, <code>me.me</code> multi-device E2EE mesh &amp; remote chat, 1-tap GitHub CLI &amp; signed Issue notifications, on-device &amp; Actions APK builds (<code>me apk</code>), agent-surviving Wireless ADB OTA, hands-free Voice Chat, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and AI HTML apps — all in one Android app.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -932,7 +932,7 @@ function renderLandingHtml(manifest, origin) {
       <ol class="steps">
         <li><b>Built-in Wireless ADB:</b> Pair once with Android Wireless Debugging via notification inline-reply (standalone on-device SPAKE2 + TLS 1.3).</li>
         <li><b>Environment &amp; AI Harnesses:</b> Pick <b>Termux (Ubuntu)</b> or <b>Android Linux Terminal (AVF)</b> (shown automatically on AVF-capable devices) and select one or more harnesses (<b>Antigravity CLI</b>, <b>Claude Code</b>, <b>OpenAI Codex</b>).</li>
-        <li><b>Auto-Install &amp; Permissions:</b> Automatically grants all Android permissions, Accessibility, Notification access, battery whitelist, Phantom Process Killer fix, installs Termux + Ubuntu (or connects Linux Terminal), and installs your selected CLIs.</li>
+        <li><b>Auto-Install &amp; Permissions:</b> Automatically grants Android permissions (Camera, Mic, Location, Bluetooth, Photos, Accessibility, Notification access, battery whitelist, Phantom Process Killer fix), automates Linux Terminal (AVF) bootstrap or installs Termux + Ubuntu, and installs your selected CLIs.</li>
         <li><b>Sign In &amp; Go:</b> Sign in to at least one AI harness (OAuth, Device Code, or API key — right on your phone or from a PC browser) and start controlling your phone or robot immediately.</li>
       </ol>
     </section>
@@ -945,8 +945,13 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">🤝</span>
-        <h3><code>me.me</code> Multi-Device E2EE Mesh</h3>
-        <p>Pair multiple Android phones via stock-camera QR and a 6-digit verification code. Uses direct same-LAN E2EE on Wi-Fi with automatic relay fallback, <code>@handle</code> chat mentions, synced device names, and per-device permission scopes (<code>Chat only</code> / <code>Safe</code> / <code>Full</code>).</p>
+        <h3><code>me.me</code> Multi-Device Mesh &amp; Remote Chat</h3>
+        <p>Pair multiple Android phones via stock-camera QR and a 6-digit SAS code. Operate paired phones' chats, tools, Programs, USB &amp; Settings from one sidebar, summon specific sessions with <code>@handle#session_id</code> or parallel <code>@all</code>, carry portable quote chips across devices, and manage per-device Brain (System Prompt &amp; Memory) with <code>Chat only</code> / <code>Safe</code> / <code>Full</code> scopes.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-icon">🐙</span>
+        <h3>GitHub CLI (<code>gh</code>) &amp; Signed Issue Notifications</h3>
+        <p>1-tap <code>gh</code> install and Device Flow sign-in via in-task Chrome Custom Tabs. AI agents file issues with HMAC-signed <code>mt1</code> push-wakeup tokens and track updates via hybrid ETag polling + online push. External comments stay strictly read-only cards (prompt-injection safe), with an opt-in owner auto-react toggle limited to reporting and proposals.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">⚡</span>
@@ -961,12 +966,12 @@ function renderLandingHtml(manifest, origin) {
       <div class="feat">
         <span class="feat-icon">📱</span>
         <h3>150+ MCP Tools, Video/Audio &amp; Triggers</h3>
-        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/read/write, Accessibility gestures, <code>peer_*</code> multi-device tools, and persistent event triggers.</p>
+        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/read/write, Accessibility gestures, <code>peer_*</code> &amp; <code>github_issue_*</code> tools, and persistent event triggers.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🎙️</span>
-        <h3>Hands-Free Voice Chat &amp; Multimodal Chat</h3>
-        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed), with <code>@</code> mention autocomplete, drag-and-drop 25 MB uploads, per-chat agent/model memory, live model discovery, and fullscreen AI HTML apps.</p>
+        <h3>Hands-Free Voice &amp; Rich Multimodal Chat</h3>
+        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed), with a 2-step <code>@</code> mention picker, auto-linked URLs with SSRF-safe OGP preview cards, drag-and-drop 25 MB uploads, rich Markdown previews, and single-host exclusive AI HTML apps with source viewer.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🗺️</span>
@@ -975,8 +980,8 @@ function renderLandingHtml(manifest, origin) {
       </div>
       <div class="feat">
         <span class="feat-icon">🧠</span>
-        <h3>Linux Terminal (AVF), Termux, <code>me</code> CLI &amp; QuickJS</h3>
-        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu with the built-in <code>me</code> CLI to bridge shell commands to your agent and Android tools — plus ES2023+ QuickJS scripts with Bitmap CV and optional offline Gemini Nano via Android AICore.</p>
+        <h3>Linux Terminal (AVF), Termux, <code>me</code> CLI &amp; APK Builds</h3>
+        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex with the built-in <code>me</code> CLI — build mini Android APKs on-device in seconds (<code>me apk build</code>) or offload full branch builds to GitHub Actions and self-install in-place (<code>me apk actions --install</code>) — plus QuickJS Bitmap CV and offline Gemini Nano via Android AICore.</p>
       </div>
     </section>
 
@@ -988,7 +993,7 @@ function renderLandingHtml(manifest, origin) {
         <li><b>Stock-Camera QR + 6-Digit SAS Approval:</b> Tap <b>Show Pairing QR</b> on one phone and scan it with the other phone's stock Camera app (verified Android App Links). Both screens show an identical 6-digit verification code; closing the QR immediately revokes the one-time invite.</li>
         <li><b>Per-Device Scopes &amp; Live Receive Switch:</b> Choose <code>Chat only</code>, <code>Safe</code> (default — camera, sensors, chat &amp; read-only tools), or <code>Full</code> at approval time or anytime via a unified toggle, and pause incoming calls or revoke keys in one tap.</li>
         <li><b>Same-LAN Direct + Automatic Relay Fallback:</b> Discovers paired phones on the same Wi-Fi via mDNS/NSD for low-latency local E2EE HTTP (zero relay quota), falling back seamlessly to the Zero-Knowledge E2EE Relay anywhere else.</li>
-        <li><b><code>@handle</code> Mentions &amp; Auto-Synced Profiles:</b> Type <code>@pixel9a take a photo</code> in Chat for direct peer routing with inline reply photos, or let your local agent call <code>peer_tool</code> / <code>peer_chat</code> / <code>peer_file_send</code>. Display name and <code>@handle</code> edits sync automatically across paired phones.</li>
+        <li><b>Remote Chat, <code>@handle#session_id</code> &amp; Portable Quotes:</b> Click any paired phone's session in the sidebar to chat or operate its tools remotely (distinct amber remote bar), broadcast to all peers via <code>@all</code>, or quote any message across chats and devices with a compact quote chip. Inline <code>peer_file_send</code> photos appear automatically, and display names / <code>@handle</code> edits sync across peers.</li>
       </ol>
     </section>
 
@@ -1007,6 +1012,11 @@ git diff | <span class="c-cmd">me chat</span> <span class="c-str">"Summarize the
 <span class="c-dim"># Send images, audio, firmware binaries, or any file (up to 25 MB)</span>
 <span class="c-cmd">me send</span> chart.png <span class="c-str">"Analyze this graph"</span>
 <span class="c-cmd">me send</span> firmware.bin <span class="c-str">"Flash this to the connected AtomS3"</span>
+
+<span class="c-dim"># Build standalone mini Android APKs on-device (~5s) or offload full builds to Actions</span>
+<span class="c-cmd">me apk</span> init /tmp/clock com.methings.clock <span class="c-str">"Desk Clock"</span>
+<span class="c-cmd">me apk</span> build /tmp/clock --install --launch      <span class="c-dim"># on-device ARM64 Mini-SDK</span>
+<span class="c-cmd">me apk</span> actions --branch exp/feature --install   <span class="c-dim"># GitHub Actions test APK self-install</span>
 
 <span class="c-dim"># Invoke Android MCP tools &amp; shortcuts right from bash</span>
 <span class="c-cmd">me state</span>                                        <span class="c-dim"># battery, screen, volume, media</span>

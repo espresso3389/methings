@@ -295,6 +295,12 @@ class DebugBridgeServer(
                 jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Remote Relay can only be started or extended directly on the device.").toString())
             } else if (method == "POST" && path == "/ui/upload") {
                 handleBinaryUpload(input, contentLength, query, contentTypeHeader, peerIdHeader)
+            } else if (method == "POST" && path == "/termux/install_apk") {
+                if (!isLocal || peerIdHeader.isNotEmpty()) {
+                    jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Local APK install is only permitted from this device's local Linux environment.").toString())
+                } else {
+                    handleLocalApkInstall(input, contentLength, query)
+                }
             } else if (method == "GET" && path == "/ui/linux/fs/download") {
                 handleLinuxFsDownload(query)
             } else if (path.startsWith("/proxy/")) {
@@ -362,6 +368,161 @@ class DebugBridgeServer(
         val body: ByteArray,
         val extraHeaders: Map<String, String> = emptyMap(),
     )
+
+    private fun handleLocalApkInstall(
+        input: BufferedInputStream,
+        contentLength: Int,
+        query: Map<String, String>,
+    ): HttpResp {
+        val maxBytes = 200 * 1024 * 1024
+        if (contentLength <= 0) {
+            return jsonResp(400, JSONObject().put("ok", false).put("error", "empty_apk").toString())
+        }
+        if (contentLength > maxBytes) {
+            return jsonResp(413, JSONObject().put("ok", false).put("error", "apk_too_large").toString())
+        }
+        val rawName = (query["filename"] ?: "local.apk").trim()
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "local.apk" }
+        val launch = query["launch"]?.lowercase() in setOf("1", "true", "yes")
+        val grant = query["grant"]?.lowercase() !in setOf("0", "false", "no")
+
+        val dir = File(app.cacheDir, "updates").apply { mkdirs() }
+        val apkFile = File(dir, "local_${System.currentTimeMillis()}_$rawName")
+        try {
+            var remaining = contentLength
+            val buf = ByteArray(64 * 1024)
+            apkFile.outputStream().use { fos ->
+                while (remaining > 0) {
+                    val n = input.read(buf, 0, minOf(buf.size, remaining))
+                    if (n <= 0) break
+                    fos.write(buf, 0, n)
+                    remaining -= n
+                }
+            }
+            if (remaining > 0 || apkFile.length() < 1024L) {
+                apkFile.delete()
+                return jsonResp(400, JSONObject().put("ok", false).put("error", "incomplete_apk_upload").toString())
+            }
+            // Verify ZIP/APK header magic (PK\x03\x04)
+            val magic = ByteArray(4)
+            apkFile.inputStream().use { it.read(magic) }
+            if (magic[0] != 0x50.toByte() || magic[1] != 0x4b.toByte() || magic[2] != 0x03.toByte() || magic[3] != 0x04.toByte()) {
+                apkFile.delete()
+                return jsonResp(400, JSONObject().put("ok", false).put("error", "invalid_apk_format").toString())
+            }
+            @Suppress("DEPRECATION")
+            val pkgInfo = app.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            if (pkgInfo == null || pkgInfo.packageName.isNullOrBlank()) {
+                apkFile.delete()
+                return jsonResp(400, JSONObject().put("ok", false).put("error", "invalid_apk_manifest").toString())
+            }
+            val pkgName = pkgInfo.packageName
+            val verName = pkgInfo.versionName ?: ""
+            val isSelf = pkgName == app.packageName
+
+            if (app.toolRegistry.localAdbController.isReady()) {
+                if (isSelf) {
+                    app.agentRunner.flushStateForRestart()
+                    val r = runBlocking {
+                        app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(
+                            apkFile,
+                            observeFailure = false,
+                        )
+                    }
+                    return r.fold(
+                        onSuccess = { msg ->
+                            jsonResp(
+                                200,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("package_name", pkgName)
+                                    .put("version_name", verName)
+                                    .put("self_update", true)
+                                    .put("method", "local_adb")
+                                    .put("message", msg)
+                                    .toString(),
+                            )
+                        },
+                        onFailure = { e ->
+                            apkFile.delete()
+                            jsonResp(
+                                500,
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("package_name", pkgName)
+                                    .put("error", e.message ?: "self_install_failed")
+                                    .toString(),
+                            )
+                        },
+                    )
+                } else {
+                    val r = runBlocking {
+                        app.toolRegistry.localAdbController.installExternalApk(
+                            apkFile = apkFile,
+                            grantPermissions = grant,
+                            launchPackage = if (launch) pkgName else "",
+                        )
+                    }
+                    apkFile.delete()
+                    return r.fold(
+                        onSuccess = { msg ->
+                            jsonResp(
+                                200,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("package_name", pkgName)
+                                    .put("version_name", verName)
+                                    .put("self_update", false)
+                                    .put("launched", launch)
+                                    .put("method", "local_adb")
+                                    .put("message", msg)
+                                    .toString(),
+                            )
+                        },
+                        onFailure = { e ->
+                            jsonResp(
+                                500,
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("package_name", pkgName)
+                                    .put("error", e.message ?: "install_failed")
+                                    .toString(),
+                            )
+                        },
+                    )
+                }
+            } else if (app.appUpdater.canInstallPackages()) {
+                app.appUpdater.setLastDownloadedApk(apkFile)
+                runCatching { app.startActivity(app.appUpdater.createInstallIntent(apkFile)) }
+                return jsonResp(
+                    200,
+                    JSONObject()
+                        .put("ok", true)
+                        .put("package_name", pkgName)
+                        .put("version_name", verName)
+                        .put("self_update", isSelf)
+                        .put("method", "android_installer_ui")
+                        .put("message", "Opened Android PackageInstaller UI for $pkgName.")
+                        .toString(),
+                )
+            } else {
+                apkFile.delete()
+                return jsonResp(
+                    503,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("package_name", pkgName)
+                        .put("error", "installer_unavailable")
+                        .put("message", "Wireless ADB is not connected and Install Unknown Apps permission is not granted.")
+                        .toString(),
+                )
+            }
+        } catch (e: Exception) {
+            apkFile.delete()
+            return jsonResp(500, JSONObject().put("ok", false).put("error", e.message ?: "install_apk_failed").toString())
+        }
+    }
 
     private fun handleBinaryUpload(
         input: BufferedInputStream,

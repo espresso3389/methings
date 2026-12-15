@@ -609,6 +609,44 @@ class LocalAdbController(private val context: Context) {
     }
 
     /**
+     * Installs an arbitrary (non-self) APK file via built-in Wireless ADB (`pm install -r -d [-g]`)
+     * and optionally launches its launcher activity.
+     */
+    suspend fun installExternalApk(
+        apkFile: File,
+        grantPermissions: Boolean = true,
+        launchPackage: String = "",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!apkFile.exists() || apkFile.length() < 1024L) {
+            return@withContext Result.failure(IllegalArgumentException("APK file missing or too small"))
+        }
+        if (!isEnabled()) {
+            return@withContext Result.failure(IllegalStateException("Local Wireless ADB is disabled"))
+        }
+        val stagePath = "/data/local/tmp/methings_ext_${System.currentTimeMillis()}.apk"
+        appendAudit("EXT_INSTALL start bytes=${apkFile.length()} file=${apkFile.name}")
+        val stagedBytes = stageFileViaAdb(apkFile, stagePath).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val gFlag = if (grantPermissions) "-g " else ""
+        val instRes = execShell(
+            "pm install -r -d $gFlag$stagePath; RC=\$?; rm -f $stagePath; exit \$RC",
+            timeoutMs = 90_000L,
+        )
+        val outText = instRes.stdout.trim()
+        if (!instRes.ok || !outText.contains("Success", ignoreCase = true)) {
+            appendAudit("EXT_INSTALL failed: $outText")
+            return@withContext Result.failure(IllegalStateException("pm install failed: ${outText.ifBlank { instRes.error ?: "unknown" }}"))
+        }
+        val cleanPkg = launchPackage.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9._]+$")) }.orEmpty()
+        if (cleanPkg.isNotEmpty()) {
+            execShell("monkey -p $cleanPkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true", timeoutMs = 8_000L)
+        }
+        appendAudit("EXT_INSTALL success bytes=$stagedBytes pkg=${cleanPkg.ifEmpty { apkFile.name }}")
+        Result.success("Installed successfully via Wireless ADB ($stagedBytes bytes). $outText")
+    }
+
+    /**
      * Stages a local app file into `/data/local/tmp/...` reliably via `getExternalFilesDir(null)`,
      * which `uid=2000 (shell)` can read directly (`ext_data_rw` / `sdcard_rw` group) with zero
      * base64/PTY truncation risk and native filesystem speed.

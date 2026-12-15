@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
 """me — CLI bridge from Linux Terminal to me.things agent & MCP tools."""
 import base64
+import glob
+import http.client
 import json
 import mimetypes
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_INLINE_JPEG_BYTES = 4 * 1024 * 1024
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MINI_SDK_DIR = os.path.expanduser("~/.methings/android-mini-sdk")
+ANDROID_PLATFORM_URL = "https://dl.google.com/android/repository/platform-35_r02.zip"
+R8_JAR_URL = "https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.6.2/r8-9.6.2.jar"
 
 
 def _load_runner_env():
@@ -460,6 +470,431 @@ def cmd_entries(args):
         print(f"[{sender}]{img} {text}")
 
 
+def _stream_apk_install(apk_path, launch=False, grant=True):
+    if not os.path.isfile(apk_path):
+        sys.stderr.write(f"me apk install: file not found: {apk_path}\n")
+        sys.exit(1)
+    size = os.path.getsize(apk_path)
+    if size < 1024:
+        sys.stderr.write(f"me apk install: APK too small ({size} bytes): {apk_path}\n")
+        sys.exit(1)
+    parsed = urllib.parse.urlparse(BASE_URL)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    q = urllib.parse.urlencode({
+        "filename": os.path.basename(apk_path),
+        "launch": "1" if launch else "0",
+        "grant": "1" if grant else "0",
+    })
+    path = f"/termux/install_apk?{q}"
+    headers = {
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Length": str(size),
+        "Accept": "application/json",
+    }
+    tok = os.environ.get("METHINGS_TOKEN", "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    print(f"Streaming {os.path.basename(apk_path)} ({size / (1024 * 1024):.2f} MB) to me.things host...")
+    conn = http.client.HTTPConnection(host, port, timeout=180)
+    try:
+        conn.putrequest("POST", path)
+        for k, v in headers.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        with open(apk_path, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                conn.send(chunk)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = {"raw": raw}
+        if resp.status >= 400 or not data.get("ok"):
+            err = data.get("message") or data.get("error") or raw
+            sys.stderr.write(f"me apk install: failed (HTTP {resp.status}): {err}\n")
+            sys.exit(1)
+        pkg = data.get("package_name") or ""
+        ver = data.get("version_name") or ""
+        method = data.get("method") or ""
+        msg = data.get("message") or "OK"
+        print(f"OK [{method}] {pkg} {ver}: {msg}".strip())
+        return data
+    except Exception as e:
+        sys.stderr.write(f"me apk install: error: {e}\n")
+        sys.exit(1)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _download_file(url, dest_path, label=""):
+    print(f"Downloading {label or os.path.basename(dest_path)}...")
+    tmp_path = dest_path + ".part"
+    req = urllib.request.Request(url, headers={"User-Agent": "me.things-cli/1.1"})
+    with urllib.request.urlopen(req, timeout=180) as resp, open(tmp_path, "wb") as out:
+        while True:
+            chunk = resp.read(131072)
+            if not chunk:
+                break
+            out.write(chunk)
+    os.replace(tmp_path, dest_path)
+
+
+def _apk_setup():
+    os.makedirs(MINI_SDK_DIR, exist_ok=True)
+    needed_bins = ["javac", "keytool", "aapt", "apksigner", "zipalign"]
+    missing = [b for b in needed_bins if not shutil.which(b)]
+    if missing:
+        print(f"Installing missing native ARM64 build tools: {', '.join(missing)}")
+        if shutil.which("apt-get"):
+            prefix = [] if os.geteuid() == 0 else (["sudo"] if shutil.which("sudo") else [])
+            subprocess.check_call(prefix + ["apt-get", "update", "-qq"])
+            subprocess.check_call(
+                prefix + ["apt-get", "install", "-y", "openjdk-21-jdk-headless", "aapt", "apksigner", "zipalign"]
+            )
+        elif shutil.which("pkg"):
+            subprocess.check_call(["pkg", "install", "-y", "openjdk-21", "aapt", "apksigner"])
+        else:
+            sys.stderr.write(f"me apk setup: missing tools ({', '.join(missing)}) and neither apt-get nor pkg found.\n")
+            sys.exit(1)
+    android_jar = os.path.join(MINI_SDK_DIR, "android.jar")
+    if not os.path.isfile(android_jar):
+        plat_zip = os.path.join(MINI_SDK_DIR, "platform-35.zip")
+        _download_file(ANDROID_PLATFORM_URL, plat_zip, "Android API 35 platform (android.jar)")
+        try:
+            with zipfile.ZipFile(plat_zip, "r") as zf:
+                jar_entry = next((n for n in zf.namelist() if n.endswith("/android.jar") or n == "android.jar"), None)
+                if not jar_entry:
+                    raise RuntimeError("android.jar not found inside platform zip")
+                with zf.open(jar_entry) as src, open(android_jar, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        finally:
+            try:
+                os.remove(plat_zip)
+            except OSError:
+                pass
+    r8_jar = os.path.join(MINI_SDK_DIR, "r8.jar")
+    if not os.path.isfile(r8_jar):
+        _download_file(R8_JAR_URL, r8_jar, "Google R8/D8 compiler (r8.jar)")
+    ks = os.path.join(MINI_SDK_DIR, "debug.keystore")
+    if not os.path.isfile(ks):
+        print("Generating reusable debug.keystore...")
+        subprocess.check_call([
+            "keytool", "-genkeypair", "-v",
+            "-keystore", ks,
+            "-storepass", "android",
+            "-alias", "androiddebugkey",
+            "-keypass", "android",
+            "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+            "-dname", "CN=me.things Debug,O=Android,C=US",
+        ])
+    print(f"Android Mini-SDK ready at {MINI_SDK_DIR}")
+    print("  - android.jar (API 35), r8.jar (D8), aapt, javac, zipalign, apksigner, debug.keystore")
+
+
+def _apk_init(args):
+    if not args:
+        sys.stderr.write("Usage: me apk init <dir> [package] [app_name]\n")
+        sys.exit(1)
+    proj_dir = os.path.abspath(args[0])
+    slug = re.sub(r"[^a-z0-9]", "", os.path.basename(proj_dir).lower()) or "miniapp"
+    pkg = args[1] if len(args) >= 2 else f"com.methings.mini.{slug}"
+    app_name = args[2] if len(args) >= 3 else os.path.basename(proj_dir)
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$", pkg):
+        sys.stderr.write(f"me apk init: invalid package name: {pkg}\n")
+        sys.exit(1)
+    src_dir = os.path.join(proj_dir, "src", *pkg.split("."))
+    res_dir = os.path.join(proj_dir, "res", "values")
+    os.makedirs(src_dir, exist_ok=True)
+    os.makedirs(res_dir, exist_ok=True)
+    manifest_path = os.path.join(proj_dir, "AndroidManifest.xml")
+    if not os.path.exists(manifest_path):
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            f.write(f'''<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{pkg}"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+    <application android:label="@string/app_name">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+''')
+    strings_path = os.path.join(res_dir, "strings.xml")
+    if not os.path.exists(strings_path):
+        with open(strings_path, "w", encoding="utf-8") as f:
+            f.write(f'''<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">{app_name}</string>
+</resources>
+''')
+    act_path = os.path.join(src_dir, "MainActivity.java")
+    if not os.path.exists(act_path):
+        with open(act_path, "w", encoding="utf-8") as f:
+            f.write(f'''package {pkg};
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+public class MainActivity extends Activity {{
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {{
+        super.onCreate(savedInstanceState);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.parseColor("#0F1117"));
+        TextView tv = new TextView(this);
+        tv.setText("{app_name}");
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(24f);
+        root.addView(tv);
+        setContentView(root);
+    }}
+}}
+''')
+    print(f"Initialized mini Android project at {proj_dir} ({pkg})")
+    print(f"Build & install: me apk build {proj_dir} --install --launch")
+
+
+def _apk_build(args):
+    proj_dir = "."
+    do_install = False
+    do_launch = False
+    for a in args:
+        if a == "--install":
+            do_install = True
+        elif a == "--launch":
+            do_launch = True
+        elif not a.startswith("-"):
+            proj_dir = a
+    proj_dir = os.path.abspath(proj_dir)
+    manifest = os.path.join(proj_dir, "AndroidManifest.xml")
+    if not os.path.isfile(manifest):
+        sys.stderr.write(f"me apk build: AndroidManifest.xml not found in {proj_dir}\n")
+        sys.exit(1)
+    android_jar = os.path.join(MINI_SDK_DIR, "android.jar")
+    r8_jar = os.path.join(MINI_SDK_DIR, "r8.jar")
+    ks = os.path.join(MINI_SDK_DIR, "debug.keystore")
+    if not (os.path.isfile(android_jar) and os.path.isfile(r8_jar) and os.path.isfile(ks)):
+        print("Android Mini-SDK not yet configured; running 'me apk setup'...")
+        _apk_setup()
+
+    build_dir = os.path.join(proj_dir, "build")
+    gen_dir = os.path.join(build_dir, "gen")
+    obj_dir = os.path.join(build_dir, "obj")
+    dex_dir = os.path.join(build_dir, "dex")
+    if os.path.isdir(build_dir):
+        shutil.rmtree(build_dir)
+    for d in (gen_dir, obj_dir, dex_dir):
+        os.makedirs(d, exist_ok=True)
+
+    res_dir = os.path.join(proj_dir, "res")
+    unaligned = os.path.join(build_dir, "unaligned.apk")
+    aligned = os.path.join(build_dir, "aligned.apk")
+    signed = os.path.join(build_dir, "app-debug.apk")
+
+    aapt_cmd = ["aapt", "package", "-f", "-m", "-J", gen_dir, "-M", manifest, "-I", android_jar, "-F", unaligned]
+    if os.path.isdir(res_dir):
+        aapt_cmd.extend(["-S", res_dir])
+    assets_dir = os.path.join(proj_dir, "assets")
+    if os.path.isdir(assets_dir):
+        aapt_cmd.extend(["-A", assets_dir])
+    print("[1/5] Packaging resources (aapt)...")
+    subprocess.check_call(aapt_cmd)
+
+    java_files = []
+    for root_d in (os.path.join(proj_dir, "src"), gen_dir):
+        if os.path.isdir(root_d):
+            for dp, _, fns in os.walk(root_d):
+                for fn in fns:
+                    if fn.endswith(".java"):
+                        java_files.append(os.path.join(dp, fn))
+    if not java_files:
+        sys.stderr.write(f"me apk build: no .java sources found under {proj_dir}/src\n")
+        sys.exit(1)
+    print(f"[2/5] Compiling {len(java_files)} Java source(s) (javac)...")
+    subprocess.check_call([
+        "javac", "--release", "11", "-classpath", android_jar, "-d", obj_dir
+    ] + java_files)
+
+    class_files = []
+    for dp, _, fns in os.walk(obj_dir):
+        for fn in fns:
+            if fn.endswith(".class"):
+                class_files.append(os.path.join(dp, fn))
+    print(f"[3/5] Converting {len(class_files)} class file(s) to DEX (D8)...")
+    subprocess.check_call([
+        "java", "-Xmx512m", "-cp", r8_jar, "com.android.tools.r8.D8",
+        "--min-api", "30", "--lib", android_jar, "--output", dex_dir
+    ] + class_files)
+
+    print("[4/5] Assembling & aligning APK...")
+    with zipfile.ZipFile(unaligned, "a", compression=zipfile.ZIP_DEFLATED) as zf:
+        for dex_path in sorted(glob.glob(os.path.join(dex_dir, "*.dex"))):
+            zf.write(dex_path, os.path.basename(dex_path))
+    if shutil.which("zipalign"):
+        subprocess.check_call(["zipalign", "-f", "-p", "4", unaligned, aligned])
+    else:
+        shutil.copy2(unaligned, aligned)
+
+    print("[5/5] Signing APK (apksigner)...")
+    subprocess.check_call([
+        "apksigner", "sign",
+        "--ks", ks,
+        "--ks-pass", "pass:android",
+        "--key-pass", "pass:android",
+        "--ks-key-alias", "androiddebugkey",
+        "--out", signed,
+        aligned,
+    ])
+    print(f"Built signed APK: {signed} ({os.path.getsize(signed) / 1024:.1f} KiB)")
+    if do_install:
+        _stream_apk_install(signed, launch=do_launch, grant=True)
+
+
+def _apk_actions(args):
+    if not shutil.which("gh"):
+        sys.stderr.write("me apk actions: 'gh' CLI not found. Install & sign in via me.things GitHub Settings.\n")
+        sys.exit(1)
+    repo = "espresso3389/methings"
+    workflow = "branch-test-apk.yml"
+    branch = ""
+    run_id = ""
+    trigger = False
+    do_install = False
+    i = 0
+    while i < len(args):
+        if args[i] in ("-b", "--branch") and i + 1 < len(args):
+            branch = args[i + 1]
+            i += 2
+        elif args[i] in ("-r", "--run") and i + 1 < len(args):
+            run_id = args[i + 1]
+            i += 2
+        elif args[i] == "--repo" and i + 1 < len(args):
+            repo = args[i + 1]
+            i += 2
+        elif args[i] == "--trigger":
+            trigger = True
+            i += 1
+        elif args[i] == "--install":
+            do_install = True
+            i += 1
+        else:
+            i += 1
+    if not branch and not run_id:
+        try:
+            branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
+        except Exception:
+            branch = ""
+    if trigger:
+        ref = branch or "main"
+        print(f"Triggering {workflow} on {repo}@{ref}...")
+        subprocess.check_call(["gh", "workflow", "run", workflow, "--repo", repo, "--ref", ref])
+        time.sleep(4)
+    if not run_id:
+        list_cmd = ["gh", "run", "list", "--repo", repo, "--workflow", workflow, "--limit", "1", "--json", "databaseId,headBranch,status"]
+        if branch:
+            list_cmd.extend(["--branch", branch])
+        out = subprocess.check_output(list_cmd, text=True)
+        runs = json.loads(out or "[]")
+        if not runs:
+            sys.stderr.write(f"me apk actions: no workflow runs found for {workflow} (branch={branch or 'any'}).\n")
+            sys.exit(1)
+        run_id = str(runs[0]["databaseId"])
+    print(f"Watching GitHub Actions run {run_id} ({repo})...")
+    subprocess.check_call(["gh", "run", "watch", run_id, "--repo", repo, "--exit-status"])
+    out_dir = os.path.join(tempfile.gettempdir(), f"methings-test-apk-{run_id}")
+    if os.path.isdir(out_dir):
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    print(f"Downloading artifact 'methings-test-apk' to {out_dir}...")
+    subprocess.check_call(["gh", "run", "download", run_id, "--repo", repo, "-n", "methings-test-apk", "-D", out_dir])
+    apks = sorted(glob.glob(os.path.join(out_dir, "*.apk")))
+    if not apks:
+        sys.stderr.write(f"me apk actions: no APK found in {out_dir}\n")
+        sys.exit(1)
+    apk_path = apks[0]
+    info_path = os.path.join(out_dir, "build-info.json")
+    if os.path.isfile(info_path):
+        with open(info_path, "r", encoding="utf-8") as f:
+            print(f.read().strip())
+    print(f"Downloaded test APK: {apk_path}")
+    if do_install:
+        _stream_apk_install(apk_path, launch=False, grant=True)
+
+
+def cmd_apk(args):
+    if not args or args[0] in ("-h", "--help", "help"):
+        print("""me apk — On-device Mini-SDK & GitHub Actions APK helper
+
+Subcommands:
+  me apk install <FILE.apk> [--launch] [--no-grant]
+      Stream any APK from Linux VM to Android host and install via Wireless ADB
+      (supports Agent-Surviving self-update for me.things test APKs too).
+  me apk setup
+      Install lightweight ARM64 Android Mini-SDK (~500 MB: OpenJDK 21, aapt, D8,
+      android.jar API 35, zipalign, apksigner, debug.keystore).
+  me apk init <DIR> [PACKAGE] [APP_NAME]
+      Scaffold a minimal Gradle-less Android app project.
+  me apk build <DIR> [--install] [--launch]
+      Compile, DEX, align & sign a mini Android app in seconds.
+  me apk actions [--branch NAME] [--run ID] [--trigger] [--install]
+      Watch branch-test-apk.yml on GitHub Actions, download test APK artifact,
+      and optionally install it in-place.""")
+        return
+    sub = args[0]
+    rest = args[1:]
+    if sub == "install":
+        if not rest:
+            sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant]\n")
+            sys.exit(1)
+        apk_path = None
+        launch = False
+        grant = True
+        for a in rest:
+            if a == "--launch":
+                launch = True
+            elif a == "--no-grant":
+                grant = False
+            elif not a.startswith("-") and not apk_path:
+                apk_path = a
+        if not apk_path:
+            sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant]\n")
+            sys.exit(1)
+        _stream_apk_install(apk_path, launch=launch, grant=grant)
+    elif sub == "setup":
+        _apk_setup()
+    elif sub == "init":
+        _apk_init(rest)
+    elif sub == "build":
+        _apk_build(rest)
+    elif sub == "actions":
+        _apk_actions(rest)
+    else:
+        sys.stderr.write(f"me apk: unknown subcommand '{sub}'. Run 'me apk --help'.\n")
+        sys.exit(1)
+
+
 def print_help():
     print(f"""me {VERSION} — me.things Terminal CLI ({BASE_URL})
 
@@ -468,6 +903,7 @@ Usage:
   me send <FILE> [MESSAGE...] [-w]      Upload & send a file (image/audio/video/any) to agent
   me tool <NAME> [JSON | k=v ...]       Call any MCP tool directly (--raw, --save OUT.jpg)
   me tools [FILTER]                     List available MCP tools
+  me apk <setup|init|build|install|actions>  Build/fetch & install Android APKs on this phone
   me status                             Show me.things app, CLI, network & ADB status
   me state                              Show Android device state (battery/screen/volume/media)
   me notify [-t TITLE] <MESSAGE>        Send an Android notification
@@ -481,6 +917,8 @@ Examples:
   me send chart.png "Analyze this graph"
   me send firmware.bin "Flash this to the connected AtomS3"
   me tool device_volume_set stream=music level=40
+  me apk init /tmp/clock com.methings.clock "Desk Clock" && me apk build /tmp/clock --install --launch
+  me apk actions --branch exp/my-test --install
   me notify -t "Build" "Compilation finished!"
   echo "hello" | me clip""")
 
@@ -500,6 +938,8 @@ def main():
         cmd_tool(rest)
     elif cmd == "tools":
         cmd_tools(rest)
+    elif cmd == "apk":
+        cmd_apk(rest)
     elif cmd == "status":
         cmd_status(rest)
     elif cmd == "state":
