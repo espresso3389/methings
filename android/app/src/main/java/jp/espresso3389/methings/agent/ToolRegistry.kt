@@ -476,42 +476,6 @@ class ToolRegistry(
             ),
         ),
         tool(
-            "program_list",
-            "List all autonomous/scheduled Programs configured in the Programs tab (id, name, prompt, trigger, interval_sec, enabled, is_running, last_run_at, last_output).",
-            obj(),
-        ),
-        tool(
-            "program_save",
-            "Create or update an autonomous Program in the Programs tab.",
-            obj(
-                "id" to prop("string", "Optional existing program id to update; omit to create a new program."),
-                "name" to prop("string", "Program display name."),
-                "prompt" to prop("string", "Prompt/instruction executed by the program."),
-                "trigger" to prop("string", "'manual' (run on demand) or 'periodic' (recurring loop). Default 'manual'."),
-                "interval_sec" to prop("integer", "Loop interval in seconds for periodic trigger (10..86400, default 60)."),
-                "enabled" to prop("boolean", "Whether periodic loop is enabled (default false)."),
-            ),
-            listOf("name", "prompt"),
-        ),
-        tool(
-            "program_run",
-            "Run a Program once immediately by id.",
-            obj("id" to prop("string", "Program id from program_list.")),
-            listOf("id"),
-        ),
-        tool(
-            "program_stop",
-            "Stop a currently running or periodic Program by id.",
-            obj("id" to prop("string", "Program id from program_list.")),
-            listOf("id"),
-        ),
-        tool(
-            "program_delete",
-            "Delete a Program by id.",
-            obj("id" to prop("string", "Program id from program_list.")),
-            listOf("id"),
-        ),
-        tool(
             "session_list",
             "List all saved chat sessions (id, title, updated_at_ms, message_count) and the active_session_id.",
             obj(),
@@ -828,8 +792,8 @@ class ToolRegistry(
                 "package_contains" to prop("string", "For 'notification': optional substring match on package name."),
                 "text_contains" to prop("string", "For 'notification': optional substring match on title/text."),
                 "threshold_pct" to prop("integer", "For 'battery_low': battery percentage threshold (1-99, default 20)."),
-                "action_type" to prop("string", "Action on fire: 'prompt' (default, sends chat prompt to agent), 'program' (runs saved program id), or 'notify' (silent notification)."),
-                "action_payload" to prop("string", "Prompt text (supports {event}, {package}, {title}, {text}, {battery_pct}), program id, or notification text."),
+                "action_type" to prop("string", "Action on fire: 'prompt' (default, sends chat prompt to agent) or 'notify' (silent notification)."),
+                "action_payload" to prop("string", "Prompt text (supports {event}, {package}, {title}, {text}, {battery_pct}) or notification text."),
                 "cooldown_sec" to prop("integer", "Minimum seconds between firings (default 60)."),
             ),
             listOf("event", "action_payload"),
@@ -1721,7 +1685,6 @@ class ToolRegistry(
                 }
 
                 "ui_prefs_get", "ui_customize",
-                "program_list", "program_save", "program_run", "program_stop", "program_delete",
                 "session_list", "session_read", "session_create", "session_rename", "session_delete",
                 "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card",
                 "github_issue_footer", "github_issue_track", "github_issue_untrack", "github_issue_list", "github_issue_check",

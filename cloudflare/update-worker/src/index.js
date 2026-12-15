@@ -946,7 +946,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="feat">
         <span class="feat-icon">🤝</span>
         <h3><code>me.me</code> Multi-Device Mesh &amp; Remote Chat</h3>
-        <p>Pair multiple Android phones via stock-camera QR and a 6-digit SAS code. Operate paired phones' chats, tools, Programs, USB &amp; Settings from one sidebar, summon specific sessions with <code>@handle#session_id</code> or parallel <code>@all</code>, carry portable quote chips across devices, and manage per-device Brain (System Prompt &amp; Memory) with <code>Chat only</code> / <code>Safe</code> / <code>Full</code> scopes.</p>
+        <p>Pair multiple Android phones via stock-camera QR and a 6-digit SAS code. Operate paired phones' chats, tools, Brain &amp; Settings from one sidebar, summon specific sessions with <code>@handle#session_id</code> or parallel <code>@all</code>, carry portable quote chips across devices, and manage per-device Brain (System Prompt &amp; Memory) with <code>Chat only</code> / <code>Safe</code> / <code>Full</code> scopes.</p>
       </div>
       <div class="feat">
         <span class="feat-icon">🐙</span>

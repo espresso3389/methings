@@ -199,7 +199,7 @@
   }
   $('lightbox').addEventListener('click', () => $('lightbox').classList.remove('open'));
 
-  /* Tabs (Wide >= 860px docks Programs/USB/Settings into Right Workspace Pane; Narrow < 860px uses full page) */
+  /* Tabs (Wide >= 860px docks Brain/Settings into Right Workspace Pane; Narrow < 860px uses full page) */
   const WIDE_RIGHT_PANE_MQ = '(min-width: 860px)';
   function isWideRightPane() {
     try {
@@ -209,8 +209,6 @@
   }
 
   function activateDevicePageData(tab) {
-    if (tab === 'programs') loadPrograms(true);
-    if (tab === 'usb') renderUsb();
     if (tab === 'brain' && typeof loadBrain === 'function') loadBrain(true);
     if (tab === 'settings') {
       if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) {
@@ -225,7 +223,7 @@
   function switchTab(tab) {
     if (typeof closeDeviceToolsPopover === 'function') closeDeviceToolsPopover();
     if (typeof closeStatusPopover === 'function') closeStatusPopover();
-    const isDevicePage = tab === 'programs' || tab === 'usb' || tab === 'brain' || tab === 'settings';
+    const isDevicePage = tab === 'brain' || tab === 'settings';
     if (isDevicePage && isWideRightPane() && typeof openToolTab === 'function') {
       activeTab = 'agent';
       document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
@@ -257,11 +255,11 @@
   try {
     window.matchMedia?.(WIDE_RIGHT_PANE_MQ)?.addEventListener?.('change', () => {
       if (isWideRightPane()) {
-        if (activeTab === 'programs' || activeTab === 'usb' || activeTab === 'brain' || activeTab === 'settings') {
+        if (activeTab === 'brain' || activeTab === 'settings') {
           switchTab(activeTab);
         }
       } else if (typeof mapOpen !== 'undefined' && mapOpen && typeof activeWsTab !== 'undefined') {
-        if (activeWsTab === 'programs' || activeWsTab === 'usb' || activeWsTab === 'brain' || activeWsTab === 'settings') {
+        if (activeWsTab === 'brain' || activeWsTab === 'settings') {
           const target = activeWsTab;
           if (typeof closeWorkspaceTab === 'function') closeWorkspaceTab(target);
           switchTab(target);

@@ -50,7 +50,7 @@
     if (pageLbl) {
       pageLbl.classList.toggle('visible', !isChatTab);
       if (!isChatTab) {
-        const keyMap = { programs: 'drawer_nav_programs', usb: 'drawer_nav_usb', brain: 'drawer_nav_brain', settings: 'drawer_nav_settings' };
+        const keyMap = { brain: 'drawer_nav_brain', settings: 'drawer_nav_settings' };
         pageLbl.textContent = tr(keyMap[activeTab] || 'drawer_nav_agent');
       }
     }
@@ -121,7 +121,6 @@
     remotePeerState = null;
     lastEntriesSig = null;
     lastRemoteEntriesRev = null;
-    if (typeof lastProgramsSig !== 'undefined') lastProgramsSig = '';
     if (typeof lastBrainSig !== 'undefined') lastBrainSig = '';
     if (typeof remoteDeviceSettings !== 'undefined') remoteDeviceSettings = null;
     if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
@@ -163,7 +162,6 @@
     lastEntriesSig = null;
     lastFetchedEntriesRev = null;
     lastRemoteEntriesRev = null;
-    if (typeof lastProgramsSig !== 'undefined') lastProgramsSig = '';
     if (typeof lastBrainSig !== 'undefined') lastBrainSig = '';
     if (typeof remoteDeviceSettings !== 'undefined') remoteDeviceSettings = null;
     if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
@@ -176,9 +174,7 @@
       switchDraft(uiState.status.active_session_id);
     }
     refreshActiveSessionMeta();
-    if (activeTab === 'programs' && typeof loadPrograms === 'function') loadPrograms(true);
-    else if (activeTab === 'usb' && typeof renderUsb === 'function') renderUsb();
-    else if (activeTab === 'brain' && typeof loadBrain === 'function') loadBrain(true);
+    if (activeTab === 'brain' && typeof loadBrain === 'function') loadBrain(true);
     else if (activeTab === 'settings' && uiState && typeof renderSettings === 'function') renderSettings(uiState, true);
     if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
       renderSidebarFromCache();

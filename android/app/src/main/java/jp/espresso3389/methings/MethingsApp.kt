@@ -13,7 +13,6 @@ import jp.espresso3389.methings.device.OgpPreviewFetcher
 import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
-import jp.espresso3389.methings.program.ProgramEngine
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
@@ -41,8 +40,6 @@ class MethingsApp : Application() {
     lateinit var toolRegistry: ToolRegistry
         private set
     lateinit var agentRunner: AgentRunner
-        private set
-    lateinit var programEngine: ProgramEngine
         private set
     lateinit var appUpdater: AppUpdater
         private set
@@ -95,15 +92,11 @@ class MethingsApp : Application() {
         }
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
         toolRegistry.voice.runner = agentRunner
-        programEngine = ProgramEngine(this, settingsStore, llmClient, toolRegistry, memoryStore, termuxBootstrap)
         appUpdater = AppUpdater(this)
         triggerEngine = TriggerEngine(
             context = this,
             onFirePrompt = { prompt, ruleName ->
                 agentRunner.sendUserMessage(prompt = prompt, sender = "@trigger:$ruleName")
-            },
-            onFireProgram = { programId ->
-                programEngine.runOnce(programId)
             },
             onFireNotify = { title, body ->
                 toolRegistry.deviceControlController.notifyUser(title = title, body = body, silent = true)

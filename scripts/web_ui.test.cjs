@@ -580,11 +580,15 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('page-agent').classList.contains('map-open'), true);
   assert.equal(w.document.querySelector('[data-drawer-tool="port_launcher"]').classList.contains('active'), true);
 
-  // Drawer navigation switches tabs
-  w.document.querySelector('[data-drawer-tab="programs"]').click();
+  // Programs & USB/M5 UI pages are removed (USB remains backend/MCP-only)
+  assert.equal(w.document.querySelector('[data-drawer-tab="programs"]'), null);
+  assert.equal(w.document.querySelector('[data-drawer-tab="usb"]'), null);
+
+  // Drawer navigation switches tabs (Brain)
+  w.document.querySelector('[data-drawer-tab="brain"]').click();
   await tick();
-  assert.equal(get('page-programs').classList.contains('active'), true);
-  assert.equal(w.document.querySelector('[data-drawer-tab="programs"]').classList.contains('active'), true);
+  assert.equal(get('page-brain').classList.contains('active'), true);
+  assert.equal(w.document.querySelector('[data-drawer-tab="brain"]').classList.contains('active'), true);
 
   // Theme & language toggles in footer
   assert.equal(w.document.body.dataset.theme, 'dark');
@@ -601,7 +605,7 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.ok(get('mainTopStrip').contains(get('btnDrawer')));
   assert.equal(w.document.body.classList.contains('drawer-panel-open'), true);
 
-  // Back-to-chat pill is visible on Programs and returns to Chat
+  // Back-to-chat pill is visible on Brain and returns to Chat
   assert.equal(get('btnBackToChat').classList.contains('visible'), true);
   get('btnBackToChat').click();
   await tick();
@@ -1531,7 +1535,7 @@ test('portable quote chip carries bounded quote + surrounding toggle + image acr
   assert.ok(!qBox.classList.contains('visible'), 'quote chip should clear after sending');
 });
 
-test('rail-less dual popover routes tools, Programs, USB & Settings to active remote peer with scope & Android-local screen gating', async t => {
+test('rail-less dual popover routes tools, Brain & Settings to active remote peer with scope & Android-local screen gating', async t => {
   const calls = [];
   const state = {
     status: {
@@ -1590,7 +1594,7 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
       charging: true,
     }),
     '/peer/d_full/entries': () => ({ session_id: 'f1', entries: [] }),
-    '/peer/d_full/programs': (o) => { calls.push({ url: '/peer/d_full/programs', method: o?.method || 'GET' }); return { programs: [{ id: 'p1', name: 'Watchdog', prompt: 'check', trigger: 'manual', enabled: false }] }; },
+    '/peer/d_full/ui/brain': (o) => { calls.push({ url: '/peer/d_full/ui/brain', method: o?.method || 'GET' }); return { ok: true, device_name: 'Pixel 9a', system_prompt: 'Desk agent on 9a', memories: [{ key: 'role', value: 'camera scout' }] }; },
     '/peer/d_full/ui/triggers': () => ({ triggers: [] }),
     '/peer/d_full/ui/apps': () => ({ apps: [] }),
     '/peer/d_full/tool': (o) => {
@@ -1695,28 +1699,22 @@ test('rail-less dual popover routes tools, Programs, USB & Settings to active re
   await tick();
   assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/linux/fs/list'));
 
-  // Open Programs -> docks in right Workspace pane on wide screen, routes to /peer/d_full/programs, and keeps Amber remote bar!
-  doc.querySelector('[data-drawer-tab="programs"]').click();
+  // Programs & USB/M5 UI pages are removed
+  assert.equal(doc.querySelector('[data-drawer-tab="programs"]'), null);
+  assert.equal(doc.querySelector('[data-drawer-tab="usb"]'), null);
+
+  // Open Brain -> docks in right Workspace pane on wide screen, routes to /peer/d_full/ui/brain, and keeps Amber remote bar!
+  doc.querySelector('[data-drawer-tab="brain"]').click();
   await tick();
   await tick();
   assert.ok(doc.getElementById('mainTopStrip').classList.contains('is-remote'));
   assert.ok(doc.getElementById('page-agent').classList.contains('active'));
   assert.ok(doc.getElementById('page-agent').classList.contains('map-open'));
-  assert.ok(doc.getElementById('wsBodyPrograms').classList.contains('active'));
-  assert.ok(doc.getElementById('wsBodyPrograms').contains(doc.getElementById('programsContent')));
+  assert.ok(doc.getElementById('wsBodyBrain').classList.contains('active'));
+  assert.ok(doc.getElementById('wsBodyBrain').contains(doc.getElementById('brainContent')));
   assert.ok(!doc.getElementById('btnBackToChat').classList.contains('visible'));
-  assert.ok(calls.some((c) => c.url === '/peer/d_full/programs'));
-  assert.match(doc.getElementById('programsContent').textContent, /Watchdog/);
-
-  // Open USB -> docks in right Workspace pane, reads remote usb_open=true and routes serial_list to /peer/d_full/tool
-  doc.querySelector('[data-drawer-tab="usb"]').click();
-  await tick();
-  assert.ok(doc.getElementById('wsBodyUsb').classList.contains('active'));
-  assert.ok(doc.getElementById('wsBodyUsb').contains(doc.getElementById('usbContent')));
-  assert.match(doc.getElementById('usbContent').textContent, /OPEN/);
-  doc.getElementById('uScan').click();
-  await tick();
-  assert.ok(calls.some((c) => c.url === '/peer/d_full/tool' && c.name === 'serial_list'));
+  assert.ok(calls.some((c) => c.url === '/peer/d_full/ui/brain'));
+  assert.match(doc.getElementById('brainContent').textContent, /camera scout/);
 
   // Open Settings -> docks in right Workspace pane, fetches secret-free /peer/d_full/peer/device_settings and supports OTA, CLI, Backend, ADB & Identity!
   assert.doesNotMatch(doc.getElementById('drawerStatusChips').textContent, /claude-opus-4-6/);

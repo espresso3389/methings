@@ -49,8 +49,6 @@
       voice_test: "Test",
       voice_test_sample: "Voice chat is ready.",
       voice_lang: "Speech language",
-      prog_header: "Autonomous Programs",
-      prog_none: "No scheduled programs yet.",
       event_header: "Event-Driven Automation",
       event_title: "Event Triggers",
       event_empty: "No event triggers yet (notification, battery, Wi-Fi, power, USB).",
@@ -108,7 +106,6 @@
       quote_image_label: "(Image)",
       retry_send: "Resend",
       retry_confirm: "Resend to {agent}? Actions may be repeated.",
-      stop_confirm: "Stop this program?",
       file_name: "New file name",
       uploading: "Uploading {name}…",
       ready_label: "Ready",
@@ -213,30 +210,10 @@
       return_photo_prompt: 'Return to the SLAM pose where photo {kf} was taken (x={x}m, y={y}m{yaw}) and capture a photo facing the same direction.',
       mention_all: 'Send to everyone',
       snap_default_prompt: 'Look at what is in front of the camera right now and tell me what you see!',
-      prog_title: 'Scheduled & One-Shot Tasks',
       add_btn: '+ Add',
-      prog_periodic: 'Periodic (every {sec}s)',
-      prog_manual: 'Manual (one-shot)',
-      prog_last: ' · Last: {at}',
       running: 'Running',
       idle: 'Idle',
       stop: 'Stop',
-      run_now: 'Run Now',
-      auto_off: 'Pause Auto',
-      auto_on: 'Enable Auto',
-      prog_create_h3: 'Create Program',
-      prog_name_ph: 'Name (e.g. Room Patrol Scan)',
-      prog_prompt_ph: 'Instruction prompt to execute',
-      prog_opt_manual: 'Manual (one-shot)',
-      prog_opt_periodic: 'Periodic loop',
-      sec_ph: 'sec',
-      usb_init_out: 'Scan to detect connected USB devices.',
-      usb_title: 'Hardware Connection',
-      detected_n: 'Found: {n}',
-      scan: 'Scan',
-      disconnect: 'Disconnect',
-      connect_115200: 'Connect 115200bps',
-      run_mpy: 'Run MicroPython',
       termux_need_apk: 'First, install Termux (GitHub arm64) as the runtime foundation for CLI agents.',
       termux_dl_apk: 'Download & Install Termux',
       termux_need_perm: 'Grant permission for me.things to run commands in Termux.',
@@ -570,8 +547,6 @@
       drawer_expand_title: 'Expand sidebar',
       drawer_resizer_title: 'Drag to resize sidebar (double-click to reset)',
       drawer_nav_agent: 'Agent',
-      drawer_nav_programs: 'Programs',
-      drawer_nav_usb: 'USB/M5',
       drawer_nav_brain: 'Memory & Prompt',
       drawer_nav_settings: 'Settings',
       brain_prompt_title: 'Device System Prompt',
@@ -649,9 +624,9 @@
       tools_sec_device: 'Device Pages',
       tools_back_chat: 'Chat',
       tools_scope_local: 'Local',
-      tools_hint_local: 'Open workspace tools or manage Programs, USB, and Settings on this device.',
+      tools_hint_local: 'Open workspace tools or manage Memory & Prompt and Settings on this device.',
       tools_hint_remote_full: 'Directly controls {name} (keys, pairing & ADB pairing stay local to that device).',
-      tools_hint_remote_safe: '{name} is in Safe scope: Camera, Screen, and Map are available. Grant Full scope on {name} for Terminal, Files, Programs, USB, and Settings.',
+      tools_hint_remote_safe: '{name} is in Safe scope: Camera, Screen, and Map are available. Grant Full scope on {name} for Terminal, Files, Memory & Prompt, and Settings.',
       tools_hint_remote_chat: '{name} is in Chat Only scope. Grant Safe or Full scope on {name} to use device tools.',
       remote_settings_title: '{name} Settings',
       remote_settings_local_only_title: 'Device-Local Settings (Protected)',
@@ -737,8 +712,6 @@
       voice_test: "試聴",
       voice_test_sample: "音声会話の準備ができました。",
       voice_lang: "音声の言語",
-      prog_header: "自動実行プログラム",
-      prog_none: "登録済みのプログラムはありません。",
       event_header: "イベントによる自動化",
       event_title: "イベントトリガー",
       event_empty: "通知、バッテリー、Wi-Fi、電源、USBのトリガーは未登録です。",
@@ -796,7 +769,6 @@
       quote_image_label: "（画像）",
       retry_send: "再送信",
       retry_confirm: "{agent} に再送信しますか？ 操作が再実行される場合があります。",
-      stop_confirm: "このプログラムを停止しますか？",
       file_name: "新しいファイル名",
       uploading: "{name} をアップロード中…",
       ready_label: "準備完了",
@@ -901,30 +873,10 @@
       return_photo_prompt: 'この写真{kf}を撮影したSLAM座標 (x={x}m, y={y}m{yaw}) に戻って、同じ向きでカメラ撮影して確認してください。',
       mention_all: '全員へ送信',
       snap_default_prompt: '今カメラに映っているこれだよ！確認してください。',
-      prog_title: '定期・ワンショット実行',
       add_btn: '＋ 追加',
-      prog_periodic: '定期 ({sec}秒ごと)',
-      prog_manual: '手動 (1回実行)',
-      prog_last: ' ・最終: {at}',
       running: '実行中',
       idle: '待機',
       stop: '停止',
-      run_now: '今すぐ実行',
-      auto_off: '自動停止',
-      auto_on: '自動ON',
-      prog_create_h3: 'プログラムを作成',
-      prog_name_ph: '名前（例: 部屋の見守りスキャン）',
-      prog_prompt_ph: '実行する指示プロンプト',
-      prog_opt_manual: '手動 (1回実行)',
-      prog_opt_periodic: '定期ループ',
-      sec_ph: '秒',
-      usb_init_out: 'USB デバイスを確認してください。',
-      usb_title: 'ハードウェア接続',
-      detected_n: '検出: {n}',
-      scan: 'スキャン',
-      disconnect: '切断',
-      connect_115200: '115200bps 接続',
-      run_mpy: 'MicroPython 実行',
       termux_need_apk: 'まず CLI 実行の土台となる Termux (GitHub arm64版) を導入します。',
       termux_dl_apk: 'Termux をダウンロードして導入',
       termux_need_perm: 'me.things から Termux を自動実行するための権限を許可してください。',
@@ -1258,8 +1210,6 @@
       drawer_expand_title: 'サイドバーを開く',
       drawer_resizer_title: 'ドラッグしてサイドバー幅を変更（ダブルクリックでリセット）',
       drawer_nav_agent: 'チャット',
-      drawer_nav_programs: 'プログラム',
-      drawer_nav_usb: 'USB/M5',
       drawer_nav_brain: 'メモリ・設定文',
       drawer_nav_settings: '設定',
       brain_prompt_title: 'デバイス固有システムプロンプト',
@@ -1337,9 +1287,9 @@
       tools_sec_device: 'デバイス管理',
       tools_back_chat: 'チャット',
       tools_scope_local: 'ローカル',
-      tools_hint_local: 'この端末のツールや、プログラム・USB・設定を開きます。',
-      tools_hint_remote_full: '{name} のツール・プログラム・USB・設定を直接操作します（鍵やペアリング設定は端末ローカル専用）。',
-      tools_hint_remote_safe: '{name} は Safe 権限のため、カメラ・画面・マップのみ利用可能です（Full権限で端末・ファイル・USB・設定も解放）。',
+      tools_hint_local: 'この端末のツールや、メモリ・設定文・設定を開きます。',
+      tools_hint_remote_full: '{name} のツール・メモリ・設定文・設定を直接操作します（鍵やペアリング設定は端末ローカル専用）。',
+      tools_hint_remote_safe: '{name} は Safe 権限のため、カメラ・画面・マップのみ利用可能です（Full権限で端末・ファイル・メモリ・設定文・設定も解放）。',
       tools_hint_remote_chat: '{name} はチャット専用権限です。端末ツールを使うには {name} 側で Safe または Full に変更してください。',
       remote_settings_title: '{name} の設定',
       remote_settings_local_only_title: '端末ローカル専用設定（セキュリティ保護）',
@@ -1495,29 +1445,22 @@
       const fTab = wsTabs.find((x) => x.id === 'files');
       const tTab = wsTabs.find((x) => x.id === 'terminal');
       const lTab = wsTabs.find((x) => x.id === 'live');
-      const pTab = wsTabs.find((x) => x.id === 'programs');
-      const uTab = wsTabs.find((x) => x.id === 'usb');
       const bTab = wsTabs.find((x) => x.id === 'brain');
       const sTab = wsTabs.find((x) => x.id === 'settings');
       if (mTab) mTab.title = tr('tab_map') + suf;
       if (fTab) fTab.title = tr('tab_files') + suf;
       if (tTab) tTab.title = tr('tab_term') + suf;
       if (lTab) lTab.title = tr('tab_live') + suf;
-      if (pTab) pTab.title = tr('drawer_nav_programs') + suf;
-      if (uTab) uTab.title = tr('drawer_nav_usb') + suf;
       if (bTab) bTab.title = tr('drawer_nav_brain') + suf;
       if (sTab) sTab.title = tr('drawer_nav_settings') + suf;
       if (typeof renderWsTabs === 'function') renderWsTabs();
     }
     lastEntriesSig = null;
     lastSettingsSig = '';
-    lastProgramsSig = '';
     if (typeof lastBrainSig !== 'undefined') lastBrainSig = '';
     if (typeof lastRemoteSettingsSig !== 'undefined') lastRemoteSettingsSig = '';
     if (uiState) {
       if (activeTab === 'settings' || (typeof isDevicePageActive === 'function' && isDevicePageActive('settings'))) renderSettings(uiState, true);
-      if (activeTab === 'programs' || (typeof isDevicePageActive === 'function' && isDevicePageActive('programs'))) loadPrograms(true);
-      if (activeTab === 'usb' || (typeof isDevicePageActive === 'function' && isDevicePageActive('usb'))) renderUsb();
       if ((activeTab === 'brain' || (typeof isDevicePageActive === 'function' && isDevicePageActive('brain'))) && typeof loadBrain === 'function') loadBrain(true);
       pollOnce();
     }

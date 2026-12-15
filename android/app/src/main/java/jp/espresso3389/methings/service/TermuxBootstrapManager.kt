@@ -158,6 +158,7 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
+        private const val CURRENT_ME_CLI_VERSION = 3
         private const val WORKSPACE_GUIDE_VERSION = "v2-robot-24"
         private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-24 -->
 # me.things Android Robot & Device Agent Guide
@@ -176,7 +177,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
 ## Core Rules (Speed & Efficiency First!)
 - **Zero-Friction Permissions & Features**: Call `device_capabilities_status` to check all Android permissions (`camera`, `accessibility`, `notifications`, `location`, `battery`, `post_notifications`, `overlay`, `install_packages`), Settings features (`remote_lan`, `remote_relay`, `wireless_adb`, `aicore`), and Samsung `auto_blocker`. If any required permission/feature is OFF (or `auto_blocker.enabled` is true on Galaxy), **call `request_user_action(target, reason)`** instead of telling the user to open Settings manually — it displays an inline 1-tap button directly in the chat!
-- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `peers`, `adb`, `cli`, `github`, `aicore`, `permissions`, `ota`), manage autonomous Programs (`program_list/save/run/stop/delete`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and share files with source previews directly in chat (`chat_send_file`).
+- **Full App Control & UI Customization**: You can customize the app UI live via `ui_prefs_get` / `ui_customize` (light/dark/auto theme, language, accent color, font_scale, custom_css), embed any interactive Settings card directly in chat via `show_settings_card(card)` (`appearance`, `remote`, `peers`, `adb`, `cli`, `github`, `aicore`, `permissions`, `ota`), inspect/manage chat sessions (`session_list/read/create/rename/delete`), inspect/manage CLI harnesses (`cli_status`, `cli_manage`), check app updates (`app_update_check`), and share files with source previews directly in chat (`chat_send_file`).
 - **Multi-Device Coordination (`me.me`)**: Every `me.me` device has a unique `@handle` (e.g. `@pixel9a`, `@pixel11pro`), shown in `[me.me identity: ... | paired peers: ...]`. Incoming requests from another phone arrive as `[From: @<handle>]`. Call `peer_list` to discover paired devices, `peer_status(peer)` to check online/battery state, `peer_tool(peer, tool, arguments)` to directly invoke hardware on another phone without LLM latency (e.g. `camera_capture` returns the remote JPEG straight to you, `tts_speak`, `sensor_read`, `usb_list`, `serial_write`), `peer_chat(peer, prompt, wait)` to collaborate with another phone's agent, and `peer_file_send(peer, path)` to transfer files. Also works inside `run_script` via `await tool("peer_tool", ...)`!
 - **Always use `methings` MCP tools** for anything involving the phone, camera, sensors, TTS, UI automation, SLAM, M5Stack robot hardware, or user-attached images/files.
 - **NEVER call `read_file` on images already returned by MCP tools!** Tools like `camera_capture`, `camera_stitch`, `robot_drive_leg`, `slam_map`, and `attachment_get` ALREADY deliver the JPEG image directly inside the MCP response. Calling `read_file` on `saved_path` wastes 20–45 seconds per turn!
@@ -463,7 +464,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                     j != null &&
                     (!j.optBoolean("pty_support", false) ||
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
-                        j.optInt("me_cli_version", 0) < 3 ||
+                        j.optInt("me_cli_version", 0) < CURRENT_ME_CLI_VERSION ||
                         !j.optBoolean("fs_proxy_support", false) ||
                         !j.optBoolean("proxy_retry_support", false))
                 ) {
@@ -526,7 +527,10 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             return false
         }
         val (hc0, hb0) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
-        if (hc0 == 200 && hb0.contains("\"fs_proxy_support\": true")) return true
+        val j0 = if (hc0 == 200) runCatching { JSONObject(hb0) }.getOrNull() else null
+        if (j0 != null && j0.optBoolean("fs_proxy_support", false) && j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+            return true
+        }
 
         val now = System.currentTimeMillis()
         if (now - termuxRunnerLaunchMs > 8_000L) {
@@ -563,7 +567,10 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         for (i in 1..32) {
             Thread.sleep(250L)
             val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
-            if (hc == 200 && hb.contains("\"pty_support\": true")) return true
+            val j = if (hc == 200) runCatching { JSONObject(hb) }.getOrNull() else null
+            if (j != null && j.optBoolean("pty_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+                return true
+            }
         }
         return false
     }
@@ -644,7 +651,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": 3") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true")) {
                     return true
                 }
             }
@@ -693,7 +700,7 @@ PROXY_PORT = int(os.environ.get("METHINGS_PROXY_PORT", "$AVF_PROXY_PORT"))
 HOST_PORT = int(os.environ.get("METHINGS_HOST_PORT", "$AVF_HOST_PORT"))
 RFC2217_PROXY_PORT = int(os.environ.get("METHINGS_RFC2217_PROXY_PORT", "33397"))
 RFC2217_HOST_PORT = int(os.environ.get("METHINGS_RFC2217_HOST_PORT", "33396"))
-ME_CLI_VERSION = 3
+ME_CLI_VERSION = $CURRENT_ME_CLI_VERSION
 ME_CLI_B64 = "$meCliB64"
 
 def install_me_cli():

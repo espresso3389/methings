@@ -16,12 +16,10 @@
     camera:        { id: 'camera',        title: '📷 Camera',          bodyId: 'wsBodyCamera' },
     screen:        { id: 'screen',        title: '📱 Screen',          bodyId: 'wsBodyScreen' },
     map:           { id: 'map',           title: '🗺 Map',             bodyId: 'wsBodyMap' },
-    programs:      { id: 'programs',      title: 'Programs',        bodyId: 'wsBodyPrograms', pageId: 'page-programs', contentId: 'programsContent', labelKey: 'drawer_nav_programs' },
-    usb:           { id: 'usb',           title: 'USB/M5',          bodyId: 'wsBodyUsb',      pageId: 'page-usb',      contentId: 'usbContent',      labelKey: 'drawer_nav_usb' },
     brain:         { id: 'brain',         title: 'Memory & Prompt', bodyId: 'wsBodyBrain',    pageId: 'page-brain',    contentId: 'brainContent',    labelKey: 'drawer_nav_brain' },
     settings:      { id: 'settings',      title: 'Settings',        bodyId: 'wsBodySettings', pageId: 'page-settings', contentId: 'settingsContent', labelKey: 'drawer_nav_settings' },
   };
-  const DEVICE_PAGE_IDS = ['programs', 'usb', 'brain', 'settings'];
+  const DEVICE_PAGE_IDS = ['brain', 'settings'];
 
   function mountPageContent(tabId, intoRightPane) {
     const def = TOOL_DEFS[tabId];
@@ -171,12 +169,6 @@
       } else if (activeWsTab === 'screen' && mapOpen) {
         if (wsScrAuto) startScrLoop();
         else if ($('wsScrImg')?.style.display === 'none') captureScrFrame();
-      } else if (activeWsTab === 'programs' && mapOpen) {
-        mountPageContent('programs', true);
-        if (typeof loadPrograms === 'function') loadPrograms(false);
-      } else if (activeWsTab === 'usb' && mapOpen) {
-        mountPageContent('usb', true);
-        if (typeof renderUsb === 'function') renderUsb();
       } else if (activeWsTab === 'brain' && mapOpen) {
         mountPageContent('brain', true);
         if (typeof loadBrain === 'function') loadBrain(false);

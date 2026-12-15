@@ -8,7 +8,6 @@
   let uiState = null;
   let lastEntriesSig = null;
   let lastSettingsSig = '';
-  let lastProgramsSig = '';
   let pendingAttachment = null;
   let slamExpanded = true;
   let lastSlamMapFetch = 0;

@@ -1036,6 +1036,9 @@
     .dtp-grid.cols-3 {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
+    .dtp-grid.cols-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     .dtp-tile {
       position: relative;
       width: 100%;
@@ -3056,7 +3059,7 @@
     }
     .nav-badge.visible { display: inline-flex; }
 
-    /* Cards & Controls (Programs / USB / Settings) */
+    /* Cards & Controls (Brain / Settings) */
     .card {
       background: var(--bg-raised);
       border: 1px solid var(--border);
@@ -4450,15 +4453,7 @@
             </button>
           </div>
           <div class="dtp-sec" data-i18n="tools_sec_device">Device Pages</div>
-          <div class="dtp-grid" id="dtpPagesGrid">
-            <button type="button" class="dtp-tile drawer-nav-btn" data-drawer-tab="programs" data-tab="programs" data-scope-req="full" data-i18n-title="drawer_nav_programs" title="Programs">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-              <span class="dtp-lbl" data-i18n="drawer_nav_programs">Programs</span>
-            </button>
-            <button type="button" class="dtp-tile drawer-nav-btn" data-drawer-tab="usb" data-tab="usb" data-scope-req="full" data-i18n-title="drawer_nav_usb" title="USB/M5">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
-              <span class="dtp-lbl" data-i18n="drawer_nav_usb">USB/M5</span>
-            </button>
+          <div class="dtp-grid cols-2" id="dtpPagesGrid">
             <button type="button" class="dtp-tile drawer-nav-btn" data-drawer-tab="brain" data-tab="brain" data-scope-req="full" data-i18n-title="drawer_nav_brain" title="Memory &amp; Prompt">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-1.54z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-1.54z"/></svg>
               <span class="dtp-lbl" data-i18n="drawer_nav_brain">Memory &amp; Prompt</span>
@@ -4622,8 +4617,6 @@
         </div>
 
         <!-- Device Management Pages (Docked into Right Workspace Pane on Wide Viewports >= 860px) -->
-        <div class="ws-body ws-page-body" id="wsBodyPrograms"></div>
-        <div class="ws-body ws-page-body" id="wsBodyUsb"></div>
         <div class="ws-body ws-page-body" id="wsBodyBrain"></div>
         <div class="ws-body ws-page-body" id="wsBodySettings"></div>
 
@@ -4718,22 +4711,12 @@
       </div>
     </section>
 
-    <!-- TAB 1: PROGRAMS -->
-    <section class="page" id="page-programs">
-      <div class="scroll-page" id="programsContent"></div>
-    </section>
-
-    <!-- TAB 2: USB Hardware -->
-    <section class="page" id="page-usb">
-      <div class="scroll-page" id="usbContent"></div>
-    </section>
-
-    <!-- TAB 3: MEMORY & SYSTEM PROMPT -->
+    <!-- TAB 1: MEMORY & SYSTEM PROMPT -->
     <section class="page" id="page-brain">
       <div class="scroll-page" id="brainContent"></div>
     </section>
 
-    <!-- TAB 4: SETTINGS & SETUP -->
+    <!-- TAB 2: SETTINGS & SETUP -->
     <section class="page" id="page-settings">
       <div class="scroll-page" id="settingsContent"></div>
     </section>
@@ -4798,8 +4781,6 @@
 // include chat.js
 // include composer.js
 // include voice.js
-// include programs.js
-// include usb.js
 // include brain.js
 // include settings.js
 // include apps.js

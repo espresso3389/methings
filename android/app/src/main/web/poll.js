@@ -362,14 +362,6 @@
               }
               $('btnStop').classList.toggle('visible', rRunning);
             }
-            const usbShowing = activeTab === 'usb' || (mapOpen && activeWsTab === 'usb');
-            if (usbShowing) {
-              const uSig = JSON.stringify([rp.id, !!rState.usb_open, rState.usb_devices || 0, rState.usb_ecm || {}]);
-              if (uSig !== lastUsbStatusSig) {
-                lastUsbStatusSig = uSig;
-                renderUsb();
-              }
-            }
           }
         } catch (_) {
           if (activeRemotePeer?.id === rp.id && activeTab === 'agent') {
@@ -385,7 +377,6 @@
         renderChatEntries(lastCachedLocalEntries);
       }
       if (activeTab === 'settings' || (mapOpen && activeWsTab === 'settings')) renderSettings(st, false);
-      if (activeTab === 'programs' || (mapOpen && activeWsTab === 'programs')) loadPrograms(false);
       if ((activeTab === 'brain' || (mapOpen && activeWsTab === 'brain')) && typeof loadBrain === 'function') loadBrain(false);
       if (wizOpen) renderSetupWizard(st, false);
     } catch (e) {

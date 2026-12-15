@@ -16,8 +16,6 @@ import jp.espresso3389.methings.agent.ToolCall
 import jp.espresso3389.methings.device.GitHubIssueWatcher
 import jp.espresso3389.methings.device.isAdbDiscoveryFailure
 import jp.espresso3389.methings.notification.AgentNotificationListener
-import jp.espresso3389.methings.program.AgentProgram
-import jp.espresso3389.methings.program.ProgramTrigger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1122,63 +1120,6 @@ class DebugBridgeServer(
                     val key = query["key"] ?: return 400 to JSONObject().put("error", "key query param required").toString()
                     val deleted = app.memoryStore.delete(key)
                     200 to JSONObject().put("ok", true).put("deleted", deleted).toString()
-                }
-
-                method == "GET" && path == "/programs" -> {
-                    val arr = JSONArray()
-                    for (p in app.programEngine.programs.value) {
-                        arr.put(JSONObject().apply {
-                            put("id", p.id)
-                            put("name", p.name)
-                            put("prompt", p.prompt)
-                            put("trigger", p.trigger.id)
-                            put("interval_sec", p.intervalSec)
-                            put("enabled", p.enabled)
-                            put("is_running", p.isRunning)
-                            put("last_run_at", p.lastRunAt)
-                            put("last_output", p.lastOutput)
-                        })
-                    }
-                    200 to JSONObject().put("count", arr.length()).put("programs", arr).toString(2)
-                }
-
-                method == "POST" && path == "/programs" -> {
-                    val req = JSONObject(body)
-                    val saved = app.programEngine.upsert(
-                        AgentProgram(
-                            id = req.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
-                            name = req.getString("name"),
-                            prompt = req.getString("prompt"),
-                            trigger = ProgramTrigger.fromId(req.optString("trigger", "manual")),
-                            intervalSec = req.optInt("interval_sec", 60),
-                            enabled = req.optBoolean("enabled", false),
-                        )
-                    )
-                    200 to JSONObject().put("ok", true).put("id", saved.id).toString()
-                }
-
-                method == "POST" && path == "/programs/run" -> {
-                    val id = JSONObject(body).getString("id")
-                    app.programEngine.runOnce(id)
-                    200 to JSONObject().put("ok", true).put("started", id).toString()
-                }
-
-                method == "POST" && path == "/programs/stop" -> {
-                    val id = JSONObject(body).getString("id")
-                    app.programEngine.stopProgram(id)
-                    200 to JSONObject().put("ok", true).toString()
-                }
-
-                method == "POST" && path == "/programs/toggle" -> {
-                    val req = JSONObject(body)
-                    app.programEngine.setEnabled(req.getString("id"), req.getBoolean("enabled"))
-                    200 to JSONObject().put("ok", true).toString()
-                }
-
-                method == "DELETE" && path == "/programs" -> {
-                    val id = query["id"] ?: return 400 to JSONObject().put("error", "id required").toString()
-                    app.programEngine.delete(id)
-                    200 to JSONObject().put("ok", true).toString()
                 }
 
                 method == "POST" && path == "/chat/clear" -> {
@@ -2496,11 +2437,7 @@ class DebugBridgeServer(
                     val cliId = query["cli"].orEmpty()
                     val json = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
                     if (json != null) {
-                        if (runId.startsWith("prog_")) {
-                            app.programEngine.onCliStreamEvent(runId, cliId, json)
-                        } else {
-                            app.agentRunner.onCliStreamEvent(runId, cliId, json)
-                        }
+                        app.agentRunner.onCliStreamEvent(runId, cliId, json)
                     }
                     200 to JSONObject().put("ok", true).toString()
                 }
@@ -2595,7 +2532,6 @@ class DebugBridgeServer(
                         // Keep transcript fragments and voice session handles out of chat/tool previews.
                         if (!name.startsWith("stt_") && name != "voice_chat") {
                             app.agentRunner.onMcpToolExecuted(name, res)
-                            app.programEngine.onMcpToolExecuted(name, res)
                         }
                         val content = JSONArray().apply {
                             put(JSONObject().put("type", "text").put("text", res.text))
@@ -3086,75 +3022,6 @@ class DebugBridgeServer(
                 "ui_customize" -> {
                     val updated = updateUiPrefs(args)
                     JSONObject().put("ok", true).put("ui_prefs", updated)
-                }
-
-                "program_list" -> {
-                    val arr = JSONArray()
-                    for (p in app.programEngine.programs.value) {
-                        arr.put(JSONObject().apply {
-                            put("id", p.id)
-                            put("name", p.name)
-                            put("prompt", p.prompt)
-                            put("trigger", p.trigger.id)
-                            put("interval_sec", p.intervalSec)
-                            put("enabled", p.enabled)
-                            put("is_running", p.isRunning)
-                            put("last_run_at", p.lastRunAt)
-                            put("last_output", p.lastOutput.take(500))
-                        })
-                    }
-                    JSONObject().put("ok", true).put("programs", arr)
-                }
-
-                "program_save" -> {
-                    val id = args.optString("id", "").trim()
-                    val name = args.optString("name", "").trim()
-                    val prompt = args.optString("prompt", "").trim()
-                    if (name.isEmpty() || prompt.isEmpty()) {
-                        return JSONObject().put("ok", false).put("error", "name and prompt are required")
-                    }
-                    val existing = if (id.isNotEmpty()) app.programEngine.programs.value.firstOrNull { it.id == id } else null
-                    val trig = jp.espresso3389.methings.program.ProgramTrigger.fromId(
-                        args.optString("trigger", existing?.trigger?.id ?: "manual")
-                    )
-                    val interval = args.optInt("interval_sec", existing?.intervalSec ?: 60)
-                    val enabled = if (args.has("enabled")) args.optBoolean("enabled", false) else (existing?.enabled ?: false)
-                    val saved = app.programEngine.upsert(
-                        jp.espresso3389.methings.program.AgentProgram(
-                            id = existing?.id ?: (if (id.isNotEmpty()) id else java.util.UUID.randomUUID().toString().take(8)),
-                            name = name,
-                            prompt = prompt,
-                            trigger = trig,
-                            intervalSec = interval,
-                            enabled = enabled,
-                            lastRunAt = existing?.lastRunAt ?: "",
-                            lastOutput = existing?.lastOutput ?: "",
-                            isRunning = existing?.isRunning ?: false,
-                        )
-                    )
-                    JSONObject().put("ok", true).put("id", saved.id).put("name", saved.name).put("trigger", saved.trigger.id).put("enabled", saved.enabled)
-                }
-
-                "program_run" -> {
-                    val id = args.optString("id", "").trim()
-                    if (app.programEngine.programs.value.none { it.id == id }) {
-                        return JSONObject().put("ok", false).put("error", "program not found: $id")
-                    }
-                    app.programEngine.runOnce(id)
-                    JSONObject().put("ok", true).put("id", id).put("started", true)
-                }
-
-                "program_stop" -> {
-                    val id = args.optString("id", "").trim()
-                    app.programEngine.stopProgram(id)
-                    app.programEngine.setEnabled(id, false)
-                    JSONObject().put("ok", true).put("id", id).put("stopped", true)
-                }
-
-                "program_delete" -> {
-                    val id = args.optString("id", "").trim()
-                    app.programEngine.delete(id)
-                    JSONObject().put("ok", true).put("id", id).put("deleted", true)
                 }
 
                 "session_list" -> {
@@ -3699,7 +3566,6 @@ class DebugBridgeServer(
                 put("last_error", ecm.lastError)
             })
             put("memories_count", app.memoryStore.items.value.size)
-            put("programs_count", app.programEngine.programs.value.size)
             put("device_name", getDeviceName())
         }
     }

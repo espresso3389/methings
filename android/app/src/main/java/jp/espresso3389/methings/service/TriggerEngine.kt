@@ -23,7 +23,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 class TriggerEngine(
     private val context: Context,
     private val onFirePrompt: (prompt: String, ruleName: String) -> Unit,
-    private val onFireProgram: (programId: String) -> Unit,
     private val onFireNotify: (title: String, body: String) -> Unit,
 ) {
     data class TriggerRule(
@@ -195,7 +194,6 @@ class TriggerEngine(
             }
 
             when (rule.actionType) {
-                "program" -> runCatching { onFireProgram(payload.trim()) }
                 "notify" -> runCatching { onFireNotify(rule.name, payload) }
                 else -> runCatching { onFirePrompt(payload, rule.name) }
             }
@@ -219,8 +217,8 @@ class TriggerEngine(
             return JSONObject().put("ok", false).put("error", "Invalid event '$event'. Valid: ${validEvents.joinToString(", ")}")
         }
         val actionType = args.optString("action_type", "prompt").trim().lowercase()
-        if (actionType !in setOf("prompt", "program", "notify")) {
-            return JSONObject().put("ok", false).put("error", "Invalid action_type '$actionType'. Use prompt|program|notify")
+        if (actionType !in setOf("prompt", "notify")) {
+            return JSONObject().put("ok", false).put("error", "Invalid action_type '$actionType'. Use prompt|notify")
         }
         val rule = TriggerRule(
             id = "trg_${UUID.randomUUID().toString().take(6)}",
