@@ -753,10 +753,18 @@
   let activeCreationsSubTab = 'apps';
   let creationsCache = { apps: [], js: [], triggers: [] };
 
-  async function downloadCreation(kind, params = {}, fallbackName = 'export.bin') {
+  function creationExportUrl(kind, params = {}) {
     const base = wsApiBase();
     const qs = new URLSearchParams({ kind, ...params }).toString();
-    const url = `${base}/ui/creations/export?${qs}`;
+    return `${base}/ui/creations/export?${qs}`;
+  }
+
+  async function downloadCreation(kind, params = {}, fallbackName = 'export.bin') {
+    const url = creationExportUrl(kind, params);
+    const b = bridge();
+    if (b && typeof b.saveUrl === 'function') {
+      try { b.saveUrl(url, fallbackName, ''); return; } catch (_) {}
+    }
     try {
       const resp = await fetch(url);
       if (!resp.ok) {
@@ -807,8 +815,11 @@
 
     const renderModal = () => {
       const selTarget = targets.find((t) => t.id === selectedTargetId) || null;
-      const canInstall = item.kind !== 'linux' && selTarget && (selTarget.isLocal || selTarget.scope === 'full');
+      const canInstall = item.kind === 'file'
+        ? !!selTarget
+        : (item.kind !== 'linux' && selTarget && (selTarget.isLocal || selTarget.scope === 'full'));
       if (!canInstall) selectedMode = 'handoff';
+      const installLabel = item.kind === 'file' ? tr('xfer_mode_file_direct') : tr('xfer_mode_install');
       box.innerHTML = `
         <div class="card-header">
           <span class="card-title" style="display:inline-flex;align-items:center;gap:6px">${uiIco('send', 15)}<span>${esc(tr('xfer_title'))}</span></span>
@@ -834,7 +845,7 @@
               <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
                 <input type="radio" name="xferMode" value="install" ${selectedMode === 'install' ? 'checked' : ''} />
                 ${uiIco('bolt', 14)}
-                <span>${esc(tr('xfer_mode_install'))}</span>
+                <span>${esc(installLabel)}</span>
               </label>
             ` : ''}
             <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
@@ -937,16 +948,12 @@
                 <div class="creation-card-meta">${esc(metaLine)}</div>
               </div>
               ${statusPill}
-              <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px" data-capp-del="${esc(a.id)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
+              <button type="button" class="icon-btn ghost card-more-btn" data-capp-menu="${esc(a.id)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
             </div>
             ${a.description ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(a.description)}</div>` : ''}
             <div class="creation-card-actions">
-              <button type="button" class="btn cyan ico-run" data-capp-run="${esc(a.id)}">${uiIco('play', 12)}<span>${esc(tr('app_launch'))}</span></button>
-              ${hasBackend && running ? `<button type="button" class="btn outline" data-capp-stop="${esc(a.id)}">${uiIco('pause', 12)}<span>${esc(tr('creations_pkg_stop'))}</span></button>` : ''}
               <button type="button" class="btn outline" data-capp-src="${esc(a.id)}">${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
-              ${hasBackend ? `<button type="button" class="btn outline" data-capp-logs="${esc(a.id)}">${uiIco('terminal', 12)}<span>${esc(tr('creations_pkg_logs'))}</span></button>` : ''}
-              <button type="button" class="btn outline ico-send" data-capp-send="${esc(a.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-              <button type="button" class="btn outline ico-dl" data-capp-dl="${esc(a.id)}">${uiIco('download', 12)}<span>${esc(isPkg ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
+              <button type="button" class="btn cyan ico-run" data-capp-run="${esc(a.id)}">${uiIco('play', 13)}<span>${esc(tr('app_launch'))}</span></button>
             </div>
           </div>
         `;
@@ -964,54 +971,89 @@
           if (a.has_backend && !a.backend_running) setTimeout(() => loadJsScripts(), 600);
         };
       });
-      list.querySelectorAll('[data-capp-stop]').forEach((b) => {
-        b.onclick = async () => {
-          const id = b.dataset.cappStop;
-          await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id }) });
-          loadJsScripts();
-        };
-      });
-      list.querySelectorAll('[data-capp-logs]').forEach((b) => {
-        b.onclick = async () => {
-          const id = b.dataset.cappLogs;
-          const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(id)}&lines=120`);
-          openWorkspaceTab({
-            id: `applog_${base}_${id}`,
-            title: `${id} logs`,
-            subtitle: `~/apps/${id}/.app.log`,
-            kind: 'code',
-            content: r?.logs || '(no logs yet)',
-          });
-        };
-      });
       list.querySelectorAll('[data-capp-src]').forEach((b) => {
         b.onclick = () => {
           const a = findApp(b.dataset.cappSrc);
           if (a && typeof openSharedSource === 'function') openSharedSource(`${base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
         };
       });
-      list.querySelectorAll('[data-capp-send]').forEach((b) => {
-        b.onclick = () => {
-          const a = findApp(b.dataset.cappSend);
-          if (!a) return;
+      list.querySelectorAll('[data-capp-menu]').forEach((b) => {
+        b.onclick = (ev) => {
+          ev.stopPropagation();
+          const a = findApp(b.dataset.cappMenu);
+          if (!a || typeof openCardMenu !== 'function') return;
+          const isPkg = !!a.packaged;
           const reqs = a.requirements || {};
           const hasReqs = !!((reqs.pip && reqs.pip.length) || (reqs.apt && reqs.apt.length) || (reqs.npm && reqs.npm.length));
-          openCreationTransferModal({ kind: 'app', id: a.id, title: a.title || a.id, packaged: !!a.packaged, has_requirements: hasReqs });
-        };
-      });
-      list.querySelectorAll('[data-capp-dl]').forEach((b) => {
-        b.onclick = () => {
-          const a = findApp(b.dataset.cappDl);
-          if (!a) return;
-          downloadCreation('app', { id: a.id }, a.packaged ? `${a.id}.mtapp.zip` : `${a.id}.html`);
-        };
-      });
-      list.querySelectorAll('[data-capp-del]').forEach((b) => {
-        b.onclick = async () => {
-          const id = b.dataset.cappDel;
-          if (!(await confirmDelete(id))) return;
-          await api(`${base}/ui/apps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-          loadJsScripts();
+          const dlName = isPkg ? `${a.id}.mtapp.zip` : `${a.id}.html`;
+          const dlMime = isPkg ? 'application/zip' : 'text/html';
+          const items = [
+            {
+              id: 'send_peer',
+              icon: 'send',
+              label: tr('action_send_peer_dots'),
+              hint: 'me.me',
+              onClick: () => openCreationTransferModal({ kind: 'app', id: a.id, title: a.title || a.id, packaged: isPkg, has_requirements: hasReqs }),
+            },
+          ];
+          if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+            items.push({
+              id: 'share',
+              icon: 'share',
+              label: tr('action_share_dots'),
+              hint: 'Android',
+              onClick: () => shareArtifactUrl(creationExportUrl('app', { id: a.id }), dlName, dlMime),
+            });
+          }
+          items.push({
+            id: 'save',
+            icon: 'download',
+            label: tr('action_save_device'),
+            hint: isPkg ? '.mtapp.zip' : '.html',
+            onClick: () => downloadCreation('app', { id: a.id }, dlName),
+          });
+          if (a.has_backend) {
+            items.push({ sep: true });
+            items.push({
+              id: 'logs',
+              icon: 'terminal',
+              label: tr('action_view_logs'),
+              onClick: async () => {
+                const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(a.id)}&lines=120`);
+                openWorkspaceTab({
+                  id: `applog_${base}_${a.id}`,
+                  title: `${a.id} logs`,
+                  subtitle: `~/apps/${a.id}/.app.log`,
+                  kind: 'code',
+                  content: r?.logs || '(no logs yet)',
+                });
+              },
+            });
+            if (a.backend_running) {
+              items.push({
+                id: 'stop',
+                icon: 'pause',
+                label: tr('action_stop_backend'),
+                onClick: async () => {
+                  await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id: a.id }) });
+                  loadJsScripts();
+                },
+              });
+            }
+          }
+          items.push({ sep: true });
+          items.push({
+            id: 'delete',
+            icon: 'trash',
+            label: tr('delete'),
+            danger: true,
+            onClick: async () => {
+              if (!(await confirmDelete(a.id))) return;
+              await api(`${base}/ui/apps?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' });
+              loadJsScripts();
+            },
+          });
+          openCardMenu(b, items);
         };
       });
       return;
@@ -1031,12 +1073,11 @@
               <div class="creation-card-title">${esc(m.name)}.js</div>
               <div class="creation-card-meta">js_lib/${esc(m.name)}.js · ${Math.round((m.bytes || 0) / 102.4) / 10} KB</div>
             </div>
-            <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px" data-cjs-del="${esc(m.name)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
+            <button type="button" class="icon-btn ghost card-more-btn" data-cjs-menu="${esc(m.name)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
           </div>
           <div class="creation-card-actions">
             <button type="button" class="btn outline" data-cjs-view="${esc(m.name)}">${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
             <button type="button" class="btn cyan ico-send" data-cjs-send="${esc(m.name)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-            <button type="button" class="btn outline ico-dl" data-cjs-dl="${esc(m.name)}">${uiIco('download', 12)}<span>${esc(tr('creations_download'))}</span></button>
           </div>
         </div>
       `).join('');
@@ -1051,15 +1092,41 @@
       list.querySelectorAll('[data-cjs-send]').forEach((b) => {
         b.onclick = () => openCreationTransferModal({ kind: 'js', name: b.dataset.cjsSend, title: `${b.dataset.cjsSend}.js` });
       });
-      list.querySelectorAll('[data-cjs-dl]').forEach((b) => {
-        b.onclick = () => downloadCreation('js', { name: b.dataset.cjsDl }, `${b.dataset.cjsDl}.js`);
-      });
-      list.querySelectorAll('[data-cjs-del]').forEach((b) => {
-        b.onclick = async () => {
-          const name = b.dataset.cjsDel;
-          if (!(await confirmDelete(`${name}.js`))) return;
-          await api(`${base}/ui/js_lib?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
-          loadJsScripts();
+      list.querySelectorAll('[data-cjs-menu]').forEach((b) => {
+        b.onclick = (ev) => {
+          ev.stopPropagation();
+          const name = b.dataset.cjsMenu;
+          if (!name || typeof openCardMenu !== 'function') return;
+          const items = [];
+          if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+            items.push({
+              id: 'share',
+              icon: 'share',
+              label: tr('action_share_dots'),
+              hint: 'Android',
+              onClick: () => shareArtifactUrl(creationExportUrl('js', { name }), `${name}.js`, 'application/javascript'),
+            });
+          }
+          items.push({
+            id: 'save',
+            icon: 'download',
+            label: tr('action_save_device'),
+            hint: '.js',
+            onClick: () => downloadCreation('js', { name }, `${name}.js`),
+          });
+          items.push({ sep: true });
+          items.push({
+            id: 'delete',
+            icon: 'trash',
+            label: tr('delete'),
+            danger: true,
+            onClick: async () => {
+              if (!(await confirmDelete(`${name}.js`))) return;
+              await api(`${base}/ui/js_lib?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+              loadJsScripts();
+            },
+          });
+          openCardMenu(b, items);
         };
       });
       return;
@@ -1080,13 +1147,12 @@
             <div class="creation-card-meta">${esc(tg.event)} → ${esc(tg.action_type)}${tg.fire_count ? ` · fired ${tg.fire_count}×` : ''}</div>
           </div>
           <span class="pill ${tg.enabled ? 'ok' : ''}" style="font-size:10px">${tg.enabled ? 'ON' : 'OFF'}</span>
+          <button type="button" class="icon-btn ghost card-more-btn" data-ctrg-menu="${esc(tg.id)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
         </div>
         ${tg.action_payload ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(tg.action_payload)}</div>` : ''}
         <div class="creation-card-actions">
           <button type="button" class="btn outline" data-ctrg-toggle="${esc(tg.id)}" data-ctrg-next="${tg.enabled ? '0' : '1'}">${uiIco(tg.enabled ? 'pause' : 'play', 12)}<span>${tg.enabled ? 'OFF' : 'ON'}</span></button>
           <button type="button" class="btn cyan ico-send" data-ctrg-send="${esc(tg.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-          <button type="button" class="btn outline ico-dl" data-ctrg-dl="${esc(tg.id)}">${uiIco('download', 12)}<span>JSON</span></button>
-          <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px;margin-left:auto" data-ctrg-del="${esc(tg.id)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
         </div>
       </div>
     `).join('');
@@ -1102,14 +1168,41 @@
         if (tg) openCreationTransferModal({ kind: 'trigger', id: tg.id, title: tg.name || tg.id });
       };
     });
-    list.querySelectorAll('[data-ctrg-dl]').forEach((b) => {
-      b.onclick = () => downloadCreation('trigger', { id: b.dataset.ctrgDl }, `${b.dataset.ctrgDl}.trigger.json`);
-    });
-    list.querySelectorAll('[data-ctrg-del]').forEach((b) => {
-      b.onclick = async () => {
-        if (!(await confirmDelete(b.dataset.ctrgDel))) return;
-        await api(`${base}/ui/triggers?id=${encodeURIComponent(b.dataset.ctrgDel)}`, { method: 'DELETE' });
-        loadJsScripts();
+    list.querySelectorAll('[data-ctrg-menu]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const tg = trigs.find((x) => x.id === b.dataset.ctrgMenu);
+        if (!tg || typeof openCardMenu !== 'function') return;
+        const items = [];
+        if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+          items.push({
+            id: 'share',
+            icon: 'share',
+            label: tr('action_share_dots'),
+            hint: 'Android',
+            onClick: () => shareArtifactUrl(creationExportUrl('trigger', { id: tg.id }), `${tg.id}.trigger.json`, 'application/json'),
+          });
+        }
+        items.push({
+          id: 'save',
+          icon: 'download',
+          label: tr('action_save_device'),
+          hint: '.json',
+          onClick: () => downloadCreation('trigger', { id: tg.id }, `${tg.id}.trigger.json`),
+        });
+        items.push({ sep: true });
+        items.push({
+          id: 'delete',
+          icon: 'trash',
+          label: tr('delete'),
+          danger: true,
+          onClick: async () => {
+            if (!(await confirmDelete(tg.id))) return;
+            await api(`${base}/ui/triggers?id=${encodeURIComponent(tg.id)}`, { method: 'DELETE' });
+            loadJsScripts();
+          },
+        });
+        openCardMenu(b, items);
       };
     });
   }

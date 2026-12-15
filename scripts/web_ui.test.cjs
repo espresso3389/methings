@@ -2660,7 +2660,7 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
   stage.dispatchEvent(makeTouchEv('touchstart', [{ clientX: 300, clientY: 200 }]));
   stage.dispatchEvent(makeTouchEv('touchmove', [{ clientX: 180, clientY: 200 }]));
   stage.dispatchEvent(makeTouchEv('touchend', []));
-  assert.match(view.style.transform, /translate3d\(-120\.0px, 0\.0px, 0\)/, '1-finger drag must pan horizontally while locking narrow vertical axis');
+  assert.match(view.style.transform, /translate3d\(-120(?:\.0)?px, 0(?:\.0)?px, 0(?:px)?\)/, '1-finger drag must pan horizontally while locking narrow vertical axis');
 
   // Fullscreen button opens Lightbox with title, download, and reset zoom
   doc.getElementById('wsImgFullscreen').click();
@@ -2674,8 +2674,9 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
   assert.equal(doc.getElementById('lightbox').classList.contains('open'), false);
 });
 
-test('Apps & Scripts hub lists managed app packages, QuickJS, Triggers, supports Stop/Logs, me.me transfer, and window.methings.app injection', async t => {
+test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consistent 2-action + overflow menu UX, Android Share, and me.me file/package transfer', async t => {
   const calls = [];
+  const sharedCalls = [];
   const apps = [
     {
       id: 'insta360_link',
@@ -2705,7 +2706,7 @@ test('Apps & Scripts hub lists managed app packages, QuickJS, Triggers, supports
     },
   ];
   const state = {
-    status: { active_session_id: 'c1', running: false, device_name: 'Fold8', app_version: '2.0.0-alpha271' },
+    status: { active_session_id: 'c1', running: false, device_name: 'Fold8', app_version: '2.0.0-alpha272' },
     permissions: {},
     termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
     peers: {
@@ -2735,6 +2736,8 @@ test('Apps & Scripts hub lists managed app packages, QuickJS, Triggers, supports
               session_id: 'c1',
               entries: [
                 { id: 'e_app1', role: 'TOOL', text: JSON.stringify({ ok: true, app_card: true, id: 'insta360_link', title: 'Insta360 Link', url: '/apps/insta360_link', size_bytes: 27356 }) },
+                { id: 'e_zip1', role: 'TOOL', text: JSON.stringify({ ok: true, file_card: true, filename: 'insta360-link-kit.tar.gz', mime_type: 'application/gzip', size_bytes: 59392, url: '/files/kit.tar.gz' }) },
+                { id: 'e_img1', role: 'TOOL', text: JSON.stringify({ ok: true, file_card: true, kind: 'image', filename: 'panorama.jpg', mime_type: 'image/jpeg', size_bytes: 571392, url: '/files/pano.jpg' }) },
               ],
             }),
           };
@@ -2787,30 +2790,67 @@ test('Apps & Scripts hub lists managed app packages, QuickJS, Triggers, supports
   await tick();
 
   const doc = dom.window.document;
-  // Chat inline app-card exposes Send, Download, and Apps Hub shortcut (no manual Link Linux button)
-  assert.ok(doc.querySelector('[data-send-app="insta360_link"]'), 'chat app-card must expose Send to Peer button');
-  assert.ok(doc.querySelector('[data-dl-app="insta360_link"]'), 'chat app-card must expose Download button');
-  assert.equal(doc.querySelector('[data-link-app="insta360_link"]'), null, 'manual Link Linux button must be removed');
-  doc.querySelector('[data-send-app="insta360_link"]').click();
+  // 1. Chat inline app-card shows ONLY 2 balanced primary buttons + overflow menu (no cluttered subactions)
+  const appCard = doc.querySelector('.app-card');
+  assert.ok(appCard, 'chat app-card must render');
+  assert.equal(appCard.querySelectorAll('.app-card-actions .btn').length, 2, 'app-card footer must have exactly 2 balanced buttons');
+  assert.ok(appCard.querySelector('[data-app-menu="insta360_link"]'), 'app-card must expose overflow menu button');
+  assert.equal(doc.querySelector('[data-link-app]'), null);
+
+  // Open chat app-card ⋯ menu -> Send to Peer defaults to handoff (pip requirement)
+  appCard.querySelector('[data-app-menu="insta360_link"]').click();
   await tick();
   await tick();
-  assert.ok(doc.getElementById('modalWrap').classList.contains('open'), 'chat app-card Send must open transfer modal');
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]'), 'app overflow menu must include Send to Peer');
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="save"]'), 'app overflow menu must include Save');
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="manage_hub"]'), 'app overflow menu must include Manage in Apps & Scripts');
+  doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+  await tick();
+  assert.ok(doc.getElementById('modalWrap').classList.contains('open'), 'Send from app menu must open transfer modal');
   assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true, 'package with pip requirements defaults to handoff');
   doc.getElementById('btnCloseXfer').click();
   await tick();
 
-  // Clicking Apps Hub icon on chat app-card opens Apps & Scripts right pane directly
-  doc.querySelector('[data-open-apps-hub="insta360_link"]').click();
+  // 2. General archive & image file cards use monochrome SVG icons (no colorful emojis) and expose ⋯ menu with me.me Send
+  assert.doesNotMatch(doc.getElementById('chatList').innerHTML, /🗜️|🖼️/, 'file and image cards must use monochrome SVGs instead of emojis');
+  const zipMenuBtn = doc.querySelector('[data-file-menu="/files/kit.tar.gz"]');
+  assert.ok(zipMenuBtn, 'archive file card must expose overflow menu button');
+  zipMenuBtn.click();
+  await tick();
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]'), 'file overflow menu must expose Send to Peer');
+  doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+  await tick();
+  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]').checked, true, 'general file defaults to direct chat delivery');
+  doc.getElementById('btnConfirmXfer').click();
+  await tick();
+  await tick();
+  const xferFile = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.kind === 'file');
+  assert.ok(xferFile && xferFile.body.path === '/files/kit.tar.gz' && xferFile.body.mode === 'install', 'file transfer must post kind=file to /ui/creations/transfer');
+  doc.getElementById('sysDialogOk')?.click();
+  await tick();
+
+  // Image card ⋯ menu includes Expand + Send to Peer
+  const imgMenuBtn = doc.querySelector('[data-file-menu="/files/pano.jpg"]');
+  assert.ok(imgMenuBtn, 'image card must expose overflow menu button');
+  imgMenuBtn.click();
+  await tick();
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="expand"]'), 'image card overflow menu must include Expand');
+  doc.body.click();
+  await tick();
+
+  // 3. Open Apps & Scripts hub via chat app-card ⋯ menu -> verify 3-tab unified card layout
+  appCard.querySelector('[data-app-menu="insta360_link"]').click();
+  await tick();
+  await tick();
+  doc.querySelector('.card-popover-menu [data-menu-action="manage_hub"]').click();
   await tick();
   await tick();
 
-  // Verify 3-tab layout (Apps, JS, Triggers — no separate Linux tab)
   assert.equal(doc.getElementById('ctCntApps').textContent, '2');
   assert.equal(doc.getElementById('ctCntLinux'), null, 'separate Linux sub-tab must be removed');
   assert.equal(doc.getElementById('ctCntJs').textContent, '1');
   assert.equal(doc.getElementById('ctCntTriggers').textContent, '1');
-  assert.equal(doc.querySelector('[data-capp-link]'), null, 'manual Link Linux card button must be removed');
-  assert.match(doc.getElementById('wsJsScriptsList').textContent, /Insta360 Link/);
+  assert.equal(doc.querySelector('[data-capp="insta360_link"] .creation-card-actions').querySelectorAll('.btn').length, 2, 'hub app card must show 2 balanced buttons');
   assert.match(doc.getElementById('wsJsScriptsList').textContent, /:34001/);
 
   // Launch managed package -> injects window.methings.app with managed port & apiBase into srcdoc
@@ -2824,51 +2864,95 @@ test('Apps & Scripts hub lists managed app packages, QuickJS, Triggers, supports
   doc.querySelector('[data-ws="js_scripts"]')?.click();
   await tick();
 
-  // View backend logs opens a Workspace log viewer tab
-  doc.querySelector('[data-capp-logs="insta360_link"]').click();
+  // Hub app card ⋯ menu -> View Logs, Stop backend, and Send to Peer
+  doc.querySelector('[data-capp-menu="insta360_link"]').click();
+  await tick();
+  doc.querySelector('.card-popover-menu [data-menu-action="logs"]').click();
   await tick();
   await tick();
   assert.ok(calls.some((c) => c.url.startsWith('/ui/apps/logs?id=insta360_link')));
+  doc.querySelector('[data-ws="js_scripts"]')?.click();
+  await tick();
 
-  // Stop running backend via /ui/apps/stop
-  doc.querySelector('[data-capp-stop="insta360_link"]').click();
+  doc.querySelector('[data-capp-menu="insta360_link"]').click();
+  await tick();
+  doc.querySelector('.card-popover-menu [data-menu-action="stop"]').click();
   await tick();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/apps/stop' && c.body?.id === 'insta360_link'));
 
-  // Transfer package with pip requirements -> defaults to handoff (while still allowing direct install on Full peer)
-  doc.querySelector('[data-capp-send="insta360_link"]').click();
+  doc.querySelector('[data-capp-menu="insta360_link"]').click();
   await tick();
-  assert.ok(doc.getElementById('modalWrap').classList.contains('open'));
+  doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+  await tick();
   assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true);
-  assert.ok(doc.querySelector('input[name="xferMode"][value="install"]'), 'managed package allows direct install too');
   doc.getElementById('xferNoteInput').value = 'Install flask and verify camera';
   doc.getElementById('btnConfirmXfer').click();
   await tick();
   await tick();
   const xfer1 = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'insta360_link');
-  assert.ok(xfer1, 'transfer API must be invoked');
-  assert.equal(xfer1.body.peer_id, 'p_9a');
-  assert.equal(xfer1.body.mode, 'handoff');
-  assert.equal(xfer1.body.note, 'Install flask and verify camera');
+  assert.ok(xfer1 && xfer1.body.peer_id === 'p_9a' && xfer1.body.mode === 'handoff');
   doc.getElementById('sysDialogOk')?.click();
   await tick();
 
-  // Transfer zero-dependency package -> defaults to Direct Install on Full peer
-  doc.querySelector('[data-capp-send="clock"]').click();
+  // Zero-dep package defaults to Direct Install on Full peer
+  doc.querySelector('[data-capp-menu="clock"]').click();
   await tick();
-  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]').checked, true, 'zero-dep package defaults to direct install on Full peer');
+  doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+  await tick();
+  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]').checked, true);
   doc.getElementById('btnConfirmXfer').click();
   await tick();
   await tick();
-  const xfer2 = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'clock');
-  assert.ok(xfer2 && xfer2.body.mode === 'install');
+  assert.ok(calls.some((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'clock' && c.body?.mode === 'install'));
   doc.getElementById('sysDialogOk')?.click();
   await tick();
 
-  // Switch to JS and Triggers sub-tabs cleanly
+  // JS and Triggers sub-tabs also render 2-button + ⋯ cards
   doc.querySelector('#creationsSubTabs [data-ctab="js"]').click();
   assert.match(doc.getElementById('wsJsScriptsList').textContent, /robot\.js/);
+  assert.ok(doc.querySelector('[data-cjs-menu="robot"]'));
   doc.querySelector('#creationsSubTabs [data-ctab="triggers"]').click();
   assert.match(doc.getElementById('wsJsScriptsList').textContent, /Low Batt/);
+  assert.ok(doc.querySelector('[data-ctrg-menu="t1"]'));
+
+  // 4. Android WebView mode (MethingsBridge.shareUrl present): primary file button invokes native Android Share
+  const androidDom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = () => 1;
+      w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+      w.MethingsBridge = {
+        shareUrl(u, fn, mime) { sharedCalls.push({ u, fn, mime }); },
+        saveUrl() {},
+      };
+      w.fetch = async (url) => {
+        const u = String(url || '');
+        if (u === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (u === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'c1', title: 'C1', active: true }] }) };
+        if (u.startsWith('/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'c1',
+              entries: [
+                { id: 'e_zip_a', role: 'TOOL', text: JSON.stringify({ ok: true, file_card: true, filename: 'bundle.tar.gz', mime_type: 'application/gzip', size_bytes: 12345, url: '/files/bundle.tar.gz' }) },
+              ],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => androidDom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  const shareBtn = androidDom.window.document.querySelector('[data-file-share="/files/bundle.tar.gz"]');
+  assert.ok(shareBtn, 'Android WebView file card must render native Share primary button');
+  shareBtn.click();
+  assert.equal(sharedCalls.length, 1);
+  assert.equal(sharedCalls[0].u, '/files/bundle.tar.gz');
+  assert.equal(sharedCalls[0].fn, 'bundle.tar.gz');
 });

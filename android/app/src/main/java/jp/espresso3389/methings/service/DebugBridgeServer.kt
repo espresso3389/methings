@@ -3990,6 +3990,28 @@ class DebugBridgeServer(
                 )
             }
 
+            "file" -> {
+                val cleanUrl = path.trim().substringBefore('?')
+                if (!cleanUrl.startsWith("/files/")) {
+                    throw IllegalArgumentException("Unsupported file path: $cleanUrl")
+                }
+                val safeStored = cleanUrl.removePrefix("/files/")
+                if (safeStored.isBlank() || safeStored.contains("/") || safeStored.contains("..")) {
+                    throw IllegalArgumentException("Invalid file name")
+                }
+                val f = File(File(app.cacheDir, "shared_files"), safeStored)
+                if (!f.exists() || !f.isFile) throw IllegalArgumentException("File not found: $safeStored")
+                val outName = name.trim().ifBlank { safeStored }
+                val mime = guessMimeType(outName)
+                ExportPayload(
+                    filename = outName,
+                    mime = mime,
+                    bytes = f.readBytes(),
+                    isBundle = false,
+                    summary = "File '$outName'",
+                )
+            }
+
             else -> throw IllegalArgumentException("Unsupported creation kind: $kind")
         }
     }
@@ -4138,6 +4160,59 @@ class DebugBridgeServer(
         } else {
             val sp = app.peerMeshController.resolvePeer(sourcePeerId).getOrNull()
             "@${sp?.effectiveHandle ?: sourcePeerId}"
+        }
+
+        // Direct file delivery mode (send general file / image / archive to peer chat without prompting agent)
+        if (kind == "file" && mode != "handoff") {
+            val sendRes = runCatching {
+                val tmpDir = File(app.cacheDir, "creation_transfers").apply { mkdirs() }
+                val tmpFile = File(tmpDir, "${System.currentTimeMillis()}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}")
+                tmpFile.writeBytes(payload.bytes)
+                try {
+                    val fileKind = when {
+                        payload.mime.startsWith("image/") -> "image"
+                        payload.mime.startsWith("audio/") -> "audio"
+                        payload.mime.startsWith("video/") -> "video"
+                        else -> "file"
+                    }
+                    if (toLocal) {
+                        val sharedDir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                        val storedName = "${java.util.UUID.randomUUID().toString().take(8)}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
+                        val destFile = File(sharedDir, storedName)
+                        destFile.writeBytes(payload.bytes)
+                        val urlPath = "/files/$storedName"
+                        app.toolRegistry.setLatestAttachmentFile(destFile, payload.filename, payload.mime, urlPath, fileKind)
+                        app.agentRunner.appendPeerReceivedFile(
+                            senderTag = sourceLabel,
+                            file = destFile,
+                            filename = payload.filename,
+                            mime = payload.mime,
+                            urlPath = urlPath,
+                            kind = fileKind,
+                        )
+                        JSONObject().put("ok", true).put("url", urlPath).put("filename", payload.filename)
+                    } else {
+                        app.peerMeshController.sendFileToPeer(targetPeerId, tmpFile, payload.filename, payload.mime).getOrThrow()
+                    }
+                } finally {
+                    tmpFile.delete()
+                }
+            }
+            return sendRes.fold(
+                onSuccess = { r ->
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("mode", "install")
+                        .put("kind", "file")
+                        .put("filename", payload.filename)
+                        .put("target", if (toLocal) "local" else targetPeerId)
+                        .put("result", r)
+                        .toString()
+                },
+                onFailure = { e ->
+                    400 to JSONObject().put("ok", false).put("error", e.message ?: "file_send_failed").toString()
+                },
+            )
         }
 
         // Direct install mode (standalone HTML/JS/Trigger OR managed .mtapp.zip package with auto port reallocation!)

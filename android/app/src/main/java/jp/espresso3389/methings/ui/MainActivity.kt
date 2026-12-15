@@ -4,13 +4,22 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -185,6 +194,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             addJavascriptInterface(MethingsJsBridge(app), "MethingsBridge")
+                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                val fn = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+                                saveLocalUrlToDownloads(url, fn, mimeType ?: "application/octet-stream")
+                            }
                             webViewRef = this
                             postDelayed({ loadUrl("http://127.0.0.1:33390/") }, 200L)
                         }
@@ -389,6 +402,127 @@ class MainActivity : ComponentActivity() {
             packageManager.getLaunchIntentForPackage(TermuxBootstrapManager.TERMUX_PACKAGE)?.let { launch ->
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { startActivity(launch) }
+            }
+        }
+
+        @JavascriptInterface
+        fun shareUrl(urlOrPath: String, filename: String, mimeType: String) {
+            shareLocalUrl(urlOrPath, filename, mimeType)
+        }
+
+        @JavascriptInterface
+        fun saveUrl(urlOrPath: String, filename: String, mimeType: String) {
+            saveLocalUrlToDownloads(urlOrPath, filename, mimeType)
+        }
+    }
+
+    private fun resolveLocalServerUrl(urlOrPath: String): String? {
+        val raw = urlOrPath.trim()
+        if (raw.isEmpty()) return null
+        return when {
+            raw.startsWith("/") -> "http://127.0.0.1:33390$raw"
+            raw.startsWith("http://127.0.0.1:33390/") || raw.startsWith("http://localhost:33390/") -> raw
+            else -> null
+        }
+    }
+
+    private fun sanitizeExportFilename(filename: String): String {
+        val clean = filename.trim().substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[\\r\\n\\t\"<>|:*?]"), "_")
+            .trim('.')
+        return clean.ifBlank { "methings-file" }
+    }
+
+    private data class FetchedArtifact(val bytes: ByteArray, val contentType: String, val filename: String)
+
+    private fun fetchLocalArtifactBlocking(urlOrPath: String, fallbackName: String, fallbackMime: String): FetchedArtifact {
+        val target = resolveLocalServerUrl(urlOrPath)
+            ?: throw IllegalArgumentException("Only local me.things URLs are supported")
+        val conn = (URL(target).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code")
+            }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val ct = conn.contentType?.substringBefore(';')?.trim()?.ifBlank { null }
+                ?: fallbackMime.ifBlank { "application/octet-stream" }
+            val cd = conn.getHeaderField("Content-Disposition").orEmpty()
+            val cdFn = Regex("filename=\"?([^\";]+)\"?").find(cd)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val fn = sanitizeExportFilename(fallbackName.ifBlank { cdFn })
+            return FetchedArtifact(bytes, ct, fn)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun shareLocalUrl(urlOrPath: String, filename: String, mimeType: String) {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val art = fetchLocalArtifactBlocking(urlOrPath, filename, mimeType)
+                    val sharedDir = File(cacheDir, "shared").apply { mkdirs() }
+                    val now = System.currentTimeMillis()
+                    sharedDir.listFiles()?.forEach { f ->
+                        if (now - f.lastModified() > 3_600_000L) runCatching { f.delete() }
+                    }
+                    val outFile = File(sharedDir, art.filename)
+                    outFile.writeBytes(art.bytes)
+                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", outFile)
+                    Triple(uri, art.contentType, art.filename)
+                }
+            }
+            res.onSuccess { (uri, ct, fn) ->
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = ct
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, fn)
+                    clipData = ClipData.newRawUri(fn, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    startActivity(Intent.createChooser(sendIntent, fn))
+                }.onFailure { e ->
+                    Toast.makeText(this@MainActivity, "Share failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { e ->
+                Log.w("MethingsShare", "shareLocalUrl failed: ${e.message}")
+                Toast.makeText(this@MainActivity, "Share failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun saveLocalUrlToDownloads(urlOrPath: String, filename: String, mimeType: String) {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val art = fetchLocalArtifactBlocking(urlOrPath, filename, mimeType)
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, art.filename)
+                        put(MediaStore.Downloads.MIME_TYPE, art.contentType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("MediaStore insert returned null")
+                    resolver.openOutputStream(uri)?.use { it.write(art.bytes) }
+                        ?: throw IllegalStateException("Could not open output stream")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    art.filename
+                }
+            }
+            res.onSuccess { fn ->
+                Toast.makeText(this@MainActivity, "Downloads/$fn", Toast.LENGTH_SHORT).show()
+            }.onFailure { e ->
+                Log.w("MethingsSave", "saveLocalUrlToDownloads failed: ${e.message}")
+                Toast.makeText(this@MainActivity, "Save failed: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }

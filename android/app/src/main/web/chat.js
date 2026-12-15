@@ -276,23 +276,33 @@
         : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
       const mime = String(fc.mime_type || '').toLowerCase();
       const fname = String(fc.filename || 'file');
-      const resolvedUrl = typeof peerUrl === 'function' ? peerUrl(fc.url) : fc.url;
+      const rawUrl = String(fc.url || '');
+      const resolvedUrl = typeof peerUrl === 'function' ? peerUrl(rawUrl) : rawUrl;
       const kind = fc.kind || (
         mime.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif|svg)$/i.test(fname) ? 'image'
         : mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname) ? 'audio'
         : mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname) ? 'video'
         : 'file'
       );
+      const useShare = typeof hasNativeShare === 'function' && hasNativeShare();
+      const renderFileHeadActions = (primaryStyle) => {
+        const primaryBtn = useShare
+          ? `<button type="button" class="btn ${primaryStyle} card-act-sm" data-file-share="${esc(resolvedUrl)}" data-file-name="${esc(fname)}" data-file-mime="${esc(mime)}">${uiIco('share', 12)}<span>${esc(tr('action_share'))}</span></button>`
+          : `<a class="btn ${primaryStyle} card-act-sm" href="${esc(resolvedUrl)}" download="${esc(fname)}" data-file-save="${esc(resolvedUrl)}" data-file-name="${esc(fname)}" data-file-mime="${esc(mime)}">${uiIco('download', 12)}<span>${esc(tr('file_download'))}</span></a>`;
+        const moreBtn = `<button type="button" class="icon-btn ghost card-more-btn" data-file-menu="${esc(resolvedUrl)}" data-file-raw-url="${esc(rawUrl)}" data-file-name="${esc(fname)}" data-file-mime="${esc(mime)}" data-file-kind="${esc(kind)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>`;
+        return `<div class="card-head-actions">${primaryBtn}${moreBtn}</div>`;
+      };
+
       if (kind === 'image') {
         return `
           <div class="media-card image-media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
-              <span class="file-card-icon">🖼️</span>
+              <span class="creation-ico-box">${uiIco('image', 16)}</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
                 <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
               </div>
-              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+              ${renderFileHeadActions('outline')}
             </div>
             <img class="media-card-img" src="${esc(resolvedUrl)}" data-lb="${esc(resolvedUrl)}" data-lb-title="${esc(fname)}" data-lb-download="${esc(resolvedUrl)}" data-lb-filename="${esc(fname)}" alt="${esc(fname)}" loading="lazy" />
           </div>
@@ -302,12 +312,12 @@
         return `
           <div class="media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
-              <span class="file-card-icon">🎵</span>
+              <span class="creation-ico-box">${uiIco('music', 16)}</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
                 <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
               </div>
-              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+              ${renderFileHeadActions('outline')}
             </div>
             <audio controls preload="metadata" src="${esc(resolvedUrl)}"></audio>
           </div>
@@ -317,39 +327,46 @@
         return `
           <div class="media-card" data-media-url="${esc(resolvedUrl)}">
             <div class="media-card-head">
-              <span class="file-card-icon">🎬</span>
+              <span class="creation-ico-box">${uiIco('video', 16)}</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(fname)}</div>
                 <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
               </div>
-              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+              ${renderFileHeadActions('outline')}
             </div>
             <video controls playsinline preload="metadata" src="${esc(resolvedUrl)}"></video>
           </div>
         `;
       }
-      if (/^\/files\/[a-zA-Z0-9_.-]+$/.test(fc.url) && isSourceFile(fname, mime)) {
+      if (/^\/files\/[a-zA-Z0-9_.-]+$/.test(rawUrl) && isSourceFile(fname, mime)) {
         const type = /\.ino$/i.test(fname) ? 'Arduino' : fname.split('.').pop().toUpperCase();
         return `
-          <button type="button" class="file-card source-card" data-source-url="${esc(resolvedUrl)}" data-source-name="${esc(fname)}">
-            <span class="source-symbol" aria-hidden="true">&lt;/&gt;</span>
+          <div class="file-card source-card" data-source-url="${esc(resolvedUrl)}" data-source-name="${esc(fname)}" role="button" tabindex="0">
+            <span class="creation-ico-box">${uiIco('code', 16)}</span>
             <span class="file-card-info">
               <span class="file-card-name">${esc(fname)}</span>
               <span class="file-card-meta">${esc(type)} · ${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</span>
             </span>
-            <span class="source-action">${esc(tr('preview_file'))} ›</span>
-          </button>
+            <div class="card-head-actions">
+              <span class="source-action">${esc(tr('preview_file'))} ›</span>
+              <button type="button" class="icon-btn ghost card-more-btn" data-file-menu="${esc(resolvedUrl)}" data-file-raw-url="${esc(rawUrl)}" data-file-name="${esc(fname)}" data-file-mime="${esc(mime)}" data-file-kind="file" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
+            </div>
+          </div>
         `;
       }
-      const icon = /\.pdf$/i.test(fname) ? '📕' : /\.(zip|tar|gz|7z|rar)$/i.test(fname) ? '🗜️' : /\.apk$/i.test(fname) ? '📦' : '📎';
+      const icoName = /\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/i.test(fname)
+        ? 'archive'
+        : /\.(pdf|txt|md|csv|json|xml|html|log)$/i.test(fname)
+          ? 'fileText'
+          : 'file';
       return `
         <div class="file-card">
-          <span class="file-card-icon">${icon}</span>
+          <span class="creation-ico-box">${uiIco(icoName, 16)}</span>
           <div class="file-card-info">
             <div class="file-card-name">${esc(fname)}</div>
             <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
           </div>
-          <a class="btn cyan" style="padding:6px 11px;font-size:12px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+          ${renderFileHeadActions('cyan')}
         </div>
       `;
     }
@@ -429,27 +446,23 @@
       const ac = parseAppCard(e);
       if (ac) {
         const openLbl = bridge()
-          ? (currentLang() === 'ja' ? '全画面で開く' : 'Open Fullscreen')
+          ? (currentLang() === 'ja' ? '開く' : 'Open')
           : (currentLang() === 'ja' ? '開く' : 'Open');
         const srcLbl = tr('app_view_source');
         const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
         return card(`
           <div class="file-card app-card">
             <div class="app-card-head">
-              <span class="creation-ico-box">${uiIco('monitor', 16)}</span>
+              <span class="creation-ico-box">${uiIco(ac.packaged ? 'layers' : 'monitor', 16)}</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(ac.title || ac.id)}</div>
                 <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
               </div>
-              <button type="button" class="icon-btn ghost ico-hub" style="width:28px;height:28px;flex-shrink:0" data-open-apps-hub="${esc(ac.id)}" title="${esc(tr('creations_tab_title'))}">${uiIco('layers', 15)}</button>
+              <button type="button" class="icon-btn ghost card-more-btn" data-app-menu="${esc(ac.id)}" data-app-title="${esc(ac.title || ac.id)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
             </div>
             <div class="app-card-actions">
               <button type="button" class="btn outline" data-view-app-src="${esc(ac.id)}" data-view-app-title="${esc(ac.title || ac.id)}">${uiIco('code', 13)}<span>${esc(srcLbl)}</span></button>
-              <button type="button" class="btn cyan ico-run" data-launch-app="${esc(ac.id)}">${uiIco('play', 12)}<span>${esc(openLbl)}</span></button>
-            </div>
-            <div class="app-card-subactions">
-              <button type="button" class="btn outline ico-send" data-send-app="${esc(ac.id)}" data-send-app-title="${esc(ac.title || ac.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-              <button type="button" class="btn outline ico-dl" data-dl-app="${esc(ac.id)}">${uiIco('download', 12)}<span>${esc(ac.packaged ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
+              <button type="button" class="btn cyan ico-run" data-launch-app="${esc(ac.id)}">${uiIco('play', 13)}<span>${esc(openLbl)}</span></button>
             </div>
           </div>
         `);
@@ -666,10 +679,58 @@
         openSharedSource(appUrl, `${appId}.html`);
       };
     });
-    list.querySelectorAll('[data-open-apps-hub]').forEach((btn) => {
-      btn.onclick = () => {
-        if (typeof activeCreationsSubTab !== 'undefined') activeCreationsSubTab = 'apps';
-        if (typeof openToolTab === 'function') openToolTab('js_scripts');
+    list.querySelectorAll('[data-file-share]').forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (typeof shareArtifactUrl === 'function') {
+          shareArtifactUrl(btn.dataset.fileShare, btn.dataset.fileName || '', btn.dataset.fileMime || '');
+        }
+      };
+    });
+    list.querySelectorAll('[data-file-menu]').forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (typeof openCardMenu !== 'function') return;
+        const resolvedUrl = btn.dataset.fileMenu || '';
+        const rawUrl = btn.dataset.fileRawUrl || '';
+        const fname = btn.dataset.fileName || 'file';
+        const mime = btn.dataset.fileMime || '';
+        const fkind = btn.dataset.fileKind || 'file';
+        const items = [];
+        if (rawUrl.startsWith('/files/') && typeof openCreationTransferModal === 'function') {
+          items.push({
+            id: 'send_peer',
+            icon: 'send',
+            label: tr('action_send_peer_dots'),
+            hint: 'me.me',
+            onClick: () => openCreationTransferModal({ kind: 'file', path: rawUrl, name: fname, title: fname }),
+          });
+        }
+        if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+          items.push({
+            id: 'share',
+            icon: 'share',
+            label: tr('action_share_dots'),
+            hint: 'Android',
+            onClick: () => shareArtifactUrl(resolvedUrl, fname, mime),
+          });
+        }
+        items.push({
+          id: 'save',
+          icon: 'download',
+          label: tr('action_save_device'),
+          onClick: () => saveArtifactUrl(resolvedUrl, fname, mime),
+        });
+        if (fkind === 'image' && typeof showLightbox === 'function') {
+          items.push({ sep: true });
+          items.push({
+            id: 'expand',
+            icon: 'maximize',
+            label: tr('action_expand'),
+            onClick: () => showLightbox(resolvedUrl, { title: fname, downloadUrl: resolvedUrl, downloadName: fname }),
+          });
+        }
+        openCardMenu(btn, items);
       };
     });
     const fetchAppMetaForCard = async (appId, fallbackTitle) => {
@@ -679,28 +740,90 @@
         const found = (res?.apps || []).find((a) => a.id === appId);
         if (found) return found;
       } catch (_) {}
-      return { id: appId, title: fallbackTitle || appId, linux_paths: [], notes: '' };
+      return { id: appId, title: fallbackTitle || appId, packaged: false, has_backend: false, backend_running: false, requirements: {} };
     };
-    list.querySelectorAll('[data-send-app]').forEach((btn) => {
-      btn.onclick = async () => {
-        const appId = btn.dataset.sendApp;
-        if (!appId || typeof openCreationTransferModal !== 'function') return;
-        const meta = await fetchAppMetaForCard(appId, btn.dataset.sendAppTitle || appId);
-        openCreationTransferModal({
-          kind: 'app',
-          id: meta.id,
-          title: meta.title || appId,
-          packaged: !!meta.packaged,
-          has_requirements: !!(meta.requirements && ((meta.requirements.pip && meta.requirements.pip.length) || (meta.requirements.apt && meta.requirements.apt.length))),
+    list.querySelectorAll('[data-app-menu]').forEach((btn) => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        if (typeof openCardMenu !== 'function') return;
+        const appId = btn.dataset.appMenu;
+        const fallbackTitle = btn.dataset.appTitle || appId;
+        const meta = await fetchAppMetaForCard(appId, fallbackTitle);
+        const isPkg = !!meta.packaged;
+        const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
+        const dlName = isPkg ? `${appId}.mtapp.zip` : `${appId}.html`;
+        const dlMime = isPkg ? 'application/zip' : 'text/html';
+        const exportUrl = `${base}/ui/creations/export?${new URLSearchParams({ kind: 'app', id: appId }).toString()}`;
+        const reqs = meta.requirements || {};
+        const hasReqs = !!((reqs.pip && reqs.pip.length) || (reqs.apt && reqs.apt.length) || (reqs.npm && reqs.npm.length));
+        const items = [];
+        if (typeof openCreationTransferModal === 'function') {
+          items.push({
+            id: 'send_peer',
+            icon: 'send',
+            label: tr('action_send_peer_dots'),
+            hint: 'me.me',
+            onClick: () => openCreationTransferModal({ kind: 'app', id: appId, title: meta.title || fallbackTitle, packaged: isPkg, has_requirements: hasReqs }),
+          });
+        }
+        if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+          items.push({
+            id: 'share',
+            icon: 'share',
+            label: tr('action_share_dots'),
+            hint: 'Android',
+            onClick: () => shareArtifactUrl(exportUrl, dlName, dlMime),
+          });
+        }
+        items.push({
+          id: 'save',
+          icon: 'download',
+          label: tr('action_save_device'),
+          hint: isPkg ? '.mtapp.zip' : '.html',
+          onClick: () => typeof downloadCreation === 'function'
+            ? downloadCreation('app', { id: appId }, dlName)
+            : saveArtifactUrl(exportUrl, dlName, dlMime),
         });
-      };
-    });
-    list.querySelectorAll('[data-dl-app]').forEach((btn) => {
-      btn.onclick = async () => {
-        const appId = btn.dataset.dlApp;
-        if (!appId || typeof downloadCreation !== 'function') return;
-        const meta = await fetchAppMetaForCard(appId, appId);
-        downloadCreation('app', { id: appId }, meta.packaged ? `${appId}.mtapp.zip` : `${appId}.html`);
+        items.push({ sep: true });
+        if (meta.has_backend) {
+          items.push({
+            id: 'logs',
+            icon: 'terminal',
+            label: tr('action_view_logs'),
+            onClick: async () => {
+              const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(appId)}&lines=120`);
+              if (typeof openWorkspaceTab === 'function') {
+                openWorkspaceTab({
+                  id: `applog_${base}_${appId}`,
+                  title: `${appId} logs`,
+                  subtitle: `~/apps/${appId}/.app.log`,
+                  kind: 'code',
+                  content: r?.logs || '(no logs yet)',
+                });
+              }
+            },
+          });
+          if (meta.backend_running) {
+            items.push({
+              id: 'stop',
+              icon: 'pause',
+              label: tr('action_stop_backend'),
+              onClick: async () => {
+                await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id: appId }) });
+              },
+            });
+          }
+        }
+        items.push({
+          id: 'manage_hub',
+          icon: 'layers',
+          label: tr('action_manage_hub'),
+          onClick: () => {
+            if (typeof activeCreationsSubTab !== 'undefined') activeCreationsSubTab = 'apps';
+            if (typeof openToolTab === 'function') openToolTab('js_scripts');
+          },
+        });
+        openCardMenu(btn, items);
       };
     });
     list.querySelectorAll('[data-launch-app]').forEach((btn) => {

@@ -879,6 +879,45 @@
     .file-card-info { flex: 1; min-width: 0; }
     .file-card-name { font-size: 13px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .file-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card-head-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .card-head-actions .btn.card-act-sm {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .icon-btn.card-more-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+    .icon-btn.card-more-btn:hover,
+    .icon-btn.card-more-btn.open {
+      background: var(--surface);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+    .file-card:hover .creation-ico-box,
+    .media-card:hover .creation-ico-box {
+      color: var(--cyan);
+      border-color: rgba(6, 182, 212, 0.42);
+      background: rgba(6, 182, 212, 0.09);
+      transform: translateY(-1px);
+    }
     .file-card.app-card {
       flex-direction: column;
       align-items: stretch;
@@ -892,25 +931,91 @@
       min-width: 0;
     }
     .app-card-actions {
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
     }
     .app-card-actions .btn {
-      flex: 1;
-      padding: 6px 10px;
+      width: 100%;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 9px;
       font-size: 12px;
+      line-height: 1;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-sizing: border-box;
     }
-    .app-card-subactions {
+    .card-popover-menu {
+      position: fixed;
+      z-index: 950;
+      min-width: 212px;
+      max-width: min(260px, calc(100vw - 16px));
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
+      padding: 5px;
       display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
+      flex-direction: column;
+      gap: 2px;
+      animation: cardMenuPop .13s cubic-bezier(.22, 1, .36, 1);
     }
-    .app-card-subactions .btn {
-      flex: 1 1 auto;
-      padding: 4px 8px;
-      font-size: 11px;
-      white-space: nowrap;
+    @keyframes cardMenuPop {
+      from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .card-popover-item {
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      transition: background .12s ease, color .12s ease;
+    }
+    .card-popover-item .ui-ico {
+      color: var(--ink-muted);
+      flex-shrink: 0;
+      transition: color .12s ease;
+    }
+    .card-popover-item:hover {
+      background: var(--surface);
+      color: var(--cyan);
+    }
+    .card-popover-item:hover .ui-ico {
+      color: var(--cyan);
+    }
+    .card-popover-item .hint {
+      margin-left: auto;
+      font-size: 10px;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+    }
+    .card-popover-sep {
+      height: 1px;
+      background: var(--border);
+      margin: 3px 6px;
+    }
+    .card-popover-item.danger {
+      color: var(--red);
+    }
+    .card-popover-item.danger .ui-ico {
+      color: var(--red);
+    }
+    .card-popover-item.danger:hover {
+      background: rgba(239, 68, 68, 0.12);
+      color: var(--red);
     }
     .media-card {
       background: var(--bg-raised);
@@ -2431,22 +2536,29 @@
     }
     .creation-path-pill .ui-ico { color: var(--cyan); }
     .creation-card-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-      align-items: center;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
     }
     .creation-card-actions .btn,
-    .app-card-actions .btn,
-    .app-card-subactions .btn {
+    .app-card-actions .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 5px;
     }
     .creation-card-actions .btn {
-      padding: 5px 9px;
-      font-size: 11.5px;
+      width: 100%;
+      min-width: 0;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      line-height: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-sizing: border-box;
     }
     .btn.outline .ui-ico { color: var(--ink-muted); }
     .btn.outline:hover .ui-ico { color: var(--cyan); }
