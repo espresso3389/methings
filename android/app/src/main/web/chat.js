@@ -278,10 +278,26 @@
       const fname = String(fc.filename || 'file');
       const resolvedUrl = typeof peerUrl === 'function' ? peerUrl(fc.url) : fc.url;
       const kind = fc.kind || (
-        mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname) ? 'audio'
+        mime.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif|svg)$/i.test(fname) ? 'image'
+        : mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(fname) ? 'audio'
         : mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv)$/i.test(fname) ? 'video'
         : 'file'
       );
+      if (kind === 'image') {
+        return `
+          <div class="media-card image-media-card" data-media-url="${esc(resolvedUrl)}">
+            <div class="media-card-head">
+              <span class="file-card-icon">🖼️</span>
+              <div class="file-card-info">
+                <div class="file-card-name">${esc(fname)}</div>
+                <div class="file-card-meta">${esc(sz)}${fc.caption ? ` · ${esc(fc.caption)}` : ''}</div>
+              </div>
+              <a class="btn outline" style="padding:5px 9px;font-size:11.5px;text-decoration:none" href="${esc(resolvedUrl)}" download="${esc(fname)}">${esc(tr('file_download'))}</a>
+            </div>
+            <img class="media-card-img" src="${esc(resolvedUrl)}" data-lb="${esc(resolvedUrl)}" data-lb-title="${esc(fname)}" data-lb-download="${esc(resolvedUrl)}" data-lb-filename="${esc(fname)}" alt="${esc(fname)}" loading="lazy" />
+          </div>
+        `;
+      }
       if (kind === 'audio') {
         return `
           <div class="media-card" data-media-url="${esc(resolvedUrl)}">
@@ -604,14 +620,24 @@
     list.querySelectorAll('[data-lb]').forEach((img) => {
       img.onclick = () => {
         const src = img.dataset.lb;
+        const customTitle = img.dataset.lbTitle || '';
+        const dlUrl = img.dataset.lbDownload || src;
+        const dlName = img.dataset.lbFilename || '';
         const m = src.match(/id=([^&]+)/);
         const tagId = m ? m[1].slice(-4) : 'img';
+        const title = customTitle || tr('image_tab_title', { id: tagId });
+        if (typeof isWideRightPane === 'function' && !isWideRightPane() && typeof showLightbox === 'function') {
+          showLightbox(src, { title, downloadUrl: dlUrl, downloadName: dlName || title });
+          return;
+        }
         openWorkspaceTab({
           id: `img_${src}`,
-          title: tr('image_tab_title', { id: tagId }),
+          title,
           kind: 'image',
           url: src,
-          subtitle: src,
+          subtitle: customTitle || src,
+          downloadUrl: dlUrl,
+          downloadName: dlName || `${tagId}.jpg`,
         });
       };
     });

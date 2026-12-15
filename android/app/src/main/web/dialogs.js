@@ -193,11 +193,316 @@
     if (uiState) renderQuickUpdatesModal(uiState);
   });
 
-  function showLightbox(src) {
-    $('lightboxImg').src = src;
-    $('lightbox').classList.add('open');
+  function attachImagePanZoom(stageEl, imgEl, opts = {}) {
+    if (!stageEl || !imgEl) return { reset() {}, zoomBy() {}, getState: () => ({ scale: 1, tx: 0, ty: 0 }) };
+    const MIN_SCALE = 1;
+    const MAX_SCALE = 8;
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let didMove = false;
+    let dragging = false;
+    let dragPtrId = null;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragBaseTx = 0;
+    let dragBaseTy = 0;
+    let touchMode = '';
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let lastMidX = 0;
+    let lastMidY = 0;
+    let touchPanStartX = 0;
+    let touchPanStartY = 0;
+    let touchPanBaseTx = 0;
+    let touchPanBaseTy = 0;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+
+    function getBaseImageSize() {
+      const sr = stageEl.getBoundingClientRect();
+      const sw = sr.width || stageEl.clientWidth || 1;
+      const sh = sr.height || stageEl.clientHeight || 1;
+      const nw = imgEl.naturalWidth || imgEl.clientWidth || sw;
+      const nh = imgEl.naturalHeight || imgEl.clientHeight || sh;
+      const boxW = imgEl.clientWidth || sw;
+      const boxH = imgEl.clientHeight || sh;
+      if (nw > 0 && nh > 0 && boxW > 0 && boxH > 0) {
+        const imgAspect = nw / nh;
+        const boxAspect = boxW / boxH;
+        const bw = imgAspect > boxAspect ? boxW : boxH * imgAspect;
+        const bh = imgAspect > boxAspect ? boxW / imgAspect : boxH;
+        return { sw, sh, bw, bh, nw, nh };
+      }
+      return { sw, sh, bw: boxW || sw, bh: boxH || sh, nw, nh };
+    }
+
+    function clamp() {
+      scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+      if (scale <= 1.001) {
+        scale = 1;
+        tx = 0;
+        ty = 0;
+        return;
+      }
+      const { sw, sh, bw, bh } = getBaseImageSize();
+      const maxX = Math.max(0, (bw * scale - sw) / 2);
+      const maxY = Math.max(0, (bh * scale - sh) / 2);
+      tx = Math.max(-maxX, Math.min(maxX, tx));
+      ty = Math.max(-maxY, Math.min(maxY, ty));
+    }
+
+    function apply() {
+      imgEl.style.transform = scale === 1 && tx === 0 && ty === 0
+        ? ''
+        : `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+      stageEl.classList.toggle('zoomed', scale > 1.01);
+      if (opts.pctEl) opts.pctEl.textContent = `${Math.round(scale * 100)}%`;
+      if (typeof opts.onChange === 'function') opts.onChange({ scale, tx, ty });
+    }
+
+    function zoomAt(nextScale, clientX, clientY) {
+      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
+      const sr = stageEl.getBoundingClientRect();
+      const cx = sr.left + sr.width / 2;
+      const cy = sr.top + sr.height / 2;
+      const ox = (typeof clientX === 'number' ? clientX : cx) - cx;
+      const oy = (typeof clientY === 'number' ? clientY : cy) - cy;
+      const k = clamped / (scale || 1);
+      tx = ox - (ox - tx) * k;
+      ty = oy - (oy - ty) * k;
+      scale = clamped;
+      clamp();
+      apply();
+    }
+
+    function reset() {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      didMove = false;
+      dragging = false;
+      stageEl.classList.remove('dragging');
+      apply();
+    }
+
+    function toggleSmartZoom(clientX, clientY) {
+      if (scale > 1.05) {
+        reset();
+        return;
+      }
+      const { sh, bh, nw, nh } = getBaseImageSize();
+      const isPanorama = nw > 0 && nh > 0 && (nw / nh) > 2.2 && bh > 0 && sh > bh;
+      const target = isPanorama ? Math.min(6, Math.max(2.5, sh / bh)) : 2.5;
+      zoomAt(target, clientX, clientY);
+    }
+
+    function isHudTarget(target) {
+      return !!(target && target.closest && target.closest('.img-zoom-hud, .lightbox-top, button, a'));
+    }
+
+    stageEl.addEventListener('wheel', (e) => {
+      if (isHudTarget(e.target)) return;
+      e.preventDefault();
+      if (!e.ctrlKey && scale > 1.01 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        tx -= e.deltaX;
+        ty -= e.deltaY;
+        clamp();
+        apply();
+        return;
+      }
+      const factor = Math.exp(-e.deltaY * 0.0025);
+      zoomAt(scale * factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    stageEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || e.button !== 0 || isHudTarget(e.target)) return;
+      didMove = false;
+      if (scale <= 1.01) return;
+      dragging = true;
+      dragPtrId = e.pointerId;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragBaseTx = tx;
+      dragBaseTy = ty;
+      stageEl.classList.add('dragging');
+      try { stageEl.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    stageEl.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerId !== dragPtrId) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (Math.hypot(dx, dy) > 4) didMove = true;
+      tx = dragBaseTx + dx;
+      ty = dragBaseTy + dy;
+      clamp();
+      apply();
+    });
+
+    const endPtrDrag = (e) => {
+      if (!dragging || e.pointerId !== dragPtrId) return;
+      dragging = false;
+      dragPtrId = null;
+      stageEl.classList.remove('dragging');
+      try { stageEl.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    stageEl.addEventListener('pointerup', endPtrDrag);
+    stageEl.addEventListener('pointercancel', endPtrDrag);
+
+    stageEl.addEventListener('dblclick', (e) => {
+      if (isHudTarget(e.target)) return;
+      e.preventDefault();
+      toggleSmartZoom(e.clientX, e.clientY);
+    });
+
+    stageEl.addEventListener('touchstart', (e) => {
+      if (isHudTarget(e.target)) return;
+      didMove = false;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        touchMode = 'pinch';
+        const t0 = e.touches[0], t1 = e.touches[1];
+        pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+        pinchStartScale = scale;
+        lastMidX = (t0.clientX + t1.clientX) / 2;
+        lastMidY = (t0.clientY + t1.clientY) / 2;
+      } else if (e.touches.length === 1) {
+        const t = e.touches[0];
+        touchMode = 'pan';
+        touchPanStartX = t.clientX;
+        touchPanStartY = t.clientY;
+        touchPanBaseTx = tx;
+        touchPanBaseTy = ty;
+      }
+    }, { passive: false });
+
+    stageEl.addEventListener('touchmove', (e) => {
+      if (isHudTarget(e.target)) return;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        didMove = true;
+        const t0 = e.touches[0], t1 = e.touches[1];
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        if (touchMode !== 'pinch') {
+          touchMode = 'pinch';
+          pinchStartDist = dist;
+          pinchStartScale = scale;
+        } else {
+          tx += midX - lastMidX;
+          ty += midY - lastMidY;
+          zoomAt(pinchStartScale * (dist / pinchStartDist), midX, midY);
+        }
+        lastMidX = midX;
+        lastMidY = midY;
+      } else if (e.touches.length === 1 && touchMode === 'pan' && scale > 1.01) {
+        e.preventDefault();
+        const t = e.touches[0];
+        const dx = t.clientX - touchPanStartX;
+        const dy = t.clientY - touchPanStartY;
+        if (Math.hypot(dx, dy) > 4) didMove = true;
+        tx = touchPanBaseTx + dx;
+        ty = touchPanBaseTy + dy;
+        clamp();
+        apply();
+      }
+    }, { passive: false });
+
+    stageEl.addEventListener('touchend', (e) => {
+      if (isHudTarget(e.target)) return;
+      if (e.touches.length === 1) {
+        const t = e.touches[0];
+        touchMode = 'pan';
+        touchPanStartX = t.clientX;
+        touchPanStartY = t.clientY;
+        touchPanBaseTx = tx;
+        touchPanBaseTy = ty;
+        return;
+      }
+      if (e.touches.length === 0) {
+        const wasSingleTap = touchMode === 'pan' && !didMove && e.changedTouches.length === 1;
+        touchMode = '';
+        if (wasSingleTap) {
+          const t = e.changedTouches[0];
+          const now = Date.now();
+          if (now - lastTapTime < 300 && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 30) {
+            e.preventDefault();
+            lastTapTime = 0;
+            toggleSmartZoom(t.clientX, t.clientY);
+          } else {
+            lastTapTime = now;
+            lastTapX = t.clientX;
+            lastTapY = t.clientY;
+          }
+        }
+      }
+    }, { passive: false });
+
+    stageEl.addEventListener('touchcancel', () => {
+      touchMode = '';
+    });
+
+    imgEl.addEventListener('load', () => {
+      clamp();
+      apply();
+    });
+
+    return {
+      reset,
+      zoomBy: (mult) => zoomAt(scale * mult),
+      setScale: (s) => zoomAt(s),
+      wasDragged: () => didMove,
+      getState: () => ({ scale, tx, ty }),
+    };
   }
-  $('lightbox').addEventListener('click', () => $('lightbox').classList.remove('open'));
+
+  let lightboxPanZoom = null;
+  function ensureLightboxPanZoom() {
+    if (!lightboxPanZoom && $('lightbox') && $('lightboxImg')) {
+      lightboxPanZoom = attachImagePanZoom($('lightbox'), $('lightboxImg'), { pctEl: $('lbZoomReset') });
+    }
+    return lightboxPanZoom;
+  }
+
+  function showLightbox(src, opts = {}) {
+    const lb = $('lightbox');
+    const img = $('lightboxImg');
+    if (!lb || !img) return;
+    const pz = ensureLightboxPanZoom();
+    img.src = src;
+    if ($('lightboxTitle')) $('lightboxTitle').textContent = opts.title || '';
+    const dl = $('lbDownload');
+    if (dl) {
+      if (opts.downloadUrl) {
+        dl.href = opts.downloadUrl;
+        dl.download = opts.downloadName || 'image';
+        dl.style.display = 'inline-flex';
+      } else {
+        dl.style.display = 'none';
+      }
+    }
+    lb.classList.add('open');
+    pz?.reset();
+  }
+  function closeLightbox() {
+    $('lightbox')?.classList.remove('open');
+    lightboxPanZoom?.reset();
+  }
+  $('lightboxClose')?.addEventListener('click', (e) => { e.stopPropagation(); closeLightbox(); });
+  $('lbZoomIn')?.addEventListener('click', (e) => { e.stopPropagation(); ensureLightboxPanZoom()?.zoomBy(1.5); });
+  $('lbZoomOut')?.addEventListener('click', (e) => { e.stopPropagation(); ensureLightboxPanZoom()?.zoomBy(1 / 1.5); });
+  $('lbZoomReset')?.addEventListener('click', (e) => { e.stopPropagation(); ensureLightboxPanZoom()?.reset(); });
+  $('lightbox')?.addEventListener('click', (e) => {
+    if (e.target !== $('lightbox')) return;
+    if (lightboxPanZoom?.wasDragged()) return;
+    closeLightbox();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('lightbox')?.classList.contains('open')) closeLightbox();
+  });
 
   /* Tabs (Wide >= 860px docks Brain/Settings into Right Workspace Pane; Narrow < 860px uses full page) */
   const WIDE_RIGHT_PANE_MQ = '(min-width: 860px)';

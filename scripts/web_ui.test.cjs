@@ -2580,3 +2580,94 @@ test('HTML app srcdoc transparently proxies img.src and new Image().src through 
   assert.ok(childDom.window.__events.includes('err404'), 'HTTP 404 from proxied image fetch must fire img.onerror');
   assert.equal(revokedBlobs.length, 0, 'recent blob URLs stay alive within ring buffer for img.src = loader.src handoff');
 });
+
+test('image file_card renders inline preview and supports touch pinch-zoom, pan, and fullscreen lightbox', async t => {
+  const panoramaEntry = {
+    id: 'pano1',
+    role: 'TOOL',
+    text: JSON.stringify({
+      ok: true,
+      file_card: true,
+      filename: 'insta360-link-panorama.jpg',
+      url: '/files/4b5c5ea6_insta360-link-panorama.jpg',
+      size_bytes: 571743,
+      mime_type: 'image/jpeg',
+      caption: 'Insta360 Link 360 Panorama',
+    }),
+  };
+  const state = {
+    status: { active_session_id: 's_pano', running: false, app_version: '2.0.0-alpha266' },
+    permissions: {},
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url) => {
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 's_pano', entries: [panoramaEntry] }) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 's_pano', title: 'Panorama', active: true }] }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const w = dom.window;
+  const doc = w.document;
+  const card = doc.querySelector('.image-media-card');
+  assert.ok(card, 'image file_card must render inline image-media-card instead of download-only card');
+  const thumb = card.querySelector('img.media-card-img');
+  assert.ok(thumb, 'inline image thumbnail must be present');
+  assert.equal(thumb.getAttribute('src'), '/files/4b5c5ea6_insta360-link-panorama.jpg');
+  assert.ok(card.querySelector('a[download="insta360-link-panorama.jpg"]'), 'download button must also be preserved');
+
+  // Click inline panorama on wide viewport -> opens right Workspace image preview with pan/zoom HUD
+  thumb.click();
+  await tick();
+  const stage = doc.getElementById('wsImgStage');
+  const view = doc.getElementById('wsImgView');
+  assert.ok(stage && view, 'workspace image preview stage must open');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+  Object.defineProperty(view, 'naturalWidth', { value: 4000, configurable: true });
+  Object.defineProperty(view, 'naturalHeight', { value: 800, configurable: true });
+  Object.defineProperty(view, 'clientWidth', { value: 600, configurable: true });
+  Object.defineProperty(view, 'clientHeight', { value: 400, configurable: true });
+
+  // Simulate 2-finger touch pinch-to-zoom (100px -> 250px = 2.5x)
+  const makeTouchEv = (type, touches) => {
+    const ev = new w.Event(type, { bubbles: true, cancelable: true });
+    ev.touches = touches;
+    ev.changedTouches = touches;
+    return ev;
+  };
+  stage.dispatchEvent(makeTouchEv('touchstart', [{ clientX: 250, clientY: 200 }, { clientX: 350, clientY: 200 }]));
+  stage.dispatchEvent(makeTouchEv('touchmove', [{ clientX: 175, clientY: 200 }, { clientX: 425, clientY: 200 }]));
+  stage.dispatchEvent(makeTouchEv('touchend', []));
+  assert.equal(doc.getElementById('wsImgZoomReset').textContent, '250%', '2-finger pinch must zoom to 250%');
+  assert.match(view.style.transform, /scale\(2\.500\)/);
+  assert.ok(stage.classList.contains('zoomed'));
+
+  // Simulate 1-finger touch pan horizontally across the zoomed panorama
+  stage.dispatchEvent(makeTouchEv('touchstart', [{ clientX: 300, clientY: 200 }]));
+  stage.dispatchEvent(makeTouchEv('touchmove', [{ clientX: 180, clientY: 200 }]));
+  stage.dispatchEvent(makeTouchEv('touchend', []));
+  assert.match(view.style.transform, /translate3d\(-120\.0px, 0\.0px, 0\)/, '1-finger drag must pan horizontally while locking narrow vertical axis');
+
+  // Fullscreen button opens Lightbox with title, download, and reset zoom
+  doc.getElementById('wsImgFullscreen').click();
+  await tick();
+  assert.ok(doc.getElementById('lightbox').classList.contains('open'));
+  assert.equal(doc.getElementById('lightboxTitle').textContent, 'insta360-link-panorama.jpg');
+  assert.equal(doc.getElementById('lbZoomReset').textContent, '100%');
+  doc.getElementById('lbZoomIn').click();
+  assert.equal(doc.getElementById('lbZoomReset').textContent, '150%');
+  doc.getElementById('lightboxClose').click();
+  assert.equal(doc.getElementById('lightbox').classList.contains('open'), false);
+});

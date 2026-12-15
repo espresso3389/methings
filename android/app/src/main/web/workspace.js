@@ -240,15 +240,34 @@
     prev.classList.add('active');
     if (tab.kind === 'image') {
       prev.innerHTML = `
-        ${tab.subtitle ? `<div class="muted" style="font-family:var(--font-mono);font-size:11.5px">${esc(tab.subtitle)}</div>` : ''}
-        <div class="ws-img-stage">
-          ${tab.url ? `<img src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
+        ${tab.subtitle ? `<div class="muted" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tab.subtitle)}</div>` : ''}
+        <div class="ws-img-stage" id="wsImgStage">
+          ${tab.url ? `<img id="wsImgView" src="${esc(tab.url)}" alt="${esc(tab.title)}" />` : `<p class="muted">${esc(tr('no_image'))}</p>`}
+          ${tab.url ? `
+            <div class="img-zoom-hud">
+              <button type="button" id="wsImgZoomOut" title="Zoom out">−</button>
+              <button type="button" class="zoom-pct" id="wsImgZoomReset" title="Reset zoom">100%</button>
+              <button type="button" id="wsImgZoomIn" title="Zoom in">+</button>
+              <button type="button" id="wsImgFullscreen" title="Fullscreen">⛶</button>
+            </div>
+          ` : ''}
         </div>
         <div class="btn-row">
           ${tab.downloadUrl ? `<a class="btn outline grow" href="${esc(tab.downloadUrl)}" download="${esc(tab.downloadName || 'file')}">⬇ Download</a>` : ''}
           ${tab.goPrompt ? `<button class="btn cyan grow" id="btnWsGoPin">${esc(tr('go_here'))}</button>` : ''}
         </div>
       `;
+      if (tab.url && $('wsImgStage') && $('wsImgView') && typeof attachImagePanZoom === 'function') {
+        const pz = attachImagePanZoom($('wsImgStage'), $('wsImgView'), { pctEl: $('wsImgZoomReset') });
+        if ($('wsImgZoomIn')) $('wsImgZoomIn').onclick = () => pz.zoomBy(1.5);
+        if ($('wsImgZoomOut')) $('wsImgZoomOut').onclick = () => pz.zoomBy(1 / 1.5);
+        if ($('wsImgZoomReset')) $('wsImgZoomReset').onclick = () => pz.reset();
+        if ($('wsImgFullscreen')) $('wsImgFullscreen').onclick = () => {
+          if (typeof showLightbox === 'function') {
+            showLightbox(tab.url, { title: tab.title, downloadUrl: tab.downloadUrl || tab.url, downloadName: tab.downloadName || 'image.jpg' });
+          }
+        };
+      }
       if ($('btnWsGoPin')) $('btnWsGoPin').onclick = () => {
         sendPrompt(tab.goPrompt, { interrupt: true });
       };

@@ -930,6 +930,15 @@
       background: #000;
       display: block;
     }
+    .media-card-img {
+      width: 100%;
+      max-height: 280px;
+      border-radius: 8px;
+      background: #070a12;
+      object-fit: contain;
+      display: block;
+      cursor: zoom-in;
+    }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -2120,6 +2129,7 @@
       min-height: 0;
     }
     .ws-img-stage {
+      position: relative;
       flex: 1;
       min-height: 0;
       display: flex;
@@ -2130,12 +2140,64 @@
       border-radius: 10px;
       overflow: hidden;
       padding: 8px;
+      touch-action: none;
+      user-select: none;
     }
     .ws-img-stage img {
       max-width: 100%;
       max-height: 100%;
       object-fit: contain;
       border-radius: 8px;
+      transform-origin: center center;
+      will-change: transform;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .ws-img-stage.zoomed { cursor: grab; }
+    .ws-img-stage.zoomed.dragging { cursor: grabbing; }
+    .img-zoom-hud {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      z-index: 6;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 6px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #f8fafc;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+    .img-zoom-hud button, .img-zoom-hud a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 7px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .img-zoom-hud button:hover, .img-zoom-hud a:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .img-zoom-hud .zoom-pct {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      min-width: 40px;
+      text-align: center;
+      color: #cbd5e1;
+      padding: 0 2px;
     }
     .ws-code {
       flex: 1;
@@ -4032,15 +4094,84 @@
     .lightbox {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.92);
+      background: rgba(0, 0, 0, 0.94);
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 0;
       z-index: 60;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
     }
     .lightbox.open { display: flex; }
-    .lightbox img { max-width: 100%; max-height: 100%; border-radius: 10px; object-fit: contain; }
+    .lightbox.zoomed { cursor: grab; }
+    .lightbox.zoomed.dragging { cursor: grabbing; }
+    .lightbox img {
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 6px;
+      object-fit: contain;
+      transform-origin: center center;
+      will-change: transform;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .lightbox-top {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 12px;
+      right: 12px;
+      z-index: 62;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .lightbox-title {
+      pointer-events: auto;
+      max-width: 65%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .lightbox-title:empty { display: none; }
+    .lightbox-close {
+      pointer-events: auto;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(15, 23, 42, 0.78);
+      color: #f8fafc;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .lightbox-close:hover { background: rgba(255, 255, 255, 0.2); }
+    .lightbox .img-zoom-hud {
+      position: fixed;
+      left: 50%;
+      right: auto;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 62;
+    }
 
     /* Remote Access QR Box */
     .qr-box {
@@ -4875,7 +5006,17 @@
 
 <!-- Image Lightbox -->
 <div class="lightbox" id="lightbox">
+  <div class="lightbox-top">
+    <span class="lightbox-title" id="lightboxTitle"></span>
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Close">✕</button>
+  </div>
   <img id="lightboxImg" alt="preview" />
+  <div class="img-zoom-hud" id="lightboxZoomHud">
+    <button type="button" id="lbZoomOut" title="Zoom out">−</button>
+    <button type="button" class="zoom-pct" id="lbZoomReset" title="Reset zoom">100%</button>
+    <button type="button" id="lbZoomIn" title="Zoom in">+</button>
+    <a id="lbDownload" style="display:none" title="Download">⬇</a>
+  </div>
 </div>
 
 <!-- Fullscreen Interactive HTML App Overlay (Mobile Fullscreen) -->
