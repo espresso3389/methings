@@ -609,14 +609,51 @@ class ToolRegistry(
                 "html" to prop("string", "Complete self-contained HTML document (HTML + CSS + JS)."),
                 "show" to prop("boolean", "Immediately display the app fullscreen after saving (default true)."),
                 "fullscreen" to prop("boolean", "Display maximized fullscreen (default true)."),
-                "linux_paths" to JSONObject().apply {
-                    put("type", "array")
-                    put("items", JSONObject().put("type", "string"))
-                    put("description", "Optional list of companion Linux file or folder paths (e.g. ['~/apps/insta360_link']) to bundle when exporting or transferring this app.")
-                },
-                "notes" to prop("string", "Optional setup or launch notes (e.g. dependencies, port, start command) included in exported bundles and peer handoffs."),
             ),
             listOf("id", "html"),
+        ),
+        tool(
+            "app_pkg_save",
+            "Create or update a managed me.things App Package (schema: methings-app/v1) under ~/apps/<id>/ with canonical methings.app.json and automatic collision-free port allocation (34000-34099). ALWAYS use this instead of picking arbitrary ports when an app has a Linux backend/server. The backend receives PORT in env (and \${PORT} in command); the HTML UI automatically receives window.methings.app = { id, title, port, apiBase } where apiBase is '/proxy/<port>'.",
+            obj(
+                "id" to prop("string", "Package id (lowercase alphanumeric/underscore/hyphen, e.g. 'insta360_link')."),
+                "title" to prop("string", "Display title."),
+                "version" to prop("string", "Semver version (default '1.0.0')."),
+                "description" to prop("string", "Short description of the app."),
+                "ui_entry" to prop("string", "Relative UI HTML path inside ~/apps/<id>/ (default 'ui/index.html')."),
+                "ui_html" to prop("string", "Optional HTML content to write to ui_entry."),
+                "backend" to JSONObject().apply {
+                    put("type", "object")
+                    put("description", "Optional managed backend config: { entry: 'server.py', command: ['python3','server.py'], health: '/status', env: {} }. Port is auto-allocated in 34000-34099.")
+                },
+                "requirements" to JSONObject().apply {
+                    put("type", "object")
+                    put("description", "Optional dependencies/permissions: { permissions: ['usb'], pip: ['pillow'], apt: [] }.")
+                },
+                "files" to JSONObject().apply {
+                    put("type", "object")
+                    put("description", "Optional map of relative paths to UTF-8 text file contents to write inside ~/apps/<id>/.")
+                },
+                "start" to prop("boolean", "Start the managed backend immediately after saving (default true when backend is configured)."),
+                "show" to prop("boolean", "Display the app UI after saving (default true)."),
+                "fullscreen" to prop("boolean", "Display maximized fullscreen (default true)."),
+            ),
+            listOf("id"),
+        ),
+        tool(
+            "app_pkg_list",
+            "List all managed me.things App Packages (~/apps/*/methings.app.json) and standalone HTML apps, including assigned ports and live backend running status.",
+            obj(),
+        ),
+        tool(
+            "app_pkg_control",
+            "Manage a packaged app's lifecycle: start or stop its backend server, read recent backend logs, or delete the package.",
+            obj(
+                "id" to prop("string", "Package id."),
+                "action" to prop("string", "One of: 'start', 'stop', 'logs', 'delete'."),
+                "lines" to prop("integer", "Number of log lines when action='logs' (default 80)."),
+            ),
+            listOf("id", "action"),
         ),
         tool(
             "ui_app_show",
@@ -1694,7 +1731,8 @@ class ToolRegistry(
                 "session_list", "session_read", "session_create", "session_rename", "session_delete",
                 "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card",
                 "github_issue_footer", "github_issue_track", "github_issue_untrack", "github_issue_list", "github_issue_check",
-                "ui_app_create", "ui_app_show", "ui_app_hide", "ui_app_list", "ui_app_delete" -> {
+                "ui_app_create", "ui_app_show", "ui_app_hide", "ui_app_list", "ui_app_delete",
+                "app_pkg_save", "app_pkg_list", "app_pkg_control" -> {
                     val handler = appActionHandler
                         ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"app action handler unavailable"}""", isError = true)
                     val res = handler(call.name, args)

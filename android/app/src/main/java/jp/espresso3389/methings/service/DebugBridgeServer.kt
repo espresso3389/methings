@@ -792,6 +792,10 @@ class DebugBridgeServer(
 
                 method == "GET" && path.startsWith("/apps/") -> {
                     val safeId = sanitizeAppId(path.removePrefix("/apps/").substringBefore('/'))
+                    val pkgUi = fetchPackagedAppUi(safeId)
+                    if (pkgUi != null) {
+                        return HttpResp(200, "text/html; charset=utf-8", pkgUi.first, mapOf("Cache-Control" to "no-store"))
+                    }
                     val f = File(webAppsDir(), "$safeId.html")
                     if (!f.exists() || !f.isFile) {
                         return HttpResp(404, "text/plain; charset=utf-8", "Web app not found: $safeId".toByteArray(StandardCharsets.UTF_8))
@@ -1817,10 +1821,12 @@ class DebugBridgeServer(
 
                 method == "DELETE" && path == "/ui/apps" -> {
                     val safeId = sanitizeAppId(query["id"] ?: "")
+                    val (_, pkgDelBody) = app.termuxBootstrap.avfTermRequest("POST", "/apps/delete", JSONObject().put("id", safeId).toString())
+                    val pkgDeleted = runCatching { JSONObject(pkgDelBody).optBoolean("ok", false) }.getOrDefault(false)
                     val dir = webAppsDir()
                     val f = File(dir, "$safeId.html")
                     val m = File(dir, "$safeId.meta.json")
-                    val ok = f.delete()
+                    val ok = f.delete() || pkgDeleted
                     m.delete()
                     if (activeWebApp?.optString("id") == safeId) setActiveWebApp(null)
                     200 to JSONObject().put("ok", ok).put("id", safeId).toString()
@@ -1830,28 +1836,26 @@ class DebugBridgeServer(
                     200 to listWebAppsJson().toString()
                 }
 
-                method == "POST" && path == "/ui/apps/meta" -> {
+                method == "POST" && path == "/ui/apps/start" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val safeId = sanitizeAppId(req.optString("id", ""))
-                    val f = File(webAppsDir(), "$safeId.html")
-                    if (!f.exists()) {
-                        404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
-                    } else {
-                        val meta = readWebAppMeta(safeId, f)
-                        if (req.has("title")) {
-                            val t = req.optString("title", "").trim()
-                            if (t.isNotEmpty()) meta.put("title", t)
-                        }
-                        if (req.has("linux_paths")) {
-                            meta.put("linux_paths", sanitizeLinuxPaths(req.optJSONArray("linux_paths")))
-                        }
-                        if (req.has("notes")) {
-                            meta.put("notes", req.optString("notes", "").trim().take(2000))
-                        }
-                        meta.put("updated_at_ms", System.currentTimeMillis())
-                        File(webAppsDir(), "$safeId.meta.json").writeText(meta.toString(), StandardCharsets.UTF_8)
-                        200 to JSONObject().put("ok", true).put("app", meta).toString()
-                    }
+                    app.termuxBootstrap.avfTermRequest("POST", "/apps/start", JSONObject().put("id", safeId).toString())
+                }
+
+                method == "POST" && path == "/ui/apps/stop" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val safeId = sanitizeAppId(req.optString("id", ""))
+                    app.termuxBootstrap.avfTermRequest("POST", "/apps/stop", JSONObject().put("id", safeId).toString())
+                }
+
+                method == "GET" && path == "/ui/apps/logs" -> {
+                    val safeId = sanitizeAppId(query["id"] ?: "")
+                    val lines = query["lines"]?.toIntOrNull()?.coerceIn(10, 400) ?: 80
+                    app.termuxBootstrap.avfTermRequest("GET", "/apps/logs?id=$safeId&lines=$lines", null)
+                }
+
+                method == "POST" && path == "/ui/apps/import" -> {
+                    app.termuxBootstrap.avfTermRequest("POST", "/apps/import_zip", body.ifBlank { "{}" })
                 }
 
                 method == "DELETE" && path == "/ui/js_lib" -> {
@@ -1862,33 +1866,6 @@ class DebugBridgeServer(
                         val f = File(File(app.filesDir, "js_lib"), "$name.js")
                         val ok = f.exists() && f.delete()
                         200 to JSONObject().put("ok", ok).put("name", name).toString()
-                    }
-                }
-
-                method == "GET" && path == "/ui/creations/linux_apps" -> {
-                    val (code, resBody) = app.termuxBootstrap.avfTermRequest("GET", "/fs/list?path=%7E%2Fapps", null)
-                    if (code != 200) {
-                        200 to JSONObject().put("ok", true).put("path", "~/apps").put("exists", false).put("items", JSONArray()).toString()
-                    } else {
-                        val parsed = runCatching { JSONObject(resBody) }.getOrNull()
-                        val entries = parsed?.optJSONArray("entries") ?: JSONArray()
-                        val basePath = parsed?.optString("path", "~/apps") ?: "~/apps"
-                        val items = JSONArray()
-                        for (i in 0 until entries.length()) {
-                            val e = entries.optJSONObject(i) ?: continue
-                            val nm = e.optString("name", "")
-                            if (nm.isBlank() || nm.startsWith(".")) continue
-                            items.put(
-                                JSONObject().apply {
-                                    put("name", nm)
-                                    put("path", e.optString("path", "${basePath.trimEnd('/')}/$nm"))
-                                    put("is_dir", e.optBoolean("is_dir", false))
-                                    put("size", e.optLong("size", 0L))
-                                    put("mtime", e.optLong("mtime", 0L))
-                                }
-                            )
-                        }
-                        200 to JSONObject().put("ok", true).put("path", basePath).put("exists", true).put("items", items).toString()
                     }
                 }
 
@@ -1903,22 +1880,12 @@ class DebugBridgeServer(
                 method == "POST" && path == "/ui/apps/show" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val safeId = sanitizeAppId(req.optString("id", ""))
-                    val f = File(webAppsDir(), "$safeId.html")
-                    if (!f.exists()) {
+                    val host = sanitizeAppHost(req.optString("host", "phone"))
+                    val fullscreen = req.optBoolean("fullscreen", true)
+                    val active = activateAppForDisplay(safeId, host, fullscreen)
+                    if (active == null) {
                         404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
                     } else {
-                        val meta = readWebAppMeta(safeId, f)
-                        val host = sanitizeAppHost(req.optString("host", "phone"))
-                        val active = JSONObject().apply {
-                            put("id", safeId)
-                            put("title", meta.optString("title", safeId))
-                            put("url", "/apps/$safeId")
-                            put("fullscreen", req.optBoolean("fullscreen", true))
-                            put("host", host)
-                            put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
-                            put("show_seq", System.currentTimeMillis())
-                        }
-                        setActiveWebApp(active)
                         200 to JSONObject().put("ok", true).put("active_app", active).toString()
                     }
                 }
@@ -3393,26 +3360,13 @@ class DebugBridgeServer(
                     }
                     val dir = webAppsDir()
                     val htmlFile = File(dir, "$safeId.html")
-                    val prevMeta = if (htmlFile.exists()) readWebAppMeta(safeId, htmlFile) else JSONObject()
                     val now = System.currentTimeMillis()
                     htmlFile.writeText(html, StandardCharsets.UTF_8)
-                    val linuxPathsArr = if (args.has("linux_paths")) {
-                        sanitizeLinuxPaths(args.optJSONArray("linux_paths"))
-                    } else {
-                        sanitizeLinuxPaths(prevMeta.optJSONArray("linux_paths"))
-                    }
-                    val notesVal = if (args.has("notes")) {
-                        args.optString("notes", "").trim().take(2000)
-                    } else {
-                        prevMeta.optString("notes", "").trim().take(2000)
-                    }
                     val metaObj = JSONObject().apply {
                         put("id", safeId)
                         put("title", title)
                         put("updated_at_ms", now)
                         put("size_bytes", htmlFile.length())
-                        if (linuxPathsArr.length() > 0) put("linux_paths", linuxPathsArr)
-                        if (notesVal.isNotEmpty()) put("notes", notesVal)
                     }
                     File(dir, "$safeId.meta.json").writeText(metaObj.toString(), StandardCharsets.UTF_8)
                     val show = args.optBoolean("show", true)
@@ -3450,14 +3404,7 @@ class DebugBridgeServer(
 
                 "ui_app_show" -> {
                     val safeId = sanitizeAppId(args.optString("id", ""))
-                    val f = File(webAppsDir(), "$safeId.html")
-                    if (!f.exists()) {
-                        return JSONObject().put("ok", false).put("error", "Web app not found: $safeId")
-                    }
-                    val meta = readWebAppMeta(safeId, f)
-                    val title = meta.optString("title", safeId)
                     val fullscreen = args.optBoolean("fullscreen", true)
-                    val now = System.currentTimeMillis()
                     val prev = activeWebApp
                     val host = if (args.has("host")) {
                         sanitizeAppHost(args.optString("host", "phone"))
@@ -3466,23 +3413,19 @@ class DebugBridgeServer(
                     } else {
                         "phone"
                     }
-                    setActiveWebApp(
-                        JSONObject().apply {
-                            put("id", safeId)
-                            put("title", title)
-                            put("url", "/apps/$safeId")
-                            put("fullscreen", fullscreen)
-                            put("host", host)
-                            put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
-                            put("show_seq", now)
-                        }
-                    )
+                    val active = activateAppForDisplay(safeId, host, fullscreen)
+                        ?: return JSONObject().put("ok", false).put("error", "Web app not found: $safeId")
                     JSONObject().apply {
                         put("ok", true)
                         put("app_card", true)
                         put("id", safeId)
-                        put("title", title)
+                        put("title", active.optString("title", safeId))
                         put("url", "/apps/$safeId")
+                        if (active.optInt("port", 0) > 0) {
+                            put("port", active.optInt("port"))
+                            put("api_base", "/proxy/${active.optInt("port")}")
+                        }
+                        put("packaged", active.optBoolean("packaged", false))
                         put("shown", true)
                         put("fullscreen", fullscreen)
                     }
@@ -3493,15 +3436,99 @@ class DebugBridgeServer(
                     JSONObject().put("ok", true).put("hidden", true)
                 }
 
-                "ui_app_list" -> listWebAppsJson()
+                "ui_app_list", "app_pkg_list" -> listWebAppsJson()
 
                 "ui_app_delete" -> {
                     val safeId = sanitizeAppId(args.optString("id", ""))
+                    val (_, pkgDelBody) = app.termuxBootstrap.avfTermRequest("POST", "/apps/delete", JSONObject().put("id", safeId).toString())
+                    val pkgDeleted = runCatching { JSONObject(pkgDelBody).optBoolean("ok", false) }.getOrDefault(false)
                     val dir = webAppsDir()
-                    val deleted = File(dir, "$safeId.html").delete()
+                    val deleted = File(dir, "$safeId.html").delete() || pkgDeleted
                     File(dir, "$safeId.meta.json").delete()
                     if (activeWebApp?.optString("id") == safeId) setActiveWebApp(null)
                     JSONObject().put("ok", deleted).put("id", safeId)
+                }
+
+                "app_pkg_save" -> {
+                    val safeId = sanitizeAppId(args.optString("id", ""))
+                    val saveReq = JSONObject(args.toString()).apply { put("id", safeId) }
+                    val (code, resBody) = app.termuxBootstrap.avfTermRequest("POST", "/apps/save", saveReq.toString())
+                    val resObj = runCatching { JSONObject(resBody) }.getOrNull()
+                        ?: return JSONObject().put("ok", false).put("error", "runner_unavailable (HTTP $code)")
+                    if (code !in 200..299 || !resObj.optBoolean("ok", false)) {
+                        return resObj
+                    }
+                    val manifest = resObj.optJSONObject("manifest") ?: JSONObject()
+                    val hasBackend = manifest.optJSONObject("backend") != null
+                    var backendRunning = false
+                    var startLog = ""
+                    val wantStart = args.optBoolean("start", hasBackend)
+                    if (hasBackend && wantStart) {
+                        val (_, sBody) = app.termuxBootstrap.avfTermRequest("POST", "/apps/start", JSONObject().put("id", safeId).toString())
+                        val sj = runCatching { JSONObject(sBody) }.getOrNull()
+                        backendRunning = sj?.optBoolean("running", false) == true
+                        startLog = sj?.optString("log_tail", "").orEmpty()
+                    }
+                    val port = manifest.optJSONObject("backend")?.optInt("port", 0) ?: 0
+                    val title = manifest.optString("title", safeId)
+                    val wantShow = args.optBoolean("show", true)
+                    val fullscreen = args.optBoolean("fullscreen", true)
+                    if (wantShow) {
+                        val prev = activeWebApp
+                        val host = if (prev != null && prev.optString("id") == safeId) {
+                            sanitizeAppHost(prev.optString("host", "phone"))
+                        } else {
+                            sanitizeAppHost(args.optString("host", "phone"))
+                        }
+                        activateAppForDisplay(safeId, host, fullscreen, autoStart = false)
+                    }
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("app_card", true)
+                        put("packaged", true)
+                        put("id", safeId)
+                        put("title", title)
+                        put("dir", resObj.optString("dir", "~/apps/$safeId"))
+                        put("url", "/apps/$safeId")
+                        if (port > 0) {
+                            put("port", port)
+                            put("api_base", "/proxy/$port")
+                        }
+                        put("has_backend", hasBackend)
+                        put("backend_running", backendRunning)
+                        if (startLog.isNotEmpty() && !backendRunning) put("log_tail", startLog)
+                        put("manifest", manifest)
+                        put("shown", wantShow)
+                        put("fullscreen", fullscreen)
+                    }
+                }
+
+                "app_pkg_control" -> {
+                    val safeId = sanitizeAppId(args.optString("id", ""))
+                    val ctrl = args.optString("action", "").trim().lowercase()
+                    when (ctrl) {
+                        "start" -> {
+                            val (_, rb) = app.termuxBootstrap.avfTermRequest("POST", "/apps/start", JSONObject().put("id", safeId).toString())
+                            runCatching { JSONObject(rb) }.getOrDefault(JSONObject().put("ok", false).put("error", rb))
+                        }
+                        "stop" -> {
+                            val (_, rb) = app.termuxBootstrap.avfTermRequest("POST", "/apps/stop", JSONObject().put("id", safeId).toString())
+                            runCatching { JSONObject(rb) }.getOrDefault(JSONObject().put("ok", false).put("error", rb))
+                        }
+                        "logs" -> {
+                            val lines = args.optInt("lines", 80).coerceIn(10, 400)
+                            val (_, rb) = app.termuxBootstrap.avfTermRequest("GET", "/apps/logs?id=$safeId&lines=$lines", null)
+                            runCatching { JSONObject(rb) }.getOrDefault(JSONObject().put("ok", false).put("error", rb))
+                        }
+                        "delete" -> {
+                            val (_, rb) = app.termuxBootstrap.avfTermRequest("POST", "/apps/delete", JSONObject().put("id", safeId).toString())
+                            File(webAppsDir(), "$safeId.html").delete()
+                            File(webAppsDir(), "$safeId.meta.json").delete()
+                            if (activeWebApp?.optString("id") == safeId) setActiveWebApp(null)
+                            runCatching { JSONObject(rb) }.getOrDefault(JSONObject().put("ok", true).put("id", safeId))
+                        }
+                        else -> JSONObject().put("ok", false).put("error", "Unknown app_pkg_control action: $ctrl")
+                    }
                 }
 
                 else -> JSONObject().put("ok", false).put("error", "Unknown app action: $action")
@@ -3519,21 +3546,105 @@ class DebugBridgeServer(
                 if (!has("id")) put("id", safeId)
                 if (!has("title")) put("title", safeId)
                 if (!has("updated_at_ms")) put("updated_at_ms", htmlFile.lastModified())
-                if (!has("linux_paths")) put("linux_paths", JSONArray())
-                if (!has("notes")) put("notes", "")
                 put("size_bytes", htmlFile.length())
                 put("url", "/apps/$safeId")
             }
     }
 
+    private fun fetchPackagedAppUi(safeId: String): Pair<ByteArray, JSONObject>? {
+        val enc = java.net.URLEncoder.encode(safeId, "UTF-8")
+        val (code, body) = app.termuxBootstrap.avfTermRequest("GET", "/apps/ui?id=$enc", null)
+        if (code != 200) return null
+        return runCatching {
+            val j = JSONObject(body)
+            val b64 = j.optString("html_b64", "")
+            if (!j.optBoolean("ok", false) || b64.isEmpty()) return null
+            Base64.decode(b64, Base64.DEFAULT) to j
+        }.getOrNull()
+    }
+
+    private fun activateAppForDisplay(safeId: String, host: String, fullscreen: Boolean, autoStart: Boolean = true): JSONObject? {
+        val pkgUi = fetchPackagedAppUi(safeId)
+        val now = System.currentTimeMillis()
+        if (pkgUi != null) {
+            val info = pkgUi.second
+            val manifest = info.optJSONObject("manifest") ?: JSONObject()
+            var port = info.optInt("port", 0)
+            var running = info.optBoolean("running", false)
+            val hasBackend = manifest.optJSONObject("backend") != null
+            if (autoStart && hasBackend && !running) {
+                val (_, sb) = app.termuxBootstrap.avfTermRequest("POST", "/apps/start", JSONObject().put("id", safeId).toString())
+                val sj = runCatching { JSONObject(sb) }.getOrNull()
+                if (sj != null) {
+                    if (sj.optInt("port", 0) > 0) port = sj.optInt("port")
+                    running = sj.optBoolean("running", running)
+                }
+            }
+            val active = JSONObject().apply {
+                put("id", safeId)
+                put("title", manifest.optString("title", safeId))
+                put("url", "/apps/$safeId")
+                put("fullscreen", fullscreen)
+                put("host", host)
+                put("packaged", true)
+                if (port > 0) {
+                    put("port", port)
+                    put("api_base", "/proxy/$port")
+                }
+                put("backend_running", running)
+                put("updated_at_ms", manifest.optLong("updated_at_ms", now))
+                put("show_seq", now)
+            }
+            setActiveWebApp(active)
+            return active
+        }
+        val f = File(webAppsDir(), "$safeId.html")
+        if (!f.exists() || !f.isFile) return null
+        val meta = readWebAppMeta(safeId, f)
+        val active = JSONObject().apply {
+            put("id", safeId)
+            put("title", meta.optString("title", safeId))
+            put("url", "/apps/$safeId")
+            put("fullscreen", fullscreen)
+            put("host", host)
+            put("packaged", false)
+            put("updated_at_ms", meta.optLong("updated_at_ms", f.lastModified()))
+            put("show_seq", now)
+        }
+        setActiveWebApp(active)
+        return active
+    }
+
     private fun listWebAppsJson(): JSONObject {
-        val dir = webAppsDir()
         val arr = JSONArray()
+        val seenIds = HashSet<String>()
+        // 1. Managed App Packages (~/apps/*/methings.app.json)
+        val (pkgCode, pkgBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/list", null)
+        if (pkgCode == 200) {
+            runCatching {
+                val pj = JSONObject(pkgBody)
+                val pArr = pj.optJSONArray("apps") ?: JSONArray()
+                for (i in 0 until pArr.length()) {
+                    val o = pArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "")
+                    if (id.isBlank()) continue
+                    seenIds.add(id)
+                    o.put("url", "/apps/$id")
+                    val p = o.optInt("port", 0)
+                    if (p > 0) o.put("api_base", "/proxy/$p")
+                    arr.put(o)
+                }
+            }
+        }
+        // 2. Standalone legacy HTML apps (files/web_apps/*.html)
+        val dir = webAppsDir()
         dir.listFiles { f -> f.isFile && f.name.endsWith(".html") }
             ?.sortedByDescending { it.lastModified() }
             ?.forEach { f ->
                 val id = f.name.removeSuffix(".html")
-                arr.put(readWebAppMeta(id, f))
+                if (seenIds.add(id)) {
+                    arr.put(readWebAppMeta(id, f).put("packaged", false))
+                }
             }
         return JSONObject()
             .put("ok", true)
@@ -3667,18 +3778,6 @@ class DebugBridgeServer(
         val summary: String = "",
     )
 
-    private fun sanitizeLinuxPaths(arr: JSONArray?): JSONArray {
-        val out = JSONArray()
-        if (arr == null) return out
-        val seen = HashSet<String>()
-        for (i in 0 until minOf(arr.length(), 12)) {
-            val raw = arr.optString(i, "").trim()
-            if (raw.isEmpty() || raw.length > 260 || raw.contains("..") || raw.contains('\n') || raw.contains('\r')) continue
-            if (seen.add(raw)) out.put(raw)
-        }
-        return out
-    }
-
     private fun writeZipText(zos: ZipOutputStream, entryName: String, text: String) {
         zos.putNextEntry(ZipEntry(entryName))
         zos.write(text.toByteArray(StandardCharsets.UTF_8))
@@ -3768,66 +3867,37 @@ class DebugBridgeServer(
         when (kind.lowercase()) {
             "app" -> {
                 val safeId = sanitizeAppId(id)
+                // 1. Managed App Package (~/apps/<id>/methings.app.json) -> native .mtapp.zip
+                val enc = java.net.URLEncoder.encode(safeId, "UTF-8")
+                val (zCode, zBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/export_zip?id=$enc", null)
+                if (zCode == 200) {
+                    val zj = runCatching { JSONObject(zBody) }.getOrNull()
+                    val zB64 = zj?.optString("zip_b64", "").orEmpty()
+                    if (zj != null && zj.optBoolean("ok", false) && zB64.isNotEmpty()) {
+                        val zBytes = Base64.decode(zB64, Base64.DEFAULT)
+                        val fn = zj.optString("filename", "$safeId.mtapp.zip")
+                        val fc = zj.optInt("file_count", 0)
+                        return@runCatching ExportPayload(
+                            filename = fn,
+                            mime = "application/zip",
+                            bytes = zBytes,
+                            isBundle = true,
+                            summary = "App Package '$safeId' ($fn, $fc files)",
+                        )
+                    }
+                }
+                // 2. Standalone HTML App (files/web_apps/<id>.html)
                 val f = File(webAppsDir(), "$safeId.html")
                 if (!f.exists() || !f.isFile) throw IllegalArgumentException("HTML app not found: $safeId")
                 val meta = readWebAppMeta(safeId, f)
                 val htmlBytes = f.readBytes()
-                val linuxPaths = if (includeLinux) sanitizeLinuxPaths(meta.optJSONArray("linux_paths")) else JSONArray()
-                val notes = meta.optString("notes", "").trim()
-                if (!forceBundle && linuxPaths.length() == 0) {
-                    ExportPayload(
-                        filename = "$safeId.html",
-                        mime = "text/html; charset=utf-8",
-                        bytes = htmlBytes,
-                        isBundle = false,
-                        summary = "HTML App '${meta.optString("title", safeId)}' ($safeId.html)",
-                    )
-                } else {
-                    val baos = ByteArrayOutputStream()
-                    val limits = intArrayOf(150, 15 * 1024 * 1024)
-                    var linuxCount = 0
-                    ZipOutputStream(baos).use { zos ->
-                        writeZipBytes(zos, "app/$safeId.html", htmlBytes)
-                        for (i in 0 until linuxPaths.length()) {
-                            val lp = linuxPaths.optString(i, "")
-                            if (lp.isNotEmpty()) {
-                                linuxCount += collectLinuxPathIntoZip(zos, lp, "linux", limits)
-                            }
-                        }
-                        val manifest = JSONObject().apply {
-                            put("format", "methings-creation-bundle/v1")
-                            put("kind", "app")
-                            put("id", safeId)
-                            put("title", meta.optString("title", safeId))
-                            put("html_entry", "app/$safeId.html")
-                            put("linux_paths", linuxPaths)
-                            put("linux_files_included", linuxCount)
-                            put("notes", notes)
-                            put("source_device", devName)
-                            put("source_handle", devHandle)
-                            put("exported_at_ms", System.currentTimeMillis())
-                        }
-                        writeZipText(zos, "manifest.json", manifest.toString(2))
-                        val readme = buildString {
-                            append("# ${meta.optString("title", safeId)} ($safeId)\n\n")
-                            append("Exported from $devName (@$devHandle).\n\n")
-                            append("- HTML App: `app/$safeId.html`\n")
-                            if (linuxPaths.length() > 0) {
-                                append("- Companion Linux paths ($linuxCount files included under `linux/`):\n")
-                                for (i in 0 until linuxPaths.length()) append("  - `${linuxPaths.optString(i)}`\n")
-                            }
-                            if (notes.isNotEmpty()) append("\n## Notes / Setup\n$notes\n")
-                        }
-                        writeZipText(zos, "README.md", readme)
-                    }
-                    ExportPayload(
-                        filename = "$safeId-bundle.zip",
-                        mime = "application/zip",
-                        bytes = baos.toByteArray(),
-                        isBundle = true,
-                        summary = "HTML App bundle '${meta.optString("title", safeId)}' ($safeId.html + $linuxCount Linux files)",
-                    )
-                }
+                ExportPayload(
+                    filename = "$safeId.html",
+                    mime = "text/html; charset=utf-8",
+                    bytes = htmlBytes,
+                    isBundle = false,
+                    summary = "HTML App '${meta.optString("title", safeId)}' ($safeId.html)",
+                )
             }
 
             "js" -> {
@@ -3984,6 +4054,9 @@ class DebugBridgeServer(
                         val r = app.triggerEngine.addRule(payloadObj)
                         (if (r.optBoolean("ok")) 200 else 400) to r.toString()
                     }
+                    method == "POST" && epPath == "/ui/apps/import" -> {
+                        app.termuxBootstrap.avfTermRequest("POST", "/apps/import_zip", payloadObj.toString())
+                    }
                     else -> 400 to JSONObject().put("ok", false).put("error", "unsupported_local_target").toString()
                 }
                 val parsed = runCatching { JSONObject(respStr) }.getOrNull() ?: JSONObject().put("ok", code in 200..299).put("raw", respStr)
@@ -4067,10 +4140,16 @@ class DebugBridgeServer(
             "@${sp?.effectiveHandle ?: sourcePeerId}"
         }
 
-        // Direct install mode (for standalone HTML app, QuickJS module, or Trigger)
-        if (mode == "install" && kind in setOf("app", "js", "trigger") && !payload.isBundle) {
-            val installRes = when (kind) {
-                "app" -> {
+        // Direct install mode (standalone HTML/JS/Trigger OR managed .mtapp.zip package with auto port reallocation!)
+        if (mode == "install" && kind in setOf("app", "js", "trigger")) {
+            val installRes = when {
+                kind == "app" && payload.isBundle -> {
+                    val impBody = JSONObject()
+                        .put("id", sanitizeAppId(id))
+                        .put("zip_b64", Base64.encodeToString(payload.bytes, Base64.NO_WRAP))
+                    callTargetJson("POST", "/ui/apps/import", impBody)
+                }
+                kind == "app" -> {
                     val safeId = sanitizeAppId(id)
                     val meta = if (sourcePeerId.isEmpty()) {
                         readWebAppMeta(safeId, File(webAppsDir(), "$safeId.html"))
@@ -4082,19 +4161,15 @@ class DebugBridgeServer(
                         put("title", meta.optString("title", safeId))
                         put("html", String(payload.bytes, StandardCharsets.UTF_8))
                         put("show", false)
-                        val lp = meta.optJSONArray("linux_paths")
-                        if (lp != null && lp.length() > 0) put("linux_paths", lp)
-                        val nt = meta.optString("notes", "")
-                        if (nt.isNotEmpty()) put("notes", nt)
                     }
                     callTargetJson("POST", "/tool", JSONObject().put("name", "ui_app_create").put("arguments", tArgs))
                 }
-                "js" -> {
+                kind == "js" -> {
                     val safeName = name.trim().removeSuffix(".js")
                     val tArgs = JSONObject().put("name", safeName).put("code", String(payload.bytes, StandardCharsets.UTF_8))
                     callTargetJson("POST", "/tool", JSONObject().put("name", "script_lib_save").put("arguments", tArgs))
                 }
-                "trigger" -> {
+                kind == "trigger" -> {
                     val rule = JSONObject(String(payload.bytes, StandardCharsets.UTF_8))
                     rule.remove("id")
                     rule.put("enabled", false) // Safe default on import
@@ -4110,6 +4185,8 @@ class DebugBridgeServer(
                         .put("kind", kind)
                         .put("filename", payload.filename)
                         .put("target", if (toLocal) "local" else targetPeerId)
+                        .put("port", r.optInt("port", 0))
+                        .put("has_requirements", r.optBoolean("has_requirements", false))
                         .put("result", r)
                         .toString()
                 },
@@ -4119,50 +4196,71 @@ class DebugBridgeServer(
             )
         }
 
-        // Handoff mode (or bundled app with Linux scripts / Linux project): upload file + trigger target agent
-        val uploadRes = runCatching {
-            val tmpDir = File(app.cacheDir, "creation_transfers").apply { mkdirs() }
-            val tmpFile = File(tmpDir, "${System.currentTimeMillis()}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}")
-            tmpFile.writeBytes(payload.bytes)
-            try {
-                if (toLocal) {
-                    val sharedDir = File(app.cacheDir, "shared_files").apply { mkdirs() }
-                    val storedName = "${java.util.UUID.randomUUID().toString().take(8)}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
-                    val destFile = File(sharedDir, storedName)
-                    destFile.writeBytes(payload.bytes)
-                    val urlPath = "/files/$storedName"
-                    app.toolRegistry.setLatestAttachmentFile(destFile, payload.filename, payload.mime, urlPath, "file")
-                    app.agentRunner.appendPeerReceivedFile(
-                        senderTag = sourceLabel,
-                        file = destFile,
-                        filename = payload.filename,
-                        mime = payload.mime,
-                        urlPath = urlPath,
-                        kind = "file",
-                    )
-                    JSONObject().put("ok", true).put("url", urlPath).put("filename", payload.filename)
-                } else {
-                    app.peerMeshController.sendFileToPeer(targetPeerId, tmpFile, payload.filename, payload.mime).getOrThrow()
+        // Handoff mode: for managed .mtapp.zip packages, try pre-importing into ~/apps/<id>/ with auto port reallocation first!
+        val preImported = if (kind == "app" && payload.isBundle) {
+            val impBody = JSONObject()
+                .put("id", sanitizeAppId(id))
+                .put("zip_b64", Base64.encodeToString(payload.bytes, Base64.NO_WRAP))
+            callTargetJson("POST", "/ui/apps/import", impBody).getOrNull()
+        } else null
+
+        val uploadRes = if (preImported != null) {
+            JSONObject().put("ok", true).put("imported_dir", preImported.optString("dir", "")).put("port", preImported.optInt("port", 0))
+        } else {
+            runCatching {
+                val tmpDir = File(app.cacheDir, "creation_transfers").apply { mkdirs() }
+                val tmpFile = File(tmpDir, "${System.currentTimeMillis()}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}")
+                tmpFile.writeBytes(payload.bytes)
+                try {
+                    if (toLocal) {
+                        val sharedDir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                        val storedName = "${java.util.UUID.randomUUID().toString().take(8)}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
+                        val destFile = File(sharedDir, storedName)
+                        destFile.writeBytes(payload.bytes)
+                        val urlPath = "/files/$storedName"
+                        app.toolRegistry.setLatestAttachmentFile(destFile, payload.filename, payload.mime, urlPath, "file")
+                        app.agentRunner.appendPeerReceivedFile(
+                            senderTag = sourceLabel,
+                            file = destFile,
+                            filename = payload.filename,
+                            mime = payload.mime,
+                            urlPath = urlPath,
+                            kind = "file",
+                        )
+                        JSONObject().put("ok", true).put("url", urlPath).put("filename", payload.filename)
+                    } else {
+                        app.peerMeshController.sendFileToPeer(targetPeerId, tmpFile, payload.filename, payload.mime).getOrThrow()
+                    }
+                } finally {
+                    tmpFile.delete()
                 }
-            } finally {
-                tmpFile.delete()
+            }.getOrElse { e ->
+                return 400 to JSONObject().put("ok", false).put("error", "Upload failed: ${e.message}").toString()
             }
-        }.getOrElse { e ->
-            return 400 to JSONObject().put("ok", false).put("error", "Upload failed: ${e.message}").toString()
         }
 
         val uploadedUrl = uploadRes.optString("url", "")
         val handoffPrompt = buildString {
-            append("[Creation Handoff from $sourceLabel]\n")
-            append("Transferred `${payload.filename}` (${payload.summary})")
-            if (uploadedUrl.isNotEmpty()) append(" — attached at `$uploadedUrl` (call `attachment_get` or read the uploaded file).")
-            append("\n")
-            when {
-                payload.isBundle -> append("Please unpack this bundle (`manifest.json` describes its contents), place any `linux/` files under `~/apps/`, register the HTML app via `ui_app_create` if `app/*.html` is included, and adapt dependencies/setup so it works on this device.")
-                kind == "app" -> append("Please inspect this HTML app and register it on this device via `ui_app_create` (adapting any device-specific endpoints or hardware settings if needed).")
-                kind == "js" -> append("Please inspect this QuickJS module and save it on this device via `script_lib_save`.")
-                kind == "trigger" -> append("Please review this Event Trigger JSON and register it via `trigger_add` if appropriate.")
-                else -> append("Please place this file under `~/apps/` and prepare it to run on this device.")
+            append("[App Package Handoff from $sourceLabel]\n")
+            if (preImported != null) {
+                val impId = preImported.optString("id", sanitizeAppId(id))
+                val impDir = preImported.optString("dir", "~/apps/$impId")
+                val impPort = preImported.optInt("port", 0)
+                append("Imported managed package `$impId` into `$impDir` (`methings.app.json`)")
+                if (impPort > 0) append(" with auto-allocated port `$impPort` (`/proxy/$impPort`)")
+                append(".\n")
+                append("Please inspect `$impDir/methings.app.json`, install any `requirements` (pip/apt/permissions), verify/adapt for this device, and start it with `app_pkg_control(id=\"$impId\", action=\"start\")`.")
+            } else {
+                append("Transferred `${payload.filename}` (${payload.summary})")
+                if (uploadedUrl.isNotEmpty()) append(" — attached at `$uploadedUrl` (call `attachment_get` or read the uploaded file).")
+                append("\n")
+                when {
+                    payload.isBundle -> append("Please unpack this package into `~/apps/`, register/verify `methings.app.json` via `app_pkg_save`, install any dependencies, and start it.")
+                    kind == "app" -> append("Please inspect this HTML app and register it on this device via `ui_app_create` (or `app_pkg_save` if it needs a backend).")
+                    kind == "js" -> append("Please inspect this QuickJS module and save it on this device via `script_lib_save`.")
+                    kind == "trigger" -> append("Please review this Event Trigger JSON and register it via `trigger_add` if appropriate.")
+                    else -> append("Please inspect this Linux file/archive and place it cleanly under `~/apps/` (or package it with `app_pkg_save`) so it works on this device.")
+                }
             }
             if (note.isNotEmpty()) append("\nUser note: $note")
         }

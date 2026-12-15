@@ -159,8 +159,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
         private const val CURRENT_ME_CLI_VERSION = 3
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-25"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-25 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-26"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-26 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -196,7 +196,12 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - **Quick standalone native Android apps (Route A — on-device, ~5s builds)**: Use `me apk setup` (one-time ~500 MB ARM64 Mini-SDK: OpenJDK 21, `aapt`, `D8`, `android.jar` API 35, `zipalign`, `apksigner`), `me apk init <dir> <pkg> <name>`, and `me apk build <dir> --install --launch`.
   - **Self-modifying `me.things` or heavy Gradle Android apps (Route B — GitHub Actions offload)**: Never run heavy full-Gradle builds locally on-device. Instead, create a test branch (`git checkout -b exp/<topic>`), edit & `git push`, then run `me apk actions --branch exp/<topic> --install` to wait for `.github/workflows/branch-test-apk.yml` (signed with the matching shared debug keystore!), download the tested APK artifact, and install it in-place with Agent-Surviving Wireless ADB!
   - **Installing any local APK from Linux VM**: Run `me apk install <path.apk> [--launch]` — streams directly to Android host and installs via Wireless ADB (or PackageInstaller fallback).
-- **Reusable Apps, Scripts & Portable Bundles (`~/apps/`)**: Place reusable Linux servers, scripts, and multi-file projects under `~/apps/<project_name>/` so they appear in the user's **Apps & Scripts** hub for 1-click download and `me.me` cross-device transfer. Whenever an HTML App created via `ui_app_create` depends on Linux backend scripts/servers, pass `linux_paths` (e.g. `["~/apps/insta360_link"]`) and `notes` (dependencies / start command) so UI + backend can be exported or handed off to another phone as one bundle.
+- **Managed App Packages (`~/apps/<id>/methings.app.json`) — ALWAYS use for apps with backends**:
+  - Whenever an app has a Linux backend/server/scripts (e.g. UVC camera server, sensor daemon, Arduino bridge), **ALWAYS create/register it with `app_pkg_save`** (do NOT pick arbitrary ports like `33400` or scatter scripts in `~/`!).
+  - `app_pkg_save` stores everything cleanly under `~/apps/<id>/` with a canonical `methings.app.json` (`schema: "methings-app/v1"`), **automatically allocates a collision-free port in `34000–34099`**, and manages start/stop/health/logs via `app_pkg_control`.
+  - Backend processes receive `PORT` in env (and `${'$'}{PORT}` expanded in `backend.command`) — always bind `127.0.0.1` on `int(os.environ["PORT"])`!
+  - Frontend HTML UIs automatically receive `window.methings.app` (`{ id, title, port, apiBase }`) where `apiBase` is `"/proxy/<port>"` — always call `fetch(window.methings.app.apiBase + "/...")` with zero hardcoded ports so packages port seamlessly across `me.me` phones even when re-allocated to a different port!
+  - For tiny standalone 1-file HTML apps with no backend, `ui_app_create` is still fine.
 
 ## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
 - **Native Android Layer (generic, real-time 20–100Hz)**:
@@ -467,7 +472,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
                         j.optInt("me_cli_version", 0) < CURRENT_ME_CLI_VERSION ||
                         !j.optBoolean("fs_proxy_support", false) ||
-                        !j.optBoolean("proxy_retry_support", false))
+                        !j.optBoolean("proxy_retry_support", false) ||
+                        !j.optBoolean("app_pkg_support", false))
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -529,7 +535,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         }
         val (hc0, hb0) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
         val j0 = if (hc0 == 200) runCatching { JSONObject(hb0) }.getOrNull() else null
-        if (j0 != null && j0.optBoolean("fs_proxy_support", false) && j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+        if (j0 != null && j0.optBoolean("fs_proxy_support", false) && j0.optBoolean("app_pkg_support", false) && j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
             return true
         }
 
@@ -569,7 +575,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             Thread.sleep(250L)
             val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
             val j = if (hc == 200) runCatching { JSONObject(hb) }.getOrNull() else null
-            if (j != null && j.optBoolean("pty_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+            if (j != null && j.optBoolean("pty_support", false) && j.optBoolean("app_pkg_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
                 return true
             }
         }
@@ -584,7 +590,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 return rawRunnerRequest(TERMUX_RUNNER_BASE, method, pathAndQuery, jsonBody)
             }
         }
-        if (code == 404 && _status.value.backend == LinuxBackend.LINUX_TERMINAL && pathAndQuery.startsWith("/pty/open")) {
+        if (code == 404 && _status.value.backend == LinuxBackend.LINUX_TERMINAL && (pathAndQuery.startsWith("/pty/open") || pathAndQuery.startsWith("/apps/"))) {
             if (upgradeAvfRunnerForPty()) {
                 return rawRunnerRequest(AVF_RUNNER_BASE, method, pathAndQuery, jsonBody)
             }
@@ -652,7 +658,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true") && hb.contains("\"app_pkg_support\": true")) {
                     return true
                 }
             }
@@ -678,10 +684,12 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 import base64
 import fcntl
 import http.client
+import io
 import json
 import mimetypes
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -693,7 +701,305 @@ import threading
 import time
 import urllib.parse
 import uuid
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+APP_PORT_MIN = 34000
+APP_PORT_MAX = 34099
+APP_MANIFEST_NAME = "methings.app.json"
+APP_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", ".gradle", "target", ".cache"}
+APP_PROCS = {}
+APP_LOCK = threading.Lock()
+
+def _apps_root():
+    root = os.path.join(os.path.expanduser("~"), "apps")
+    os.makedirs(root, exist_ok=True)
+    return root
+
+def _sanitize_app_id(raw):
+    s = re.sub(r"[^a-z0-9_-]", "_", str(raw or "").strip().lower()).strip("_")[:48]
+    return s if s and re.match(r"^[a-z0-9]", s) else ""
+
+def _app_dir(app_id):
+    sid = _sanitize_app_id(app_id)
+    if not sid:
+        raise ValueError("invalid_app_id")
+    root = os.path.realpath(_apps_root())
+    target = os.path.realpath(os.path.join(root, sid))
+    if not target.startswith(root + os.sep):
+        raise ValueError("invalid_app_path")
+    return sid, target
+
+def _safe_rel_path(app_dir, rel):
+    clean = str(rel or "").replace("\\", "/").lstrip("/")
+    if not clean or ".." in clean.split("/"):
+        raise ValueError(f"invalid_rel_path: {rel}")
+    base = os.path.realpath(app_dir)
+    target = os.path.realpath(os.path.join(base, clean))
+    if target != base and not target.startswith(base + os.sep):
+        raise ValueError(f"path_escapes_app_dir: {rel}")
+    return clean, target
+
+def _read_manifest(app_dir):
+    mp = os.path.join(app_dir, APP_MANIFEST_NAME)
+    if not os.path.isfile(mp):
+        return None
+    try:
+        with open(mp, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+def _is_port_open(port, timeout=0.25):
+    if not port or port < 1024:
+        return False
+    try:
+        s = socket.create_connection(("127.0.0.1", int(port)), timeout=timeout)
+        s.close()
+        return True
+    except Exception:
+        return False
+
+def _is_port_bindable(port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", int(port)))
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+def _used_manifest_ports(exclude_id=""):
+    used = set()
+    root = _apps_root()
+    try:
+        for nm in os.listdir(root):
+            if nm == exclude_id:
+                continue
+            d = os.path.join(root, nm)
+            if not os.path.isdir(d):
+                continue
+            m = _read_manifest(d)
+            if isinstance(m, dict):
+                b = m.get("backend")
+                if isinstance(b, dict):
+                    p = int(b.get("port") or 0)
+                    if APP_PORT_MIN <= p <= APP_PORT_MAX:
+                        used.add(p)
+    except Exception:
+        pass
+    return used
+
+def _allocate_app_port(app_id, preferred=None):
+    used = _used_manifest_ports(exclude_id=app_id)
+    if preferred is not None:
+        try:
+            pref = int(preferred)
+            if APP_PORT_MIN <= pref <= APP_PORT_MAX and pref not in used:
+                cur_proc = APP_PROCS.get(app_id)
+                owned_alive = cur_proc and cur_proc.get("proc") and cur_proc["proc"].poll() is None and cur_proc.get("port") == pref
+                if owned_alive or _is_port_bindable(pref):
+                    return pref
+        except Exception:
+            pass
+    for p in range(APP_PORT_MIN, APP_PORT_MAX + 1):
+        if p in used:
+            continue
+        if _is_port_bindable(p):
+            return p
+    raise RuntimeError("no_free_app_ports")
+
+def _app_runtime_status(app_id, manifest):
+    b = manifest.get("backend") if isinstance(manifest, dict) else None
+    port = int(b.get("port") or 0) if isinstance(b, dict) else 0
+    has_backend = isinstance(b, dict) and bool(b.get("command") or b.get("entry"))
+    pid = None
+    running = False
+    with APP_LOCK:
+        info = APP_PROCS.get(app_id)
+        if info:
+            proc = info.get("proc")
+            if proc and proc.poll() is None:
+                running = True
+                pid = proc.pid
+                port = info.get("port") or port
+            else:
+                APP_PROCS.pop(app_id, None)
+    if not running and has_backend and port >= APP_PORT_MIN:
+        if _is_port_open(port, timeout=0.15):
+            running = True
+    return {
+        "has_backend": has_backend,
+        "running": running,
+        "pid": pid,
+        "port": port if port > 0 else None,
+    }
+
+def _read_app_log_tail(app_dir, lines=80):
+    lp = os.path.join(app_dir, ".app.log")
+    if not os.path.isfile(lp):
+        return ""
+    try:
+        with open(lp, "r", encoding="utf-8", errors="replace") as f:
+            arr = f.readlines()
+        return "".join(arr[-max(1, min(lines, 400)):])
+    except Exception:
+        return ""
+
+def _stop_app_backend(app_id):
+    with APP_LOCK:
+        info = APP_PROCS.pop(app_id, None)
+    if not info:
+        return False
+    proc = info.get("proc")
+    if proc and proc.poll() is None:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        for _ in range(15):
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        if proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+    return True
+
+def _start_app_backend(app_id):
+    sid, adir = _app_dir(app_id)
+    manifest = _read_manifest(adir)
+    if not manifest:
+        return {"ok": False, "error": f"manifest_not_found: {sid}"}
+    b = manifest.get("backend")
+    if not isinstance(b, dict) or (not b.get("command") and not b.get("entry")):
+        return {"ok": True, "id": sid, "running": False, "no_backend": True, "manifest": manifest}
+    st = _app_runtime_status(sid, manifest)
+    if st["running"]:
+        return {"ok": True, "id": sid, "running": True, "already_running": True, "port": st["port"], "pid": st["pid"], "manifest": manifest}
+    port = _allocate_app_port(sid, b.get("port"))
+    if int(b.get("port") or 0) != port:
+        b["port"] = port
+        manifest["updated_at_ms"] = int(time.time() * 1000)
+        with open(os.path.join(adir, APP_MANIFEST_NAME), "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, ensure_ascii=False)
+    raw_cmd = b.get("command")
+    if isinstance(raw_cmd, str):
+        raw_cmd = ["/bin/bash", "-lc", raw_cmd]
+    elif not isinstance(raw_cmd, list) or not raw_cmd:
+        entry = str(b.get("entry") or "server.py")
+        raw_cmd = ["node", entry] if entry.endswith(".js") else ["python3", entry]
+    cmd = [str(x).replace("${'$'}{PORT}", str(port)).replace("{PORT}", str(port)) for x in raw_cmd]
+    env = os.environ.copy()
+    home = os.path.expanduser("~")
+    env["HOME"] = home
+    env["PATH"] = f"{home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    env["PORT"] = str(port)
+    env["METHINGS_APP_ID"] = sid
+    env["METHINGS_APP_DIR"] = adir
+    if isinstance(b.get("env"), dict):
+        for ek, ev in b["env"].items():
+            if ek:
+                env[str(ek)] = str(ev).replace("${'$'}{PORT}", str(port)).replace("{PORT}", str(port))
+    log_path = os.path.join(adir, ".app.log")
+    fp = open(log_path, "wb")
+    proc = subprocess.Popen(
+        cmd,
+        cwd=adir,
+        stdout=fp,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        env=env,
+    )
+    with APP_LOCK:
+        APP_PROCS[sid] = {"proc": proc, "port": port, "started_at": time.time(), "log_path": log_path, "cmd": cmd}
+    health_path = str(b.get("health") or "").strip()
+    ready = False
+    for _ in range(28):
+        if proc.poll() is not None:
+            break
+        if _is_port_open(port, timeout=0.15):
+            ready = True
+            if health_path.startswith("/"):
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)
+                    c.request("GET", health_path)
+                    hr = c.getresponse()
+                    hr.read(256)
+                    c.close()
+                    if 200 <= hr.status < 400:
+                        break
+                except Exception:
+                    pass
+            else:
+                break
+        time.sleep(0.12)
+    alive = proc.poll() is None
+    if not alive:
+        with APP_LOCK:
+            APP_PROCS.pop(sid, None)
+    return {
+        "ok": alive,
+        "id": sid,
+        "running": alive,
+        "ready": ready,
+        "port": port,
+        "pid": proc.pid if alive else None,
+        "exit_code": proc.poll(),
+        "log_tail": _read_app_log_tail(adir, 40),
+        "manifest": manifest,
+    }
+
+def _list_app_packages():
+    root = _apps_root()
+    out = []
+    for nm in sorted(os.listdir(root)):
+        adir = os.path.join(root, nm)
+        if not os.path.isdir(adir):
+            continue
+        m = _read_manifest(adir)
+        if not isinstance(m, dict):
+            continue
+        sid = _sanitize_app_id(m.get("id") or nm) or nm
+        st = _app_runtime_status(sid, m)
+        ui = m.get("ui") if isinstance(m.get("ui"), dict) else {}
+        ui_entry = str(ui.get("entry") or "ui/index.html")
+        ui_path = os.path.join(adir, ui_entry)
+        ui_exists = os.path.isfile(ui_path)
+        ui_size = os.path.getsize(ui_path) if ui_exists else 0
+        out.append({
+            "id": sid,
+            "title": str(m.get("title") or sid),
+            "version": str(m.get("version") or "1.0.0"),
+            "description": str(m.get("description") or ""),
+            "packaged": True,
+            "dir": adir,
+            "ui_entry": ui_entry,
+            "ui_exists": ui_exists,
+            "size_bytes": ui_size,
+            "updated_at_ms": int(m.get("updated_at_ms") or (os.path.getmtime(adir) * 1000)),
+            "has_backend": st["has_backend"],
+            "backend_running": st["running"],
+            "backend_pid": st["pid"],
+            "port": st["port"],
+            "requirements": m.get("requirements") if isinstance(m.get("requirements"), dict) else {},
+            "manifest": m,
+        })
+    out.sort(key=lambda x: x.get("updated_at_ms", 0), reverse=True)
+    return out
 
 TOKEN = os.environ.get("METHINGS_TOKEN", "")
 RUNNER_PORT = int(os.environ.get("METHINGS_RUNNER_PORT", "$AVF_RUNNER_PORT"))
@@ -1061,7 +1367,66 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "me_cli_version": ME_CLI_VERSION,
                 "fs_proxy_support": True,
                 "proxy_retry_support": True,
+                "app_pkg_support": True,
             })
+        if parsed.path == "/apps/list":
+            return self._send_json(200, {"ok": True, "root": _apps_root(), "port_range": [APP_PORT_MIN, APP_PORT_MAX], "apps": _list_app_packages()})
+        if parsed.path == "/apps/ui":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_id = (qs.get("id") or [""])[0]
+            try:
+                sid, adir = _app_dir(raw_id)
+                m = _read_manifest(adir)
+                if not m:
+                    return self._send_json(404, {"ok": False, "error": "manifest_not_found"})
+                ui = m.get("ui") if isinstance(m.get("ui"), dict) else {}
+                _, ui_path = _safe_rel_path(adir, ui.get("entry") or "ui/index.html")
+                if not os.path.isfile(ui_path):
+                    return self._send_json(404, {"ok": False, "error": "ui_entry_not_found"})
+                with open(ui_path, "rb") as f:
+                    raw = f.read(4 * 1024 * 1024)
+                st = _app_runtime_status(sid, m)
+                return self._send_json(200, {"ok": True, "id": sid, "port": st["port"], "running": st["running"], "manifest": m, "html_b64": base64.b64encode(raw).decode("ascii")})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+        if parsed.path == "/apps/logs":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_id = (qs.get("id") or [""])[0]
+            lines = int((qs.get("lines") or ["80"])[0] or "80")
+            try:
+                sid, adir = _app_dir(raw_id)
+                return self._send_json(200, {"ok": True, "id": sid, "logs": _read_app_log_tail(adir, lines)})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+        if parsed.path == "/apps/export_zip":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_id = (qs.get("id") or [""])[0]
+            try:
+                sid, adir = _app_dir(raw_id)
+                m = _read_manifest(adir)
+                if not m:
+                    return self._send_json(404, {"ok": False, "error": "manifest_not_found"})
+                buf = io.BytesIO()
+                total_bytes = 0
+                file_count = 0
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for root_d, dirs, files in os.walk(adir):
+                        dirs[:] = [d for d in dirs if d not in APP_SKIP_DIRS and not d.startswith(".")]
+                        for fn in files:
+                            if fn == ".app.log" or fn.endswith(".pyc"):
+                                continue
+                            fp = os.path.join(root_d, fn)
+                            rel = os.path.relpath(fp, adir).replace("\\", "/")
+                            sz = os.path.getsize(fp)
+                            if sz > 4 * 1024 * 1024 or total_bytes + sz > 15 * 1024 * 1024 or file_count >= 200:
+                                continue
+                            zf.write(fp, rel)
+                            total_bytes += sz
+                            file_count += 1
+                raw_zip = buf.getvalue()
+                return self._send_json(200, {"ok": True, "id": sid, "filename": f"{sid}.mtapp.zip", "size_bytes": len(raw_zip), "file_count": file_count, "zip_b64": base64.b64encode(raw_zip).decode("ascii")})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
         if parsed.path == "/fs/list":
             qs = urllib.parse.parse_qs(parsed.query)
             home = os.path.expanduser("~")
@@ -1235,6 +1600,120 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 elif os.path.exists(target):
                     os.remove(target)
                 return self._send_json(200, {"ok": True, "path": target})
+            if parsed.path == "/apps/save":
+                req = self._read_json()
+                sid, adir = _app_dir(req.get("id"))
+                os.makedirs(adir, exist_ok=True)
+                prev = _read_manifest(adir) or {}
+                title = str(req.get("title") or prev.get("title") or sid).strip()
+                version = str(req.get("version") or prev.get("version") or "1.0.0").strip()
+                desc = str(req.get("description") if "description" in req else prev.get("description", "")).strip()
+                ui_in = req.get("ui") if isinstance(req.get("ui"), dict) else {}
+                prev_ui = prev.get("ui") if isinstance(prev.get("ui"), dict) else {}
+                ui_entry_raw = str(req.get("ui_entry") or ui_in.get("entry") or prev_ui.get("entry") or "ui/index.html").strip()
+                ui_entry, ui_full = _safe_rel_path(adir, ui_entry_raw)
+                fullscreen = bool(req.get("fullscreen", ui_in.get("fullscreen", prev_ui.get("fullscreen", True))))
+                if req.get("ui_html") is not None:
+                    os.makedirs(os.path.dirname(ui_full), exist_ok=True)
+                    with open(ui_full, "w", encoding="utf-8") as f:
+                        f.write(str(req.get("ui_html")))
+                files_map = req.get("files")
+                if isinstance(files_map, dict):
+                    for rel_k, content in files_map.items():
+                        _, ffull = _safe_rel_path(adir, rel_k)
+                        os.makedirs(os.path.dirname(ffull), exist_ok=True)
+                        with open(ffull, "w", encoding="utf-8") as f:
+                            f.write(str(content))
+                backend_out = None
+                if "backend" in req:
+                    b_in = req.get("backend")
+                    if isinstance(b_in, dict) and (b_in.get("command") or b_in.get("entry")):
+                        prev_b = prev.get("backend") if isinstance(prev.get("backend"), dict) else {}
+                        pref_port = b_in.get("port") or prev_b.get("port")
+                        alloc_port = _allocate_app_port(sid, pref_port)
+                        entry = str(b_in.get("entry") or prev_b.get("entry") or "server.py").strip()
+                        cmd = b_in.get("command") or prev_b.get("command") or (["node", entry] if entry.endswith(".js") else ["python3", entry])
+                        backend_out = {
+                            "entry": entry,
+                            "command": cmd,
+                            "port": alloc_port,
+                            "health": str(b_in.get("health") if "health" in b_in else prev_b.get("health", "")).strip(),
+                            "env": b_in.get("env") if isinstance(b_in.get("env"), dict) else (prev_b.get("env") if isinstance(prev_b.get("env"), dict) else {}),
+                        }
+                elif isinstance(prev.get("backend"), dict):
+                    backend_out = prev.get("backend")
+                    if not backend_out.get("port"):
+                        backend_out["port"] = _allocate_app_port(sid, None)
+                reqs_out = req.get("requirements") if isinstance(req.get("requirements"), dict) else (prev.get("requirements") if isinstance(prev.get("requirements"), dict) else {})
+                manifest = {
+                    "schema": "methings-app/v1",
+                    "id": sid,
+                    "title": title,
+                    "version": version,
+                    "description": desc,
+                    "ui": {"entry": ui_entry, "fullscreen": fullscreen},
+                    "backend": backend_out,
+                    "requirements": reqs_out,
+                    "updated_at_ms": int(time.time() * 1000),
+                }
+                with open(os.path.join(adir, APP_MANIFEST_NAME), "w", encoding="utf-8") as f:
+                    json.dump(manifest, f, indent=2, ensure_ascii=False)
+                return self._send_json(200, {"ok": True, "id": sid, "dir": adir, "port": (backend_out or {}).get("port"), "manifest": manifest})
+            if parsed.path == "/apps/start":
+                req = self._read_json()
+                res = _start_app_backend(req.get("id"))
+                return self._send_json(200 if res.get("ok") else 400, res)
+            if parsed.path == "/apps/stop":
+                req = self._read_json()
+                sid, _ = _app_dir(req.get("id"))
+                stopped = _stop_app_backend(sid)
+                return self._send_json(200, {"ok": True, "id": sid, "stopped": stopped})
+            if parsed.path == "/apps/delete":
+                req = self._read_json()
+                sid, adir = _app_dir(req.get("id"))
+                _stop_app_backend(sid)
+                existed = os.path.isdir(adir)
+                if existed:
+                    shutil.rmtree(adir)
+                return self._send_json(200, {"ok": existed, "id": sid})
+            if parsed.path == "/apps/import_zip":
+                req = self._read_json()
+                raw_b64 = req.get("zip_b64") or ""
+                if not raw_b64:
+                    return self._send_json(400, {"ok": False, "error": "missing_zip_b64"})
+                zbytes = base64.b64decode(raw_b64)
+                with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+                    if APP_MANIFEST_NAME not in zf.namelist():
+                        return self._send_json(400, {"ok": False, "error": "missing_methings_app_json"})
+                    m_raw = json.loads(zf.read(APP_MANIFEST_NAME).decode("utf-8"))
+                    sid, adir = _app_dir(req.get("id") or m_raw.get("id"))
+                    _stop_app_backend(sid)
+                    os.makedirs(adir, exist_ok=True)
+                    extracted = 0
+                    for zi in zf.infolist():
+                        if zi.is_dir():
+                            continue
+                        rel = zi.filename.replace("\\", "/").lstrip("/")
+                        if not rel or ".." in rel.split("/") or rel == ".app.log":
+                            continue
+                        _, dest = _safe_rel_path(adir, rel)
+                        os.makedirs(os.path.dirname(dest), exist_ok=True)
+                        with open(dest, "wb") as out_f:
+                            out_f.write(zf.read(zi.filename))
+                        extracted += 1
+                m = _read_manifest(adir) or m_raw
+                m["id"] = sid
+                b = m.get("backend")
+                reallocated_port = None
+                if isinstance(b, dict) and (b.get("command") or b.get("entry")):
+                    reallocated_port = _allocate_app_port(sid, b.get("port"))
+                    b["port"] = reallocated_port
+                m["updated_at_ms"] = int(time.time() * 1000)
+                with open(os.path.join(adir, APP_MANIFEST_NAME), "w", encoding="utf-8") as f:
+                    json.dump(m, f, indent=2, ensure_ascii=False)
+                reqs = m.get("requirements") if isinstance(m.get("requirements"), dict) else {}
+                has_reqs = bool(reqs.get("pip") or reqs.get("apt") or reqs.get("npm"))
+                return self._send_json(200, {"ok": True, "id": sid, "dir": adir, "port": reallocated_port, "extracted_files": extracted, "has_requirements": has_reqs, "manifest": m})
             if parsed.path == "/vmproxy":
                 req = self._read_json()
                 port = int(req.get("port") or 0)

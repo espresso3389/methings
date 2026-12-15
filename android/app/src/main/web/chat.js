@@ -449,8 +449,7 @@
             </div>
             <div class="app-card-subactions">
               <button type="button" class="btn outline ico-send" data-send-app="${esc(ac.id)}" data-send-app-title="${esc(ac.title || ac.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-              <button type="button" class="btn outline ico-dl" data-dl-app="${esc(ac.id)}">${uiIco('download', 12)}<span>${esc(tr('creations_download'))}</span></button>
-              <button type="button" class="btn outline ico-link" data-link-app="${esc(ac.id)}" data-link-app-title="${esc(ac.title || ac.id)}">${uiIco('link', 12)}<span>${esc(tr('creations_link_btn'))}</span></button>
+              <button type="button" class="btn outline ico-dl" data-dl-app="${esc(ac.id)}">${uiIco('download', 12)}<span>${esc(ac.packaged ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
             </div>
           </div>
         `);
@@ -687,7 +686,13 @@
         const appId = btn.dataset.sendApp;
         if (!appId || typeof openCreationTransferModal !== 'function') return;
         const meta = await fetchAppMetaForCard(appId, btn.dataset.sendAppTitle || appId);
-        openCreationTransferModal({ kind: 'app', id: meta.id, title: meta.title || appId, linux_paths: meta.linux_paths || [] });
+        openCreationTransferModal({
+          kind: 'app',
+          id: meta.id,
+          title: meta.title || appId,
+          packaged: !!meta.packaged,
+          has_requirements: !!(meta.requirements && ((meta.requirements.pip && meta.requirements.pip.length) || (meta.requirements.apt && meta.requirements.apt.length))),
+        });
       };
     });
     list.querySelectorAll('[data-dl-app]').forEach((btn) => {
@@ -695,16 +700,7 @@
         const appId = btn.dataset.dlApp;
         if (!appId || typeof downloadCreation !== 'function') return;
         const meta = await fetchAppMetaForCard(appId, appId);
-        const isZip = Array.isArray(meta.linux_paths) && meta.linux_paths.length > 0;
-        downloadCreation('app', { id: appId }, isZip ? `${appId}-bundle.zip` : `${appId}.html`);
-      };
-    });
-    list.querySelectorAll('[data-link-app]').forEach((btn) => {
-      btn.onclick = async () => {
-        const appId = btn.dataset.linkApp;
-        if (!appId || typeof openLinkLinuxPathsModal !== 'function') return;
-        const meta = await fetchAppMetaForCard(appId, btn.dataset.linkAppTitle || appId);
-        openLinkLinuxPathsModal(meta);
+        downloadCreation('app', { id: appId }, meta.packaged ? `${appId}.mtapp.zip` : `${appId}.html`);
       };
     });
     list.querySelectorAll('[data-launch-app]').forEach((btn) => {

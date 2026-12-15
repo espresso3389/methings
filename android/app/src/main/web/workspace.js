@@ -749,9 +749,9 @@
     }
   }
 
-  /* Unified Apps & Scripts Hub (HTML Apps, ~/apps Linux Projects, QuickJS, Event Triggers) */
+  /* Unified Apps & Scripts Hub (Managed App Packages + HTML Apps, QuickJS, Event Triggers) */
   let activeCreationsSubTab = 'apps';
-  let creationsCache = { apps: [], linux: [], js: [], triggers: [], linuxPath: '~/apps' };
+  let creationsCache = { apps: [], js: [], triggers: [] };
 
   async function downloadCreation(kind, params = {}, fallbackName = 'export.bin') {
     const base = wsApiBase();
@@ -782,50 +782,6 @@
     }
   }
 
-  function openLinkLinuxPathsModal(app) {
-    const base = wsApiBase();
-    const paths = Array.isArray(app.linux_paths) ? app.linux_paths : [];
-    const notes = app.notes || '';
-    const box = $('modalBox');
-    if (!box) return;
-    box.innerHTML = `
-      <div class="card-header">
-        <span class="card-title" style="display:inline-flex;align-items:center;gap:6px">${uiIco('link', 15)}<span>${esc(tr('creations_link_title'))}</span></span>
-        <button type="button" class="icon-btn ghost" id="btnCloseLinkModal">✕</button>
-      </div>
-      <div class="muted" style="font-size:12px">${esc(app.title || app.id)} (<code>${esc(app.id)}</code>)</div>
-      <label class="field-lbl" style="font-size:11.5px;color:var(--ink-muted)">${esc(tr('creations_link_paths_lbl'))}</label>
-      <textarea class="field" id="linkLinuxPathsInput" rows="3" placeholder="~/apps/${esc(app.id)}&#10;~/my_server.py" style="font-family:var(--font-mono);font-size:12px">${esc(paths.join('\n'))}</textarea>
-      <label class="field-lbl" style="font-size:11.5px;color:var(--ink-muted)">${esc(tr('creations_link_notes_lbl'))}</label>
-      <textarea class="field" id="linkLinuxNotesInput" rows="2" placeholder="python3 ~/apps/${esc(app.id)}/server.py" style="font-size:12px">${esc(notes)}</textarea>
-      <div class="btn-row" style="justify-content:flex-end">
-        <button type="button" class="btn outline" id="btnCancelLinkModal">${esc(tr('cancel'))}</button>
-        <button type="button" class="btn cyan" id="btnSaveLinkModal">${esc(tr('save'))}</button>
-      </div>
-    `;
-    $('modalWrap').classList.add('open');
-    const closeM = () => $('modalWrap').classList.remove('open');
-    $('btnCloseLinkModal').onclick = closeM;
-    $('btnCancelLinkModal').onclick = closeM;
-    $('btnSaveLinkModal').onclick = async () => {
-      const rawLines = ($('linkLinuxPathsInput')?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      const newNotes = ($('linkLinuxNotesInput')?.value || '').trim();
-      const btn = $('btnSaveLinkModal');
-      btn.disabled = true;
-      try {
-        const res = await checkedApi(`${base}/ui/apps/meta`, { id: app.id, linux_paths: rawLines, notes: newNotes });
-        if (res?.ok) {
-          closeM();
-          loadJsScripts();
-        }
-      } catch (e) {
-        await uiAlert(e?.message || tr('request_failed'));
-      } finally {
-        btn.disabled = false;
-      }
-    };
-  }
-
   function openCreationTransferModal(item) {
     const box = $('modalBox');
     if (!box) return;
@@ -844,13 +800,14 @@
     }
     peers.forEach((p) => targets.push(p));
 
-    const hasLinuxBundle = (item.kind === 'linux') || (item.kind === 'app' && Array.isArray(item.linux_paths) && item.linux_paths.length > 0);
+    const isPackagedApp = item.kind === 'app' && !!item.packaged;
+    const hasReqs = !!item.has_requirements;
     let selectedTargetId = targets[0]?.id || '';
-    let selectedMode = hasLinuxBundle ? 'handoff' : 'install';
+    let selectedMode = (item.kind === 'linux' || hasReqs) ? 'handoff' : 'install';
 
     const renderModal = () => {
       const selTarget = targets.find((t) => t.id === selectedTargetId) || null;
-      const canInstall = !hasLinuxBundle && item.kind !== 'linux' && selTarget && (selTarget.isLocal || selTarget.scope === 'full');
+      const canInstall = item.kind !== 'linux' && selTarget && (selTarget.isLocal || selTarget.scope === 'full');
       if (!canInstall) selectedMode = 'handoff';
       box.innerHTML = `
         <div class="card-header">
@@ -873,11 +830,6 @@
           </div>
           <div style="font-size:11.5px;font-weight:700;color:var(--ink-muted)">${esc(tr('xfer_mode_lbl'))}</div>
           <div style="display:flex;flex-direction:column;gap:6px">
-            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
-              <input type="radio" name="xferMode" value="handoff" ${selectedMode === 'handoff' ? 'checked' : ''} />
-              ${uiIco('bot', 14)}
-              <span>${esc(tr('xfer_mode_handoff'))}</span>
-            </label>
             ${canInstall ? `
               <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
                 <input type="radio" name="xferMode" value="install" ${selectedMode === 'install' ? 'checked' : ''} />
@@ -885,8 +837,13 @@
                 <span>${esc(tr('xfer_mode_install'))}</span>
               </label>
             ` : ''}
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
+              <input type="radio" name="xferMode" value="handoff" ${selectedMode === 'handoff' ? 'checked' : ''} />
+              ${uiIco('bot', 14)}
+              <span>${esc(tr('xfer_mode_handoff'))}</span>
+            </label>
           </div>
-          ${hasLinuxBundle ? `<div class="muted" style="font-size:11.5px;line-height:1.45">${esc(tr('xfer_mode_bundle_note'))}</div>` : ''}
+          ${isPackagedApp ? `<div class="muted" style="font-size:11.5px;line-height:1.45">${esc(tr('xfer_mode_pkg_note'))}</div>` : ''}
           ${selectedMode === 'handoff' ? `
             <div style="font-size:11.5px;font-weight:700;color:var(--ink-muted)">${esc(tr('xfer_note_lbl'))}</div>
             <input class="field" id="xferNoteInput" placeholder="${esc(tr('xfer_note_ph'))}" style="font-size:12px" />
@@ -921,14 +878,14 @@
             path: item.path || '',
             title: item.title || item.name || item.id || '',
             mode: selectedMode,
-            include_linux: true,
             note,
           };
           const res = await checkedApi('/ui/creations/transfer', payload);
           closeM();
           const tgtName = selTarget?.name || selectedTargetId;
           const label = item.title || item.name || item.id || item.path;
-          await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label, target: tgtName }));
+          const portNote = res?.port > 0 ? ` (:${res.port})` : '';
+          await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label + portNote, target: tgtName }));
           if (selectedTargetId === '__local__') loadJsScripts();
         } catch (e) {
           btn.disabled = false;
@@ -945,11 +902,11 @@
     const list = $('wsJsScriptsList');
     if (!list) return;
     const base = wsApiBase();
+    if (!['apps', 'js', 'triggers'].includes(activeCreationsSubTab)) activeCreationsSubTab = 'apps';
     document.querySelectorAll('#creationsSubTabs [data-ctab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.ctab === activeCreationsSubTab);
     });
     if ($('ctCntApps')) $('ctCntApps').textContent = String(creationsCache.apps.length);
-    if ($('ctCntLinux')) $('ctCntLinux').textContent = String(creationsCache.linux.length);
     if ($('ctCntJs')) $('ctCntJs').textContent = String(creationsCache.js.length);
     if ($('ctCntTriggers')) $('ctCntTriggers').textContent = String(creationsCache.triggers.length);
 
@@ -960,26 +917,36 @@
         return;
       }
       list.innerHTML = apps.map((a) => {
+        const isPkg = !!a.packaged;
+        const hasBackend = !!a.has_backend;
+        const running = !!a.backend_running;
+        const port = Number(a.port || 0);
         const sz = `${Math.max(1, Math.round((a.size_bytes || 0) / 1024))} KB`;
-        const lp = Array.isArray(a.linux_paths) ? a.linux_paths : [];
+        const metaLine = isPkg
+          ? `${a.id}${a.version ? ` · v${a.version}` : ''}${port > 0 ? ` · :${port}` : ''}`
+          : `${a.id}.html · ${sz}`;
+        const statusPill = hasBackend
+          ? `<span class="pill ${running ? 'ok' : ''}" style="font-size:10px;flex-shrink:0">${running ? `● ${esc(tr('creations_pkg_running'))}` : `○ ${esc(tr('creations_pkg_stopped'))}`}</span>`
+          : (isPkg ? `<span class="pill info" style="font-size:10px;flex-shrink:0">pkg</span>` : '');
         return `
           <div class="creation-card" data-capp="${esc(a.id)}">
             <div class="creation-card-head">
-              <span class="creation-ico-box">${uiIco('monitor', 16)}</span>
+              <span class="creation-ico-box">${uiIco(isPkg ? 'layers' : 'monitor', 16)}</span>
               <div class="creation-card-info">
                 <div class="creation-card-title">${esc(a.title || a.id)}</div>
-                <div class="creation-card-meta">${esc(a.id)}.html · ${esc(sz)}</div>
+                <div class="creation-card-meta">${esc(metaLine)}</div>
               </div>
+              ${statusPill}
               <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px" data-capp-del="${esc(a.id)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
             </div>
-            ${lp.length ? `<div class="creation-card-tags">${lp.map((p) => `<span class="creation-path-pill">${uiIco('terminal', 11)}<span>${esc(p)}</span></span>`).join('')}</div>` : ''}
-            ${a.notes ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(a.notes)}</div>` : ''}
+            ${a.description ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(a.description)}</div>` : ''}
             <div class="creation-card-actions">
               <button type="button" class="btn cyan ico-run" data-capp-run="${esc(a.id)}">${uiIco('play', 12)}<span>${esc(tr('app_launch'))}</span></button>
+              ${hasBackend && running ? `<button type="button" class="btn outline" data-capp-stop="${esc(a.id)}">${uiIco('pause', 12)}<span>${esc(tr('creations_pkg_stop'))}</span></button>` : ''}
               <button type="button" class="btn outline" data-capp-src="${esc(a.id)}">${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
-              <button type="button" class="btn outline ico-link" data-capp-link="${esc(a.id)}">${uiIco('link', 12)}<span>${esc(tr('creations_link_btn'))}</span></button>
+              ${hasBackend ? `<button type="button" class="btn outline" data-capp-logs="${esc(a.id)}">${uiIco('terminal', 12)}<span>${esc(tr('creations_pkg_logs'))}</span></button>` : ''}
               <button type="button" class="btn outline ico-send" data-capp-send="${esc(a.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-              <button type="button" class="btn outline ico-dl" data-capp-dl="${esc(a.id)}">${uiIco('download', 12)}<span>${esc(lp.length ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
+              <button type="button" class="btn outline ico-dl" data-capp-dl="${esc(a.id)}">${uiIco('download', 12)}<span>${esc(isPkg ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
             </div>
           </div>
         `;
@@ -994,6 +961,27 @@
           } else if (typeof launchHtmlApp === 'function') {
             await launchHtmlApp(a.id, typeof getAppHostId === 'function' ? getAppHostId() : 'phone');
           }
+          if (a.has_backend && !a.backend_running) setTimeout(() => loadJsScripts(), 600);
+        };
+      });
+      list.querySelectorAll('[data-capp-stop]').forEach((b) => {
+        b.onclick = async () => {
+          const id = b.dataset.cappStop;
+          await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id }) });
+          loadJsScripts();
+        };
+      });
+      list.querySelectorAll('[data-capp-logs]').forEach((b) => {
+        b.onclick = async () => {
+          const id = b.dataset.cappLogs;
+          const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(id)}&lines=120`);
+          openWorkspaceTab({
+            id: `applog_${base}_${id}`,
+            title: `${id} logs`,
+            subtitle: `~/apps/${id}/.app.log`,
+            kind: 'code',
+            content: r?.logs || '(no logs yet)',
+          });
         };
       });
       list.querySelectorAll('[data-capp-src]').forEach((b) => {
@@ -1002,21 +990,20 @@
           if (a && typeof openSharedSource === 'function') openSharedSource(`${base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
         };
       });
-      list.querySelectorAll('[data-capp-link]').forEach((b) => {
-        b.onclick = () => { const a = findApp(b.dataset.cappLink); if (a) openLinkLinuxPathsModal(a); };
-      });
       list.querySelectorAll('[data-capp-send]').forEach((b) => {
         b.onclick = () => {
           const a = findApp(b.dataset.cappSend);
-          if (a) openCreationTransferModal({ kind: 'app', id: a.id, title: a.title || a.id, linux_paths: a.linux_paths || [] });
+          if (!a) return;
+          const reqs = a.requirements || {};
+          const hasReqs = !!((reqs.pip && reqs.pip.length) || (reqs.apt && reqs.apt.length) || (reqs.npm && reqs.npm.length));
+          openCreationTransferModal({ kind: 'app', id: a.id, title: a.title || a.id, packaged: !!a.packaged, has_requirements: hasReqs });
         };
       });
       list.querySelectorAll('[data-capp-dl]').forEach((b) => {
         b.onclick = () => {
           const a = findApp(b.dataset.cappDl);
           if (!a) return;
-          const isZip = Array.isArray(a.linux_paths) && a.linux_paths.length > 0;
-          downloadCreation('app', { id: a.id }, isZip ? `${a.id}-bundle.zip` : `${a.id}.html`);
+          downloadCreation('app', { id: a.id }, a.packaged ? `${a.id}.mtapp.zip` : `${a.id}.html`);
         };
       });
       list.querySelectorAll('[data-capp-del]').forEach((b) => {
@@ -1025,57 +1012,6 @@
           if (!(await confirmDelete(id))) return;
           await api(`${base}/ui/apps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
           loadJsScripts();
-        };
-      });
-      return;
-    }
-
-    if (activeCreationsSubTab === 'linux') {
-      const items = creationsCache.linux;
-      if (!items.length) {
-        list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('creations_linux_empty'))}</p>`;
-        return;
-      }
-      list.innerHTML = items.map((it) => `
-        <div class="creation-card">
-          <div class="creation-card-head">
-            <span class="creation-ico-box">${uiIco(it.is_dir ? 'folder' : 'file', 16)}</span>
-            <div class="creation-card-info">
-              <div class="creation-card-title">${esc(it.name)}</div>
-              <div class="creation-card-meta">${esc(it.path)}${it.is_dir ? '' : ` · ${Math.max(1, Math.round((it.size || 0) / 1024))} KB`}</div>
-            </div>
-          </div>
-          <div class="creation-card-actions">
-            <button type="button" class="btn outline" data-clx-open="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">${uiIco('eye', 13)}<span>${esc(tr('preview_file'))}</span></button>
-            <button type="button" class="btn cyan ico-send" data-clx-send="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
-            <button type="button" class="btn outline ico-dl" data-clx-dl="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">${uiIco('download', 12)}<span>${esc(it.is_dir ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
-          </div>
-        </div>
-      `).join('');
-      list.querySelectorAll('[data-clx-open]').forEach((b) => {
-        b.onclick = async () => {
-          const p = b.dataset.clxOpen;
-          if (b.dataset.clxDir === '1') {
-            wsLinuxCurPath = p;
-            openToolTab('linux_files');
-            return;
-          }
-          const r = await api(`${base}/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
-          if (r && r.ok && !r.binary) {
-            openWorkspaceTab({ id: `lf_${base}_${p}`, title: `📝 ${b.dataset.clxName}`, name: b.dataset.clxName, path: p, peerBase: base, kind: 'linux_edit', content: r.content || '' });
-          } else {
-            downloadCreation('linux', { path: p }, b.dataset.clxName || 'file');
-          }
-        };
-      });
-      list.querySelectorAll('[data-clx-send]').forEach((b) => {
-        b.onclick = () => openCreationTransferModal({ kind: 'linux', path: b.dataset.clxSend, title: b.dataset.clxName, isDir: b.dataset.clxDir === '1' });
-      });
-      list.querySelectorAll('[data-clx-dl]').forEach((b) => {
-        b.onclick = () => {
-          const isDir = b.dataset.clxDir === '1';
-          const nm = b.dataset.clxName || 'project';
-          downloadCreation('linux', { path: b.dataset.clxDl, bundle: isDir ? '1' : '0' }, isDir ? `${nm}.zip` : nm);
         };
       });
       return;
@@ -1109,7 +1045,7 @@
           const name = b.dataset.cjsView;
           const res = await api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
           const d = JSON.parse(res.text || '{}');
-          openWorkspaceTab({ id: `file_${base}_${name}`, title: `📄 ${name}.js`, subtitle: `js_lib/${name}.js`, kind: 'code', content: d.code || res.text || '' });
+          openWorkspaceTab({ id: `file_${base}_${name}`, title: `${name}.js`, subtitle: `js_lib/${name}.js`, kind: 'code', content: d.code || res.text || '' });
         };
       });
       list.querySelectorAll('[data-cjs-send]').forEach((b) => {
@@ -1193,9 +1129,8 @@
     const base = wsApiBase();
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
-      const [appsRes, lxRes, jsRes, trgRes] = await Promise.all([
+      const [appsRes, jsRes, trgRes] = await Promise.all([
         api(`${base}/ui/apps`).catch(() => ({ apps: [] })),
-        api(`${base}/ui/creations/linux_apps`).catch(() => ({ items: [] })),
         api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) }).catch(() => ({ text: '{}' })),
         api(`${base}/ui/triggers`).catch(() => ({ triggers: [] })),
       ]);
@@ -1204,10 +1139,8 @@
       try { jsMods = JSON.parse(jsRes?.text || '{}').modules || []; } catch (_) {}
       creationsCache = {
         apps: Array.isArray(appsRes?.apps) ? appsRes.apps : [],
-        linux: Array.isArray(lxRes?.items) ? lxRes.items : [],
         js: Array.isArray(jsMods) ? jsMods : [],
         triggers: Array.isArray(trgRes?.triggers) ? trgRes.triggers : [],
-        linuxPath: lxRes?.path || '~/apps',
       };
       renderCreationsTab();
     } catch (err) {

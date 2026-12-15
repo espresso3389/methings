@@ -16,10 +16,17 @@
     return remoteAppClientId;
   }
 
-  function buildHtmlAppSrcdoc(rawHtml, rewriteLocalToProxy = false, peerBasePrefix = '') {
+  function buildHtmlAppSrcdoc(rawHtml, rewriteLocalToProxy = false, peerBasePrefix = '', appMeta = null) {
     const html = String(rawHtml || '');
     const rewriteFlag = rewriteLocalToProxy ? 'true' : 'false';
     const bpJson = JSON.stringify(String(peerBasePrefix || ''));
+    const appPort = Number(appMeta?.port || 0);
+    const appObjJson = JSON.stringify({
+      id: String(appMeta?.id || ''),
+      title: String(appMeta?.title || appMeta?.id || ''),
+      port: appPort > 0 ? appPort : null,
+      apiBase: appPort > 0 ? `${String(peerBasePrefix || '')}/proxy/${appPort}` : '',
+    });
     const sdkScript = '<script>(function(){' +
       'var pf=window.parent&&window.parent.fetch?window.parent.fetch.bind(window.parent):window.fetch.bind(window);' +
       'var rw=' + rewriteFlag + ';' +
@@ -105,6 +112,7 @@
       '  document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll("img[src]").forEach(scanImg);});' +
       '}' +
       'window.methings={' +
+      '  app:' + appObjJson + ',' +
       '  tool:async function(name,args){' +
       '    var r=await pf(bp+"/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,arguments:args||{}})});' +
       '    var j=await r.json();' +
@@ -163,7 +171,7 @@
   async function fetchHtmlAppSrcdoc(appInfo, rewriteLocalToProxy = !bridge(), peerBasePrefix = '') {
     const resp = await fetch(appInfo.url + '?v=' + encodeURIComponent(String(appInfo.updated_at_ms || Date.now())));
     if (!resp.ok) return null;
-    return buildHtmlAppSrcdoc(await resp.text(), rewriteLocalToProxy, peerBasePrefix);
+    return buildHtmlAppSrcdoc(await resp.text(), rewriteLocalToProxy, peerBasePrefix, appInfo);
   }
 
   async function launchRemotePeerHtmlApp(peer, appId, appTitle = '') {
@@ -171,14 +179,22 @@
     const base = `/peer/${encodeURIComponent(peer.id)}`;
     const appUrl = `${base}/apps/${encodeURIComponent(appId)}`;
     const claimHost = 'web:peer_' + Math.random().toString(36).slice(2, 10);
-    // Ask peer to yield its own fullscreen overlay (best-effort; Safe scope still loads read-only HTML)
+    // Ask peer to yield its own fullscreen overlay & auto-start packaged backend (best-effort)
+    let shownApp = null;
     try {
-      await api(`${base}/ui/apps/show`, {
+      const r = await api(`${base}/ui/apps/show`, {
         method: 'POST',
         body: JSON.stringify({ id: appId, fullscreen: true, host: claimHost }),
       });
+      shownApp = r?.active_app || null;
     } catch (_) {}
-    const srcdoc = await fetchHtmlAppSrcdoc({ url: appUrl, updated_at_ms: Date.now() }, true, base);
+    const srcdoc = await fetchHtmlAppSrcdoc({
+      id: appId,
+      title: shownApp?.title || appTitle || appId,
+      port: shownApp?.port || 0,
+      url: appUrl,
+      updated_at_ms: shownApp?.updated_at_ms || Date.now(),
+    }, true, base);
     if (srcdoc == null) return false;
 
     const title = appTitle || appId;

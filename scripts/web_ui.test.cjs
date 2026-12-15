@@ -2674,14 +2674,38 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
   assert.equal(doc.getElementById('lightbox').classList.contains('open'), false);
 });
 
-test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Triggers, supports linking Linux paths and me.me peer transfer', async t => {
+test('Apps & Scripts hub lists managed app packages, QuickJS, Triggers, supports Stop/Logs, me.me transfer, and window.methings.app injection', async t => {
   const calls = [];
   const apps = [
-    { id: 'insta360_link', title: 'Insta360 Link', url: '/apps/insta360_link', size_bytes: 27356, linux_paths: ['~/apps/insta360_link'], notes: 'Port 33400 server' },
-    { id: 'clock', title: 'Desk Clock', url: '/apps/clock', size_bytes: 4096, linux_paths: [], notes: '' },
+    {
+      id: 'insta360_link',
+      title: 'Insta360 Link',
+      version: '1.0.0',
+      description: 'UVC webcam PTZ & preview',
+      url: '/apps/insta360_link',
+      packaged: true,
+      has_backend: true,
+      backend_running: true,
+      port: 34001,
+      api_base: '/proxy/34001',
+      requirements: { pip: ['flask'], apt: [], npm: [] },
+      size_bytes: 27356,
+    },
+    {
+      id: 'clock',
+      title: 'Desk Clock',
+      url: '/apps/clock',
+      packaged: true,
+      has_backend: true,
+      backend_running: false,
+      port: 34002,
+      api_base: '/proxy/34002',
+      requirements: { pip: [], apt: [], npm: [] },
+      size_bytes: 4096,
+    },
   ];
   const state = {
-    status: { active_session_id: 'c1', running: false, device_name: 'Fold8', app_version: '2.0.0-alpha269' },
+    status: { active_session_id: 'c1', running: false, device_name: 'Fold8', app_version: '2.0.0-alpha271' },
     permissions: {},
     termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
     peers: {
@@ -2717,13 +2741,32 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
         }
         if (u === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'c1', title: 'C1', active: true }] }) };
         if (u === '/ui/apps') return { ok: true, json: async () => ({ ok: true, apps: structuredClone(apps) }) };
-        if (u === '/ui/apps/meta') {
+        if (u === '/ui/apps/show') {
           const target = apps.find((a) => a.id === body.id);
-          if (target) { target.linux_paths = body.linux_paths || []; target.notes = body.notes || ''; }
-          return { ok: true, json: async () => ({ ok: true, app: target }) };
+          if (target) target.backend_running = true;
+          const active = {
+            id: target.id,
+            title: target.title,
+            url: target.url,
+            port: target.port,
+            api_base: target.api_base,
+            packaged: target.packaged,
+            fullscreen: true,
+            host: body.host || 'phone',
+          };
+          state.active_app = active;
+          return { ok: true, json: async () => ({ ok: true, active_app: active }) };
         }
-        if (u === '/ui/creations/linux_apps') {
-          return { ok: true, json: async () => ({ ok: true, path: '/root/apps', exists: true, items: [{ name: 'insta360_link', path: '/root/apps/insta360_link', is_dir: true, size: 0 }] }) };
+        if (u.startsWith('/apps/insta360_link')) {
+          return { ok: true, text: async () => '<!doctype html><html><head><title>Insta360</title></head><body><h1>Cam</h1></body></html>' };
+        }
+        if (u === '/ui/apps/stop') {
+          const target = apps.find((a) => a.id === body.id);
+          if (target) target.backend_running = false;
+          return { ok: true, json: async () => ({ ok: true, id: body.id, running: false }) };
+        }
+        if (u.startsWith('/ui/apps/logs')) {
+          return { ok: true, json: async () => ({ ok: true, id: 'insta360_link', logs: '[info] server listening on :34001\n' }) };
         }
         if (u === '/tool' && body?.name === 'script_lib_list') {
           return { ok: true, json: async () => ({ ok: true, text: JSON.stringify({ count: 1, modules: [{ name: 'robot', bytes: 2048 }] }) }) };
@@ -2744,15 +2787,15 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
   await tick();
 
   const doc = dom.window.document;
-  // Chat inline app-card exposes Send, Download, Link Linux, and Apps Hub shortcut
+  // Chat inline app-card exposes Send, Download, and Apps Hub shortcut (no manual Link Linux button)
   assert.ok(doc.querySelector('[data-send-app="insta360_link"]'), 'chat app-card must expose Send to Peer button');
   assert.ok(doc.querySelector('[data-dl-app="insta360_link"]'), 'chat app-card must expose Download button');
-  assert.ok(doc.querySelector('[data-link-app="insta360_link"]'), 'chat app-card must expose Link Linux button');
+  assert.equal(doc.querySelector('[data-link-app="insta360_link"]'), null, 'manual Link Linux button must be removed');
   doc.querySelector('[data-send-app="insta360_link"]').click();
   await tick();
   await tick();
   assert.ok(doc.getElementById('modalWrap').classList.contains('open'), 'chat app-card Send must open transfer modal');
-  assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true, 'chat app-card Send must fetch linux_paths meta and default to handoff');
+  assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true, 'package with pip requirements defaults to handoff');
   doc.getElementById('btnCloseXfer').click();
   await tick();
 
@@ -2761,21 +2804,45 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
   await tick();
   await tick();
 
-  // Verify sub-tab counts & HTML apps rendering (including linked Linux badge)
+  // Verify 3-tab layout (Apps, JS, Triggers — no separate Linux tab)
   assert.equal(doc.getElementById('ctCntApps').textContent, '2');
-  assert.equal(doc.getElementById('ctCntLinux').textContent, '1');
+  assert.equal(doc.getElementById('ctCntLinux'), null, 'separate Linux sub-tab must be removed');
   assert.equal(doc.getElementById('ctCntJs').textContent, '1');
   assert.equal(doc.getElementById('ctCntTriggers').textContent, '1');
+  assert.equal(doc.querySelector('[data-capp-link]'), null, 'manual Link Linux card button must be removed');
   assert.match(doc.getElementById('wsJsScriptsList').textContent, /Insta360 Link/);
-  assert.match(doc.getElementById('wsJsScriptsList').textContent, /~\/apps\/insta360_link/);
+  assert.match(doc.getElementById('wsJsScriptsList').textContent, /:34001/);
 
-  // Transfer bundled HTML app (has linux_paths) -> defaults to handoff mode and posts /ui/creations/transfer
+  // Launch managed package -> injects window.methings.app with managed port & apiBase into srcdoc
+  doc.querySelector('[data-capp-run="insta360_link"]').click();
+  await tick();
+  await tick();
+  await tick();
+  const iframe = doc.getElementById('wsHtmlAppFrame');
+  assert.ok(iframe, 'workspace HTML app iframe must exist');
+  assert.match(String(iframe.srcdoc || ''), /window\.methings=\{\s*app:\{"id":"insta360_link","title":"Insta360 Link","port":34001,"apiBase":"\/proxy\/34001"\}/);
+  doc.querySelector('[data-ws="js_scripts"]')?.click();
+  await tick();
+
+  // View backend logs opens a Workspace log viewer tab
+  doc.querySelector('[data-capp-logs="insta360_link"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url.startsWith('/ui/apps/logs?id=insta360_link')));
+
+  // Stop running backend via /ui/apps/stop
+  doc.querySelector('[data-capp-stop="insta360_link"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/apps/stop' && c.body?.id === 'insta360_link'));
+
+  // Transfer package with pip requirements -> defaults to handoff (while still allowing direct install on Full peer)
   doc.querySelector('[data-capp-send="insta360_link"]').click();
   await tick();
   assert.ok(doc.getElementById('modalWrap').classList.contains('open'));
   assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true);
-  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]'), null, 'bundled app with linux_paths uses handoff mode');
-  doc.getElementById('xferNoteInput').value = 'Start server on port 33400';
+  assert.ok(doc.querySelector('input[name="xferMode"][value="install"]'), 'managed package allows direct install too');
+  doc.getElementById('xferNoteInput').value = 'Install flask and verify camera';
   doc.getElementById('btnConfirmXfer').click();
   await tick();
   await tick();
@@ -2783,14 +2850,14 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
   assert.ok(xfer1, 'transfer API must be invoked');
   assert.equal(xfer1.body.peer_id, 'p_9a');
   assert.equal(xfer1.body.mode, 'handoff');
-  assert.equal(xfer1.body.note, 'Start server on port 33400');
+  assert.equal(xfer1.body.note, 'Install flask and verify camera');
   doc.getElementById('sysDialogOk')?.click();
   await tick();
 
-  // Standalone HTML app (no linux_paths) -> allows Direct Install mode on Full peer
+  // Transfer zero-dependency package -> defaults to Direct Install on Full peer
   doc.querySelector('[data-capp-send="clock"]').click();
   await tick();
-  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]').checked, true, 'standalone app defaults to direct install on Full peer');
+  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]').checked, true, 'zero-dep package defaults to direct install on Full peer');
   doc.getElementById('btnConfirmXfer').click();
   await tick();
   await tick();
@@ -2799,18 +2866,7 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
   doc.getElementById('sysDialogOk')?.click();
   await tick();
 
-  // Link Linux path modal saves via /ui/apps/meta
-  doc.querySelector('[data-capp-link="clock"]').click();
-  await tick();
-  doc.getElementById('linkLinuxPathsInput').value = '~/apps/clock_daemon';
-  doc.getElementById('btnSaveLinkModal').click();
-  await tick();
-  await tick();
-  assert.ok(calls.some((c) => c.url === '/ui/apps/meta' && c.body?.id === 'clock' && c.body?.linux_paths?.[0] === '~/apps/clock_daemon'));
-
-  // Switch to Linux, JS, and Triggers sub-tabs cleanly
-  doc.querySelector('#creationsSubTabs [data-ctab="linux"]').click();
-  assert.match(doc.getElementById('wsJsScriptsList').textContent, /insta360_link/);
+  // Switch to JS and Triggers sub-tabs cleanly
   doc.querySelector('#creationsSubTabs [data-ctab="js"]').click();
   assert.match(doc.getElementById('wsJsScriptsList').textContent, /robot\.js/);
   doc.querySelector('#creationsSubTabs [data-ctab="triggers"]').click();
