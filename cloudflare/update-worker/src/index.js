@@ -1741,7 +1741,7 @@ me.things Zero-Knowledge E2EE Remote Relay (session: ${sid})
       '  var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;' +
       '  if(!a)return;' +
       '  var h=a.getAttribute("href")||"";' +
-      '  if(h.startsWith("/files/")||h.startsWith("/attachments/")||h.startsWith("/ui/linux/fs/download")){' +
+      '  if(h.startsWith("/files/")||h.startsWith("/attachments/")||h.startsWith("/ui/linux/fs/download")||h.startsWith("/ui/creations/export")){' +
       '    e.preventDefault();' +
       '    window.parent.__mtE2eeOpenFile(h,a.getAttribute("download")||"",a.hasAttribute("download"));' +
       '  }' +

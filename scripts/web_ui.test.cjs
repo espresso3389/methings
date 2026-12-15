@@ -2673,3 +2673,123 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
   doc.getElementById('lightboxClose').click();
   assert.equal(doc.getElementById('lightbox').classList.contains('open'), false);
 });
+
+test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Triggers, supports linking Linux paths and me.me peer transfer', async t => {
+  const calls = [];
+  const apps = [
+    { id: 'insta360_link', title: 'Insta360 Link', url: '/apps/insta360_link', size_bytes: 27356, linux_paths: ['~/apps/insta360_link'], notes: 'Port 33400 server' },
+    { id: 'clock', title: 'Desk Clock', url: '/apps/clock', size_bytes: 4096, linux_paths: [], notes: '' },
+  ];
+  const state = {
+    status: { active_session_id: 'c1', running: false, device_name: 'Fold8', app_version: '2.0.0-alpha269' },
+    permissions: {},
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+    peers: {
+      local_device_name: 'Fold8',
+      local_handle: 'fold8',
+      peers: [
+        { id: 'p_9a', name: 'Pixel 9a', handle: 'pixel9a', scope: 'full', online: true },
+        { id: 'p_a142', name: 'A142', handle: 'a142', scope: 'safe', online: true },
+      ],
+    },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts) => {
+        const u = String(url || '');
+        const body = opts && typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
+        calls.push({ url: u, method: opts?.method || 'GET', body });
+        if (u === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (u.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'c1', entries: [] }) };
+        if (u === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'c1', title: 'C1', active: true }] }) };
+        if (u === '/ui/apps') return { ok: true, json: async () => ({ ok: true, apps: structuredClone(apps) }) };
+        if (u === '/ui/apps/meta') {
+          const target = apps.find((a) => a.id === body.id);
+          if (target) { target.linux_paths = body.linux_paths || []; target.notes = body.notes || ''; }
+          return { ok: true, json: async () => ({ ok: true, app: target }) };
+        }
+        if (u === '/ui/creations/linux_apps') {
+          return { ok: true, json: async () => ({ ok: true, path: '/root/apps', exists: true, items: [{ name: 'insta360_link', path: '/root/apps/insta360_link', is_dir: true, size: 0 }] }) };
+        }
+        if (u === '/tool' && body?.name === 'script_lib_list') {
+          return { ok: true, json: async () => ({ ok: true, text: JSON.stringify({ count: 1, modules: [{ name: 'robot', bytes: 2048 }] }) }) };
+        }
+        if (u === '/ui/triggers') {
+          return { ok: true, json: async () => ({ ok: true, triggers: [{ id: 't1', name: 'Low Batt', event: 'battery_low', action_type: 'notify', action_payload: 'Charge me', enabled: true, fire_count: 2 }] }) };
+        }
+        if (u === '/ui/creations/transfer') {
+          return { ok: true, json: async () => ({ ok: true, mode: body.mode, kind: body.kind, target: body.peer_id }) };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+  doc.querySelector('[data-drawer-tool="js_scripts"]').click();
+  await tick();
+  await tick();
+
+  // Verify sub-tab counts & HTML apps rendering (including linked Linux badge)
+  assert.equal(doc.getElementById('ctCntApps').textContent, '2');
+  assert.equal(doc.getElementById('ctCntLinux').textContent, '1');
+  assert.equal(doc.getElementById('ctCntJs').textContent, '1');
+  assert.equal(doc.getElementById('ctCntTriggers').textContent, '1');
+  assert.match(doc.getElementById('wsJsScriptsList').textContent, /Insta360 Link/);
+  assert.match(doc.getElementById('wsJsScriptsList').textContent, /~\/apps\/insta360_link/);
+
+  // Transfer bundled HTML app (has linux_paths) -> defaults to handoff mode and posts /ui/creations/transfer
+  doc.querySelector('[data-capp-send="insta360_link"]').click();
+  await tick();
+  assert.ok(doc.getElementById('modalWrap').classList.contains('open'));
+  assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true);
+  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]'), null, 'bundled app with linux_paths uses handoff mode');
+  doc.getElementById('xferNoteInput').value = 'Start server on port 33400';
+  doc.getElementById('btnConfirmXfer').click();
+  await tick();
+  await tick();
+  const xfer1 = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'insta360_link');
+  assert.ok(xfer1, 'transfer API must be invoked');
+  assert.equal(xfer1.body.peer_id, 'p_9a');
+  assert.equal(xfer1.body.mode, 'handoff');
+  assert.equal(xfer1.body.note, 'Start server on port 33400');
+  doc.getElementById('sysDialogOk')?.click();
+  await tick();
+
+  // Standalone HTML app (no linux_paths) -> allows Direct Install mode on Full peer
+  doc.querySelector('[data-capp-send="clock"]').click();
+  await tick();
+  assert.equal(doc.querySelector('input[name="xferMode"][value="install"]').checked, true, 'standalone app defaults to direct install on Full peer');
+  doc.getElementById('btnConfirmXfer').click();
+  await tick();
+  await tick();
+  const xfer2 = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'clock');
+  assert.ok(xfer2 && xfer2.body.mode === 'install');
+  doc.getElementById('sysDialogOk')?.click();
+  await tick();
+
+  // Link Linux path modal saves via /ui/apps/meta
+  doc.querySelector('[data-capp-link="clock"]').click();
+  await tick();
+  doc.getElementById('linkLinuxPathsInput').value = '~/apps/clock_daemon';
+  doc.getElementById('btnSaveLinkModal').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/apps/meta' && c.body?.id === 'clock' && c.body?.linux_paths?.[0] === '~/apps/clock_daemon'));
+
+  // Switch to Linux, JS, and Triggers sub-tabs cleanly
+  doc.querySelector('#creationsSubTabs [data-ctab="linux"]').click();
+  assert.match(doc.getElementById('wsJsScriptsList').textContent, /insta360_link/);
+  doc.querySelector('#creationsSubTabs [data-ctab="js"]').click();
+  assert.match(doc.getElementById('wsJsScriptsList').textContent, /robot\.js/);
+  doc.querySelector('#creationsSubTabs [data-ctab="triggers"]').click();
+  assert.match(doc.getElementById('wsJsScriptsList').textContent, /Low Batt/);
+});

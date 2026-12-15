@@ -29,6 +29,8 @@ import com.google.zxing.qrcode.QRCodeWriter
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -301,6 +303,8 @@ class DebugBridgeServer(
                 }
             } else if (method == "GET" && path == "/ui/linux/fs/download") {
                 handleLinuxFsDownload(query)
+            } else if (method == "GET" && path == "/ui/creations/export") {
+                handleCreationExport(query)
             } else if (path.startsWith("/proxy/")) {
                 handleVmPortProxy(method, path, query, contentTypeHeader, input, contentLength)
             } else if (path.startsWith("/peer/") && path != "/peer/chat_state" && path != "/peer/device_settings" && path != "/peer/invoke" && path != "/peer/invoke/status") {
@@ -1826,6 +1830,76 @@ class DebugBridgeServer(
                     200 to listWebAppsJson().toString()
                 }
 
+                method == "POST" && path == "/ui/apps/meta" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val safeId = sanitizeAppId(req.optString("id", ""))
+                    val f = File(webAppsDir(), "$safeId.html")
+                    if (!f.exists()) {
+                        404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
+                    } else {
+                        val meta = readWebAppMeta(safeId, f)
+                        if (req.has("title")) {
+                            val t = req.optString("title", "").trim()
+                            if (t.isNotEmpty()) meta.put("title", t)
+                        }
+                        if (req.has("linux_paths")) {
+                            meta.put("linux_paths", sanitizeLinuxPaths(req.optJSONArray("linux_paths")))
+                        }
+                        if (req.has("notes")) {
+                            meta.put("notes", req.optString("notes", "").trim().take(2000))
+                        }
+                        meta.put("updated_at_ms", System.currentTimeMillis())
+                        File(webAppsDir(), "$safeId.meta.json").writeText(meta.toString(), StandardCharsets.UTF_8)
+                        200 to JSONObject().put("ok", true).put("app", meta).toString()
+                    }
+                }
+
+                method == "DELETE" && path == "/ui/js_lib" -> {
+                    val name = (query["name"] ?: "").trim().removeSuffix(".js")
+                    if (!name.matches(Regex("^[A-Za-z0-9_.-]{1,48}$")) || name.contains("..")) {
+                        400 to JSONObject().put("ok", false).put("error", "Invalid module name").toString()
+                    } else {
+                        val f = File(File(app.filesDir, "js_lib"), "$name.js")
+                        val ok = f.exists() && f.delete()
+                        200 to JSONObject().put("ok", ok).put("name", name).toString()
+                    }
+                }
+
+                method == "GET" && path == "/ui/creations/linux_apps" -> {
+                    val (code, resBody) = app.termuxBootstrap.avfTermRequest("GET", "/fs/list?path=%7E%2Fapps", null)
+                    if (code != 200) {
+                        200 to JSONObject().put("ok", true).put("path", "~/apps").put("exists", false).put("items", JSONArray()).toString()
+                    } else {
+                        val parsed = runCatching { JSONObject(resBody) }.getOrNull()
+                        val entries = parsed?.optJSONArray("entries") ?: JSONArray()
+                        val basePath = parsed?.optString("path", "~/apps") ?: "~/apps"
+                        val items = JSONArray()
+                        for (i in 0 until entries.length()) {
+                            val e = entries.optJSONObject(i) ?: continue
+                            val nm = e.optString("name", "")
+                            if (nm.isBlank() || nm.startsWith(".")) continue
+                            items.put(
+                                JSONObject().apply {
+                                    put("name", nm)
+                                    put("path", e.optString("path", "${basePath.trimEnd('/')}/$nm"))
+                                    put("is_dir", e.optBoolean("is_dir", false))
+                                    put("size", e.optLong("size", 0L))
+                                    put("mtime", e.optLong("mtime", 0L))
+                                }
+                            )
+                        }
+                        200 to JSONObject().put("ok", true).put("path", basePath).put("exists", true).put("items", items).toString()
+                    }
+                }
+
+                method == "POST" && path == "/ui/creations/transfer" -> {
+                    if (peerId.isNotEmpty()) {
+                        403 to JSONObject().put("ok", false).put("error", "peer_transfer_local_only").toString()
+                    } else {
+                        handleCreationTransfer(body)
+                    }
+                }
+
                 method == "POST" && path == "/ui/apps/show" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val safeId = sanitizeAppId(req.optString("id", ""))
@@ -3319,13 +3393,26 @@ class DebugBridgeServer(
                     }
                     val dir = webAppsDir()
                     val htmlFile = File(dir, "$safeId.html")
+                    val prevMeta = if (htmlFile.exists()) readWebAppMeta(safeId, htmlFile) else JSONObject()
                     val now = System.currentTimeMillis()
                     htmlFile.writeText(html, StandardCharsets.UTF_8)
+                    val linuxPathsArr = if (args.has("linux_paths")) {
+                        sanitizeLinuxPaths(args.optJSONArray("linux_paths"))
+                    } else {
+                        sanitizeLinuxPaths(prevMeta.optJSONArray("linux_paths"))
+                    }
+                    val notesVal = if (args.has("notes")) {
+                        args.optString("notes", "").trim().take(2000)
+                    } else {
+                        prevMeta.optString("notes", "").trim().take(2000)
+                    }
                     val metaObj = JSONObject().apply {
                         put("id", safeId)
                         put("title", title)
                         put("updated_at_ms", now)
                         put("size_bytes", htmlFile.length())
+                        if (linuxPathsArr.length() > 0) put("linux_paths", linuxPathsArr)
+                        if (notesVal.isNotEmpty()) put("notes", notesVal)
                     }
                     File(dir, "$safeId.meta.json").writeText(metaObj.toString(), StandardCharsets.UTF_8)
                     val show = args.optBoolean("show", true)
@@ -3432,6 +3519,8 @@ class DebugBridgeServer(
                 if (!has("id")) put("id", safeId)
                 if (!has("title")) put("title", safeId)
                 if (!has("updated_at_ms")) put("updated_at_ms", htmlFile.lastModified())
+                if (!has("linux_paths")) put("linux_paths", JSONArray())
+                if (!has("notes")) put("notes", "")
                 put("size_bytes", htmlFile.length())
                 put("url", "/apps/$safeId")
             }
@@ -3568,6 +3657,542 @@ class DebugBridgeServer(
             put("memories_count", app.memoryStore.items.value.size)
             put("device_name", getDeviceName())
         }
+    }
+
+    private data class ExportPayload(
+        val filename: String,
+        val mime: String,
+        val bytes: ByteArray,
+        val isBundle: Boolean = false,
+        val summary: String = "",
+    )
+
+    private fun sanitizeLinuxPaths(arr: JSONArray?): JSONArray {
+        val out = JSONArray()
+        if (arr == null) return out
+        val seen = HashSet<String>()
+        for (i in 0 until minOf(arr.length(), 12)) {
+            val raw = arr.optString(i, "").trim()
+            if (raw.isEmpty() || raw.length > 260 || raw.contains("..") || raw.contains('\n') || raw.contains('\r')) continue
+            if (seen.add(raw)) out.put(raw)
+        }
+        return out
+    }
+
+    private fun writeZipText(zos: ZipOutputStream, entryName: String, text: String) {
+        zos.putNextEntry(ZipEntry(entryName))
+        zos.write(text.toByteArray(StandardCharsets.UTF_8))
+        zos.closeEntry()
+    }
+
+    private fun writeZipBytes(zos: ZipOutputStream, entryName: String, bytes: ByteArray) {
+        zos.putNextEntry(ZipEntry(entryName))
+        zos.write(bytes)
+        zos.closeEntry()
+    }
+
+    private fun collectLinuxPathIntoZip(
+        zos: ZipOutputStream,
+        rawPath: String,
+        zipRoot: String,
+        limits: IntArray, // [filesRemaining, bytesRemaining]
+        depth: Int = 0,
+    ): Int {
+        if (depth > 6 || limits[0] <= 0 || limits[1] <= 0) return 0
+        val skipDirs = setOf(".git", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", ".gradle", "target", ".cache")
+        val enc = java.net.URLEncoder.encode(rawPath, "UTF-8")
+        // First try reading as a file
+        val (rCode, rBody) = app.termuxBootstrap.avfTermRequest("GET", "/fs/read?binary=1&path=$enc", null)
+        if (rCode == 200) {
+            val j = runCatching { JSONObject(rBody) }.getOrNull()
+            val b64 = j?.optString("data_b64", "").orEmpty()
+            if (j != null && j.optBoolean("ok", true) && b64.isNotEmpty()) {
+                val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return 0
+                if (bytes.size > 4 * 1024 * 1024 || bytes.size > limits[1]) return 0
+                val baseName = rawPath.trimEnd('/').substringAfterLast('/').ifBlank { "file" }
+                val entryName = if (zipRoot.isBlank()) baseName else "${zipRoot.trimEnd('/')}/$baseName"
+                writeZipBytes(zos, entryName, bytes)
+                limits[0] -= 1
+                limits[1] -= bytes.size
+                return 1
+            }
+        }
+        // Otherwise treat as directory
+        val (lCode, lBody) = app.termuxBootstrap.avfTermRequest("GET", "/fs/list?path=$enc", null)
+        if (lCode != 200) return 0
+        val parsed = runCatching { JSONObject(lBody) }.getOrNull() ?: return 0
+        val entries = parsed.optJSONArray("entries") ?: return 0
+        val resolvedDir = parsed.optString("path", rawPath).trimEnd('/')
+        val dirBase = resolvedDir.substringAfterLast('/').ifBlank { "dir" }
+        val nextPrefix = if (zipRoot.isBlank()) dirBase else "${zipRoot.trimEnd('/')}/$dirBase"
+        var added = 0
+        for (i in 0 until entries.length()) {
+            if (limits[0] <= 0 || limits[1] <= 0) break
+            val e = entries.optJSONObject(i) ?: continue
+            val nm = e.optString("name", "")
+            if (nm.isBlank() || nm == "." || nm == "..") continue
+            val isDir = e.optBoolean("is_dir", false)
+            val childPath = e.optString("path", "$resolvedDir/$nm")
+            if (isDir) {
+                if (nm in skipDirs) continue
+                added += collectLinuxPathIntoZip(zos, childPath, nextPrefix, limits, depth + 1)
+            } else {
+                val sz = e.optLong("size", 0L)
+                if (sz > 4 * 1024 * 1024L || sz > limits[1]) continue
+                val cEnc = java.net.URLEncoder.encode(childPath, "UTF-8")
+                val (fc, fb) = app.termuxBootstrap.avfTermRequest("GET", "/fs/read?binary=1&path=$cEnc", null)
+                if (fc != 200) continue
+                val fj = runCatching { JSONObject(fb) }.getOrNull() ?: continue
+                val b64 = fj.optString("data_b64", "")
+                val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                if (bytes.size > limits[1]) continue
+                writeZipBytes(zos, "$nextPrefix/$nm", bytes)
+                limits[0] -= 1
+                limits[1] -= bytes.size
+                added++
+            }
+        }
+        return added
+    }
+
+    private fun buildLocalCreationExport(
+        kind: String,
+        id: String,
+        name: String,
+        path: String,
+        forceBundle: Boolean,
+        includeLinux: Boolean = true,
+    ): Result<ExportPayload> = runCatching {
+        val devHandle = app.peerMeshController.getLocalHandle()
+        val devName = app.peerMeshController.getLocalDisplayName()
+        when (kind.lowercase()) {
+            "app" -> {
+                val safeId = sanitizeAppId(id)
+                val f = File(webAppsDir(), "$safeId.html")
+                if (!f.exists() || !f.isFile) throw IllegalArgumentException("HTML app not found: $safeId")
+                val meta = readWebAppMeta(safeId, f)
+                val htmlBytes = f.readBytes()
+                val linuxPaths = if (includeLinux) sanitizeLinuxPaths(meta.optJSONArray("linux_paths")) else JSONArray()
+                val notes = meta.optString("notes", "").trim()
+                if (!forceBundle && linuxPaths.length() == 0) {
+                    ExportPayload(
+                        filename = "$safeId.html",
+                        mime = "text/html; charset=utf-8",
+                        bytes = htmlBytes,
+                        isBundle = false,
+                        summary = "HTML App '${meta.optString("title", safeId)}' ($safeId.html)",
+                    )
+                } else {
+                    val baos = ByteArrayOutputStream()
+                    val limits = intArrayOf(150, 15 * 1024 * 1024)
+                    var linuxCount = 0
+                    ZipOutputStream(baos).use { zos ->
+                        writeZipBytes(zos, "app/$safeId.html", htmlBytes)
+                        for (i in 0 until linuxPaths.length()) {
+                            val lp = linuxPaths.optString(i, "")
+                            if (lp.isNotEmpty()) {
+                                linuxCount += collectLinuxPathIntoZip(zos, lp, "linux", limits)
+                            }
+                        }
+                        val manifest = JSONObject().apply {
+                            put("format", "methings-creation-bundle/v1")
+                            put("kind", "app")
+                            put("id", safeId)
+                            put("title", meta.optString("title", safeId))
+                            put("html_entry", "app/$safeId.html")
+                            put("linux_paths", linuxPaths)
+                            put("linux_files_included", linuxCount)
+                            put("notes", notes)
+                            put("source_device", devName)
+                            put("source_handle", devHandle)
+                            put("exported_at_ms", System.currentTimeMillis())
+                        }
+                        writeZipText(zos, "manifest.json", manifest.toString(2))
+                        val readme = buildString {
+                            append("# ${meta.optString("title", safeId)} ($safeId)\n\n")
+                            append("Exported from $devName (@$devHandle).\n\n")
+                            append("- HTML App: `app/$safeId.html`\n")
+                            if (linuxPaths.length() > 0) {
+                                append("- Companion Linux paths ($linuxCount files included under `linux/`):\n")
+                                for (i in 0 until linuxPaths.length()) append("  - `${linuxPaths.optString(i)}`\n")
+                            }
+                            if (notes.isNotEmpty()) append("\n## Notes / Setup\n$notes\n")
+                        }
+                        writeZipText(zos, "README.md", readme)
+                    }
+                    ExportPayload(
+                        filename = "$safeId-bundle.zip",
+                        mime = "application/zip",
+                        bytes = baos.toByteArray(),
+                        isBundle = true,
+                        summary = "HTML App bundle '${meta.optString("title", safeId)}' ($safeId.html + $linuxCount Linux files)",
+                    )
+                }
+            }
+
+            "js" -> {
+                val safeName = name.trim().removeSuffix(".js")
+                if (!safeName.matches(Regex("^[A-Za-z0-9_.-]{1,48}$")) || safeName.contains("..")) {
+                    throw IllegalArgumentException("Invalid JS module name: $safeName")
+                }
+                val f = File(File(app.filesDir, "js_lib"), "$safeName.js")
+                if (!f.exists() || !f.isFile) throw IllegalArgumentException("JS module not found: $safeName")
+                ExportPayload(
+                    filename = "$safeName.js",
+                    mime = "application/javascript; charset=utf-8",
+                    bytes = f.readBytes(),
+                    isBundle = false,
+                    summary = "QuickJS module '$safeName.js'",
+                )
+            }
+
+            "trigger" -> {
+                val listObj = app.triggerEngine.listJson()
+                val arr = listObj.optJSONArray("triggers") ?: JSONArray()
+                var found: JSONObject? = null
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optString("id") == id) {
+                        found = o
+                        break
+                    }
+                }
+                val rule = found ?: throw IllegalArgumentException("Trigger not found: $id")
+                val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { "trigger" }
+                ExportPayload(
+                    filename = "$safeId.trigger.json",
+                    mime = "application/json; charset=utf-8",
+                    bytes = rule.toString(2).toByteArray(StandardCharsets.UTF_8),
+                    isBundle = false,
+                    summary = "Event Trigger '${rule.optString("name", safeId)}' (${rule.optString("event")})",
+                )
+            }
+
+            "linux" -> {
+                val cleanPath = path.trim()
+                if (cleanPath.isEmpty() || cleanPath.contains("..")) throw IllegalArgumentException("Invalid Linux path")
+                val enc = java.net.URLEncoder.encode(cleanPath, "UTF-8")
+                val baseName = cleanPath.trimEnd('/').substringAfterLast('/').ifBlank { "project" }
+                // Try direct file first unless forceBundle
+                if (!forceBundle) {
+                    val (rCode, rBody) = app.termuxBootstrap.avfTermRequest("GET", "/fs/read?binary=1&path=$enc", null)
+                    if (rCode == 200) {
+                        val j = runCatching { JSONObject(rBody) }.getOrNull()
+                        val b64 = j?.optString("data_b64", "").orEmpty()
+                        if (j != null && j.optBoolean("ok", true) && b64.isNotEmpty()) {
+                            val bytes = Base64.decode(b64, Base64.DEFAULT)
+                            val mime = j.optString("mime", guessMimeType(baseName))
+                            return@runCatching ExportPayload(
+                                filename = baseName,
+                                mime = mime,
+                                bytes = bytes,
+                                isBundle = false,
+                                summary = "Linux file '$cleanPath'",
+                            )
+                        }
+                    }
+                }
+                val baos = ByteArrayOutputStream()
+                val limits = intArrayOf(150, 15 * 1024 * 1024)
+                var added = 0
+                ZipOutputStream(baos).use { zos ->
+                    added = collectLinuxPathIntoZip(zos, cleanPath, "linux", limits)
+                    if (added == 0) throw IllegalArgumentException("Linux path not found or empty: $cleanPath")
+                    val manifest = JSONObject().apply {
+                        put("format", "methings-creation-bundle/v1")
+                        put("kind", "linux")
+                        put("name", baseName)
+                        put("linux_path", cleanPath)
+                        put("linux_files_included", added)
+                        put("source_device", devName)
+                        put("source_handle", devHandle)
+                        put("exported_at_ms", System.currentTimeMillis())
+                    }
+                    writeZipText(zos, "manifest.json", manifest.toString(2))
+                }
+                val safeBase = baseName.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { "project" }
+                ExportPayload(
+                    filename = "$safeBase.zip",
+                    mime = "application/zip",
+                    bytes = baos.toByteArray(),
+                    isBundle = true,
+                    summary = "Linux project '$cleanPath' ($added files)",
+                )
+            }
+
+            else -> throw IllegalArgumentException("Unsupported creation kind: $kind")
+        }
+    }
+
+    private fun handleCreationExport(query: Map<String, String>): HttpResp {
+        val kind = query["kind"]?.trim().orEmpty()
+        val id = query["id"]?.trim().orEmpty()
+        val name = query["name"]?.trim().orEmpty()
+        val path = query["path"]?.trim().orEmpty()
+        val bundle = query["bundle"] == "1" || query["bundle"] == "true"
+        val res = buildLocalCreationExport(kind, id, name, path, forceBundle = bundle)
+        return res.fold(
+            onSuccess = { p ->
+                val safeFn = p.filename.replace("\"", "_")
+                HttpResp(
+                    status = 200,
+                    contentType = p.mime,
+                    body = p.bytes,
+                    extraHeaders = mapOf(
+                        "Content-Disposition" to "attachment; filename=\"$safeFn\"",
+                        "Cache-Control" to "no-store",
+                    ),
+                )
+            },
+            onFailure = { e ->
+                jsonResp(400, JSONObject().put("ok", false).put("error", e.message ?: "export_failed").toString())
+            },
+        )
+    }
+
+    private fun handleCreationTransfer(body: String): Pair<Int, String> {
+        val req = runCatching { JSONObject(body) }.getOrNull()
+            ?: return 400 to JSONObject().put("ok", false).put("error", "invalid_json").toString()
+        val targetPeerId = req.optString("peer_id", "").trim()
+        val sourcePeerId = req.optString("source_peer_id", "").trim()
+        val kind = req.optString("kind", "").trim().lowercase()
+        val id = req.optString("id", "").trim()
+        val name = req.optString("name", "").trim()
+        val path = req.optString("path", "").trim()
+        val mode = req.optString("mode", "handoff").trim().lowercase()
+        val includeLinux = req.optBoolean("include_linux", true)
+        val note = req.optString("note", "").trim().take(1000)
+        if (targetPeerId.isEmpty() || kind.isEmpty()) {
+            return 400 to JSONObject().put("ok", false).put("error", "missing peer_id or kind").toString()
+        }
+        val toLocal = targetPeerId == "__local__"
+        if (toLocal && sourcePeerId.isEmpty()) {
+            return 400 to JSONObject().put("ok", false).put("error", "cannot_transfer_local_to_local").toString()
+        }
+
+        // Helper to invoke a tool or JSON endpoint on the target (either local or remote peer)
+        fun callTargetJson(method: String, epPath: String, payloadObj: JSONObject): Result<JSONObject> = runCatching {
+            if (toLocal) {
+                val (code, respStr) = when {
+                    method == "POST" && epPath == "/tool" -> {
+                        val tName = payloadObj.optString("name", "")
+                        val tArgs = payloadObj.optJSONObject("arguments") ?: JSONObject()
+                        val tr = runBlocking { app.toolRegistry.execute(ToolCall("xfer_${System.currentTimeMillis()}", tName, tArgs)) }
+                        (if (tr.isError) 400 else 200) to tr.text
+                    }
+                    method == "POST" && epPath == "/ui/triggers" -> {
+                        val r = app.triggerEngine.addRule(payloadObj)
+                        (if (r.optBoolean("ok")) 200 else 400) to r.toString()
+                    }
+                    else -> 400 to JSONObject().put("ok", false).put("error", "unsupported_local_target").toString()
+                }
+                val parsed = runCatching { JSONObject(respStr) }.getOrNull() ?: JSONObject().put("ok", code in 200..299).put("raw", respStr)
+                if (code !in 200..299 || !parsed.optBoolean("ok", true)) {
+                    throw IllegalStateException(parsed.optString("error", "Target error HTTP $code"))
+                }
+                parsed
+            } else {
+                val res = app.peerMeshController.proxyHttpToPeer(
+                    idOrName = targetPeerId,
+                    method = method,
+                    path = epPath,
+                    bodyBytes = payloadObj.toString().toByteArray(StandardCharsets.UTF_8),
+                    contentType = "application/json",
+                    timeoutSec = 30,
+                ).getOrThrow()
+                val parsed = runCatching { JSONObject(res.bodyText) }.getOrNull() ?: JSONObject().put("ok", res.status in 200..299)
+                if (res.status !in 200..299 || !parsed.optBoolean("ok", true)) {
+                    throw IllegalStateException(parsed.optString("error", "Peer HTTP ${res.status}"))
+                }
+                parsed
+            }
+        }
+
+        // Fetch raw export bytes & metadata from either local device or source_peer_id
+        val exportResult: Result<ExportPayload> = if (sourcePeerId.isEmpty()) {
+            buildLocalCreationExport(kind, id, name, path, forceBundle = (mode == "handoff" && kind == "linux"), includeLinux = includeLinux)
+        } else {
+            runCatching {
+                val qParts = mutableListOf("kind=${java.net.URLEncoder.encode(kind, "UTF-8")}")
+                if (id.isNotEmpty()) qParts.add("id=${java.net.URLEncoder.encode(id, "UTF-8")}")
+                if (name.isNotEmpty()) qParts.add("name=${java.net.URLEncoder.encode(name, "UTF-8")}")
+                if (path.isNotEmpty()) qParts.add("path=${java.net.URLEncoder.encode(path, "UTF-8")}")
+                if (mode == "handoff" && kind == "linux") qParts.add("bundle=1")
+                val res = app.peerMeshController.proxyHttpToPeer(
+                    idOrName = sourcePeerId,
+                    method = "GET",
+                    path = "/ui/creations/export",
+                    query = qParts.joinToString("&"),
+                    timeoutSec = 45,
+                ).getOrThrow()
+                if (res.status !in 200..299) {
+                    throw IllegalStateException("Source export failed (HTTP ${res.status}): ${res.bodyText.take(200)}")
+                }
+                fun peerHeader(hName: String): String {
+                    val keys = res.headers.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k.equals(hName, ignoreCase = true)) return res.headers.optString(k, "")
+                    }
+                    return ""
+                }
+                val cd = peerHeader("Content-Disposition")
+                val fnMatch = Regex("filename=\"?([^\";]+)\"?").find(cd)?.groupValues?.getOrNull(1)
+                val fallbackFn = when (kind) {
+                    "app" -> "${sanitizeAppId(id)}.html"
+                    "js" -> "${name.removeSuffix(".js")}.js"
+                    "trigger" -> "${id.ifBlank { "trigger" }}.trigger.json"
+                    else -> path.trimEnd('/').substringAfterLast('/').ifBlank { "bundle.zip" }
+                }
+                val fn = fnMatch?.ifBlank { fallbackFn } ?: fallbackFn
+                val ct = peerHeader("Content-Type").ifBlank { guessMimeType(fn) }
+                ExportPayload(
+                    filename = fn,
+                    mime = ct,
+                    bytes = res.bodyBytes,
+                    isBundle = fn.endsWith(".zip", ignoreCase = true),
+                    summary = "$kind '$fn'",
+                )
+            }
+        }
+
+        val payload = exportResult.getOrElse { e ->
+            return 400 to JSONObject().put("ok", false).put("error", e.message ?: "export_failed").toString()
+        }
+
+        val sourceLabel = if (sourcePeerId.isEmpty()) {
+            "@${app.peerMeshController.getLocalHandle()}"
+        } else {
+            val sp = app.peerMeshController.resolvePeer(sourcePeerId).getOrNull()
+            "@${sp?.effectiveHandle ?: sourcePeerId}"
+        }
+
+        // Direct install mode (for standalone HTML app, QuickJS module, or Trigger)
+        if (mode == "install" && kind in setOf("app", "js", "trigger") && !payload.isBundle) {
+            val installRes = when (kind) {
+                "app" -> {
+                    val safeId = sanitizeAppId(id)
+                    val meta = if (sourcePeerId.isEmpty()) {
+                        readWebAppMeta(safeId, File(webAppsDir(), "$safeId.html"))
+                    } else {
+                        JSONObject().put("id", safeId).put("title", req.optString("title", safeId))
+                    }
+                    val tArgs = JSONObject().apply {
+                        put("id", safeId)
+                        put("title", meta.optString("title", safeId))
+                        put("html", String(payload.bytes, StandardCharsets.UTF_8))
+                        put("show", false)
+                        val lp = meta.optJSONArray("linux_paths")
+                        if (lp != null && lp.length() > 0) put("linux_paths", lp)
+                        val nt = meta.optString("notes", "")
+                        if (nt.isNotEmpty()) put("notes", nt)
+                    }
+                    callTargetJson("POST", "/tool", JSONObject().put("name", "ui_app_create").put("arguments", tArgs))
+                }
+                "js" -> {
+                    val safeName = name.trim().removeSuffix(".js")
+                    val tArgs = JSONObject().put("name", safeName).put("code", String(payload.bytes, StandardCharsets.UTF_8))
+                    callTargetJson("POST", "/tool", JSONObject().put("name", "script_lib_save").put("arguments", tArgs))
+                }
+                "trigger" -> {
+                    val rule = JSONObject(String(payload.bytes, StandardCharsets.UTF_8))
+                    rule.remove("id")
+                    rule.put("enabled", false) // Safe default on import
+                    callTargetJson("POST", "/ui/triggers", rule)
+                }
+                else -> Result.failure(IllegalArgumentException("unsupported"))
+            }
+            return installRes.fold(
+                onSuccess = { r ->
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("mode", "install")
+                        .put("kind", kind)
+                        .put("filename", payload.filename)
+                        .put("target", if (toLocal) "local" else targetPeerId)
+                        .put("result", r)
+                        .toString()
+                },
+                onFailure = { e ->
+                    400 to JSONObject().put("ok", false).put("error", e.message ?: "install_failed").toString()
+                },
+            )
+        }
+
+        // Handoff mode (or bundled app with Linux scripts / Linux project): upload file + trigger target agent
+        val uploadRes = runCatching {
+            val tmpDir = File(app.cacheDir, "creation_transfers").apply { mkdirs() }
+            val tmpFile = File(tmpDir, "${System.currentTimeMillis()}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}")
+            tmpFile.writeBytes(payload.bytes)
+            try {
+                if (toLocal) {
+                    val sharedDir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                    val storedName = "${java.util.UUID.randomUUID().toString().take(8)}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
+                    val destFile = File(sharedDir, storedName)
+                    destFile.writeBytes(payload.bytes)
+                    val urlPath = "/files/$storedName"
+                    app.toolRegistry.setLatestAttachmentFile(destFile, payload.filename, payload.mime, urlPath, "file")
+                    app.agentRunner.appendPeerReceivedFile(
+                        senderTag = sourceLabel,
+                        file = destFile,
+                        filename = payload.filename,
+                        mime = payload.mime,
+                        urlPath = urlPath,
+                        kind = "file",
+                    )
+                    JSONObject().put("ok", true).put("url", urlPath).put("filename", payload.filename)
+                } else {
+                    app.peerMeshController.sendFileToPeer(targetPeerId, tmpFile, payload.filename, payload.mime).getOrThrow()
+                }
+            } finally {
+                tmpFile.delete()
+            }
+        }.getOrElse { e ->
+            return 400 to JSONObject().put("ok", false).put("error", "Upload failed: ${e.message}").toString()
+        }
+
+        val uploadedUrl = uploadRes.optString("url", "")
+        val handoffPrompt = buildString {
+            append("[Creation Handoff from $sourceLabel]\n")
+            append("Transferred `${payload.filename}` (${payload.summary})")
+            if (uploadedUrl.isNotEmpty()) append(" — attached at `$uploadedUrl` (call `attachment_get` or read the uploaded file).")
+            append("\n")
+            when {
+                payload.isBundle -> append("Please unpack this bundle (`manifest.json` describes its contents), place any `linux/` files under `~/apps/`, register the HTML app via `ui_app_create` if `app/*.html` is included, and adapt dependencies/setup so it works on this device.")
+                kind == "app" -> append("Please inspect this HTML app and register it on this device via `ui_app_create` (adapting any device-specific endpoints or hardware settings if needed).")
+                kind == "js" -> append("Please inspect this QuickJS module and save it on this device via `script_lib_save`.")
+                kind == "trigger" -> append("Please review this Event Trigger JSON and register it via `trigger_add` if appropriate.")
+                else -> append("Please place this file under `~/apps/` and prepare it to run on this device.")
+            }
+            if (note.isNotEmpty()) append("\nUser note: $note")
+        }
+
+        val chatDispatched = runCatching {
+            if (toLocal) {
+                app.agentRunner.sendUserMessage(prompt = handoffPrompt, sender = sourceLabel) == null
+            } else {
+                val chatBody = JSONObject().put("prompt", handoffPrompt).put("sender", sourceLabel).toString()
+                val res = app.peerMeshController.proxyHttpToPeer(
+                    idOrName = targetPeerId,
+                    method = "POST",
+                    path = "/chat",
+                    bodyBytes = chatBody.toByteArray(StandardCharsets.UTF_8),
+                    contentType = "application/json",
+                    timeoutSec = 20,
+                ).getOrThrow()
+                res.status in 200..299
+            }
+        }.getOrDefault(false)
+
+        return 200 to JSONObject()
+            .put("ok", true)
+            .put("mode", "handoff")
+            .put("kind", kind)
+            .put("filename", payload.filename)
+            .put("url", uploadedUrl)
+            .put("target", if (toLocal) "local" else targetPeerId)
+            .put("chat_dispatched", chatDispatched)
+            .toString()
     }
 
     private fun handleLinuxFsDownload(query: Map<String, String>): HttpResp {

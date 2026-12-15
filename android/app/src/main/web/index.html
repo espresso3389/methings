@@ -2265,6 +2265,123 @@
       cursor: pointer;
     }
     .ws-file-item:hover { border-color: var(--cyan); background: var(--surface); }
+    .creations-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .creations-tabs {
+      display: inline-flex;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      flex: 1;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .creations-tab {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .creations-tab.active {
+      background: var(--bg-card);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    .creations-tab .ct-cnt {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      opacity: 0.75;
+    }
+    .creation-card {
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .creation-card-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+    }
+    .creation-card-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .creation-card-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .creation-card-meta {
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .creation-card-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .creation-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+    .creation-card-actions .btn {
+      padding: 4px 9px;
+      font-size: 11.5px;
+    }
+    .xfer-peer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .xfer-peer-opt {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-raised);
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      color: var(--ink);
+    }
+    .xfer-peer-opt:hover { border-color: var(--cyan); }
+    .xfer-peer-opt.selected {
+      border-color: var(--cyan);
+      background: rgba(6, 182, 212, 0.12);
+    }
 
     .slam-canvas-wrap {
       display: flex;
@@ -4698,9 +4815,9 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
               <span class="dtp-lbl" data-i18n="drawer_tool_web">Web</span>
             </button>
-            <button type="button" class="dtp-tile" data-drawer-tool="js_scripts" data-scope-req="full" data-i18n-title="drawer_tool_js" title="JS">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-              <span class="dtp-lbl" data-i18n="drawer_tool_js">JS</span>
+            <button type="button" class="dtp-tile" data-drawer-tool="js_scripts" data-scope-req="full" data-i18n-title="drawer_tool_js" title="Apps">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+              <span class="dtp-lbl" data-i18n="drawer_tool_js">Apps</span>
             </button>
           </div>
           <div class="dtp-sec" data-i18n="tools_sec_device">Device Pages</div>
@@ -4778,11 +4895,16 @@
           <div class="ws-scroll" id="wsLinuxFilesList"></div>
         </div>
 
-        <!-- Tab: JS Scripts -->
+        <!-- Tab: Apps & Scripts Hub (HTML Apps, ~/apps Linux projects, QuickJS, Triggers) -->
         <div class="ws-body" id="wsBodyJsScripts">
-          <div class="card-header">
-            <span class="muted" style="font-size:12px">QuickJS Scripts (js_lib)</span>
-            <button class="btn outline" style="padding:4px 10px;font-size:11.5px" id="btnRefreshJsScripts">↻ Refresh</button>
+          <div class="creations-bar">
+            <div class="creations-tabs" id="creationsSubTabs" role="tablist">
+              <button type="button" class="creations-tab active" data-ctab="apps"><span data-i18n="creations_tab_apps">HTML</span><span class="ct-cnt" id="ctCntApps">0</span></button>
+              <button type="button" class="creations-tab" data-ctab="linux"><span data-i18n="creations_tab_linux">Linux</span><span class="ct-cnt" id="ctCntLinux">0</span></button>
+              <button type="button" class="creations-tab" data-ctab="js"><span data-i18n="creations_tab_js">JS</span><span class="ct-cnt" id="ctCntJs">0</span></button>
+              <button type="button" class="creations-tab" data-ctab="triggers"><span data-i18n="creations_tab_triggers">Triggers</span><span class="ct-cnt" id="ctCntTriggers">0</span></button>
+            </div>
+            <button class="btn outline" style="padding:4px 9px;font-size:11.5px;flex-shrink:0" id="btnRefreshJsScripts">↻</button>
           </div>
           <div class="ws-scroll" id="wsJsScriptsList"></div>
         </div>
@@ -4980,7 +5102,7 @@
 <div class="tools-menu" id="toolsMenuPopup" role="menu">
   <button type="button" class="tools-menu-item" data-open-tool="terminal"><span class="tm-ico">&gt;_</span><span>Terminal</span><span class="tm-sub">Linux PTY</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="linux_files"><span class="tm-ico">📁</span><span>Linux Files</span><span class="tm-sub">Browse &amp; Edit</span></button>
-  <button type="button" class="tools-menu-item" data-open-tool="js_scripts"><span class="tm-ico">📜</span><span>JS Scripts</span><span class="tm-sub">QuickJS</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="js_scripts"><span class="tm-ico">🧩</span><span>Apps &amp; Scripts</span><span class="tm-sub">HTML · Linux · JS</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="port_launcher"><span class="tm-ico">🌐</span><span>Web Port Preview</span><span class="tm-sub">Localhost</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="camera"><span class="tm-ico">📷</span><span>Camera</span><span class="tm-sub">Back / Front</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="screen"><span class="tm-ico">📱</span><span>Android Screen</span><span class="tm-sub">Remote Tap</span></button>

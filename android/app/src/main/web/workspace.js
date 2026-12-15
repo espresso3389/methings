@@ -11,7 +11,7 @@
   const TOOL_DEFS = {
     terminal:      { id: 'terminal',      title: '>_ Terminal',        bodyId: 'wsBodyTerm' },
     linux_files:   { id: 'linux_files',   title: '📁 Linux Files',     bodyId: 'wsBodyLinuxFiles' },
-    js_scripts:    { id: 'js_scripts',    title: '📜 JS Scripts',      bodyId: 'wsBodyJsScripts' },
+    js_scripts:    { id: 'js_scripts',    title: '🧩 Apps & Scripts',  bodyId: 'wsBodyJsScripts', labelKey: 'creations_tab_title', icon: '🧩' },
     port_launcher: { id: 'port_launcher', title: '🌐 Web Preview',     bodyId: 'wsBodyPortLauncher' },
     camera:        { id: 'camera',        title: '📷 Camera',          bodyId: 'wsBodyCamera' },
     screen:        { id: 'screen',        title: '📱 Screen',          bodyId: 'wsBodyScreen' },
@@ -672,12 +672,31 @@
           </div>
           <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
             ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
+            <button class="icon-btn ghost" style="width:24px;height:24px" data-lsend="${esc(e.path)}" data-lsend-dir="${e.is_dir ? '1' : '0'}" title="${esc(tr('creations_send_peer'))}">📤</button>
+            <button class="icon-btn ghost" style="width:24px;height:24px" data-ldl="${esc(e.path)}" data-ldl-dir="${e.is_dir ? '1' : '0'}" title="${esc(e.is_dir ? tr('creations_download_zip') : tr('creations_download'))}">⬇</button>
             <button class="icon-btn ghost" style="width:24px;height:24px;color:var(--red)" data-ldel="${esc(e.path)}" title="${esc(tr('delete'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
           </div>
         </div>
       `).join('');
       list.querySelectorAll('[data-lpath]').forEach((el) => {
         el.onclick = async (ev) => {
+          const lsendBtn = ev.target.closest('[data-lsend]');
+          if (lsendBtn) {
+            ev.stopPropagation();
+            const lp = lsendBtn.dataset.lsend;
+            const ln = lp.split('/').filter(Boolean).pop() || lp;
+            openCreationTransferModal({ kind: 'linux', path: lp, title: ln, isDir: lsendBtn.dataset.lsendDir === '1' });
+            return;
+          }
+          const ldlBtn = ev.target.closest('[data-ldl]');
+          if (ldlBtn) {
+            ev.stopPropagation();
+            const lp = ldlBtn.dataset.ldl;
+            const ln = lp.split('/').filter(Boolean).pop() || 'file';
+            const isDir = ldlBtn.dataset.ldlDir === '1';
+            downloadCreation('linux', { path: lp, bundle: isDir ? '1' : '0' }, isDir ? `${ln}.zip` : ln);
+            return;
+          }
           const ldelBtn = ev.target.closest('[data-ldel]');
           if (ldelBtn) {
             ev.stopPropagation();
@@ -730,43 +749,459 @@
     }
   }
 
+  /* Unified Apps & Scripts Hub (HTML Apps, ~/apps Linux Projects, QuickJS, Event Triggers) */
+  let activeCreationsSubTab = 'apps';
+  let creationsCache = { apps: [], linux: [], js: [], triggers: [], linuxPath: '~/apps' };
+
+  async function downloadCreation(kind, params = {}, fallbackName = 'export.bin') {
+    const base = wsApiBase();
+    const qs = new URLSearchParams({ kind, ...params }).toString();
+    const url = `${base}/ui/creations/export?${qs}`;
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try { const j = await resp.json(); if (j?.error) msg = j.error; } catch (_) {}
+        await uiAlert(msg);
+        return;
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers?.get?.('Content-Disposition') || '';
+      const m = cd.match(/filename="?([^";]+)"?/i);
+      const fname = (m && m[1]) || fallbackName;
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(objUrl); } catch (_) {} }, 5000);
+    } catch (e) {
+      await uiAlert(e?.message || tr('request_failed'));
+    }
+  }
+
+  function openLinkLinuxPathsModal(app) {
+    const base = wsApiBase();
+    const paths = Array.isArray(app.linux_paths) ? app.linux_paths : [];
+    const notes = app.notes || '';
+    const box = $('modalBox');
+    if (!box) return;
+    box.innerHTML = `
+      <div class="card-header">
+        <span class="card-title">🔗 ${esc(tr('creations_link_title'))}</span>
+        <button type="button" class="icon-btn ghost" id="btnCloseLinkModal">✕</button>
+      </div>
+      <div class="muted" style="font-size:12px">${esc(app.title || app.id)} (<code>${esc(app.id)}</code>)</div>
+      <label class="field-lbl" style="font-size:11.5px;color:var(--ink-muted)">${esc(tr('creations_link_paths_lbl'))}</label>
+      <textarea class="field" id="linkLinuxPathsInput" rows="3" placeholder="~/apps/${esc(app.id)}&#10;~/my_server.py" style="font-family:var(--font-mono);font-size:12px">${esc(paths.join('\n'))}</textarea>
+      <label class="field-lbl" style="font-size:11.5px;color:var(--ink-muted)">${esc(tr('creations_link_notes_lbl'))}</label>
+      <textarea class="field" id="linkLinuxNotesInput" rows="2" placeholder="python3 ~/apps/${esc(app.id)}/server.py" style="font-size:12px">${esc(notes)}</textarea>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button type="button" class="btn outline" id="btnCancelLinkModal">${esc(tr('cancel'))}</button>
+        <button type="button" class="btn cyan" id="btnSaveLinkModal">${esc(tr('save'))}</button>
+      </div>
+    `;
+    $('modalWrap').classList.add('open');
+    const closeM = () => $('modalWrap').classList.remove('open');
+    $('btnCloseLinkModal').onclick = closeM;
+    $('btnCancelLinkModal').onclick = closeM;
+    $('btnSaveLinkModal').onclick = async () => {
+      const rawLines = ($('linkLinuxPathsInput')?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const newNotes = ($('linkLinuxNotesInput')?.value || '').trim();
+      const btn = $('btnSaveLinkModal');
+      btn.disabled = true;
+      try {
+        const res = await checkedApi(`${base}/ui/apps/meta`, { id: app.id, linux_paths: rawLines, notes: newNotes });
+        if (res?.ok) {
+          closeM();
+          loadJsScripts();
+        }
+      } catch (e) {
+        await uiAlert(e?.message || tr('request_failed'));
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
+  function openCreationTransferModal(item) {
+    const box = $('modalBox');
+    if (!box) return;
+    const srcPeer = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const peers = (uiState?.peers?.peers || []).filter((p) => !srcPeer || p.id !== srcPeer.id);
+    const targets = [];
+    if (srcPeer) {
+      targets.push({
+        id: '__local__',
+        name: uiState?.peers?.local_device_name || uiState?.status?.device_name || tr('xfer_this_device'),
+        handle: uiState?.peers?.local_handle || 'local',
+        scope: 'full',
+        online: true,
+        isLocal: true,
+      });
+    }
+    peers.forEach((p) => targets.push(p));
+
+    const hasLinuxBundle = (item.kind === 'linux') || (item.kind === 'app' && Array.isArray(item.linux_paths) && item.linux_paths.length > 0);
+    let selectedTargetId = targets[0]?.id || '';
+    let selectedMode = hasLinuxBundle ? 'handoff' : 'install';
+
+    const renderModal = () => {
+      const selTarget = targets.find((t) => t.id === selectedTargetId) || null;
+      const canInstall = !hasLinuxBundle && item.kind !== 'linux' && selTarget && (selTarget.isLocal || selTarget.scope === 'full');
+      if (!canInstall) selectedMode = 'handoff';
+      box.innerHTML = `
+        <div class="card-header">
+          <span class="card-title">📤 ${esc(tr('xfer_title'))}</span>
+          <button type="button" class="icon-btn ghost" id="btnCloseXfer">✕</button>
+        </div>
+        <div class="muted" style="font-size:12px;font-family:var(--font-mono)">${esc(item.title || item.name || item.id || item.path)}</div>
+        ${targets.length === 0 ? `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('xfer_no_peers'))}</p>` : `
+          <div style="font-size:11.5px;font-weight:700;color:var(--ink-muted)">${esc(tr('xfer_target_lbl'))}</div>
+          <div class="xfer-peer-list">
+            ${targets.map((t) => `
+              <button type="button" class="xfer-peer-opt ${t.id === selectedTargetId ? 'selected' : ''}" data-xfer-peer="${esc(t.id)}">
+                <span class="dot ${t.online === false ? 'err' : 'ok'}"></span>
+                <span style="flex:1;min-width:0">
+                  <div style="font-size:13px;font-weight:700">${esc(t.name)}${t.isLocal ? ` <span class="pill info" style="font-size:10px">${esc(tr('xfer_this_device'))}</span>` : ''}</div>
+                  <div class="muted" style="font-size:11px;font-family:var(--font-mono)">@${esc(t.handle || t.id)} · ${esc(t.scope || 'safe')}</div>
+                </span>
+              </button>
+            `).join('')}
+          </div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--ink-muted)">${esc(tr('xfer_mode_lbl'))}</div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+              <input type="radio" name="xferMode" value="handoff" ${selectedMode === 'handoff' ? 'checked' : ''} />
+              <span>🤖 ${esc(tr('xfer_mode_handoff'))}</span>
+            </label>
+            ${canInstall ? `
+              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+                <input type="radio" name="xferMode" value="install" ${selectedMode === 'install' ? 'checked' : ''} />
+                <span>⚡ ${esc(tr('xfer_mode_install'))}</span>
+              </label>
+            ` : ''}
+          </div>
+          ${hasLinuxBundle ? `<div class="muted" style="font-size:11.5px;line-height:1.45">${esc(tr('xfer_mode_bundle_note'))}</div>` : ''}
+          ${selectedMode === 'handoff' ? `
+            <div style="font-size:11.5px;font-weight:700;color:var(--ink-muted)">${esc(tr('xfer_note_lbl'))}</div>
+            <input class="field" id="xferNoteInput" placeholder="${esc(tr('xfer_note_ph'))}" style="font-size:12px" />
+          ` : ''}
+          <div class="btn-row" style="justify-content:flex-end;margin-top:4px">
+            <button type="button" class="btn outline" id="btnCancelXfer">${esc(tr('cancel'))}</button>
+            <button type="button" class="btn cyan" id="btnConfirmXfer">📤 ${esc(tr('xfer_send_btn'))}</button>
+          </div>
+        `}
+      `;
+      const closeM = () => $('modalWrap').classList.remove('open');
+      $('btnCloseXfer')?.addEventListener('click', closeM);
+      $('btnCancelXfer')?.addEventListener('click', closeM);
+      box.querySelectorAll('[data-xfer-peer]').forEach((b) => {
+        b.onclick = () => { selectedTargetId = b.dataset.xferPeer; renderModal(); };
+      });
+      box.querySelectorAll('input[name="xferMode"]').forEach((r) => {
+        r.onchange = () => { selectedMode = r.value; renderModal(); };
+      });
+      if ($('btnConfirmXfer')) $('btnConfirmXfer').onclick = async () => {
+        const btn = $('btnConfirmXfer');
+        const note = ($('xferNoteInput')?.value || '').trim();
+        btn.disabled = true;
+        btn.textContent = tr('xfer_sending');
+        try {
+          const payload = {
+            peer_id: selectedTargetId,
+            source_peer_id: srcPeer ? srcPeer.id : '',
+            kind: item.kind,
+            id: item.id || '',
+            name: item.name || '',
+            path: item.path || '',
+            title: item.title || item.name || item.id || '',
+            mode: selectedMode,
+            include_linux: true,
+            note,
+          };
+          const res = await checkedApi('/ui/creations/transfer', payload);
+          closeM();
+          const tgtName = selTarget?.name || selectedTargetId;
+          const label = item.title || item.name || item.id || item.path;
+          await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label, target: tgtName }));
+          if (selectedTargetId === '__local__') loadJsScripts();
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = `📤 ${tr('xfer_send_btn')}`;
+          await uiAlert(e?.message || tr('request_failed'));
+        }
+      };
+    };
+    $('modalWrap').classList.add('open');
+    renderModal();
+  }
+
+  function renderCreationsTab() {
+    const list = $('wsJsScriptsList');
+    if (!list) return;
+    const base = wsApiBase();
+    document.querySelectorAll('#creationsSubTabs [data-ctab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ctab === activeCreationsSubTab);
+    });
+    if ($('ctCntApps')) $('ctCntApps').textContent = String(creationsCache.apps.length);
+    if ($('ctCntLinux')) $('ctCntLinux').textContent = String(creationsCache.linux.length);
+    if ($('ctCntJs')) $('ctCntJs').textContent = String(creationsCache.js.length);
+    if ($('ctCntTriggers')) $('ctCntTriggers').textContent = String(creationsCache.triggers.length);
+
+    if (activeCreationsSubTab === 'apps') {
+      const apps = creationsCache.apps;
+      if (!apps.length) {
+        list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('app_empty'))}</p>`;
+        return;
+      }
+      list.innerHTML = apps.map((a) => {
+        const sz = `${Math.max(1, Math.round((a.size_bytes || 0) / 1024))} KB`;
+        const lp = Array.isArray(a.linux_paths) ? a.linux_paths : [];
+        return `
+          <div class="creation-card" data-capp="${esc(a.id)}">
+            <div class="creation-card-head">
+              <div class="creation-card-info">
+                <div class="creation-card-title">🖥️ ${esc(a.title || a.id)}</div>
+                <div class="creation-card-meta">${esc(a.id)}.html · ${esc(sz)}</div>
+              </div>
+              <button class="icon-btn ghost" style="width:26px;height:26px;color:var(--red)" data-capp-del="${esc(a.id)}" title="${esc(tr('delete'))}">🗑</button>
+            </div>
+            ${lp.length ? `<div class="creation-card-tags">${lp.map((p) => `<span class="pill info" style="font-size:10px;font-family:var(--font-mono)">🐧 ${esc(p)}</span>`).join('')}</div>` : ''}
+            ${a.notes ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(a.notes)}</div>` : ''}
+            <div class="creation-card-actions">
+              <button type="button" class="btn cyan" data-capp-run="${esc(a.id)}">▶ ${esc(tr('app_launch'))}</button>
+              <button type="button" class="btn outline" data-capp-src="${esc(a.id)}">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+              <button type="button" class="btn outline" data-capp-link="${esc(a.id)}">🔗 ${esc(tr('creations_link_btn'))}</button>
+              <button type="button" class="btn outline" data-capp-send="${esc(a.id)}">📤 ${esc(tr('creations_send_peer'))}</button>
+              <button type="button" class="btn outline" data-capp-dl="${esc(a.id)}">⬇ ${esc(lp.length ? tr('creations_download_zip') : tr('creations_download'))}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      const findApp = (id) => apps.find((x) => x.id === id);
+      list.querySelectorAll('[data-capp-run]').forEach((b) => {
+        b.onclick = async () => {
+          const a = findApp(b.dataset.cappRun);
+          if (!a) return;
+          if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && typeof launchRemotePeerHtmlApp === 'function') {
+            await launchRemotePeerHtmlApp(activeRemotePeer, a.id, a.title || a.id);
+          } else if (typeof launchHtmlApp === 'function') {
+            await launchHtmlApp(a.id, typeof getAppHostId === 'function' ? getAppHostId() : 'phone');
+          }
+        };
+      });
+      list.querySelectorAll('[data-capp-src]').forEach((b) => {
+        b.onclick = () => {
+          const a = findApp(b.dataset.cappSrc);
+          if (a && typeof openSharedSource === 'function') openSharedSource(`${base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
+        };
+      });
+      list.querySelectorAll('[data-capp-link]').forEach((b) => {
+        b.onclick = () => { const a = findApp(b.dataset.cappLink); if (a) openLinkLinuxPathsModal(a); };
+      });
+      list.querySelectorAll('[data-capp-send]').forEach((b) => {
+        b.onclick = () => {
+          const a = findApp(b.dataset.cappSend);
+          if (a) openCreationTransferModal({ kind: 'app', id: a.id, title: a.title || a.id, linux_paths: a.linux_paths || [] });
+        };
+      });
+      list.querySelectorAll('[data-capp-dl]').forEach((b) => {
+        b.onclick = () => {
+          const a = findApp(b.dataset.cappDl);
+          if (!a) return;
+          const isZip = Array.isArray(a.linux_paths) && a.linux_paths.length > 0;
+          downloadCreation('app', { id: a.id }, isZip ? `${a.id}-bundle.zip` : `${a.id}.html`);
+        };
+      });
+      list.querySelectorAll('[data-capp-del]').forEach((b) => {
+        b.onclick = async () => {
+          const id = b.dataset.cappDel;
+          if (!(await confirmDelete(id))) return;
+          await api(`${base}/ui/apps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+          loadJsScripts();
+        };
+      });
+      return;
+    }
+
+    if (activeCreationsSubTab === 'linux') {
+      const items = creationsCache.linux;
+      if (!items.length) {
+        list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('creations_linux_empty'))}</p>`;
+        return;
+      }
+      list.innerHTML = items.map((it) => `
+        <div class="creation-card">
+          <div class="creation-card-head">
+            <div class="creation-card-info">
+              <div class="creation-card-title">${it.is_dir ? '📁' : '📄'} ${esc(it.name)}</div>
+              <div class="creation-card-meta">${esc(it.path)}${it.is_dir ? '' : ` · ${Math.max(1, Math.round((it.size || 0) / 1024))} KB`}</div>
+            </div>
+          </div>
+          <div class="creation-card-actions">
+            <button type="button" class="btn outline" data-clx-open="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">👁 ${esc(tr('preview_file'))}</button>
+            <button type="button" class="btn cyan" data-clx-send="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">📤 ${esc(tr('creations_send_peer'))}</button>
+            <button type="button" class="btn outline" data-clx-dl="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">⬇ ${esc(it.is_dir ? tr('creations_download_zip') : tr('creations_download'))}</button>
+          </div>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-clx-open]').forEach((b) => {
+        b.onclick = async () => {
+          const p = b.dataset.clxOpen;
+          if (b.dataset.clxDir === '1') {
+            wsLinuxCurPath = p;
+            openToolTab('linux_files');
+            return;
+          }
+          const r = await api(`${base}/ui/linux/fs/read?path=${encodeURIComponent(p)}`);
+          if (r && r.ok && !r.binary) {
+            openWorkspaceTab({ id: `lf_${base}_${p}`, title: `📝 ${b.dataset.clxName}`, name: b.dataset.clxName, path: p, peerBase: base, kind: 'linux_edit', content: r.content || '' });
+          } else {
+            downloadCreation('linux', { path: p }, b.dataset.clxName || 'file');
+          }
+        };
+      });
+      list.querySelectorAll('[data-clx-send]').forEach((b) => {
+        b.onclick = () => openCreationTransferModal({ kind: 'linux', path: b.dataset.clxSend, title: b.dataset.clxName, isDir: b.dataset.clxDir === '1' });
+      });
+      list.querySelectorAll('[data-clx-dl]').forEach((b) => {
+        b.onclick = () => {
+          const isDir = b.dataset.clxDir === '1';
+          const nm = b.dataset.clxName || 'project';
+          downloadCreation('linux', { path: b.dataset.clxDl, bundle: isDir ? '1' : '0' }, isDir ? `${nm}.zip` : nm);
+        };
+      });
+      return;
+    }
+
+    if (activeCreationsSubTab === 'js') {
+      const mods = creationsCache.js;
+      if (!mods.length) {
+        list.innerHTML = `<p class="muted" style="font-size:12.5px">${esc(tr('no_js_files'))}</p>`;
+        return;
+      }
+      list.innerHTML = mods.map((m) => `
+        <div class="creation-card">
+          <div class="creation-card-head">
+            <div class="creation-card-info">
+              <div class="creation-card-title">📄 ${esc(m.name)}.js</div>
+              <div class="creation-card-meta">js_lib/${esc(m.name)}.js · ${Math.round((m.bytes || 0) / 102.4) / 10} KB</div>
+            </div>
+            <button class="icon-btn ghost" style="width:26px;height:26px;color:var(--red)" data-cjs-del="${esc(m.name)}" title="${esc(tr('delete'))}">🗑</button>
+          </div>
+          <div class="creation-card-actions">
+            <button type="button" class="btn outline" data-cjs-view="${esc(m.name)}">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
+            <button type="button" class="btn cyan" data-cjs-send="${esc(m.name)}">📤 ${esc(tr('creations_send_peer'))}</button>
+            <button type="button" class="btn outline" data-cjs-dl="${esc(m.name)}">⬇ ${esc(tr('creations_download'))}</button>
+          </div>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-cjs-view]').forEach((b) => {
+        b.onclick = async () => {
+          const name = b.dataset.cjsView;
+          const res = await api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
+          const d = JSON.parse(res.text || '{}');
+          openWorkspaceTab({ id: `file_${base}_${name}`, title: `📄 ${name}.js`, subtitle: `js_lib/${name}.js`, kind: 'code', content: d.code || res.text || '' });
+        };
+      });
+      list.querySelectorAll('[data-cjs-send]').forEach((b) => {
+        b.onclick = () => openCreationTransferModal({ kind: 'js', name: b.dataset.cjsSend, title: `${b.dataset.cjsSend}.js` });
+      });
+      list.querySelectorAll('[data-cjs-dl]').forEach((b) => {
+        b.onclick = () => downloadCreation('js', { name: b.dataset.cjsDl }, `${b.dataset.cjsDl}.js`);
+      });
+      list.querySelectorAll('[data-cjs-del]').forEach((b) => {
+        b.onclick = async () => {
+          const name = b.dataset.cjsDel;
+          if (!(await confirmDelete(`${name}.js`))) return;
+          await api(`${base}/ui/js_lib?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+          loadJsScripts();
+        };
+      });
+      return;
+    }
+
+    // Event Triggers tab
+    const trigs = creationsCache.triggers;
+    if (!trigs.length) {
+      list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('event_empty'))}</p>`;
+      return;
+    }
+    list.innerHTML = trigs.map((tg) => `
+      <div class="creation-card">
+        <div class="creation-card-head">
+          <div class="creation-card-info">
+            <div class="creation-card-title">⚡ ${esc(tg.name || tg.id)}</div>
+            <div class="creation-card-meta">${esc(tg.event)} → ${esc(tg.action_type)}${tg.fire_count ? ` · fired ${tg.fire_count}×` : ''}</div>
+          </div>
+          <span class="pill ${tg.enabled ? 'ok' : ''}" style="font-size:10px">${tg.enabled ? 'ON' : 'OFF'}</span>
+        </div>
+        ${tg.action_payload ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(tg.action_payload)}</div>` : ''}
+        <div class="creation-card-actions">
+          <button type="button" class="btn outline" data-ctrg-toggle="${esc(tg.id)}" data-ctrg-next="${tg.enabled ? '0' : '1'}">${tg.enabled ? '⏸ OFF' : '▶ ON'}</button>
+          <button type="button" class="btn cyan" data-ctrg-send="${esc(tg.id)}">📤 ${esc(tr('creations_send_peer'))}</button>
+          <button type="button" class="btn outline" data-ctrg-dl="${esc(tg.id)}">⬇ JSON</button>
+          <button type="button" class="btn outline" style="color:var(--red);border-color:rgba(239,68,68,0.4)" data-ctrg-del="${esc(tg.id)}">🗑</button>
+        </div>
+      </div>
+    `).join('');
+    list.querySelectorAll('[data-ctrg-toggle]').forEach((b) => {
+      b.onclick = async () => {
+        await api(`${base}/ui/triggers/toggle`, { method: 'POST', body: JSON.stringify({ id: b.dataset.ctrgToggle, enabled: b.dataset.ctrgNext === '1' }) });
+        loadJsScripts();
+      };
+    });
+    list.querySelectorAll('[data-ctrg-send]').forEach((b) => {
+      b.onclick = () => {
+        const tg = trigs.find((x) => x.id === b.dataset.ctrgSend);
+        if (tg) openCreationTransferModal({ kind: 'trigger', id: tg.id, title: tg.name || tg.id });
+      };
+    });
+    list.querySelectorAll('[data-ctrg-dl]').forEach((b) => {
+      b.onclick = () => downloadCreation('trigger', { id: b.dataset.ctrgDl }, `${b.dataset.ctrgDl}.trigger.json`);
+    });
+    list.querySelectorAll('[data-ctrg-del]').forEach((b) => {
+      b.onclick = async () => {
+        if (!(await confirmDelete(b.dataset.ctrgDel))) return;
+        await api(`${base}/ui/triggers?id=${encodeURIComponent(b.dataset.ctrgDel)}`, { method: 'DELETE' });
+        loadJsScripts();
+      };
+    });
+  }
+
+  document.querySelectorAll('#creationsSubTabs [data-ctab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeCreationsSubTab = btn.dataset.ctab || 'apps';
+      renderCreationsTab();
+    });
+  });
+
   async function loadJsScripts() {
     const list = $('wsJsScriptsList');
     if (!list) return;
     const base = wsApiBase();
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
-      const r = await api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) });
+      const [appsRes, lxRes, jsRes, trgRes] = await Promise.all([
+        api(`${base}/ui/apps`).catch(() => ({ apps: [] })),
+        api(`${base}/ui/creations/linux_apps`).catch(() => ({ items: [] })),
+        api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) }).catch(() => ({ text: '{}' })),
+        api(`${base}/ui/triggers`).catch(() => ({ triggers: [] })),
+      ]);
       if (wsApiBase() !== base) return;
-      const parsed = JSON.parse(r.text || '{}');
-      const mods = parsed.modules || [];
-      if (!mods.length) {
-        list.innerHTML = `<p class="muted">${esc(tr('no_js_files'))}</p>`;
-        return;
-      }
-      list.innerHTML = mods.map((m) => `
-        <div class="ws-file-item" data-jsmod="${esc(m.name)}">
-          <div>
-            <div style="font-family:var(--font-mono);font-size:13px;font-weight:600">📄 ${esc(m.name)}.js</div>
-            <div class="muted" style="font-size:11px">js_lib/${esc(m.name)}.js</div>
-          </div>
-          <span class="pill info">${Math.round((m.bytes || 0) / 102.4) / 10} KB</span>
-        </div>
-      `).join('');
-      list.querySelectorAll('[data-jsmod]').forEach((el) => {
-        el.onclick = async () => {
-          const name = el.dataset.jsmod;
-          const res = await api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_read', arguments: { name } }) });
-          const d = JSON.parse(res.text || '{}');
-          openWorkspaceTab({
-            id: `file_${base}_${name}`,
-            title: `📄 ${name}.js`,
-            subtitle: `js_lib/${name}.js`,
-            kind: 'code',
-            content: d.code || res.text || '',
-          });
-        };
-      });
+      let jsMods = [];
+      try { jsMods = JSON.parse(jsRes?.text || '{}').modules || []; } catch (_) {}
+      creationsCache = {
+        apps: Array.isArray(appsRes?.apps) ? appsRes.apps : [],
+        linux: Array.isArray(lxRes?.items) ? lxRes.items : [],
+        js: Array.isArray(jsMods) ? jsMods : [],
+        triggers: Array.isArray(trgRes?.triggers) ? trgRes.triggers : [],
+        linuxPath: lxRes?.path || '~/apps',
+      };
+      renderCreationsTab();
     } catch (err) {
       list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(tr('load_error', { msg: err.message }))}</p>`;
     }

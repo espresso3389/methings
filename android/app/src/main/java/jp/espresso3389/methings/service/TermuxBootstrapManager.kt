@@ -159,8 +159,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
         private const val CURRENT_ME_CLI_VERSION = 3
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-24"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-24 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-25"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-25 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -196,6 +196,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - **Quick standalone native Android apps (Route A — on-device, ~5s builds)**: Use `me apk setup` (one-time ~500 MB ARM64 Mini-SDK: OpenJDK 21, `aapt`, `D8`, `android.jar` API 35, `zipalign`, `apksigner`), `me apk init <dir> <pkg> <name>`, and `me apk build <dir> --install --launch`.
   - **Self-modifying `me.things` or heavy Gradle Android apps (Route B — GitHub Actions offload)**: Never run heavy full-Gradle builds locally on-device. Instead, create a test branch (`git checkout -b exp/<topic>`), edit & `git push`, then run `me apk actions --branch exp/<topic> --install` to wait for `.github/workflows/branch-test-apk.yml` (signed with the matching shared debug keystore!), download the tested APK artifact, and install it in-place with Agent-Surviving Wireless ADB!
   - **Installing any local APK from Linux VM**: Run `me apk install <path.apk> [--launch]` — streams directly to Android host and installs via Wireless ADB (or PackageInstaller fallback).
+- **Reusable Apps, Scripts & Portable Bundles (`~/apps/`)**: Place reusable Linux servers, scripts, and multi-file projects under `~/apps/<project_name>/` so they appear in the user's **Apps & Scripts** hub for 1-click download and `me.me` cross-device transfer. Whenever an HTML App created via `ui_app_create` depends on Linux backend scripts/servers, pass `linux_paths` (e.g. `["~/apps/insta360_link"]`) and `notes` (dependencies / start command) so UI + backend can be exported or handed off to another phone as one bundle.
 
 ## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
 - **Native Android Layer (generic, real-time 20–100Hz)**:

@@ -609,6 +609,12 @@ class ToolRegistry(
                 "html" to prop("string", "Complete self-contained HTML document (HTML + CSS + JS)."),
                 "show" to prop("boolean", "Immediately display the app fullscreen after saving (default true)."),
                 "fullscreen" to prop("boolean", "Display maximized fullscreen (default true)."),
+                "linux_paths" to JSONObject().apply {
+                    put("type", "array")
+                    put("items", JSONObject().put("type", "string"))
+                    put("description", "Optional list of companion Linux file or folder paths (e.g. ['~/apps/insta360_link']) to bundle when exporting or transferring this app.")
+                },
+                "notes" to prop("string", "Optional setup or launch notes (e.g. dependencies, port, start command) included in exported bundles and peer handoffs."),
             ),
             listOf("id", "html"),
         ),
