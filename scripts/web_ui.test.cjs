@@ -2704,7 +2704,17 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
         const body = opts && typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
         calls.push({ url: u, method: opts?.method || 'GET', body });
         if (u === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
-        if (u.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 'c1', entries: [] }) };
+        if (u.startsWith('/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 'c1',
+              entries: [
+                { id: 'e_app1', role: 'TOOL', text: JSON.stringify({ ok: true, app_card: true, id: 'insta360_link', title: 'Insta360 Link', url: '/apps/insta360_link', size_bytes: 27356 }) },
+              ],
+            }),
+          };
+        }
         if (u === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 'c1', title: 'C1', active: true }] }) };
         if (u === '/ui/apps') return { ok: true, json: async () => ({ ok: true, apps: structuredClone(apps) }) };
         if (u === '/ui/apps/meta') {
@@ -2734,7 +2744,20 @@ test('Apps & Scripts hub lists HTML apps, ~/apps Linux projects, QuickJS, Trigge
   await tick();
 
   const doc = dom.window.document;
-  doc.querySelector('[data-drawer-tool="js_scripts"]').click();
+  // Chat inline app-card exposes Send, Download, Link Linux, and Apps Hub shortcut
+  assert.ok(doc.querySelector('[data-send-app="insta360_link"]'), 'chat app-card must expose Send to Peer button');
+  assert.ok(doc.querySelector('[data-dl-app="insta360_link"]'), 'chat app-card must expose Download button');
+  assert.ok(doc.querySelector('[data-link-app="insta360_link"]'), 'chat app-card must expose Link Linux button');
+  doc.querySelector('[data-send-app="insta360_link"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.getElementById('modalWrap').classList.contains('open'), 'chat app-card Send must open transfer modal');
+  assert.equal(doc.querySelector('input[name="xferMode"][value="handoff"]').checked, true, 'chat app-card Send must fetch linux_paths meta and default to handoff');
+  doc.getElementById('btnCloseXfer').click();
+  await tick();
+
+  // Clicking Apps Hub icon on chat app-card opens Apps & Scripts right pane directly
+  doc.querySelector('[data-open-apps-hub="insta360_link"]').click();
   await tick();
   await tick();
 

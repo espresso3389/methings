@@ -436,15 +436,21 @@
         return card(`
           <div class="file-card app-card">
             <div class="app-card-head">
-              <span class="file-card-icon">🖥️</span>
+              <span class="creation-ico-box">${uiIco('monitor', 16)}</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(ac.title || ac.id)}</div>
                 <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
               </div>
+              <button type="button" class="icon-btn ghost ico-hub" style="width:28px;height:28px;flex-shrink:0" data-open-apps-hub="${esc(ac.id)}" title="${esc(tr('creations_tab_title'))}">${uiIco('layers', 15)}</button>
             </div>
             <div class="app-card-actions">
-              <button class="btn outline" data-view-app-src="${esc(ac.id)}" data-view-app-title="${esc(ac.title || ac.id)}">${esc(srcLbl)}</button>
-              <button class="btn cyan" data-launch-app="${esc(ac.id)}">${esc(openLbl)}</button>
+              <button type="button" class="btn outline" data-view-app-src="${esc(ac.id)}" data-view-app-title="${esc(ac.title || ac.id)}">${uiIco('code', 13)}<span>${esc(srcLbl)}</span></button>
+              <button type="button" class="btn cyan ico-run" data-launch-app="${esc(ac.id)}">${uiIco('play', 12)}<span>${esc(openLbl)}</span></button>
+            </div>
+            <div class="app-card-subactions">
+              <button type="button" class="btn outline ico-send" data-send-app="${esc(ac.id)}" data-send-app-title="${esc(ac.title || ac.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
+              <button type="button" class="btn outline ico-dl" data-dl-app="${esc(ac.id)}">${uiIco('download', 12)}<span>${esc(tr('creations_download'))}</span></button>
+              <button type="button" class="btn outline ico-link" data-link-app="${esc(ac.id)}" data-link-app-title="${esc(ac.title || ac.id)}">${uiIco('link', 12)}<span>${esc(tr('creations_link_btn'))}</span></button>
             </div>
           </div>
         `);
@@ -659,6 +665,46 @@
         if (!appId || typeof openSharedSource !== 'function') return;
         const appUrl = typeof peerUrl === 'function' ? peerUrl(`/apps/${encodeURIComponent(appId)}`) : `/apps/${encodeURIComponent(appId)}`;
         openSharedSource(appUrl, `${appId}.html`);
+      };
+    });
+    list.querySelectorAll('[data-open-apps-hub]').forEach((btn) => {
+      btn.onclick = () => {
+        if (typeof activeCreationsSubTab !== 'undefined') activeCreationsSubTab = 'apps';
+        if (typeof openToolTab === 'function') openToolTab('js_scripts');
+      };
+    });
+    const fetchAppMetaForCard = async (appId, fallbackTitle) => {
+      const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
+      try {
+        const res = await api(`${base}/ui/apps`);
+        const found = (res?.apps || []).find((a) => a.id === appId);
+        if (found) return found;
+      } catch (_) {}
+      return { id: appId, title: fallbackTitle || appId, linux_paths: [], notes: '' };
+    };
+    list.querySelectorAll('[data-send-app]').forEach((btn) => {
+      btn.onclick = async () => {
+        const appId = btn.dataset.sendApp;
+        if (!appId || typeof openCreationTransferModal !== 'function') return;
+        const meta = await fetchAppMetaForCard(appId, btn.dataset.sendAppTitle || appId);
+        openCreationTransferModal({ kind: 'app', id: meta.id, title: meta.title || appId, linux_paths: meta.linux_paths || [] });
+      };
+    });
+    list.querySelectorAll('[data-dl-app]').forEach((btn) => {
+      btn.onclick = async () => {
+        const appId = btn.dataset.dlApp;
+        if (!appId || typeof downloadCreation !== 'function') return;
+        const meta = await fetchAppMetaForCard(appId, appId);
+        const isZip = Array.isArray(meta.linux_paths) && meta.linux_paths.length > 0;
+        downloadCreation('app', { id: appId }, isZip ? `${appId}-bundle.zip` : `${appId}.html`);
+      };
+    });
+    list.querySelectorAll('[data-link-app]').forEach((btn) => {
+      btn.onclick = async () => {
+        const appId = btn.dataset.linkApp;
+        if (!appId || typeof openLinkLinuxPathsModal !== 'function') return;
+        const meta = await fetchAppMetaForCard(appId, btn.dataset.linkAppTitle || appId);
+        openLinkLinuxPathsModal(meta);
       };
     });
     list.querySelectorAll('[data-launch-app]').forEach((btn) => {

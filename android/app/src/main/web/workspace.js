@@ -11,7 +11,7 @@
   const TOOL_DEFS = {
     terminal:      { id: 'terminal',      title: '>_ Terminal',        bodyId: 'wsBodyTerm' },
     linux_files:   { id: 'linux_files',   title: '📁 Linux Files',     bodyId: 'wsBodyLinuxFiles' },
-    js_scripts:    { id: 'js_scripts',    title: '🧩 Apps & Scripts',  bodyId: 'wsBodyJsScripts', labelKey: 'creations_tab_title', icon: '🧩' },
+    js_scripts:    { id: 'js_scripts',    title: 'Apps & Scripts',     bodyId: 'wsBodyJsScripts', labelKey: 'creations_tab_title' },
     port_launcher: { id: 'port_launcher', title: '🌐 Web Preview',     bodyId: 'wsBodyPortLauncher' },
     camera:        { id: 'camera',        title: '📷 Camera',          bodyId: 'wsBodyCamera' },
     screen:        { id: 'screen',        title: '📱 Screen',          bodyId: 'wsBodyScreen' },
@@ -672,9 +672,9 @@
           </div>
           <div style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0">
             ${e.is_dir ? '' : `<span class="pill info" style="font-size:10px">${e.size >= 1024 ? (Math.round(e.size / 102.4) / 10) + ' KB' : e.size + ' B'}</span>`}
-            <button class="icon-btn ghost" style="width:24px;height:24px" data-lsend="${esc(e.path)}" data-lsend-dir="${e.is_dir ? '1' : '0'}" title="${esc(tr('creations_send_peer'))}">📤</button>
-            <button class="icon-btn ghost" style="width:24px;height:24px" data-ldl="${esc(e.path)}" data-ldl-dir="${e.is_dir ? '1' : '0'}" title="${esc(e.is_dir ? tr('creations_download_zip') : tr('creations_download'))}">⬇</button>
-            <button class="icon-btn ghost" style="width:24px;height:24px;color:var(--red)" data-ldel="${esc(e.path)}" title="${esc(tr('delete'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+            <button type="button" class="icon-btn ghost ico-send" style="width:24px;height:24px" data-lsend="${esc(e.path)}" data-lsend-dir="${e.is_dir ? '1' : '0'}" title="${esc(tr('creations_send_peer'))}">${uiIco('send', 13)}</button>
+            <button type="button" class="icon-btn ghost ico-dl" style="width:24px;height:24px" data-ldl="${esc(e.path)}" data-ldl-dir="${e.is_dir ? '1' : '0'}" title="${esc(e.is_dir ? tr('creations_download_zip') : tr('creations_download'))}">${uiIco('download', 13)}</button>
+            <button type="button" class="icon-btn ghost ico-del" style="width:24px;height:24px" data-ldel="${esc(e.path)}" title="${esc(tr('delete'))}">${uiIco('trash', 13)}</button>
           </div>
         </div>
       `).join('');
@@ -790,7 +790,7 @@
     if (!box) return;
     box.innerHTML = `
       <div class="card-header">
-        <span class="card-title">🔗 ${esc(tr('creations_link_title'))}</span>
+        <span class="card-title" style="display:inline-flex;align-items:center;gap:6px">${uiIco('link', 15)}<span>${esc(tr('creations_link_title'))}</span></span>
         <button type="button" class="icon-btn ghost" id="btnCloseLinkModal">✕</button>
       </div>
       <div class="muted" style="font-size:12px">${esc(app.title || app.id)} (<code>${esc(app.id)}</code>)</div>
@@ -854,7 +854,7 @@
       if (!canInstall) selectedMode = 'handoff';
       box.innerHTML = `
         <div class="card-header">
-          <span class="card-title">📤 ${esc(tr('xfer_title'))}</span>
+          <span class="card-title" style="display:inline-flex;align-items:center;gap:6px">${uiIco('send', 15)}<span>${esc(tr('xfer_title'))}</span></span>
           <button type="button" class="icon-btn ghost" id="btnCloseXfer">✕</button>
         </div>
         <div class="muted" style="font-size:12px;font-family:var(--font-mono)">${esc(item.title || item.name || item.id || item.path)}</div>
@@ -873,14 +873,16 @@
           </div>
           <div style="font-size:11.5px;font-weight:700;color:var(--ink-muted)">${esc(tr('xfer_mode_lbl'))}</div>
           <div style="display:flex;flex-direction:column;gap:6px">
-            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
               <input type="radio" name="xferMode" value="handoff" ${selectedMode === 'handoff' ? 'checked' : ''} />
-              <span>🤖 ${esc(tr('xfer_mode_handoff'))}</span>
+              ${uiIco('bot', 14)}
+              <span>${esc(tr('xfer_mode_handoff'))}</span>
             </label>
             ${canInstall ? `
-              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+              <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
                 <input type="radio" name="xferMode" value="install" ${selectedMode === 'install' ? 'checked' : ''} />
-                <span>⚡ ${esc(tr('xfer_mode_install'))}</span>
+                ${uiIco('bolt', 14)}
+                <span>${esc(tr('xfer_mode_install'))}</span>
               </label>
             ` : ''}
           </div>
@@ -891,7 +893,7 @@
           ` : ''}
           <div class="btn-row" style="justify-content:flex-end;margin-top:4px">
             <button type="button" class="btn outline" id="btnCancelXfer">${esc(tr('cancel'))}</button>
-            <button type="button" class="btn cyan" id="btnConfirmXfer">📤 ${esc(tr('xfer_send_btn'))}</button>
+            <button type="button" class="btn cyan ico-send" id="btnConfirmXfer">${uiIco('send', 13)}<span>${esc(tr('xfer_send_btn'))}</span></button>
           </div>
         `}
       `;
@@ -930,7 +932,7 @@
           if (selectedTargetId === '__local__') loadJsScripts();
         } catch (e) {
           btn.disabled = false;
-          btn.textContent = `📤 ${tr('xfer_send_btn')}`;
+          btn.innerHTML = `${uiIco('send', 13)}<span>${esc(tr('xfer_send_btn'))}</span>`;
           await uiAlert(e?.message || tr('request_failed'));
         }
       };
@@ -963,20 +965,21 @@
         return `
           <div class="creation-card" data-capp="${esc(a.id)}">
             <div class="creation-card-head">
+              <span class="creation-ico-box">${uiIco('monitor', 16)}</span>
               <div class="creation-card-info">
-                <div class="creation-card-title">🖥️ ${esc(a.title || a.id)}</div>
+                <div class="creation-card-title">${esc(a.title || a.id)}</div>
                 <div class="creation-card-meta">${esc(a.id)}.html · ${esc(sz)}</div>
               </div>
-              <button class="icon-btn ghost" style="width:26px;height:26px;color:var(--red)" data-capp-del="${esc(a.id)}" title="${esc(tr('delete'))}">🗑</button>
+              <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px" data-capp-del="${esc(a.id)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
             </div>
-            ${lp.length ? `<div class="creation-card-tags">${lp.map((p) => `<span class="pill info" style="font-size:10px;font-family:var(--font-mono)">🐧 ${esc(p)}</span>`).join('')}</div>` : ''}
+            ${lp.length ? `<div class="creation-card-tags">${lp.map((p) => `<span class="creation-path-pill">${uiIco('terminal', 11)}<span>${esc(p)}</span></span>`).join('')}</div>` : ''}
             ${a.notes ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(a.notes)}</div>` : ''}
             <div class="creation-card-actions">
-              <button type="button" class="btn cyan" data-capp-run="${esc(a.id)}">▶ ${esc(tr('app_launch'))}</button>
-              <button type="button" class="btn outline" data-capp-src="${esc(a.id)}">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
-              <button type="button" class="btn outline" data-capp-link="${esc(a.id)}">🔗 ${esc(tr('creations_link_btn'))}</button>
-              <button type="button" class="btn outline" data-capp-send="${esc(a.id)}">📤 ${esc(tr('creations_send_peer'))}</button>
-              <button type="button" class="btn outline" data-capp-dl="${esc(a.id)}">⬇ ${esc(lp.length ? tr('creations_download_zip') : tr('creations_download'))}</button>
+              <button type="button" class="btn cyan ico-run" data-capp-run="${esc(a.id)}">${uiIco('play', 12)}<span>${esc(tr('app_launch'))}</span></button>
+              <button type="button" class="btn outline" data-capp-src="${esc(a.id)}">${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
+              <button type="button" class="btn outline ico-link" data-capp-link="${esc(a.id)}">${uiIco('link', 12)}<span>${esc(tr('creations_link_btn'))}</span></button>
+              <button type="button" class="btn outline ico-send" data-capp-send="${esc(a.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
+              <button type="button" class="btn outline ico-dl" data-capp-dl="${esc(a.id)}">${uiIco('download', 12)}<span>${esc(lp.length ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
             </div>
           </div>
         `;
@@ -1036,15 +1039,16 @@
       list.innerHTML = items.map((it) => `
         <div class="creation-card">
           <div class="creation-card-head">
+            <span class="creation-ico-box">${uiIco(it.is_dir ? 'folder' : 'file', 16)}</span>
             <div class="creation-card-info">
-              <div class="creation-card-title">${it.is_dir ? '📁' : '📄'} ${esc(it.name)}</div>
+              <div class="creation-card-title">${esc(it.name)}</div>
               <div class="creation-card-meta">${esc(it.path)}${it.is_dir ? '' : ` · ${Math.max(1, Math.round((it.size || 0) / 1024))} KB`}</div>
             </div>
           </div>
           <div class="creation-card-actions">
-            <button type="button" class="btn outline" data-clx-open="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">👁 ${esc(tr('preview_file'))}</button>
-            <button type="button" class="btn cyan" data-clx-send="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">📤 ${esc(tr('creations_send_peer'))}</button>
-            <button type="button" class="btn outline" data-clx-dl="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">⬇ ${esc(it.is_dir ? tr('creations_download_zip') : tr('creations_download'))}</button>
+            <button type="button" class="btn outline" data-clx-open="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">${uiIco('eye', 13)}<span>${esc(tr('preview_file'))}</span></button>
+            <button type="button" class="btn cyan ico-send" data-clx-send="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
+            <button type="button" class="btn outline ico-dl" data-clx-dl="${esc(it.path)}" data-clx-dir="${it.is_dir ? '1' : '0'}" data-clx-name="${esc(it.name)}">${uiIco('download', 12)}<span>${esc(it.is_dir ? tr('creations_download_zip') : tr('creations_download'))}</span></button>
           </div>
         </div>
       `).join('');
@@ -1086,16 +1090,17 @@
       list.innerHTML = mods.map((m) => `
         <div class="creation-card">
           <div class="creation-card-head">
+            <span class="creation-ico-box">${uiIco('code', 16)}</span>
             <div class="creation-card-info">
-              <div class="creation-card-title">📄 ${esc(m.name)}.js</div>
+              <div class="creation-card-title">${esc(m.name)}.js</div>
               <div class="creation-card-meta">js_lib/${esc(m.name)}.js · ${Math.round((m.bytes || 0) / 102.4) / 10} KB</div>
             </div>
-            <button class="icon-btn ghost" style="width:26px;height:26px;color:var(--red)" data-cjs-del="${esc(m.name)}" title="${esc(tr('delete'))}">🗑</button>
+            <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px" data-cjs-del="${esc(m.name)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
           </div>
           <div class="creation-card-actions">
-            <button type="button" class="btn outline" data-cjs-view="${esc(m.name)}">&lt;/&gt; ${esc(tr('app_view_source'))}</button>
-            <button type="button" class="btn cyan" data-cjs-send="${esc(m.name)}">📤 ${esc(tr('creations_send_peer'))}</button>
-            <button type="button" class="btn outline" data-cjs-dl="${esc(m.name)}">⬇ ${esc(tr('creations_download'))}</button>
+            <button type="button" class="btn outline" data-cjs-view="${esc(m.name)}">${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
+            <button type="button" class="btn cyan ico-send" data-cjs-send="${esc(m.name)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
+            <button type="button" class="btn outline ico-dl" data-cjs-dl="${esc(m.name)}">${uiIco('download', 12)}<span>${esc(tr('creations_download'))}</span></button>
           </div>
         </div>
       `).join('');
@@ -1133,18 +1138,19 @@
     list.innerHTML = trigs.map((tg) => `
       <div class="creation-card">
         <div class="creation-card-head">
+          <span class="creation-ico-box">${uiIco('bolt', 16)}</span>
           <div class="creation-card-info">
-            <div class="creation-card-title">⚡ ${esc(tg.name || tg.id)}</div>
+            <div class="creation-card-title">${esc(tg.name || tg.id)}</div>
             <div class="creation-card-meta">${esc(tg.event)} → ${esc(tg.action_type)}${tg.fire_count ? ` · fired ${tg.fire_count}×` : ''}</div>
           </div>
           <span class="pill ${tg.enabled ? 'ok' : ''}" style="font-size:10px">${tg.enabled ? 'ON' : 'OFF'}</span>
         </div>
         ${tg.action_payload ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(tg.action_payload)}</div>` : ''}
         <div class="creation-card-actions">
-          <button type="button" class="btn outline" data-ctrg-toggle="${esc(tg.id)}" data-ctrg-next="${tg.enabled ? '0' : '1'}">${tg.enabled ? '⏸ OFF' : '▶ ON'}</button>
-          <button type="button" class="btn cyan" data-ctrg-send="${esc(tg.id)}">📤 ${esc(tr('creations_send_peer'))}</button>
-          <button type="button" class="btn outline" data-ctrg-dl="${esc(tg.id)}">⬇ JSON</button>
-          <button type="button" class="btn outline" style="color:var(--red);border-color:rgba(239,68,68,0.4)" data-ctrg-del="${esc(tg.id)}">🗑</button>
+          <button type="button" class="btn outline" data-ctrg-toggle="${esc(tg.id)}" data-ctrg-next="${tg.enabled ? '0' : '1'}">${uiIco(tg.enabled ? 'pause' : 'play', 12)}<span>${tg.enabled ? 'OFF' : 'ON'}</span></button>
+          <button type="button" class="btn cyan ico-send" data-ctrg-send="${esc(tg.id)}">${uiIco('send', 12)}<span>${esc(tr('creations_send_peer'))}</span></button>
+          <button type="button" class="btn outline ico-dl" data-ctrg-dl="${esc(tg.id)}">${uiIco('download', 12)}<span>JSON</span></button>
+          <button type="button" class="icon-btn ghost ico-del" style="width:28px;height:28px;margin-left:auto" data-ctrg-del="${esc(tg.id)}" title="${esc(tr('delete'))}">${uiIco('trash', 14)}</button>
         </div>
       </div>
     `).join('');
@@ -1182,6 +1188,8 @@
   async function loadJsScripts() {
     const list = $('wsJsScriptsList');
     if (!list) return;
+    const refBtn = $('btnRefreshJsScripts');
+    if (refBtn) refBtn.classList.add('spinning');
     const base = wsApiBase();
     list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
     try {
@@ -1204,6 +1212,8 @@
       renderCreationsTab();
     } catch (err) {
       list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(tr('load_error', { msg: err.message }))}</p>`;
+    } finally {
+      if (refBtn) refBtn.classList.remove('spinning');
     }
   }
 

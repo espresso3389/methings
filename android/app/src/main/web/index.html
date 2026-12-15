@@ -901,6 +901,17 @@
       font-size: 12px;
       white-space: nowrap;
     }
+    .app-card-subactions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .app-card-subactions .btn {
+      flex: 1 1 auto;
+      padding: 4px 8px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
     .media-card {
       background: var(--bg-raised);
       border: 1px solid var(--border-strong);
@@ -2269,7 +2280,64 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+    }
+    .creations-refresh-btn {
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg-raised);
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    }
+    .creations-refresh-btn:hover {
+      color: var(--cyan);
+      border-color: rgba(6, 182, 212, 0.45);
+      background: rgba(6, 182, 212, 0.08);
+    }
+    .creations-refresh-btn:hover .ui-ico {
+      transform: rotate(45deg);
+    }
+    .creations-refresh-btn.spinning .ui-ico {
+      animation: uiIcoSpin 0.7s linear infinite;
+      color: var(--cyan);
+    }
+    @keyframes uiIcoSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .ui-ico {
+      display: inline-block;
+      vertical-align: -0.14em;
+      flex-shrink: 0;
+      pointer-events: none;
+      transition: transform 0.18s cubic-bezier(.22, 1, .36, 1), color 0.16s ease;
+    }
+    .creation-ico-box {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.18s cubic-bezier(.22, 1, .36, 1);
+    }
+    .creation-card:hover .creation-ico-box,
+    .app-card:hover .creation-ico-box {
+      color: var(--cyan);
+      border-color: rgba(6, 182, 212, 0.42);
+      background: rgba(6, 182, 212, 0.09);
+      transform: translateY(-1px);
     }
     .creations-tabs {
       display: inline-flex;
@@ -2313,12 +2381,14 @@
       border: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 8px;
+      transition: border-color 0.16s ease;
     }
+    .creation-card:hover { border-color: var(--border-strong); }
     .creation-card-head {
       display: flex;
-      align-items: flex-start;
-      gap: 8px;
+      align-items: center;
+      gap: 9px;
       min-width: 0;
     }
     .creation-card-info {
@@ -2347,16 +2417,65 @@
       flex-wrap: wrap;
       gap: 4px;
     }
+    .creation-path-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+      color: var(--ink-muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .creation-path-pill .ui-ico { color: var(--cyan); }
     .creation-card-actions {
       display: flex;
       flex-wrap: wrap;
       gap: 5px;
       align-items: center;
     }
+    .creation-card-actions .btn,
+    .app-card-actions .btn,
+    .app-card-subactions .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
     .creation-card-actions .btn {
-      padding: 4px 9px;
+      padding: 5px 9px;
       font-size: 11.5px;
     }
+    .btn.outline .ui-ico { color: var(--ink-muted); }
+    .btn.outline:hover .ui-ico { color: var(--cyan); }
+    .btn.ico-send:hover .ui-ico,
+    .icon-btn.ico-send:hover .ui-ico {
+      color: var(--cyan);
+      transform: translate(1.5px, -1.5px);
+    }
+    .btn.ico-dl:hover .ui-ico,
+    .icon-btn.ico-dl:hover .ui-ico {
+      color: var(--cyan);
+      transform: translateY(1.5px);
+    }
+    .btn.ico-link:hover .ui-ico {
+      color: var(--cyan);
+      transform: rotate(-12deg);
+    }
+    .btn.ico-run:hover .ui-ico {
+      transform: translateX(1.5px);
+    }
+    .icon-btn.ico-hub { color: var(--ink-muted); }
+    .icon-btn.ico-hub:hover { color: var(--cyan); }
+    .icon-btn.ico-hub:hover .ui-ico { transform: translateY(-1px) scale(1.06); }
+    .icon-btn.ico-del,
+    .btn.ico-del { color: var(--ink-muted); }
+    .icon-btn.ico-del:hover,
+    .btn.ico-del:hover { color: var(--red); border-color: rgba(239, 68, 68, 0.4); }
+    .icon-btn.ico-del:hover .ui-ico,
+    .btn.ico-del:hover .ui-ico { color: var(--red); transform: scale(1.08); }
     .xfer-peer-list {
       display: flex;
       flex-direction: column;
@@ -4904,7 +5023,9 @@
               <button type="button" class="creations-tab" data-ctab="js"><span data-i18n="creations_tab_js">JS</span><span class="ct-cnt" id="ctCntJs">0</span></button>
               <button type="button" class="creations-tab" data-ctab="triggers"><span data-i18n="creations_tab_triggers">Triggers</span><span class="ct-cnt" id="ctCntTriggers">0</span></button>
             </div>
-            <button class="btn outline" style="padding:4px 9px;font-size:11.5px;flex-shrink:0" id="btnRefreshJsScripts">↻</button>
+            <button type="button" class="creations-refresh-btn" id="btnRefreshJsScripts" title="Refresh" aria-label="Refresh">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            </button>
           </div>
           <div class="ws-scroll" id="wsJsScriptsList"></div>
         </div>
@@ -5102,7 +5223,7 @@
 <div class="tools-menu" id="toolsMenuPopup" role="menu">
   <button type="button" class="tools-menu-item" data-open-tool="terminal"><span class="tm-ico">&gt;_</span><span>Terminal</span><span class="tm-sub">Linux PTY</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="linux_files"><span class="tm-ico">📁</span><span>Linux Files</span><span class="tm-sub">Browse &amp; Edit</span></button>
-  <button type="button" class="tools-menu-item" data-open-tool="js_scripts"><span class="tm-ico">🧩</span><span>Apps &amp; Scripts</span><span class="tm-sub">HTML · Linux · JS</span></button>
+  <button type="button" class="tools-menu-item" data-open-tool="js_scripts"><span class="tm-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span><span>Apps &amp; Scripts</span><span class="tm-sub">HTML · Linux · JS</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="port_launcher"><span class="tm-ico">🌐</span><span>Web Port Preview</span><span class="tm-sub">Localhost</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="camera"><span class="tm-ico">📷</span><span>Camera</span><span class="tm-sub">Back / Front</span></button>
   <button type="button" class="tools-menu-item" data-open-tool="screen"><span class="tm-ico">📱</span><span>Android Screen</span><span class="tm-sub">Remote Tap</span></button>
