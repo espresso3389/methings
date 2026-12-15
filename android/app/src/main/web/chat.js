@@ -473,7 +473,7 @@
             <div class="tool-head-left">
               <span class="tool-name">${esc(e.title || 'Tool')}</span>
             </div>
-            ${entryMeta(e)}<span class="tool-more" title="${esc(tr('details'))}">⌄</span>
+            ${entryMeta(e)}<span class="tool-more" title="${esc(tr('details'))}">${uiIco('chevronDown', 14)}</span>
           </div>
           <div class="tool-body">${esc(e.text || '')}</div>
           ${imgHtml}
@@ -502,7 +502,7 @@
               <div class="tool-head-left">
                 <span class="tool-name">${esc(tr('tool_exec_group', { n: b.items.length, title: latestTitle }))}</span>
               </div>
-              ${entryMeta(b.items.at(-1), true)}<span class="tool-more" title="${esc(tr('expand'))}">⌄</span>
+              ${entryMeta(b.items.at(-1), true)}<span class="tool-more" title="${esc(tr('expand'))}">${uiIco('chevronDown', 14)}</span>
             </div>
             <div class="tool-group-body">
               ${b.items.map(renderSingleTool).join('')}
