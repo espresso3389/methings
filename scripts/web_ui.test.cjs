@@ -2651,7 +2651,9 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
   stage.dispatchEvent(makeTouchEv('touchmove', [{ clientX: 175, clientY: 200 }, { clientX: 425, clientY: 200 }]));
   stage.dispatchEvent(makeTouchEv('touchend', []));
   assert.equal(doc.getElementById('wsImgZoomReset').textContent, '250%', '2-finger pinch must zoom to 250%');
-  assert.match(view.style.transform, /scale\(2\.500\)/);
+  assert.equal(view.style.maxWidth, 'none', 'zoom must resize layout dimensions so Chromium rasterizes full native pixels');
+  assert.ok(parseFloat(view.style.width) >= 1400, `expected zoomed width >= 1400px, got ${view.style.width}`);
+  assert.doesNotMatch(view.style.transform, /scale\(/, 'must not use GPU transform:scale() which blurs high-res panoramas');
   assert.ok(stage.classList.contains('zoomed'));
 
   // Simulate 1-finger touch pan horizontally across the zoomed panorama

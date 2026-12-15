@@ -196,7 +196,7 @@
   function attachImagePanZoom(stageEl, imgEl, opts = {}) {
     if (!stageEl || !imgEl) return { reset() {}, zoomBy() {}, getState: () => ({ scale: 1, tx: 0, ty: 0 }) };
     const MIN_SCALE = 1;
-    const MAX_SCALE = 8;
+    const MAX_SCALE = 16;
     let scale = 1;
     let tx = 0;
     let ty = 0;
@@ -224,18 +224,15 @@
       const sr = stageEl.getBoundingClientRect();
       const sw = sr.width || stageEl.clientWidth || 1;
       const sh = sr.height || stageEl.clientHeight || 1;
-      const nw = imgEl.naturalWidth || imgEl.clientWidth || sw;
-      const nh = imgEl.naturalHeight || imgEl.clientHeight || sh;
-      const boxW = imgEl.clientWidth || sw;
-      const boxH = imgEl.clientHeight || sh;
-      if (nw > 0 && nh > 0 && boxW > 0 && boxH > 0) {
-        const imgAspect = nw / nh;
-        const boxAspect = boxW / boxH;
-        const bw = imgAspect > boxAspect ? boxW : boxH * imgAspect;
-        const bh = imgAspect > boxAspect ? boxW / imgAspect : boxH;
-        return { sw, sh, bw, bh, nw, nh };
-      }
-      return { sw, sh, bw: boxW || sw, bh: boxH || sh, nw, nh };
+      const cs = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(stageEl) : null;
+      const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 0;
+      const padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+      const availW = Math.max(1, sw - padX);
+      const availH = Math.max(1, sh - padY);
+      const nw = imgEl.naturalWidth || availW;
+      const nh = imgEl.naturalHeight || availH;
+      const fit = Math.min(availW / nw, availH / nh);
+      return { sw, sh, bw: nw * fit, bh: nh * fit, nw, nh };
     }
 
     function clamp() {
@@ -254,9 +251,20 @@
     }
 
     function apply() {
-      imgEl.style.transform = scale === 1 && tx === 0 && ty === 0
-        ? ''
-        : `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+      if (scale <= 1.001) {
+        imgEl.style.width = '';
+        imgEl.style.height = '';
+        imgEl.style.maxWidth = '';
+        imgEl.style.maxHeight = '';
+        imgEl.style.transform = '';
+      } else {
+        const { bw, bh } = getBaseImageSize();
+        imgEl.style.width = `${(bw * scale).toFixed(1)}px`;
+        imgEl.style.height = `${(bh * scale).toFixed(1)}px`;
+        imgEl.style.maxWidth = 'none';
+        imgEl.style.maxHeight = 'none';
+        imgEl.style.transform = tx === 0 && ty === 0 ? '' : `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+      }
       stageEl.classList.toggle('zoomed', scale > 1.01);
       if (opts.pctEl) opts.pctEl.textContent = `${Math.round(scale * 100)}%`;
       if (typeof opts.onChange === 'function') opts.onChange({ scale, tx, ty });
@@ -294,7 +302,7 @@
       }
       const { sh, bh, nw, nh } = getBaseImageSize();
       const isPanorama = nw > 0 && nh > 0 && (nw / nh) > 2.2 && bh > 0 && sh > bh;
-      const target = isPanorama ? Math.min(6, Math.max(2.5, sh / bh)) : 2.5;
+      const target = isPanorama ? Math.min(10, Math.max(2.5, sh / bh)) : 2.5;
       zoomAt(target, clientX, clientY);
     }
 
