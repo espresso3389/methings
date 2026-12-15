@@ -1,0 +1,147 @@
+name: Branch Test APK Build
+
+on:
+  push:
+    branches:
+      - 'exp/**'
+      - 'test/**'
+      - 'dev/**'
+      - 'feat/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      note:
+        description: 'Optional build note recorded in build-info.json'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Gradle (with caching)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Restore shared debug keystore (matching local PC builds)
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            echo "SHARED_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "Restored shared debug.keystore ($(wc -c < "$HOME/.android/debug.keystore") bytes)."
+          else
+            echo "SHARED_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "ANDROID_DEBUG_KEYSTORE_B64 not available (e.g. fork PR); Gradle will generate an ephemeral debug keystore."
+          fi
+
+      - name: Run Android unit tests and build debug APK
+        working-directory: android
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Cache jsdom for Web UI tests
+        id: cache-jsdom
+        uses: actions/cache@v4
+        with:
+          path: /tmp/methings-webtest
+          key: ${{ runner.os }}-jsdom-26
+
+      - name: Run bundled Web UI tests & Worker syntax check
+        run: |
+          if [ ! -d /tmp/methings-webtest/node_modules/jsdom ]; then
+            npm install --prefix /tmp/methings-webtest --no-audit --no-fund --ignore-scripts jsdom@26
+          fi
+          NODE_PATH=/tmp/methings-webtest/node_modules node --test scripts/web_ui.test.cjs
+          node --check cloudflare/update-worker/src/index.js
+
+      - name: Package test APK artifact
+        id: pkg
+        env:
+          BUILD_NOTE: ${{ inputs.note }}
+        run: |
+          mkdir -p dist-test
+          BRANCH_SAFE=$(printf '%s' "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" | tr '/:@ ' '----' | tr -cd 'A-Za-z0-9._-' | cut -c1-40)
+          SHORT_SHA=$(printf '%s' "$GITHUB_SHA" | cut -c1-8)
+          APK_NAME="methings-v2-test-${BRANCH_SAFE}-${SHORT_SHA}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-test/${APK_NAME}"
+          SHA256=$(sha256sum "dist-test/${APK_NAME}" | awk '{print $1}')
+          SIZE=$(wc -c < "dist-test/${APK_NAME}")
+          VER_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
+          VER_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' android/app/build.gradle.kts | head -n1 | grep -oE '[0-9]+')
+          APK_NAME="$APK_NAME" SHA256="$SHA256" SIZE="$SIZE" VER_NAME="$VER_NAME" VER_CODE="${VER_CODE:-0}" node -e '
+            const fs = require("fs");
+            fs.writeFileSync("dist-test/build-info.json", JSON.stringify({
+              branch: process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME || "",
+              commit: process.env.GITHUB_SHA || "",
+              versionName: process.env.VER_NAME || "",
+              versionCode: Number(process.env.VER_CODE || 0),
+              filename: process.env.APK_NAME || "",
+              sha256: process.env.SHA256 || "",
+              sizeBytes: Number(process.env.SIZE || 0),
+              sharedDebugKeystore: process.env.SHARED_KEYSTORE === "true",
+              runId: process.env.GITHUB_RUN_ID || "",
+              note: process.env.BUILD_NOTE || ""
+            }, null, 2) + "\n");
+          '
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "ver_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload test APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: methings-test-apk
+          path: |
+            dist-test/*.apk
+            dist-test/build-info.json
+          retention-days: 7
+
+      - name: Write build summary
+        run: |
+          {
+            echo "### me.things Branch Test APK"
+            echo "- **Branch**: \`${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}\`"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo "- **Version**: \`${{ steps.pkg.outputs.ver_name }}\`"
+            echo "- **APK**: \`${{ steps.pkg.outputs.apk_name }}\`"
+            echo "- **SHA-256**: \`${{ steps.pkg.outputs.sha256 }}\`"
+            echo "- **Shared debug keystore**: \`${SHARED_KEYSTORE}\`"
+            echo ""
+            echo "Download on device / PC:"
+            echo '```bash'
+            echo "gh run download ${GITHUB_RUN_ID} -n methings-test-apk -D /tmp/methings-test-apk"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
