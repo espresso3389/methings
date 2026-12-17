@@ -47,6 +47,25 @@ const SCREENSHOTS = {
 const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#070a10"/><rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="url(#g)" fill-opacity="0.22" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.5"/><rect x="7" y="7" width="18" height="18" rx="4.5" fill="none" stroke="#22d3ee" stroke-width="2"/><circle cx="13" cy="14" r="1.5" fill="#22d3ee"/><circle cx="19" cy="14" r="1.5" fill="#22d3ee"/><path d="M12.5 19.5c1.8 1.2 5.2 1.2 7 0" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/></svg>`;
 
 const LATEST_KEY = "latest.json";
+const CANONICAL_HOST = "methings.org";
+const CANONICAL_ORIGIN = `https://${CANONICAL_HOST}`;
+
+const ROBOTS_TXT = `User-agent: *
+Allow: /
+Disallow: /r/
+Disallow: /m/
+Disallow: /admin/
+Disallow: /webhook/
+Sitemap: ${CANONICAL_ORIGIN}/sitemap.xml
+`;
+
+const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${CANONICAL_ORIGIN}/</loc>
+  </url>
+</urlset>
+`;
 
 export default {
   async fetch(request, env) {
@@ -57,8 +76,37 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
-    if (request.method === "GET" && path === "/") {
-      return handleLandingPage(url, env);
+    // Canonical host + HTTPS redirect (prevents www.methings.org / http:// duplicate indexing)
+    if (
+      url.hostname === `www.${CANONICAL_HOST}` ||
+      (url.hostname === CANONICAL_HOST && url.protocol === "http:")
+    ) {
+      const status = (request.method === "GET" || request.method === "HEAD") ? 301 : 308;
+      return Response.redirect(`${CANONICAL_ORIGIN}${path}${url.search}`, status);
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/robots.txt") {
+      return new Response(request.method === "HEAD" ? null : ROBOTS_TXT, {
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "public, max-age=86400",
+        },
+      });
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/sitemap.xml") {
+      return new Response(request.method === "HEAD" ? null : SITEMAP_XML, {
+        status: 200,
+        headers: {
+          "content-type": "application/xml; charset=utf-8",
+          "cache-control": "public, max-age=86400",
+        },
+      });
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/") {
+      return handleLandingPage(request, url, env);
     }
 
     if ((request.method === "GET" || request.method === "HEAD") && path === "/ogp.png") {
@@ -214,6 +262,7 @@ export default {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
           "referrer-policy": "no-referrer",
+          "x-robots-tag": "noindex, nofollow",
         },
       });
     }
@@ -234,10 +283,10 @@ function requireAdminAuth(request, env) {
   return null;
 }
 
-async function handleLandingPage(url, env) {
+async function handleLandingPage(request, url, env) {
   const manifest = await readLatestManifest(env);
-  const html = renderLandingHtml(manifest, url.origin);
-  return new Response(html, {
+  const html = renderLandingHtml(manifest, CANONICAL_ORIGIN);
+  return new Response(request.method === "HEAD" ? null : html, {
     status: 200,
     headers: {
       "content-type": "text/html; charset=utf-8",
@@ -1165,6 +1214,7 @@ async function handleRelayRoute(request, url, env) {
         "content-type": "text/markdown; charset=utf-8",
         "cache-control": "no-store",
         "referrer-policy": "no-referrer",
+        "x-robots-tag": "noindex, nofollow",
         ...corsHeaders(),
       },
     });
@@ -1179,6 +1229,7 @@ async function handleRelayRoute(request, url, env) {
           "content-type": "text/markdown; charset=utf-8",
           "cache-control": "no-store",
           "referrer-policy": "no-referrer",
+          "x-robots-tag": "noindex, nofollow",
           ...corsHeaders(),
         },
       });
@@ -1189,6 +1240,7 @@ async function handleRelayRoute(request, url, env) {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "referrer-policy": "no-referrer",
+        "x-robots-tag": "noindex, nofollow",
       },
     });
   }
@@ -1360,6 +1412,7 @@ function renderE2eeLoaderHtml(sid, origin = "https://methings.org") {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<meta name="robots" content="noindex, nofollow" />
 <meta name="referrer" content="no-referrer" />
 <meta name="description" content="me.things Zero-Knowledge E2EE Remote Relay. AI agents &amp; CLI clients: read ${origin}/r/${sid}/agent.md or ${origin}/e2ee-agent.md for the AES-256-GCM protocol and device APIs (GET /agent/info, GET /tools, POST /tool, POST /chat, POST /mcp)." />
 <link rel="alternate" type="text/markdown" href="/r/${sid}/agent.md" title="me.things E2EE Agent Guide" />
