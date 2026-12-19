@@ -1609,12 +1609,13 @@
           return offlineMsg ? `<div class="storage-meter"><div class="storage-meter-head"><span class="storage-meter-label">${esc(label)}</span><span class="storage-meter-meta">${esc(offlineMsg)}</span></div></div>` : '';
         }
         const pct = Math.max(0, Math.min(100, Number(fsObj.used_pct || 0)));
+        const usedBytes = fsObj.used_bytes != null ? fsObj.used_bytes : Math.max(0, Number(fsObj.total_bytes || 0) - Number(fsObj.free_bytes || 0));
         const barStyle = pct >= 95 ? 'background:var(--red)' : (pct >= 90 ? 'background:var(--amber)' : 'background:var(--cyan)');
         return `
           <div class="storage-meter">
             <div class="storage-meter-head">
               <span class="storage-meter-label">${esc(label)}</span>
-              <span class="storage-meter-meta">${esc(tr('storage_free_of', { free: fmtStorageBytes(fsObj.free_bytes), total: fmtStorageBytes(fsObj.total_bytes), pct: pct.toFixed(1) }))}</span>
+              <span class="storage-meter-meta">${esc(tr('storage_used_of', { used: fmtStorageBytes(usedBytes), total: fmtStorageBytes(fsObj.total_bytes), pct: pct.toFixed(1) }))}</span>
             </div>
             <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${pct}%;${barStyle}"></div></div>
           </div>

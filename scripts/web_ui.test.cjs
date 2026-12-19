@@ -3716,6 +3716,8 @@ test('Settings Storage & I/O Health card displays disk meters, write burst alert
 
   const card = doc.getElementById('storageHealthCard');
   assert.ok(card, 'Settings must render Storage & I/O Health card');
+  assert.match(card.textContent, /86\.0 GB \/ 128\.0 GB/);
+  assert.match(card.textContent, /24\.0 GB \/ 32\.0 GB/);
   assert.match(card.textContent, /High Linux disk write rate detected/);
   assert.match(card.textContent, /python3 \(cam_dash\)/);
   assert.match(card.textContent, /275\.0 MB/);
