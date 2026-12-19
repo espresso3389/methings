@@ -65,6 +65,10 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_OPEN_SESSION_ID = "methings_open_session_id"
+    }
+
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var webViewRef: WebView? = null
     private var adbRecovery: Job? = null
@@ -111,6 +115,7 @@ class MainActivity : ComponentActivity() {
         }
         AgentForegroundService.start(this)
         handleIncomingPairIntent(intent)
+        handleIncomingSessionIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -212,6 +217,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingPairIntent(intent)
+        handleIncomingSessionIntent(intent)
+    }
+
+    private fun handleIncomingSessionIntent(intent: Intent?) {
+        val targetSid = intent?.getStringExtra(EXTRA_OPEN_SESSION_ID)?.trim().orEmpty()
+        if (targetSid.isEmpty()) return
+        intent?.removeExtra(EXTRA_OPEN_SESSION_ID)
+        val app = application as? MethingsApp ?: return
+        if (app.agentRunner.switchSession(targetSid)) {
+            val wv = webViewRef ?: return
+            wv.post {
+                wv.evaluateJavascript("(function(){try{if(typeof pollOnce==='function')pollOnce();}catch(e){}})()", null)
+            }
+        }
     }
 
     private fun handleIncomingPairIntent(intent: Intent?) {

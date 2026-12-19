@@ -237,4 +237,88 @@ class GitHubIssueWatcherTest {
         assertEquals("espresso3389", notes[0].latestAuthor)
         assertEquals("sess_new", delivered.single().sessionId)
     }
+
+    @Test
+    fun missingOrDeletedSessionCreatesDedicatedChatAndRebindsTrackedIssueAndClosedByTrust() {
+        val sessionsDir = tmp.newFolder("gh_sessions")
+        var activeId: String? = null
+        val store = jp.espresso3389.methings.agent.SessionStore(sessionsDir, { activeId }, { activeId = it })
+        val runner = jp.espresso3389.methings.agent.AgentRunner(store)
+        val unrelatedActiveId = runner.activeSessionId.value
+
+        // Background run caller resolution must prefer runId's session over active viewed session
+        assertTrue(runner.newSession())
+        val bgSessionId = runner.activeSessionId.value
+        runner.registerExternalCliRun(bgSessionId, "run_bg_47", "claude", "Claude", "Filing issue")
+        assertTrue(runner.switchSession(unrelatedActiveId))
+        assertEquals(bgSessionId, runner.resolveSessionIdForCaller("run_bg_47", null))
+
+        // Track an issue pointing to a deleted/non-existent session ID
+        val storeFile = tmp.newFile("tracked_rebind.json").apply { delete() }
+        val systemNotifiedSids = mutableListOf<String>()
+        var phase = 1
+        lateinit var watcher: GitHubIssueWatcher
+        watcher = GitHubIssueWatcher(
+            storeFile = storeFile,
+            myGitHubUsernameProvider = { "espresso3389" },
+            localHandleProvider = { "pixel11pro" },
+            autoReactEnabledProvider = { false },
+            onNotification = { ev ->
+                val resolved = runner.appendGitHubNotificationCard(ev)
+                if (resolved.isNotBlank() && resolved != ev.sessionId) {
+                    watcher.updateTrackedSessionId(ev.repo, ev.number, resolved)
+                }
+            },
+            postSystemNotification = { ev -> systemNotifiedSids.add(ev.sessionId) },
+            httpFetcher = { url, _ ->
+                if (url.endsWith("/issues/47")) {
+                    if (phase == 1) {
+                        GitHubHttpReply(
+                            200,
+                            """{"title":"Browser Device Auth","state":"closed","closed_by":{"login":"espresso3389"},"html_url":"https://github.com/espresso3389/methings/issues/47"}""",
+                        )
+                    } else {
+                        GitHubHttpReply(
+                            200,
+                            """{"title":"Browser Device Auth","state":"open","html_url":"https://github.com/espresso3389/methings/issues/47"}""",
+                        )
+                    }
+                } else {
+                    GitHubHttpReply(200, "[]")
+                }
+            },
+        )
+
+        watcher.trackIssue(
+            repoRaw = "espresso3389/methings",
+            number = 47,
+            title = "Browser Device Auth",
+            sessionId = "deleted_sess_999",
+            newlyCreated = true,
+        )
+
+        // Phase 1: Issue closed by owner -> must NOT pollute unrelatedActiveId, creates dedicated session instead
+        val notes1 = watcher.checkNow()
+        assertEquals(1, notes1.size)
+        assertEquals("self", notes1[0].latestAuthorTrust)
+        assertEquals("espresso3389", notes1[0].latestAuthor)
+        assertTrue("Unrelated active chat must remain untouched", runner.chatEntries.value.isEmpty())
+        assertEquals(unrelatedActiveId, runner.activeSessionId.value)
+
+        val reboundSid = watcher.listTrackedIssues().single().sessionId
+        assertTrue(reboundSid.isNotBlank() && reboundSid != "deleted_sess_999" && reboundSid != unrelatedActiveId)
+        assertEquals(listOf(reboundSid), systemNotifiedSids)
+        val dedicated = store.loadSession(reboundSid)!!
+        assertEquals("methings#47: Browser Device Auth", dedicated.title)
+        assertEquals(1, dedicated.entries.size)
+
+        // Phase 2: Subsequent update reuses the SAME dedicated session (no duplicate chat created)
+        phase = 2
+        val notes2 = watcher.checkNow()
+        assertEquals(1, notes2.size)
+        assertEquals("owner", notes2[0].latestAuthorTrust)
+        assertEquals(reboundSid, watcher.listTrackedIssues().single().sessionId)
+        assertEquals(2, store.loadSession(reboundSid)!!.entries.size)
+        assertTrue(runner.chatEntries.value.isEmpty())
+    }
 }

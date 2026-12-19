@@ -2135,32 +2135,52 @@ class AgentRunner private constructor(
         }
     }
 
+    fun resolveSessionIdForCaller(runId: String?, sessionId: String?): String = synchronized(this) {
+        val cleanRunId = runId?.trim().orEmpty()
+        val cleanSessionId = sessionId?.trim().orEmpty()
+        when {
+            cleanRunId.isNotEmpty() && runIdToSessionId[cleanRunId] != null -> runIdToSessionId[cleanRunId]!!
+            cleanSessionId.isNotEmpty() -> cleanSessionId
+            activeRuns.size == 1 -> activeRuns.keys.first()
+            else -> _activeSessionId.value
+        }
+    }
+
     /**
      * Delivers a GitHub issue update notification card to the originating chat session.
+     * - If the originating session exists, delivers strictly to that session (without polluting
+     *   whatever unrelated chat happens to be currently open).
+     * - If the originating session is missing or deleted, creates a dedicated new chat session
+     *   for the issue and delivers there, returning the new session ID so future updates reuse it.
      * - For untrusted external commenters (`autoReacted == false`), stays strictly READ-ONLY
      *   (never auto-invokes the AI agent; requires an explicit human click).
      * - For trusted user/owner comments or state changes (`autoReacted == true`), automatically
-     *   wakes the originating session's AI agent so it reads, understands, and responds!
+     *   wakes the target session's AI agent so it reads, understands, and responds!
      */
-    fun appendGitHubNotificationCard(ev: GitHubNotificationPayload) {
-        val entry = ChatEntry(
-            role = ChatRole.TOOL,
-            title = "GitHub ${ev.repo}#${ev.number}",
-            text = "[[GITHUB_NOTIFY:${ev.toJson()}]]",
-        )
+    fun appendGitHubNotificationCard(ev: GitHubNotificationPayload): String {
         var targetIsActive = false
-        var targetExists = false
-        val targetId = ev.sessionId.trim()
+        var resolvedSessionId = ""
+        val requestedId = ev.sessionId.trim()
         synchronized(this) {
-            if (targetId.isBlank() || targetId == _activeSessionId.value) {
+            if (requestedId.isNotBlank() && requestedId == _activeSessionId.value) {
                 targetIsActive = true
-                targetExists = true
+                resolvedSessionId = requestedId
+                val entry = ChatEntry(
+                    role = ChatRole.TOOL,
+                    title = "GitHub ${ev.repo}#${ev.number}",
+                    text = "[[GITHUB_NOTIFY:${ev.toJson()}]]",
+                )
                 appendEntry(entry)
                 persistActiveSession()
             } else {
-                val existing = sessionStore.loadSession(targetId)
+                val existing = if (requestedId.isNotBlank()) sessionStore.loadSession(requestedId) else null
                 if (existing != null) {
-                    targetExists = true
+                    resolvedSessionId = existing.id
+                    val entry = ChatEntry(
+                        role = ChatRole.TOOL,
+                        title = "GitHub ${ev.repo}#${ev.number}",
+                        text = "[[GITHUB_NOTIFY:${ev.toJson()}]]",
+                    )
                     val updated = existing.copy(
                         entries = existing.entries + entry,
                         updatedAtMs = System.currentTimeMillis(),
@@ -2168,15 +2188,35 @@ class AgentRunner private constructor(
                     sessionStore.saveSession(updated)
                     refreshSessionList()
                 } else {
-                    targetIsActive = true
-                    targetExists = true
-                    appendEntry(entry)
-                    persistActiveSession()
+                    // Originating chat is unknown or deleted: create a dedicated session for this issue
+                    // rather than dumping the notification into an unrelated open chat.
+                    val curSt = termuxBootstrap?.status?.value
+                    val curCli = curSt?.selectedCli
+                    val shortRepo = ev.repo.substringAfterLast('/').ifBlank { "GitHub" }
+                    val dedicatedTitle = if (ev.title.isNotBlank()) {
+                        "$shortRepo#${ev.number}: ${ev.title}".take(64)
+                    } else {
+                        "GitHub ${ev.repo}#${ev.number}".take(64)
+                    }
+                    val created = ChatSessionData(
+                        title = dedicatedTitle,
+                        updatedAtMs = System.currentTimeMillis(),
+                        lastCliId = curCli?.id,
+                        lastModel = curCli?.let { curSt.selectedModels[it] ?: "" },
+                    )
+                    val entry = ChatEntry(
+                        role = ChatRole.TOOL,
+                        title = "GitHub ${ev.repo}#${ev.number}",
+                        text = "[[GITHUB_NOTIFY:${ev.copy(sessionId = created.id).toJson()}]]",
+                    )
+                    sessionStore.saveSession(created.copy(entries = listOf(entry)))
+                    refreshSessionList()
+                    resolvedSessionId = created.id
                 }
             }
         }
 
-        if (!ev.autoReacted || !targetExists) return
+        if (!ev.autoReacted || resolvedSessionId.isBlank()) return resolvedSessionId
 
         val summaryLine = when {
             ev.newCommentCount > 0 && ev.stateChanged ->
@@ -2207,12 +2247,12 @@ class AgentRunner private constructor(
             scope.launch(Dispatchers.IO) {
                 // Wait briefly if another turn is finishing so we don't collide
                 var waits = 0
-                while (_isRunning.value && waits < 30) {
+                while (isSessionBusy(resolvedSessionId) && waits < 30) {
                     kotlinx.coroutines.delay(1000L)
                     waits++
                 }
-                if (!_isRunning.value) {
-                    sendUserMessage(prompt = reactPrompt, sender = "@github")
+                if (!isSessionBusy(resolvedSessionId)) {
+                    sendUserMessage(prompt = reactPrompt, sender = "@github", expectedSession = resolvedSessionId)
                 }
             }
         } else {
@@ -2221,13 +2261,14 @@ class AgentRunner private constructor(
                     runIsolatedTurn(
                         prompt = reactPrompt,
                         sender = "@github",
-                        targetSessionId = targetId,
+                        targetSessionId = resolvedSessionId,
                         writeMode = "append",
                         timeoutMs = 120_000L,
                     )
                 }
             }
         }
+        return resolvedSessionId
     }
 
     private fun appendStreamingAssistantDeltaForSession(run: SessionRunState, delta: String) {

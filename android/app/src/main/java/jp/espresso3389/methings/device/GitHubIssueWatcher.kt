@@ -283,6 +283,9 @@ class GitHubIssueWatcher internal constructor(
                 }
                 val intent = Intent(context, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    if (ev.sessionId.isNotBlank()) {
+                        putExtra(MainActivity.EXTRA_OPEN_SESSION_ID, ev.sessionId)
+                    }
                 }
                 val pi = PendingIntent.getActivity(
                     context,
@@ -425,6 +428,20 @@ class GitHubIssueWatcher internal constructor(
         return item
     }
 
+    fun updateTrackedSessionId(repoRaw: String, number: Int, newSessionId: String): Boolean {
+        val repo = normalizeRepo(repoRaw)
+        val cleanSid = newSessionId.trim()
+        if (repo.isEmpty() || number <= 0 || cleanSid.isEmpty()) return false
+        val key = "${repo.lowercase()}#$number"
+        return synchronized(lock) {
+            val cur = tracked[key] ?: return false
+            if (cur.sessionId == cleanSid) return true
+            tracked[key] = cur.copy(sessionId = cleanSid)
+            saveToDiskLocked()
+            true
+        }
+    }
+
     fun untrackIssue(repoRaw: String, number: Int): Boolean {
         val repo = normalizeRepo(repoRaw)
         if (repo.isEmpty() || number <= 0) return false
@@ -477,6 +494,7 @@ class GitHubIssueWatcher internal constructor(
             var nextState = item.state
             var nextIssueEtag = item.issueEtag
             var stateChanged = false
+            var closedByLogin = ""
 
             val issueRes = runCatching { fetchUrl(issueUrl, if (bypassEtag) "" else item.issueEtag) }.getOrNull()
             if (issueRes != null && issueRes.status == 200) {
@@ -487,6 +505,7 @@ class GitHubIssueWatcher internal constructor(
                     if (t.isNotEmpty()) nextTitle = t
                     val hu = j.optString("html_url", "").trim()
                     if (hu.isNotEmpty()) nextUrl = hu
+                    closedByLogin = j.optJSONObject("closed_by")?.optString("login", "")?.trim().orEmpty()
                     val st = j.optString("state", "").trim().lowercase()
                     if (st.isNotEmpty() && st != item.state) {
                         stateChanged = item.lastCheckedMs > 0L
@@ -566,6 +585,14 @@ class GitHubIssueWatcher internal constructor(
             }
 
             if (newCommentCount > 0 || stateChanged) {
+                if (newCommentCount == 0 && stateChanged) {
+                    if (closedByLogin.isNotEmpty()) {
+                        latestAuthor = closedByLogin
+                        latestTrust = if (myUser.isNotEmpty() && closedByLogin.equals(myUser, ignoreCase = true)) "self" else "owner"
+                    } else {
+                        latestTrust = "owner"
+                    }
+                }
                 val autoReact = shouldAutoReact(newCommentCount, latestTrust, stateChanged, autoReactAllowed)
                 val payload = GitHubNotificationPayload(
                     repo = item.repo,
@@ -586,7 +613,8 @@ class GitHubIssueWatcher internal constructor(
                 )
                 emitted.add(payload)
                 runCatching { onNotification(payload) }
-                runCatching { postSystemNotification?.invoke(payload) }
+                val resolvedSid = synchronized(lock) { tracked[item.key]?.sessionId }.orEmpty().ifBlank { payload.sessionId }
+                runCatching { postSystemNotification?.invoke(payload.copy(sessionId = resolvedSid)) }
             }
         }
         return emitted

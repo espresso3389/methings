@@ -80,6 +80,18 @@ class DebugBridgeServer(
     @Volatile private var autoBlockerWatchJob: kotlinx.coroutines.Job? = null
     @Volatile private var activeWebApp: JSONObject? = null
     @Volatile var onActiveWebAppChanged: ((title: String?) -> Unit)? = null
+    private val callerSessionIdLocal = ThreadLocal<String?>()
+
+    private inline fun <T> withCallerSession(runId: String?, sessionId: String?, block: () -> T): T {
+        val prev = callerSessionIdLocal.get()
+        val resolved = app.agentRunner.resolveSessionIdForCaller(runId, sessionId)
+        callerSessionIdLocal.set(resolved)
+        return try {
+            block()
+        } finally {
+            if (prev == null) callerSessionIdLocal.remove() else callerSessionIdLocal.set(prev)
+        }
+    }
 
     private fun setActiveWebApp(next: JSONObject?) {
         activeWebApp = next
@@ -940,7 +952,9 @@ class DebugBridgeServer(
                     val name = req.getString("name").trim()
                     val args = req.optJSONObject("arguments") ?: JSONObject()
                     val call = ToolCall("ext_${UUID.randomUUID().toString().take(8)}", name, args)
-                    val res = runBlocking { app.toolRegistry.execute(call) }
+                    val res = withCallerSession(reqRunId, reqSessionId) {
+                        runBlocking { app.toolRegistry.execute(call) }
+                    }
                     if ((reqRunId != null || reqSessionId != null) && !name.startsWith("stt_") && name != "voice_chat") {
                         app.agentRunner.onExternalMcpToolResult(
                             toolName = name,
@@ -2648,7 +2662,9 @@ class DebugBridgeServer(
                     }
                     else -> {
                         val call = ToolCall("mcp_${UUID.randomUUID().toString().take(8)}", name, args)
-                        val res = runBlocking { app.toolRegistry.execute(call) }
+                        val res = withCallerSession(runId, sessionId) {
+                            runBlocking { app.toolRegistry.execute(call) }
+                        }
                         // Keep transcript fragments and voice session handles out of chat/tool previews.
                         if (!name.startsWith("stt_") && name != "voice_chat") {
                             app.agentRunner.onExternalMcpToolResult(
@@ -3351,7 +3367,9 @@ class DebugBridgeServer(
 
                 "github_issue_footer" -> {
                     val handle = app.peerMeshController.getLocalHandle()
-                    val sid = args.optString("session_id", "").trim().ifEmpty { app.agentRunner.activeSessionId.value }
+                    val sid = args.optString("session_id", "").trim()
+                        .ifEmpty { callerSessionIdLocal.get()?.trim().orEmpty() }
+                        .ifEmpty { app.agentRunner.activeSessionId.value }
                     val appVer = BuildConfig.VERSION_NAME
                     val ghUser = app.termuxBootstrap.status.value.github.username.trim()
                     val signNotify = args.optBoolean("sign_notify", true)
@@ -3387,7 +3405,9 @@ class DebugBridgeServer(
                     val number = args.optInt("number", 0)
                     val title = args.optString("title", "").trim()
                     val url = args.optString("url", "").trim()
-                    val sid = args.optString("session_id", "").trim().ifEmpty { app.agentRunner.activeSessionId.value }
+                    val sid = args.optString("session_id", "").trim()
+                        .ifEmpty { callerSessionIdLocal.get()?.trim().orEmpty() }
+                        .ifEmpty { app.agentRunner.activeSessionId.value }
                     val newlyCreated = args.optBoolean("newly_created", true)
                     val item = app.githubIssueWatcher.trackIssue(
                         repoRaw = repo,

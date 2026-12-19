@@ -112,7 +112,12 @@ class MethingsApp : Application() {
             myGitHubUsernameProvider = { termuxBootstrap.status.value.github.username },
             localHandleProvider = { peerMeshController.getLocalHandle() },
             autoReactEnabledProvider = { termuxBootstrap.status.value.github.autoReactOwner },
-            onNotification = { ev -> agentRunner.appendGitHubNotificationCard(ev) },
+            onNotification = { ev ->
+                val resolvedSid = agentRunner.appendGitHubNotificationCard(ev)
+                if (resolvedSid.isNotBlank() && resolvedSid != ev.sessionId) {
+                    githubIssueWatcher.updateTrackedSessionId(ev.repo, ev.number, resolvedSid)
+                }
+            },
         ).also { watcher ->
             remoteRelayController.onGitHubWakeup = { repo, issueNum ->
                 watcher.onPushWakeup(repo, issueNum)
