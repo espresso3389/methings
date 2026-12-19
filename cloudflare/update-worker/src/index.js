@@ -457,6 +457,9 @@ function renderLandingHtml(manifest, origin) {
   const sizeText = manifest ? `${(manifest.sizeBytes / 1024 / 1024).toFixed(2)} MB` : "";
   const pubDate = manifest ? escapeHtml(String(manifest.publishedAt || "").replace("T", " ").replace(/\.\d+Z$/, " UTC")) : "";
 
+  const featSvg = (paths) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const lockTinySvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+
   const releaseSection = manifest
     ? `
       <div class="hero-actions">
@@ -486,16 +489,16 @@ function renderLandingHtml(manifest, origin) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>me.things v2 — Autonomous Android AI Agent</title>
-  <meta name="description" content="Turn an Android phone into a self-contained AI agent &amp; robot brain. End-to-end encrypted remote access from any browser, me.me multi-device E2EE mesh, agent-surviving Wireless ADB OTA, hands-free Voice Chat, Linux Terminal + 'me' CLI, Arduino/ESP32/RP2040 flashing, 150+ Android MCP tools, ARCore SLAM, and fullscreen AI HTML apps." />
+  <title>me.things v2 — From methinks to me.things | Autonomous Android AI Agent</title>
+  <meta name="description" content="Coined from methinks: an Android 14+ autonomous AI agent &amp; robot brain that doesn't just think — it acts on your real-world things. Zero-Knowledge E2EE remote access, me.me meme-like device mesh &amp; session handoff, multi-session concurrency, portable HTML &amp; Android app packages, 150+ MCP tools, and ARCore SLAM." />
   <meta name="theme-color" content="#070a10" />
   <link rel="canonical" href="${escapeHtml(origin)}/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-icon-192.png" />
   <link rel="apple-touch-icon" href="/icons/app-icon-192.png" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="me.things" />
-  <meta property="og:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
-  <meta property="og:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Access, me.me multi-device E2EE mesh, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing, 150+ MCP tools &amp; ARCore SLAM." />
+  <meta property="og:title" content="me.things v2 — An AI that doesn't just think, it acts on your things" />
+  <meta property="og:description" content="Coined from methinks. Run Antigravity, Claude Code &amp; Codex on Android 14+ with 150+ hardware tools, Zero-Knowledge E2EE Remote Access, and me.me meme-like multi-device mesh &amp; session handoff." />
   <meta property="og:url" content="${escapeHtml(origin)}/" />
   <meta property="og:image" content="${escapeHtml(origin)}/ogp.png" />
   <meta property="og:image:type" content="image/png" />
@@ -503,8 +506,8 @@ function renderLandingHtml(manifest, origin) {
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="me.things v2 — Antigravity, Claude Code, Codex &amp; AICore on Android" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="me.things v2 — Turn your phone into an autonomous AI agent &amp; robot brain" />
-  <meta name="twitter:description" content="Run Antigravity, Claude Code &amp; Codex on Android 14+ with Zero-Knowledge E2EE Remote Access, me.me multi-device E2EE mesh, agent-surviving Wireless ADB OTA, Arduino/ESP32/RP2040 flashing &amp; ARCore SLAM." />
+  <meta name="twitter:title" content="me.things v2 — An AI that doesn't just think, it acts on your things" />
+  <meta name="twitter:description" content="Coined from methinks. Run Antigravity, Claude Code &amp; Codex on Android 14+ with 150+ hardware tools, Zero-Knowledge E2EE Remote Access, and me.me multi-device mesh &amp; session handoff." />
   <meta name="twitter:image" content="${escapeHtml(origin)}/ogp.png" />
   <style>
     :root {
@@ -559,17 +562,97 @@ function renderLandingHtml(manifest, origin) {
     /* Hero */
     .hero { text-align: center; padding: 12px 0 28px; }
     .eyebrow {
-      display: inline-flex; align-items: center; gap: 8px;
+      display: inline-flex; align-items: center; gap: 7px;
       font-size: 0.78rem; font-family: var(--mono); color: var(--cyan);
       background: rgba(34, 211, 238, 0.08); border: 1px solid rgba(34, 211, 238, 0.24);
-      padding: 5px 12px; border-radius: 999px; margin-bottom: 18px;
+      padding: 5px 13px; border-radius: 999px; margin-bottom: 18px;
     }
+    .eyebrow-dim { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(148, 163, 184, 0.5); }
+    .eyebrow-arr { color: var(--dim); }
+    .eyebrow-sep { color: var(--dim); margin: 0 2px; }
     h1 {
-      margin: 0 0 14px; font-size: clamp(2rem, 5.5vw, 3.1rem); line-height: 1.12; letter-spacing: -0.035em;
+      margin: 0 auto 14px; max-width: 760px; font-size: clamp(2rem, 5.4vw, 3.15rem); line-height: 1.12; letter-spacing: -0.035em;
       background: linear-gradient(135deg, #ffffff 10%, #a5f3fc 60%, #60a5fa 100%);
       -webkit-background-clip: text; background-clip: text; color: transparent;
     }
-    .sub { max-width: 600px; margin: 0 auto 20px; color: var(--muted); font-size: 1rem; line-height: 1.65; }
+    .sub { max-width: 630px; margin: 0 auto 22px; color: var(--muted); font-size: 1rem; line-height: 1.68; }
+
+    /* Philosophy / Name Origin Strip */
+    .philo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 4px 0 26px;
+    }
+    .philo-card {
+      position: relative;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px 18px;
+      backdrop-filter: blur(12px);
+      transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease;
+    }
+    .philo-card:hover {
+      border-color: var(--border-hi);
+      transform: translateY(-1px);
+      box-shadow: 0 14px 36px rgba(6, 182, 212, 0.11);
+    }
+    .philo-card.things {
+      background:
+        radial-gradient(ellipse 80% 70% at 0% 0%, rgba(34, 211, 238, 0.11), transparent 65%),
+        var(--surface);
+    }
+    .philo-card.meme {
+      background:
+        radial-gradient(ellipse 80% 70% at 100% 0%, rgba(52, 211, 153, 0.10), transparent 65%),
+        var(--surface);
+    }
+    .philo-word {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.02em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(7, 10, 16, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: var(--muted);
+      margin-bottom: 11px;
+    }
+    .philo-word strong { color: var(--cyan); font-weight: 700; }
+    .philo-card.meme .philo-word strong { color: var(--emerald); }
+    .philo-card h2 {
+      margin: 0 0 8px;
+      font-size: 1.06rem;
+      letter-spacing: -0.02em;
+      color: #f8fafc;
+      line-height: 1.3;
+    }
+    .philo-card p {
+      margin: 0 0 12px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      line-height: 1.62;
+    }
+    .philo-card em { color: #e2e8f0; font-style: italic; }
+    .philo-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .philo-pill {
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
     .harness-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 auto 22px; max-width: 680px; }
     .h-badge {
       display: inline-flex; align-items: center; gap: 7px;
@@ -853,8 +936,25 @@ function renderLandingHtml(manifest, origin) {
 
     /* Features Grid */
     .feat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
-    .feat { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
-    .feat-icon { font-size: 1.25rem; margin-bottom: 8px; display: inline-block; }
+    .feat {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+      transition: border-color .16s ease, transform .16s ease;
+    }
+    .feat:hover { border-color: rgba(34, 211, 238, 0.32); transform: translateY(-1px); }
+    .feat-ico {
+      width: 34px; height: 34px; border-radius: 9px; margin-bottom: 11px;
+      display: inline-flex; align-items: center; justify-content: center;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      transition: color .16s ease, border-color .16s ease, background .16s ease, transform .16s ease;
+    }
+    .feat:hover .feat-ico {
+      color: var(--cyan);
+      border-color: rgba(34, 211, 238, 0.42);
+      background: rgba(34, 211, 238, 0.10);
+      transform: scale(1.04);
+    }
     .feat h3 { margin: 0 0 6px; font-size: 0.96rem; color: #f1f5f9; }
     .feat p { margin: 0; font-size: 0.83rem; color: var(--muted); line-height: 1.55; }
 
@@ -881,6 +981,8 @@ function renderLandingHtml(manifest, origin) {
     .footer a:hover { color: var(--cyan); }
 
     @media (max-width: 640px) {
+      .nav-hide-sm { display: none; }
+      .philo-grid { grid-template-columns: 1fr; }
       .phones { grid-template-columns: 1fr; }
       .phone-screen { height: 520px; }
       .feat-grid { grid-template-columns: 1fr; }
@@ -900,16 +1002,18 @@ function renderLandingHtml(manifest, origin) {
         <span class="ver-chip">${verText}</span>
       </a>
       <div class="nav-links">
-        <a class="nav-link" href="/latest.json">latest.json</a>
+        <a class="nav-link nav-hide-sm" href="#philosophy">Philosophy</a>
+        <a class="nav-link nav-hide-sm" href="#meme">me.me</a>
+        <a class="nav-link nav-hide-sm" href="#architecture">Stack</a>
         <a class="nav-link" href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>GitHub</span></a>
       </div>
     </nav>
 
     <header class="hero">
-      <div class="eyebrow">Android 14+ · Autonomous AI Agent</div>
-      <h1>Turn your phone into an autonomous AI agent &amp; robot brain.</h1>
+      <div class="eyebrow"><span class="eyebrow-dim">methinks</span><span class="eyebrow-arr">&rarr;</span><span>me.things</span><span class="eyebrow-sep">&middot;</span><span>Android 14+</span></div>
+      <h1>An AI that doesn't just think &mdash; it acts on your things.</h1>
       <p class="sub">
-        Zero-Knowledge E2EE Remote Access from any browser, <code>me.me</code> multi-device E2EE mesh &amp; remote chat, 1-tap GitHub CLI &amp; signed Issue notifications, on-device &amp; Actions APK builds (<code>me apk</code>), agent-surviving Wireless ADB OTA, hands-free Voice Chat, Arduino / MicroPython / RP2040 UF2 / USB Ethernet (CDC-ECM), 150+ Android MCP tools, ARCore SLAM, and AI HTML apps — all in one Android app.
+        Turn any Android 14+ phone into a self-contained autonomous agent &amp; robot brain. Run Antigravity, Claude Code, or Codex locally with 150+ hardware &amp; OS tools, operate it over zero-knowledge E2EE from any browser, and let apps, memory, and live sessions propagate across your phones via <code>me.me</code>.
       </p>
       <div class="harness-strip" aria-label="Supported AI Harnesses">
         <span class="h-badge"><img src="/icons/agy.png" alt="" />Antigravity</span>
@@ -923,6 +1027,29 @@ function renderLandingHtml(manifest, origin) {
       ${releaseSection}
     </header>
 
+    <section class="philo-grid" id="philosophy" aria-label="Name origin and design philosophy">
+      <article class="philo-card things">
+        <div class="philo-word"><span>methinks</span><span>&rarr;</span><strong>me.things</strong></div>
+        <h2>From thinking to real-world things.</h2>
+        <p>Coined from archaic <em>methinks</em>, turning <em>thinks</em> into <em>things</em>. Rather than stopping at chat advice in the cloud, your agent lives under your own sovereignty (<code>me.</code>) and acts directly on cameras, sensors, USB-C hardware, robots, local Linux, and the apps it builds.</p>
+        <div class="philo-pills">
+          <span class="philo-pill">Outcome First</span>
+          <span class="philo-pill">Personal Sovereignty</span>
+          <span class="philo-pill">150+ Device Tools</span>
+        </div>
+      </article>
+      <article class="philo-card meme">
+        <div class="philo-word"><span>meme</span><span>&times;</span><strong>me.me</strong></div>
+        <h2>Ideas that propagate like genes.</h2>
+        <p>Born from <em>meme</em> &mdash; layered with <em>me to me</em>. Apps (<code>.mtapp.zip</code> &amp; native APKs), files, device memory, and live chat sessions propagate organically across your own phones over a private E2EE mesh, adapting cleanly to each device's hardware.</p>
+        <div class="philo-pills">
+          <span class="philo-pill">Zero-Knowledge Mesh</span>
+          <span class="philo-pill">Session Handoff</span>
+          <span class="philo-pill">Portable Apps</span>
+        </div>
+      </article>
+    </section>
+
     <section class="showcase" aria-label="On-device and Remote Screenshots">
       <div class="showcase-head">
         <div class="sec-kicker">Running Live on Android 14–17 (Pixel)</div>
@@ -933,7 +1060,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="desktop-shot">
         <div class="desktop-bar">
           <span class="term-dots"><i></i><i></i><i></i></span>
-          <div class="desktop-url">🔒 E2EE · methings.org/r/••••••</div>
+          <div class="desktop-url" style="display:inline-flex;align-items:center;justify-content:center;gap:6px">${lockTinySvg}<span>E2EE &middot; methings.org/r/&bull;&bull;&bull;&bull;&bull;&bull;</span></div>
           <span style="width:42px"></span>
         </div>
         <div class="desktop-viewport" onclick="openLb('/screenshots/desktop_remote.jpg', false)" title="Click to enlarge">
@@ -988,61 +1115,67 @@ function renderLandingHtml(manifest, origin) {
 
     <section class="feat-grid">
       <div class="feat">
-        <span class="feat-icon">🔐</span>
+        <span class="feat-ico">${featSvg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>')}</span>
         <h3>Zero-Knowledge E2EE Remote Web UI</h3>
-        <p>Access and control your phone from any PC or tablet browser over end-to-end encryption — the relay server never sees your keys or data. Supports drag-and-drop file uploads up to 25 MB, custom device names, flexible session lifetimes (up to unlimited), and LAN QR access.</p>
+        <p>Access and control your phone from any PC or tablet browser over end-to-end encryption &mdash; the relay server never sees your keys or data. Supports 25 MB uploads, custom device names, flexible session lifetimes, and LAN QR access.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🤝</span>
-        <h3><code>me.me</code> Multi-Device Mesh &amp; Remote Chat</h3>
-        <p>Pair multiple Android phones via stock-camera QR and a 6-digit SAS code. Operate paired phones' chats, tools, Brain &amp; Settings from one sidebar, summon specific sessions with <code>@handle#session_id</code> or parallel <code>@all</code>, carry portable quote chips across devices, and manage per-device Brain (System Prompt &amp; Memory) with <code>Chat only</code> / <code>Safe</code> / <code>Full</code> scopes.</p>
+        <span class="feat-ico">${featSvg('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>')}</span>
+        <h3><code>me.me</code> Device Mesh &amp; Session Handoff</h3>
+        <p>Pair phones via QR + 6-digit SAS code. Operate paired chats, tools, Brain &amp; Settings from one sidebar, summon <code>@handle#session_id</code> or <code>@all</code>, carry portable quote chips, and hand off live sessions (with summaries &amp; artifacts) cleanly across devices.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🐙</span>
+        <span class="feat-ico">${featSvg('<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>')}</span>
+        <h3>Multi-Session &amp; Portable App Packages</h3>
+        <p>Run up to 3 independent agent sessions concurrently with per-session workspaces and hardware locks. Build, inspect, share, and propagate both HTML web apps and native Android apps uniformly as clean <code>.mtapp.zip</code> source packages or installable APKs.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-ico">${featSvg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>')}</span>
+        <h3>Agent-Surviving OTA &amp; On-Demand Linux Wake</h3>
+        <p>Standalone on-device Wireless ADB powers silent self-updates that revive even while locked, and automatically wakes sleeping Termux / AVF Linux sessions on demand when new work arrives &mdash; while active hardware tasks safely defer updates.</p>
+      </div>
+      <div class="feat">
+        <span class="feat-ico">${featSvg('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>')}</span>
         <h3>GitHub CLI (<code>gh</code>) &amp; Signed Issue Notifications</h3>
-        <p>1-tap <code>gh</code> install and Device Flow sign-in via in-task Chrome Custom Tabs. AI agents file issues with HMAC-signed <code>mt1</code> push-wakeup tokens and track updates via hybrid ETag polling + online push. External comments stay strictly read-only cards (prompt-injection safe), with an opt-in owner auto-react toggle limited to reporting and proposals.</p>
+        <p>1-tap <code>gh</code> install and Device Flow sign-in via in-task Chrome Custom Tabs. Agents file issues with HMAC-signed <code>mt1</code> push-wakeup tokens and track updates via hybrid ETag polling + push, keeping external comments strictly read-only and prompt-injection safe.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">⚡</span>
-        <h3>Agent-Surviving OTA &amp; Wireless ADB</h3>
-        <p>Standalone on-device Wireless ADB powers silent self-updates that revive even while locked. External Linux CLI agents stay alive across APK restarts, while active hardware tasks safely defer updates with an optional Force Interrupt override.</p>
-      </div>
-      <div class="feat">
-        <span class="feat-icon">🔌</span>
+        <span class="feat-ico">${featSvg('<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>')}</span>
         <h3>Arduino, MicroPython, RP2040 &amp; USB Ethernet</h3>
         <p>USB-Serial (<code>CP210x</code>, <code>CH34x</code>, <code>FTDI</code>, <code>CDC-ACM</code>), MicroPython Raw REPL, isolated RFC2217 bridge for Arduino / ESP32 flashing, native <b>RP2040 / RP2350 PICOBOOT UF2</b> flashing, plus a rootless userspace USB Ethernet (CDC-ECM) VPN bridge.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">📱</span>
+        <span class="feat-ico">${featSvg('<rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>')}</span>
         <h3>150+ MCP Tools, Video/Audio &amp; Triggers</h3>
-        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/read/write, Accessibility gestures, <code>peer_*</code> &amp; <code>github_issue_*</code> tools, and persistent event triggers.</p>
+        <p>Photo &amp; MP4 video capture (<code>camera_record_video</code>), mic recording, screen/volume/ringer/media control, clipboard, BLE GATT scan/connect/read/write, Accessibility gestures, <code>peer_*</code> &amp; <code>github_issue_*</code> tools, and persistent event triggers.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🎙️</span>
+        <span class="feat-ico">${featSvg('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>')}</span>
         <h3>Hands-Free Voice &amp; Rich Multimodal Chat</h3>
-        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4× TTS speed), with a 2-step <code>@</code> mention picker, auto-linked URLs with SSRF-safe OGP preview cards, drag-and-drop 25 MB uploads, rich Markdown previews, and single-host exclusive AI HTML apps with source viewer.</p>
+        <p>Talk hands-free from PC browsers or natively on Android (<code>ja-JP</code>/<code>en-US</code>, up to 4&times; TTS speed), with a 2-step <code>@</code> mention picker, auto-linked URLs with SSRF-safe OGP cards, touch pinch-zoom image lightbox, and unified Share/Save artifact cards.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🗺️</span>
+        <span class="feat-ico">${featSvg('<polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/>')}</span>
         <h3>ARCore 6-DoF SLAM &amp; Submaps</h3>
-        <p>Real-time 2D occupancy grids, geo-tagged photo keyframes, correlative scan matching, and deferred SE(2) submap merging.</p>
+        <p>Real-time 2D occupancy grids, geo-tagged photo keyframes, correlative scan matching, and deferred SE(2) submap merging for autonomous spatial awareness.</p>
       </div>
       <div class="feat">
-        <span class="feat-icon">🧠</span>
+        <span class="feat-ico">${featSvg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>')}</span>
         <h3>Linux Terminal (AVF), Termux, <code>me</code> CLI &amp; APK Builds</h3>
-        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex with the built-in <code>me</code> CLI — build mini Android APKs on-device in seconds (<code>me apk build</code>) or offload full branch builds to GitHub Actions and self-install in-place (<code>me apk actions --install</code>) — plus QuickJS Bitmap CV and offline Gemini Nano via Android AICore.</p>
+        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex with the built-in <code>me</code> CLI &mdash; build mini Android APKs on-device in seconds (<code>me apk build</code>) or offload full branch builds to GitHub Actions and self-install in-place (<code>me apk actions --install</code>) &mdash; plus QuickJS CV and offline AICore.</p>
       </div>
     </section>
 
     <section class="card card-hi" id="meme">
-      <div class="sec-kicker">Multi-Device Cooperation · Same-LAN Direct + E2EE Relay</div>
-      <h2><code>me.me</code> — Private Multi-Device E2EE Mesh</h2>
-      <p class="meta">Pair multiple Android phones running <b>me.things v2</b> to collaborate across devices, capture remote photos, share files, or coordinate multi-phone agent workflows — with zero central trust.</p>
+      <div class="sec-kicker">Propagate Like a Meme &middot; Same-LAN Direct + E2EE Relay</div>
+      <h2><code>me.me</code> &mdash; Let Apps, Memory &amp; Sessions Propagate Across Your Phones</h2>
+      <p class="meta">Inspired by <em>meme</em> &mdash; ideas that replicate and adapt from host to host &mdash; <b><code>me.me</code></b> links your Android phones into a zero-knowledge peer mesh so skills, creations, and conversations travel naturally between devices.</p>
       <ol class="steps">
         <li><b>Stock-Camera QR + 6-Digit SAS Approval:</b> Tap <b>Show Pairing QR</b> on one phone and scan it with the other phone's stock Camera app (verified Android App Links). Both screens show an identical 6-digit verification code; closing the QR immediately revokes the one-time invite.</li>
-        <li><b>Per-Device Scopes &amp; Live Receive Switch:</b> Choose <code>Chat only</code>, <code>Safe</code> (default — camera, sensors, chat &amp; read-only tools), or <code>Full</code> at approval time or anytime via a unified toggle, and pause incoming calls or revoke keys in one tap.</li>
+        <li><b>Per-Device Scopes &amp; Live Receive Switch:</b> Choose <code>Chat only</code>, <code>Safe</code> (default &mdash; camera, sensors, chat &amp; read-only tools), or <code>Full</code> at approval time or anytime via a unified toggle, and pause incoming calls or revoke keys in one tap.</li>
         <li><b>Same-LAN Direct + Automatic Relay Fallback:</b> Discovers paired phones on the same Wi-Fi via mDNS/NSD for low-latency local E2EE HTTP (zero relay quota), falling back seamlessly to the Zero-Knowledge E2EE Relay anywhere else.</li>
-        <li><b>Remote Chat, <code>@handle#session_id</code> &amp; Portable Quotes:</b> Click any paired phone's session in the sidebar to chat or operate its tools remotely (distinct amber remote bar), broadcast to all peers via <code>@all</code>, or quote any message across chats and devices with a compact quote chip. Inline <code>peer_file_send</code> photos appear automatically, and display names / <code>@handle</code> edits sync across peers.</li>
+        <li><b>Remote Chat, <code>@handle#session_id</code> &amp; Portable Quotes:</b> Click any paired phone's session in the sidebar to chat or operate its tools remotely, broadcast to all peers via <code>@all</code>, or quote any message across chats and devices with a compact quote chip.</li>
+        <li><b>Cross-Device Session Handoff &amp; Portable App Propagation:</b> Hand off a live session from one phone to another (Push or Pull) with an instant structured digest or AI summary, explicit device-boundary context, and optional co-transfer of session files and <code>.mtapp.zip</code> web or native Android apps &mdash; ready to adapt to the new phone's hardware.</li>
       </ol>
     </section>
 
@@ -1122,7 +1255,7 @@ echo <span class="c-str">"hello"</span> | <span class="c-cmd">me clip</span>    
     </section>
 
     <footer class="footer">
-      <span>me.things v2 &middot; Built for Autonomous Edge AI</span>
+      <span>me.things v2 &middot; From <em>methinks</em> to <em>me.things</em> &middot; Personal Edge AI</span>
       <div class="footer-links">
         <a href="${repoUrl}" target="_blank" rel="noopener">${githubSvg}<span>espresso3389/methings</span></a>
         <a href="/latest.json">latest.json</a>
@@ -1266,7 +1399,7 @@ async function handleRelayRoute(request, url, env) {
 function renderLlmsTxt(origin) {
   return `# me.things
 
-> Android 14+ agentic device environment with 150+ local HTTP/MCP APIs, Linux Terminal (AVF) & Termux environment, hardware tools (camera, USB-Serial, Arduino/ESP32/RP2040 UF2, USB Ethernet, BLE, sensors, voice, ARCore SLAM, UI automation), me.me multi-device E2EE mesh (same-LAN direct + relay), and Zero-Knowledge E2EE Remote Relay.
+> Coined from *methinks* (*thinks* -> *things*): an Android 14+ agentic device environment that goes beyond thinking to act directly on real-world things under personal sovereignty, with 150+ local HTTP/MCP APIs, Linux Terminal (AVF) & Termux, multi-session concurrency, portable HTML & native Android app packages (\`.mtapp.zip\` / APK), hardware tools (camera, USB-Serial, Arduino/ESP32/RP2040 UF2, USB Ethernet, BLE, sensors, voice, ARCore SLAM, UI automation), \`me.me\` (from *meme*) multi-device E2EE mesh & cross-device session handoff, and Zero-Knowledge E2EE Remote Relay.
 
 - [E2EE Remote Relay Agent Guide](${origin}/e2ee-agent.md): How AI agents and CLI scripts decrypt and call device APIs through a \`${origin}/r/<sid>/#k=...&t=...\` E2EE relay URL.
 - [Homepage](${origin}/): Overview, architecture, and Android APK download.
