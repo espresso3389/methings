@@ -737,9 +737,14 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                 return rawRunnerRequest(activeRunnerBase(), method, pathAndQuery, jsonBody)
             }
         }
-        if (code == 404 && _status.value.backend == LinuxBackend.LINUX_TERMINAL && (pathAndQuery.startsWith("/pty/open") || pathAndQuery.startsWith("/apps/"))) {
-            if (upgradeAvfRunnerForPty()) {
-                return rawRunnerRequest(AVF_RUNNER_BASE, method, pathAndQuery, jsonBody)
+        if (code == 404 && (pathAndQuery.startsWith("/pty/open") || pathAndQuery.startsWith("/apps/") || pathAndQuery.startsWith("/health/storage"))) {
+            val upgraded = if (_status.value.backend == LinuxBackend.LINUX_TERMINAL) {
+                upgradeAvfRunnerForPty()
+            } else {
+                ensureTermuxRunnerStarted(waitForReady = true)
+            }
+            if (upgraded) {
+                return rawRunnerRequest(activeRunnerBase(), method, pathAndQuery, jsonBody)
             }
         }
         return code to body
