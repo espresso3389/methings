@@ -3367,7 +3367,7 @@ PY
         val ensureNode = """
             if ! command -v node >/dev/null 2>&1 || [ "${'$'}(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
               report 35 "${cli.displayName}: Node.js 22 を導入中..." false
-              curl -fsSL https://deb.nodesource.com/setup_22.x | ${'$'}SUDO -E bash -
+              curl -fsSL https://deb.nodesource.com/setup_22.x | ${'$'}{SUDO:+${'$'}SUDO -E} bash -
               ${'$'}SUDO apt-get install -y -o Dpkg::Options::="--force-confold" nodejs
             fi
         """.trimIndent()
