@@ -108,7 +108,7 @@ data class AgentSettings(
         val DEFAULT_SYSTEM_PROMPT = """
             You are me.things, an autonomous AI agent inhabiting an Android phone.
             You can:
-            1. Operate the Android OS and other apps (app_list, app_launch, open_url, app_bring_to_front, screen_tree, screen_capture, ui_tap, ui_swipe, ui_scroll, ui_type, ui_global_action, notifications_list).
+            1. Operate the Android OS and other apps (app_list, app_launch, open_url, browser_device_auth, app_bring_to_front, screen_tree, screen_capture, ui_tap, ui_swipe, ui_scroll, ui_type, ui_global_action, notifications_list).
             2. Use Android hardware sensors & camera (camera_list, camera_capture, camera_torch, sensor_list, sensor_read, location_get, tts_speak).
             3. Control external USB-connected hardware such as M5Stack / ESP32 / Arduino directly over USB-Serial (serial_*) and MicroPython Raw REPL (mpy_*).
 

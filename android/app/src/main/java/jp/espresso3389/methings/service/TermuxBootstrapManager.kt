@@ -167,8 +167,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val TERMUX_SCRIPT_BASE_URL = "http://127.0.0.1:33390/termux/script"
         internal const val TERMUX_INLINE_SCRIPT_MAX_BYTES = 16_384
         private const val CURRENT_ME_CLI_VERSION = 4
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-27"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-27 -->
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-28"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-28 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -194,7 +194,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - When the user attaches an image or file in chat, call `attachment_get` to inspect it directly!
   - NEVER ask the user to place files in `/root/workspace/`, NEVER write temp user files into `/root/workspace/`, and NEVER include `file:///` links in your replies.
 - **Outcome first**: Execute multi-step tasks autonomously from start to finish without stopping to ask for intermediate confirmation.
-- **Browser Auth & Auto-Return**: For OAuth / Device Flow sign-ins (e.g. `gh auth login`), use `clipboard_set` for the one-time code, `open_url(url, custom_tab=true)` to open an in-task Chrome Custom Tab, and call `app_bring_to_front(reason)` right after login succeeds so the Custom Tab auto-closes and returns seamlessly to chat!
+- **Browser Auth & Auto-Return**:
+  - When a CLI supports a localhost OAuth callback (e.g. `cf auth login --no-device --no-browser`), prefer it so the user just taps Allow with zero code copy-paste.
+  - For OAuth Device Flows (`gh auth login`, `cf auth login`, `aws sso login`, etc.), **never block a turn** on a 5-minute waiting shell command (that delays your chat reply until the code expires). Detach the CLI login (`setsid <cmd> > /tmp/auth.log 2>&1 < /dev/null &`), wait ~2s to read `/tmp/auth.log`, and call `browser_device_auth(cli_output=...)` (or `url` + `code`). It immediately copies the code, opens an in-task Chrome Custom Tab, and runs a background Accessibility watcher to auto-paste the one-time code (never clicking final Allow/Authorize buttons) without blocking chat. Call `app_bring_to_front(reason)` once sign-in completes.
 - **Filing & Tracking GitHub Issues (`gh`)**: When the user asks to file a bug report, feature request, or issue against `me.things` (or another repo), check `gh auth status`. If `gh` is not installed or not signed in, call `show_settings_card("github")` so the user can install and sign in with 1 tap right in chat! Once signed in:
   1. Call `github_issue_footer()` first — it returns a safe public footer containing `methings-origin` and (when relay is available) an opaque HMAC-signed `mt1` push-wakeup token (NEVER exposes relay SID, E2EE keys, or access tokens).
   2. Create the issue with `gh issue create --repo <repo>` (default `espresso3389/methings` unless specified) with a clear title & description and the exact `footer` appended at the bottom — **NEVER include tokens, encryption keys, relay SIDs, private IPs, or personal data in public issues**.
@@ -2815,12 +2817,28 @@ PY
         lastOpenedAtMs = now
 
         Handler(Looper.getMainLooper()).post {
+            if (!code.isNullOrEmpty()) {
+                runCatching {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("CLI Auth code", code))
+                }
+            }
             runCatching {
                 jp.espresso3389.methings.device.AppFocusBrowserHelper.openUrl(
                     context = context,
                     url = cleanUrl,
                     customTab = true,
                 )
+            }
+            if (!code.isNullOrEmpty()) {
+                runCatching {
+                    jp.espresso3389.methings.device.DeviceAuthAutofillController.startAutofillOnly(
+                        context = context,
+                        url = cleanUrl,
+                        code = code,
+                        label = "CLI Auth",
+                    )
+                }
             }
         }
         return true
@@ -3018,6 +3036,16 @@ PY
                             customTab = true,
                         )
                     }
+                    if (!code.isNullOrEmpty()) {
+                        runCatching {
+                            jp.espresso3389.methings.device.DeviceAuthAutofillController.startAutofillOnly(
+                                context = context,
+                                url = url,
+                                code = code,
+                                label = "GitHub CLI",
+                            )
+                        }
+                    }
                 }
             }
             return
@@ -3026,6 +3054,7 @@ PY
             val evNonce = json.optString("nonce", "").trim()
             if (evNonce.isNotEmpty() && evNonce != ghAuthNonce) return
             ghAuthNonce = ""
+            jp.espresso3389.methings.device.DeviceAuthAutofillController.cancel()
             val user = json.optString("username", "").trim()
             val gName = json.optString("git_name", "").trim()
             val gEmail = json.optString("git_email", "").trim()
@@ -3063,6 +3092,7 @@ PY
             val evNonce = json.optString("nonce", "").trim()
             if (evNonce.isNotEmpty() && evNonce != ghAuthNonce) return
             ghAuthNonce = ""
+            jp.espresso3389.methings.device.DeviceAuthAutofillController.cancel()
             val msg = json.optString("message", "GitHub サインインが完了しませんでした")
             _status.value = _status.value.copy(
                 github = _status.value.github.copy(
@@ -3093,6 +3123,7 @@ PY
             return
         }
         if (event == "auth_failed") {
+            jp.espresso3389.methings.device.DeviceAuthAutofillController.cancel()
             val msg = json.optString("message", "サインインが完了しませんでした")
             _status.value = _status.value.copy(
                 authenticatingCli = null,
@@ -4117,6 +4148,7 @@ EOF
 
     fun cancelGitHubAuth() {
         ghAuthNonce = ""
+        jp.espresso3389.methings.device.DeviceAuthAutofillController.cancel()
         _status.value = _status.value.copy(
             github = _status.value.github.copy(
                 authenticating = false,
