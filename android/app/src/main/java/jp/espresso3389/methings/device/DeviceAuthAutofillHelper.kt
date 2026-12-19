@@ -245,7 +245,7 @@ object DeviceAuthAutofillHelper {
         if (clean.isBlank()) return ParsedDeviceAuth()
 
         val urls = URL_REGEX.findAll(clean)
-            .map { it.value.trimEnd('.', ',', ';', ')', ']', '"', '\'') }
+            .map { it.value.trimEnd('.', ',', ';', ':', ')', ']', '"', '\'') }
             .distinct()
             .toList()
 
