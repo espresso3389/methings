@@ -2,15 +2,25 @@ package jp.espresso3389.methings.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import jp.espresso3389.methings.device.AuthSelectionOutcome
+import jp.espresso3389.methings.device.AuthUiNode
+import jp.espresso3389.methings.device.AutofillAttemptResult
+import jp.espresso3389.methings.device.DeviceAuthAutofillHelper
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -165,6 +175,190 @@ class AgentAccessibilityService : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /**
+     * Safely inspects the foreground browser window and auto-pastes [code] into an OAuth
+     * device verification input field when present. Never targets URL bars or credential fields,
+     * and never clicks authorization/consent buttons.
+     */
+    suspend fun tryAutofillDeviceCode(
+        code: String,
+        context: Context,
+        label: String = "",
+    ): AutofillAttemptResult {
+        val (pkg, nodes, nodeMap) = collectAuthNodes()
+        val selection = DeviceAuthAutofillHelper.selectCodeInputTarget(pkg, nodes, code)
+        if (selection.outcome != AuthSelectionOutcome.TARGET_FOUND) {
+            return AutofillAttemptResult(
+                outcome = selection.outcome,
+                filled = selection.outcome == AuthSelectionOutcome.ALREADY_FILLED,
+                method = if (selection.outcome == AuthSelectionOutcome.ALREADY_FILLED) "already_filled" else "",
+                detail = selection.reason,
+            )
+        }
+
+        val targetIdx = selection.targetIndex ?: return AutofillAttemptResult(
+            outcome = AuthSelectionOutcome.NO_TARGET,
+            filled = false,
+            detail = "missing_target_index",
+        )
+        val targetNode = nodeMap[targetIdx] ?: return AutofillAttemptResult(
+            outcome = AuthSelectionOutcome.NO_TARGET,
+            filled = false,
+            detail = "stale_target_node",
+        )
+
+        // Ensure clipboard holds the exact code right before pasting
+        setClipboardOnMain(context, code, label)
+
+        // Focus & click the input node (fallback to gesture tap if needed)
+        targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val clicked = targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked) {
+            val rect = Rect()
+            targetNode.getBoundsInScreen(rect)
+            if (!rect.isEmpty) {
+                tap(rect.centerX().toFloat(), rect.centerY().toFloat())
+            }
+        }
+        delay(100L)
+
+        // Primary: ACTION_PASTE triggers native DOM paste events (works on React/Vue and segmented 8-box OTP forms)
+        val pasted = targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        delay(200L)
+
+        val (afterPkg, afterNodes, afterNodeMap) = collectAuthNodes()
+        val afterSel = DeviceAuthAutofillHelper.selectCodeInputTarget(afterPkg, afterNodes, code)
+        if (afterSel.outcome == AuthSelectionOutcome.ALREADY_FILLED) {
+            return AutofillAttemptResult(
+                outcome = AuthSelectionOutcome.TARGET_FOUND,
+                filled = true,
+                method = "paste",
+                detail = selection.reason,
+            )
+        }
+
+        val isSegmented = selection.segmentedBoxIndices.size >= 4
+        if (pasted && isSegmented) {
+            // Check whether segmented boxes received any characters (some sites mask or split asynchronously)
+            val anyPopulated = selection.segmentedBoxIndices.any { idx ->
+                afterNodes.firstOrNull { it.index == idx }?.text?.isNotBlank() == true
+            }
+            if (anyPopulated) {
+                return AutofillAttemptResult(
+                    outcome = AuthSelectionOutcome.TARGET_FOUND,
+                    filled = true,
+                    method = "paste",
+                    detail = "${selection.reason}:populated",
+                )
+            }
+        }
+
+        // Fallback for single-box inputs: ACTION_SET_TEXT on the refreshed node
+        if (!isSegmented) {
+            val freshTarget = afterSel.targetIndex?.let { afterNodeMap[it] } ?: targetNode
+            val setArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code)
+            }
+            val setOk = freshTarget.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+            delay(150L)
+            val (verifyPkg, verifyNodes, _) = collectAuthNodes()
+            val verifySel = DeviceAuthAutofillHelper.selectCodeInputTarget(verifyPkg, verifyNodes, code)
+            if (setOk || verifySel.outcome == AuthSelectionOutcome.ALREADY_FILLED) {
+                return AutofillAttemptResult(
+                    outcome = AuthSelectionOutcome.TARGET_FOUND,
+                    filled = true,
+                    method = "set_text",
+                    detail = selection.reason,
+                )
+            }
+        }
+
+        return AutofillAttemptResult(
+            outcome = AuthSelectionOutcome.TARGET_FOUND,
+            filled = false,
+            method = if (pasted) "paste_unverified" else "failed",
+            detail = "${selection.reason}:paste=$pasted",
+        )
+    }
+
+    private fun setClipboardOnMain(context: Context, code: String, label: String) {
+        val appCtx = context.applicationContext
+        val clipLabel = label.ifBlank { "Device auth code" }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching {
+                val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(clipLabel, code))
+            }
+            return
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(clipLabel, code))
+            }
+            latch.countDown()
+        }
+        latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun collectAuthNodes(maxNodes: Int = 220): Triple<String?, List<AuthUiNode>, Map<Int, AccessibilityNodeInfo>> {
+        val root = rootInActiveWindow ?: return Triple(null, emptyList(), emptyMap())
+        val pkg = root.packageName?.toString()
+        val nodes = mutableListOf<AuthUiNode>()
+        val nodeMap = HashMap<Int, AccessibilityNodeInfo>()
+
+        fun visit(node: AccessibilityNodeInfo?) {
+            if (node == null || nodes.size >= maxNodes) return
+            if (node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                val hint = node.hintText?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                val editable = node.isEditable
+                val clickable = node.isClickable
+                val focusable = node.isFocusable
+                val password = node.isPassword
+                val focused = node.isFocused
+                if (editable || text != null || hint != null || desc != null) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty) {
+                        val idx = nodes.size
+                        nodes.add(
+                            AuthUiNode(
+                                index = idx,
+                                className = node.className?.toString() ?: "View",
+                                text = text,
+                                hintText = hint,
+                                contentDesc = desc,
+                                viewId = node.viewIdResourceName,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
+                                editable = editable,
+                                clickable = clickable,
+                                focusable = focusable,
+                                password = password,
+                                focused = focused,
+                            )
+                        )
+                        if (editable) {
+                            nodeMap[idx] = node
+                        }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                if (nodes.size >= maxNodes) break
+                visit(node.getChild(i))
+            }
+        }
+
+        visit(root)
+        return Triple(pkg, nodes, nodeMap)
     }
 
     fun performNamedGlobalAction(action: String): Boolean {

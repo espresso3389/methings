@@ -208,6 +208,7 @@ class PeerMeshControllerTest {
     fun scopeEnforcementRestrictsUnsafeToolsAndAdminPaths() {
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/tool", "adb_exec"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/tool", "open_url"))
+        assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/tool", "browser_device_auth"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/tool", "app_bring_to_front"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "DELETE", "/sessions"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/ui/relay/start"))
@@ -251,6 +252,7 @@ class PeerMeshControllerTest {
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "adb_exec"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "run_script"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "open_url"))
+        assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "browser_device_auth"))
         assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "app_bring_to_front"))
 
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_CHAT_ONLY, "POST", "/chat"))

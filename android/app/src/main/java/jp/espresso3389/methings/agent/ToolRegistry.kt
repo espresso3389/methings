@@ -1086,6 +1086,20 @@ class ToolRegistry(
             required = listOf("url"),
         ),
         tool(
+            "browser_device_auth",
+            "Non-blocking OAuth 2.0 Device Flow helper for CLI sign-ins (e.g. cf, gh, aws sso, codex, tailscale). Copies the one-time code to clipboard, opens the verification URL in an in-task Chrome Custom Tab, and runs a background Accessibility watcher that auto-pastes the code once the verification input appears (waiting cleanly through sign-in screens; never touches URL bars/passwords and never auto-clicks final Allow/Authorize consent buttons). Returns immediately so agent turns never block while waiting for approval.",
+            obj(
+                "action" to prop("string", "Action: 'start' (default), 'status' (check autofill progress), or 'cancel' (stop active watcher)."),
+                "url" to prop("string", "Verification URL (e.g. https://dash.cloudflare.com/oauth2/device/verify). Optional when cli_output is supplied."),
+                "code" to prop("string", "One-time device verification code. Optional when cli_output is supplied."),
+                "cli_output" to prop("string", "Optional raw stdout/stderr from a CLI login command; automatically parses the verification URL and one-time code."),
+                "label" to prop("string", "Optional human-readable label (e.g. 'Cloudflare CLI', 'GitHub CLI')."),
+                "custom_tab" to prop("boolean", "Use in-task Chrome Custom Tabs (default true)."),
+                "auto_fill" to prop("boolean", "Auto-paste the one-time code via Accessibility when the verification input appears (default true)."),
+                "timeout_sec" to prop("integer", "Maximum seconds to watch for the device code input (default 90, range 10..300)."),
+            ),
+        ),
+        tool(
             "app_bring_to_front",
             "Bring me.things back to the foreground and automatically close any in-task Chrome Custom Tab (ideal right after background OAuth / GitHub Device Flow login completes). Uses BAL-exempt CLEAR_TOP|SINGLE_TOP intent when overlay/accessibility is granted, Wireless ADB fallback if connected, or a 1-tap heads-up return notification.",
             obj(
@@ -2385,6 +2399,49 @@ class ToolRegistry(
                         customTab = useCustomTab,
                     )
                     ok(call, res.toJson().toString())
+                }
+
+                "browser_device_auth" -> {
+                    val action = args.optString("action", "start").trim().lowercase()
+                    when (action) {
+                        "status" -> {
+                            ok(call, jp.espresso3389.methings.device.DeviceAuthAutofillController.status().toString())
+                        }
+                        "cancel" -> {
+                            ok(call, jp.espresso3389.methings.device.DeviceAuthAutofillController.cancel().toString())
+                        }
+                        "start", "" -> {
+                            val rawOutput = args.optString("cli_output", "")
+                            val parsed = if (rawOutput.isNotBlank()) {
+                                jp.espresso3389.methings.device.DeviceAuthAutofillHelper.parseCliOutput(rawOutput)
+                            } else {
+                                jp.espresso3389.methings.device.ParsedDeviceAuth()
+                            }
+                            val url = args.optString("url", "").trim().ifEmpty { parsed.url.orEmpty() }
+                            if (url.isEmpty()) {
+                                return err(call, "Missing verification url (provide 'url' or 'cli_output' containing a verification URL).")
+                            }
+                            val code = args.optString("code", "").trim().ifEmpty { parsed.code.orEmpty() }
+                            val label = args.optString("label", "").trim()
+                            val useCustomTab = args.optBoolean("custom_tab", true)
+                            val autoFill = args.optBoolean("auto_fill", true)
+                            val timeoutSec = args.optInt("timeout_sec", 90).coerceIn(10, 300)
+                            val res = jp.espresso3389.methings.device.DeviceAuthAutofillController.start(
+                                context = context,
+                                url = url,
+                                code = code.ifEmpty { null },
+                                label = label,
+                                customTab = useCustomTab,
+                                autoFill = autoFill,
+                                timeoutSec = timeoutSec,
+                            )
+                            val json = res.toJson().apply {
+                                if (code.isNotEmpty()) put("code", code)
+                            }
+                            ok(call, json.toString())
+                        }
+                        else -> err(call, "Unsupported action '$action'. Use 'start', 'status', or 'cancel'.")
+                    }
                 }
 
                 "app_bring_to_front" -> {
