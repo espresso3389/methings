@@ -8,6 +8,10 @@ Build an Android 14+ app that provides an agentic device environment with:
 - Explicit, user-granted access to local device resources
 - Extensible agent framework
 
+## Name & Philosophy
+- `me.things` is coined from *methinks* (*thinks* -> *things*): an agent that goes beyond thinking to act directly on the user's real-world *things* under personal sovereignty (`me.`). `me.me` is its counterpart connecting multiple personal devices (*me* to *me*).
+- See `docs/PHILOSOPHY.md` for the full design compass when weighing UX or architectural trade-offs.
+
 ## Current v2 implementation
 - Target Android 14+ devices. Check `android/app/build.gradle.kts` for the actual minimum and target SDKs and ABI filters.
 - `android/` is the Gradle root. Production Kotlin lives in `android/app/src/main/java/jp/espresso3389/methings/`. Unit tests mirror the package structure under `android/app/src/test/java/`.
