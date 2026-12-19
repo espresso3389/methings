@@ -3417,3 +3417,211 @@ test('native Android app packages (kind="android") unify chat cards, Hub, source
   assert.equal(doc.getElementById('ctCntApps').textContent, '3', 'Apps tab must refresh immediately after import');
   assert.ok(doc.querySelector('[data-capp="imported_calc"]'), 'newly imported Android app must appear in Apps tab');
 });
+
+test('cross-device session handoff modal supports push/pull with artifacts and renders inline handoff_card', async t => {
+  const calls = [];
+  let activeEntries = [
+    {
+      id: 1,
+      role: 'TOOL',
+      title: 'Handoff from @fold8',
+      text: JSON.stringify({
+        ok: true,
+        handoff_card: true,
+        source_device_name: 'Fold8',
+        source_handle: 'fold8',
+        source_backend: 'Termux Ubuntu',
+        source_session_id: 'f1',
+        source_title: 'Camera Rig',
+        target_device_name: 'Pixel 11 Pro',
+        target_handle: 'pixel11pro',
+        target_backend: 'Android Linux Terminal (AVF)',
+        summary: 'Configured pan/tilt sweep. Next: verify panorama stitching on Pixel.',
+        transferred_items: ['App `insta360_link` (port :34002)', 'File `pano.jpg`'],
+      }),
+    },
+  ];
+
+  const state = {
+    status: {
+      active_session_id: 'loc1',
+      active_session_title: 'Camera Rig (from @fold8)',
+      running: false,
+      device_name: 'Pixel 11 Pro',
+      app_version: '2.0.0-alpha278',
+    },
+    permissions: {},
+    peers: {
+      local_device_id: 'd_local',
+      local_device_name: 'Pixel 11 Pro',
+      local_handle: 'pixel11pro',
+      peer_count: 1,
+      peers: [
+        { id: 'd_fold8', name: 'Fold8', handle: 'fold8', scope: 'full', online: true, via: 'lan', lan_available: true },
+      ],
+    },
+    termux: {
+      selected_cli: 'claude',
+      authenticated_clis: ['claude'],
+      selected_models: { claude: 'claude-opus-4-6' },
+      base_ubuntu_ready: true,
+      linux_ready: true,
+      stage: 'READY',
+      model_refresh: {},
+    },
+  };
+
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        let body = null;
+        if (opts && typeof opts.body === 'string') {
+          try { body = JSON.parse(opts.body); } catch (_) { body = opts.body; }
+        }
+        calls.push({ url, method: opts?.method || 'GET', body });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') {
+          return {
+            ok: true,
+            json: async () => ({
+              sessions: [{ id: 'loc1', title: 'Camera Rig (from @fold8)', active: true, updated_at_ms: Date.now() }],
+            }),
+          };
+        }
+        if (url.startsWith('/entries?')) {
+          return { ok: true, json: async () => ({ session_id: 'loc1', entries: activeEntries }) };
+        }
+        if (url === '/peer/d_fold8/sessions') {
+          return {
+            ok: true,
+            json: async () => ({
+              sessions: [{ id: 'f1', title: 'Fold8 Capture', active: true, updated_at_ms: Date.now() }],
+            }),
+          };
+        }
+        if (url.startsWith('/ui/sessions/handoff_preview?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session_id: 'loc1',
+              title: 'Camera Rig (from @fold8)',
+              entry_count: 14,
+              source_device_name: 'Pixel 11 Pro',
+              source_handle: 'pixel11pro',
+              source_backend: 'Android Linux Terminal (AVF)',
+              artifacts: [
+                { kind: 'app', id: 'insta360_link', title: 'Insta360 Link Controller', packaged: true },
+                { kind: 'file', name: 'pano.jpg', path: '/files/pano.jpg', title: 'pano.jpg' },
+              ],
+              preview_brief: 'Digest preview',
+            }),
+          };
+        }
+        if (url.startsWith('/peer/d_fold8/ui/sessions/handoff_preview?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session_id: 'f1',
+              title: 'Fold8 Capture',
+              entry_count: 6,
+              source_device_name: 'Fold8',
+              source_handle: 'fold8',
+              source_backend: 'Termux Ubuntu',
+              artifacts: [],
+              preview_brief: 'Fold8 digest',
+            }),
+          };
+        }
+        if (url === '/ui/sessions/handoff' && opts?.method === 'POST') {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              target_peer_id: body.target_peer_id,
+              new_session_id: 'new_ho_99',
+              title: 'Handed Off',
+              started_turn: !!body.initial_prompt,
+              transferred_count: Array.isArray(body.include_artifacts) ? body.include_artifacts.length : 0,
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+
+  // 1) Inline handoff_card renders cleanly without collapsing into a tool_group
+  const hCard = doc.querySelector('.handoff-card[data-handoff-source="fold8"]');
+  assert.ok(hCard, 'handoff_card entry must render as .handoff-card');
+  assert.match(hCard.textContent, /@fold8/);
+  assert.match(hCard.textContent, /Camera Rig/);
+  assert.match(hCard.textContent, /insta360_link/);
+  assert.match(hCard.textContent, /Configured pan\/tilt sweep/);
+  assert.equal(doc.querySelector('.tool-group'), null, 'handoff_card must not collapse into a tool group');
+
+  // 2) Push handoff from local session row -> loads preview + artifacts, submits POST /ui/sessions/handoff
+  const pushBtn = doc.querySelector('[data-handoff-local="0"]');
+  assert.ok(pushBtn, 'local session row must expose monochrome handoff button when peers exist');
+  pushBtn.click();
+  await tick();
+  await tick();
+
+  assert.equal(doc.getElementById('handoffTargetSel')?.value, 'd_fold8');
+  const artChecks = doc.querySelectorAll('[data-handoff-art]');
+  assert.equal(artChecks.length, 2, 'detected app & file artifacts must appear as checkboxes');
+  assert.equal(artChecks[0].checked, true);
+  assert.equal(artChecks[1].checked, true);
+  // Uncheck the second artifact, switch to AI summary, add initial instruction
+  artChecks[1].checked = false;
+  const aiRadio = doc.querySelector('input[name="handoffMode"][value="ai"]');
+  aiRadio.checked = true;
+  doc.getElementById('handoffInitPrompt').value = 'Continue calibration on Fold8';
+  doc.getElementById('handoffSubmit').click();
+  await tick();
+  await tick();
+
+  const pushCall = calls.find((c) => c.url === '/ui/sessions/handoff' && c.method === 'POST');
+  assert.ok(pushCall, 'submitting handoff modal must POST to /ui/sessions/handoff');
+  assert.equal(pushCall.body.source_peer_id, '');
+  assert.equal(pushCall.body.target_peer_id, 'd_fold8');
+  assert.equal(pushCall.body.session_id, 'loc1');
+  assert.equal(pushCall.body.ai_summary, true);
+  assert.equal(pushCall.body.initial_prompt, 'Continue calibration on Fold8');
+  assert.equal(pushCall.body.include_artifacts.length, 1);
+  assert.equal(pushCall.body.include_artifacts[0].id, 'insta360_link');
+
+  // Completion modal offers jumping to Fold8
+  assert.ok(doc.getElementById('handoffDoneOpen'), 'Push completion modal must offer opening target peer chat');
+  doc.getElementById('handoffDoneClose').click();
+  await tick();
+
+  // 3) Pull handoff from remote peer session row -> defaults target to __local__
+  const pullBtn = doc.querySelector('[data-peer-handoff-id="d_fold8"][data-peer-handoff-sidx="0"]');
+  assert.ok(pullBtn, 'remote peer session row must expose handoff button');
+  pullBtn.click();
+  await tick();
+  await tick();
+  assert.equal(doc.getElementById('handoffTargetSel')?.value, '__local__', 'Pull handoff must default target to this device (__local__)');
+  doc.getElementById('handoffSubmit').click();
+  await tick();
+  await tick();
+
+  const handoffCalls = calls.filter((c) => c.url === '/ui/sessions/handoff' && c.method === 'POST');
+  assert.equal(handoffCalls.length, 2);
+  assert.equal(handoffCalls[1].body.source_peer_id, 'd_fold8');
+  assert.equal(handoffCalls[1].body.target_peer_id, '__local__');
+  assert.equal(handoffCalls[1].body.session_id, 'f1');
+});

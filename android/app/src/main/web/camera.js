@@ -298,6 +298,16 @@
     return null;
   }
 
+  function parseHandoffCard(e) {
+    if (!e || e.role !== 'TOOL' || !e.text) return null;
+    if (!e.text.includes('"handoff_card"')) return null;
+    try {
+      const j = JSON.parse(e.text);
+      if (j && j.handoff_card && j.summary) return j;
+    } catch (_) {}
+    return null;
+  }
+
   function parseSettingsCard(e) {
     if (!e || e.role !== 'TOOL' || !e.text) return null;
     if (!e.text.includes('"settings_card"')) return null;

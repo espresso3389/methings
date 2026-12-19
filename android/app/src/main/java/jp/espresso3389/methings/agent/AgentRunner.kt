@@ -132,6 +132,7 @@ class AgentRunner private constructor(
     private val cliSessionIds = mutableMapOf<String, String>()
     private var activeSessionCliId: String? = null
     private var activeSessionModel: String? = null
+    private var activeSessionHandoffContext: String? = null
     private val mentionLock = Object()
     private var voiceStream: Channel<String>? = null
     private var voiceStreamSessionId: String? = null
@@ -301,6 +302,7 @@ class AgentRunner private constructor(
         cliSessionIds.putAll(session.cliSessionIds)
         activeSessionCliId = session.lastCliId
         activeSessionModel = session.lastModel
+        activeSessionHandoffContext = session.handoffContext
         if (session.lastCliId != null) {
             val matched = CliHarness.entries.firstOrNull { it.id == session.lastCliId }
             if (matched != null) {
@@ -348,6 +350,7 @@ class AgentRunner private constructor(
             cliSessionIds = cliSessionIds.toMap(),
             lastCliId = savedCliId,
             lastModel = savedModel,
+            handoffContext = activeSessionHandoffContext,
         )
         sessionStore.saveSession(data)
         if (activeRuns.values.any { it.isCliRun }) {
@@ -1116,7 +1119,12 @@ class AgentRunner private constructor(
                 val promptForCli = if (existingCliSession.isNullOrBlank()) {
                     val devPrompt = settingsStore?.settings?.value?.formatDeviceSystemPromptForInjection().orEmpty()
                     val mem = memoryStore?.formatForSystemPrompt().orEmpty().trim()
-                    listOf(devPrompt, mem, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
+                    val handoffCtx = (if (targetSessionId == _activeSessionId.value) {
+                        activeSessionHandoffContext
+                    } else {
+                        sessionStore.loadSession(targetSessionId)?.handoffContext
+                    }).orEmpty().trim()
+                    listOf(devPrompt, mem, handoffCtx, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
                 } else {
                     taggedInput
                 }
@@ -2357,6 +2365,160 @@ class AgentRunner private constructor(
                 }
             }
         }
+    }
+
+    @Synchronized
+    fun loadSessionSnapshotForHandoff(sessionId: String? = null): ChatSessionData? {
+        val id = sessionId?.trim().orEmpty().ifEmpty { _activeSessionId.value }
+        if (id.isBlank()) return null
+        if (id == _activeSessionId.value) {
+            persistActiveSession()
+        }
+        return sessionStore.loadSession(id)
+    }
+
+    fun buildSessionHandoffPreview(
+        sessionId: String? = null,
+        sourceDeviceName: String,
+        sourceHandle: String,
+        sourceBackend: String,
+    ): SessionHandoffPreview? {
+        val snap = loadSessionSnapshotForHandoff(sessionId) ?: return null
+        return SessionHandoffBuilder.buildStructuredDigest(
+            session = snap,
+            sourceDeviceName = sourceDeviceName,
+            sourceHandle = sourceHandle,
+            sourceBackend = sourceBackend,
+        )
+    }
+
+    suspend fun generateAiHandoffSummary(
+        sessionId: String? = null,
+        sourceDeviceName: String,
+        sourceHandle: String,
+        sourceBackend: String,
+    ): SessionHandoffPreview? {
+        val snap = loadSessionSnapshotForHandoff(sessionId) ?: return null
+        val structured = SessionHandoffBuilder.buildStructuredDigest(
+            session = snap,
+            sourceDeviceName = sourceDeviceName,
+            sourceHandle = sourceHandle,
+            sourceBackend = sourceBackend,
+        )
+        val prompt = SessionHandoffBuilder.buildAiSummaryPrompt(structured, snap)
+        // Prefer active CLI harness (fast isolated one-shot, works without built-in LLM API key), then built-in llmClient
+        val aiText = runCatching {
+            val fastReply = termuxBootstrap?.runFastVisionCheck(
+                prompt = prompt,
+                imageBase64Jpeg = null,
+                timeoutMs = 35_000L,
+            )?.trim()?.takeIf { it.isNotEmpty() }
+            if (fastReply != null) {
+                fastReply
+            } else {
+                val baseSettings = settingsStore?.settings?.value
+                if (baseSettings != null && llmClient != null && baseSettings.apiKey.isNotBlank()) {
+                    llmClient.complete(
+                        settings = baseSettings.copy(systemPrompt = "You produce concise cross-device AI session handoff summaries."),
+                        messages = listOf(ConversationMessage.User(prompt)),
+                        tools = emptyList(),
+                    ).text.trim().takeIf { it.isNotEmpty() }
+                } else null
+            }
+        }.getOrNull()
+
+        return if (!aiText.isNullOrBlank()) {
+            structured.copy(summaryText = aiText)
+        } else {
+            structured
+        }
+    }
+
+    fun createHandedOffSession(
+        sourceDeviceName: String,
+        sourceHandle: String,
+        sourceBackend: String,
+        sourceSessionId: String,
+        sourceTitle: String,
+        targetDeviceName: String,
+        targetHandle: String,
+        targetBackend: String,
+        summary: String,
+        transferredItems: List<String> = emptyList(),
+        initialPrompt: String = "",
+        switchTo: Boolean = true,
+    ): ChatSessionData {
+        val cleanHandle = sourceHandle.trim().removePrefix("@").ifBlank { "peer" }
+        val cleanTitle = sourceTitle.trim().ifBlank { "Session" }
+        val newTitle = "$cleanTitle (from @$cleanHandle)".take(64)
+        val handoffCtx = SessionHandoffBuilder.buildReceivingAgentContext(
+            sourceDeviceName = sourceDeviceName.ifBlank { cleanHandle },
+            sourceHandle = cleanHandle,
+            sourceBackend = sourceBackend.ifBlank { "Linux" },
+            sourceSessionId = sourceSessionId,
+            sourceTitle = cleanTitle,
+            targetDeviceName = targetDeviceName,
+            targetHandle = targetHandle,
+            targetBackend = targetBackend,
+            summary = summary,
+            transferredItems = transferredItems,
+        )
+        val cardJson = JSONObject().apply {
+            put("ok", true)
+            put("handoff_card", true)
+            put("source_device_name", sourceDeviceName.ifBlank { cleanHandle })
+            put("source_handle", cleanHandle)
+            put("source_backend", sourceBackend.ifBlank { "Linux" })
+            put("source_session_id", sourceSessionId)
+            put("source_title", cleanTitle)
+            put("target_device_name", targetDeviceName)
+            put("target_handle", targetHandle)
+            put("target_backend", targetBackend)
+            put("summary", summary.trim())
+            if (transferredItems.isNotEmpty()) {
+                put("transferred_items", JSONArray(transferredItems))
+            }
+        }
+        val handoffEntry = ChatEntry(
+            role = ChatRole.TOOL,
+            title = "Handoff from @$cleanHandle",
+            text = cardJson.toString(),
+        )
+        val trimmedInit = initialPrompt.trim()
+        val created = synchronized(this) {
+            if (_activeSessionId.value.isNotBlank()) {
+                persistActiveSession()
+            }
+            val curSt = termuxBootstrap?.status?.value
+            val curCli = curSt?.selectedCli
+            val fresh = ChatSessionData(
+                title = newTitle,
+                updatedAtMs = System.currentTimeMillis(),
+                entries = listOf(handoffEntry),
+                messages = listOf(
+                    ConversationMessage.User(handoffCtx),
+                    ConversationMessage.Assistant("Understood. Continuing this handed-off session on $targetDeviceName (@$targetHandle)."),
+                ),
+                cliSessionIds = emptyMap(),
+                lastCliId = curCli?.id,
+                lastModel = curCli?.let { curSt.selectedModels[it] ?: "" },
+                handoffContext = handoffCtx,
+            )
+            sessionStore.saveSession(fresh)
+            if (switchTo || trimmedInit.isNotEmpty()) {
+                applySession(fresh)
+            }
+            refreshSessionList()
+            fresh
+        }
+        if (trimmedInit.isNotEmpty()) {
+            sendUserMessage(
+                prompt = trimmedInit,
+                sender = "@user",
+                expectedSession = created.id,
+            )
+        }
+        return created
     }
 
     @Synchronized

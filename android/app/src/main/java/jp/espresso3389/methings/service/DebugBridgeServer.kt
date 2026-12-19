@@ -1914,6 +1914,22 @@ class DebugBridgeServer(
                     }
                 }
 
+                method == "GET" && path == "/ui/sessions/handoff_preview" -> {
+                    handleSessionHandoffPreview(query)
+                }
+
+                method == "POST" && path == "/ui/sessions/receive_handoff" -> {
+                    handleSessionReceiveHandoff(body)
+                }
+
+                method == "POST" && path == "/ui/sessions/handoff" -> {
+                    if (peerId.isNotEmpty()) {
+                        403 to JSONObject().put("ok", false).put("error", "peer_handoff_local_only").toString()
+                    } else {
+                        handleSessionHandoff(body)
+                    }
+                }
+
                 method == "POST" && path == "/ui/apps/show" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val safeId = sanitizeAppId(req.optString("id", ""))
@@ -4311,6 +4327,216 @@ class DebugBridgeServer(
                 jsonResp(400, JSONObject().put("ok", false).put("error", e.message ?: "export_failed").toString())
             },
         )
+    }
+
+    private fun localDeviceDisplayName(): String {
+        val prefs = app.getSharedPreferences("methings_ui_prefs", android.content.Context.MODE_PRIVATE)
+        return prefs.getString("device_name", "")?.trim().orEmpty().ifEmpty { android.os.Build.MODEL ?: "Android" }
+    }
+
+    private fun localBackendDisplayName(): String {
+        return when (app.termuxBootstrap.status.value.backend) {
+            jp.espresso3389.methings.service.LinuxBackend.LINUX_TERMINAL -> "Android Linux Terminal (AVF)"
+            jp.espresso3389.methings.service.LinuxBackend.TERMUX -> "Termux Ubuntu"
+        }
+    }
+
+    private fun handleSessionHandoffPreview(query: Map<String, String>): Pair<Int, String> {
+        val sid = query["session_id"]?.trim().orEmpty()
+        val aiSummary = query["ai_summary"] == "1" || query["ai_summary"].equals("true", ignoreCase = true)
+        val devName = localDeviceDisplayName()
+        val devHandle = app.peerMeshController.getLocalHandle()
+        val backendName = localBackendDisplayName()
+        val preview = if (aiSummary) {
+            runBlocking {
+                app.agentRunner.generateAiHandoffSummary(
+                    sessionId = sid.ifEmpty { null },
+                    sourceDeviceName = devName,
+                    sourceHandle = devHandle,
+                    sourceBackend = backendName,
+                )
+            }
+        } else {
+            app.agentRunner.buildSessionHandoffPreview(
+                sessionId = sid.ifEmpty { null },
+                sourceDeviceName = devName,
+                sourceHandle = devHandle,
+                sourceBackend = backendName,
+            )
+        } ?: return 404 to JSONObject().put("ok", false).put("error", "session_not_found").toString()
+        return 200 to preview.toJson().toString()
+    }
+
+    private fun handleSessionReceiveHandoff(body: String): Pair<Int, String> {
+        val req = runCatching { JSONObject(body) }.getOrNull()
+            ?: return 400 to JSONObject().put("ok", false).put("error", "invalid_json").toString()
+        val sourceDeviceName = req.optString("source_device_name", "").trim()
+        val sourceHandle = req.optString("source_handle", "").trim()
+        val sourceBackend = req.optString("source_backend", "").trim()
+        val sourceSessionId = req.optString("source_session_id", "").trim()
+        val sourceTitle = req.optString("source_title", "").trim()
+        val summary = req.optString("summary", "").trim()
+        if (summary.isEmpty()) {
+            return 400 to JSONObject().put("ok", false).put("error", "missing_summary").toString()
+        }
+        val initialPrompt = req.optString("initial_prompt", "").trim()
+        val switchTo = req.optBoolean("switch_to", true)
+        val transferred = mutableListOf<String>()
+        val tArr = req.optJSONArray("transferred_items")
+        if (tArr != null) {
+            for (i in 0 until tArr.length()) {
+                val s = tArr.optString(i, "").trim()
+                if (s.isNotEmpty()) transferred.add(s)
+            }
+        }
+        val created = app.agentRunner.createHandedOffSession(
+            sourceDeviceName = sourceDeviceName,
+            sourceHandle = sourceHandle,
+            sourceBackend = sourceBackend,
+            sourceSessionId = sourceSessionId,
+            sourceTitle = sourceTitle,
+            targetDeviceName = localDeviceDisplayName(),
+            targetHandle = app.peerMeshController.getLocalHandle(),
+            targetBackend = localBackendDisplayName(),
+            summary = summary,
+            transferredItems = transferred,
+            initialPrompt = initialPrompt,
+            switchTo = switchTo,
+        )
+        return 200 to JSONObject().apply {
+            put("ok", true)
+            put("session_id", created.id)
+            put("title", created.title)
+            put("started_turn", initialPrompt.isNotEmpty())
+        }.toString()
+    }
+
+    private fun handleSessionHandoff(body: String): Pair<Int, String> {
+        val req = runCatching { JSONObject(body) }.getOrNull()
+            ?: return 400 to JSONObject().put("ok", false).put("error", "invalid_json").toString()
+        val sourcePeerId = req.optString("source_peer_id", "").trim()
+        val targetPeerId = req.optString("target_peer_id", "").trim()
+        val sessionId = req.optString("session_id", "").trim()
+        val aiSummary = req.optBoolean("ai_summary", false)
+        val initialPrompt = req.optString("initial_prompt", "").trim().take(2000)
+        val switchTo = req.optBoolean("switch_to", true)
+        if (targetPeerId.isEmpty()) {
+            return 400 to JSONObject().put("ok", false).put("error", "missing_target_peer_id").toString()
+        }
+        val toLocal = targetPeerId == "__local__"
+        if (toLocal && sourcePeerId.isEmpty()) {
+            return 400 to JSONObject().put("ok", false).put("error", "cannot_handoff_local_to_local").toString()
+        }
+        if (!toLocal && sourcePeerId == targetPeerId) {
+            return 400 to JSONObject().put("ok", false).put("error", "cannot_handoff_to_same_device").toString()
+        }
+
+        // 1) Build or fetch handoff preview/summary from source device
+        val previewJson: JSONObject = if (sourcePeerId.isEmpty()) {
+            val (code, text) = handleSessionHandoffPreview(
+                mapOf("session_id" to sessionId, "ai_summary" to if (aiSummary) "1" else "0")
+            )
+            if (code !in 200..299) return code to text
+            runCatching { JSONObject(text) }.getOrNull()
+                ?: return 500 to JSONObject().put("ok", false).put("error", "preview_parse_failed").toString()
+        } else {
+            val q = buildList {
+                if (sessionId.isNotEmpty()) add("session_id=${java.net.URLEncoder.encode(sessionId, "UTF-8")}")
+                if (aiSummary) add("ai_summary=1")
+            }.joinToString("&")
+            val res = app.peerMeshController.proxyHttpToPeer(
+                idOrName = sourcePeerId,
+                method = "GET",
+                path = "/ui/sessions/handoff_preview",
+                query = q,
+                timeoutSec = if (aiSummary) 60 else 25,
+            ).getOrElse { e ->
+                return 502 to JSONObject().put("ok", false).put("error", "source_preview_failed: ${e.message}").toString()
+            }
+            if (res.status !in 200..299) {
+                return res.status to res.bodyText.ifBlank { JSONObject().put("ok", false).put("error", "source_preview_http_${res.status}").toString() }
+            }
+            runCatching { JSONObject(res.bodyText) }.getOrNull()
+                ?: return 502 to JSONObject().put("ok", false).put("error", "invalid_source_preview").toString()
+        }
+
+        // 2) Optionally transfer selected session artifacts (best-effort; never blocks handoff)
+        val transferredItems = mutableListOf<String>()
+        val artArr = req.optJSONArray("include_artifacts")
+        if (artArr != null) {
+            for (i in 0 until minOf(artArr.length(), 8)) {
+                val a = artArr.optJSONObject(i) ?: continue
+                val aKind = a.optString("kind", "").trim().lowercase()
+                if (aKind != "app" && aKind != "file") continue
+                val xferBody = JSONObject().apply {
+                    put("peer_id", targetPeerId)
+                    put("source_peer_id", sourcePeerId)
+                    put("kind", aKind)
+                    put("id", a.optString("id", ""))
+                    put("name", a.optString("name", ""))
+                    put("path", a.optString("path", ""))
+                    put("title", a.optString("title", ""))
+                    put("mode", "install")
+                }.toString()
+                val (xc, xb) = handleCreationTransfer(xferBody)
+                if (xc in 200..299) {
+                    val xj = runCatching { JSONObject(xb) }.getOrNull()
+                    val label = a.optString("title", "").ifBlank { a.optString("name", "").ifBlank { a.optString("id", "") } }
+                    val port = xj?.optInt("port", 0) ?: 0
+                    val tag = if (aKind == "app") {
+                        "App `${a.optString("id", label)}`" + (if (port > 0) " (port :$port)" else "")
+                    } else {
+                        "File `$label`"
+                    }
+                    transferredItems.add(tag)
+                }
+            }
+        }
+
+        // 3) Deliver handoff to destination device -> creates a fresh session with explicit handoff context
+        val receivePayload = JSONObject().apply {
+            put("source_device_name", previewJson.optString("source_device_name", ""))
+            put("source_handle", previewJson.optString("source_handle", ""))
+            put("source_backend", previewJson.optString("source_backend", ""))
+            put("source_session_id", previewJson.optString("session_id", sessionId))
+            put("source_title", previewJson.optString("title", ""))
+            put("summary", previewJson.optString("preview_brief", ""))
+            put("initial_prompt", initialPrompt)
+            put("switch_to", switchTo)
+            put("transferred_items", JSONArray(transferredItems))
+        }
+
+        val recvJson: JSONObject = if (toLocal) {
+            val (rc, rb) = handleSessionReceiveHandoff(receivePayload.toString())
+            if (rc !in 200..299) return rc to rb
+            runCatching { JSONObject(rb) }.getOrDefault(JSONObject().put("ok", true))
+        } else {
+            val res = app.peerMeshController.proxyHttpToPeer(
+                idOrName = targetPeerId,
+                method = "POST",
+                path = "/ui/sessions/receive_handoff",
+                bodyBytes = receivePayload.toString().toByteArray(StandardCharsets.UTF_8),
+                contentType = "application/json",
+                timeoutSec = 30,
+            ).getOrElse { e ->
+                return 502 to JSONObject().put("ok", false).put("error", "target_handoff_failed: ${e.message}").toString()
+            }
+            if (res.status !in 200..299) {
+                return res.status to res.bodyText.ifBlank { JSONObject().put("ok", false).put("error", "target_handoff_http_${res.status}").toString() }
+            }
+            runCatching { JSONObject(res.bodyText) }.getOrDefault(JSONObject().put("ok", true))
+        }
+
+        return 200 to JSONObject().apply {
+            put("ok", true)
+            put("target_peer_id", targetPeerId)
+            put("source_handle", previewJson.optString("source_handle", ""))
+            put("new_session_id", recvJson.optString("session_id", ""))
+            put("title", recvJson.optString("title", ""))
+            put("started_turn", recvJson.optBoolean("started_turn", false))
+            put("transferred_count", transferredItems.size)
+            put("transferred_items", JSONArray(transferredItems))
+        }.toString()
     }
 
     private fun handleCreationTransfer(body: String): Pair<Int, String> {

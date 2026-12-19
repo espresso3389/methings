@@ -435,6 +435,8 @@ class PeerMeshController internal constructor(
                     path == "/sessions/switch" ||
                     path == "/sessions/rename" ||
                     path == "/sessions/search" ||
+                    path == "/ui/sessions/handoff_preview" ||
+                    path == "/ui/sessions/receive_handoff" ||
                     path == "/ui/cli/select" ||
                     path == "/ui/cli/refresh_models" ||
                     path == "/ui/upload" ||

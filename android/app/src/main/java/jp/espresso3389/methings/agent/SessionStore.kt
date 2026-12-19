@@ -36,6 +36,7 @@ data class ChatSessionData(
     val cliSessionIds: Map<String, String> = emptyMap(),
     val lastCliId: String? = null,
     val lastModel: String? = null,
+    val handoffContext: String? = null,
 )
 
 /**
@@ -65,6 +66,7 @@ class SessionStore internal constructor(
                 put("updatedAtMs", session.updatedAtMs)
                 if (session.lastCliId != null) put("lastCliId", session.lastCliId)
                 if (session.lastModel != null) put("lastModel", session.lastModel)
+                if (!session.handoffContext.isNullOrBlank()) put("handoffContext", session.handoffContext)
                 if (session.cliSessionIds.isNotEmpty()) {
                     put("cliSessionIds", JSONObject().apply {
                         for ((k, v) in session.cliSessionIds) put(k, v)
@@ -231,6 +233,7 @@ class SessionStore internal constructor(
 
             val lastCliId = if (root.has("lastCliId")) root.optString("lastCliId").takeIf { it.isNotBlank() } else null
             val lastModel = if (root.has("lastModel")) root.optString("lastModel") else null
+            val handoffContext = if (root.has("handoffContext")) root.optString("handoffContext").takeIf { it.isNotBlank() } else null
 
             return ChatSessionData(
                 id = id,
@@ -241,6 +244,7 @@ class SessionStore internal constructor(
                 cliSessionIds = cliSessionIds,
                 lastCliId = lastCliId,
                 lastModel = lastModel,
+                handoffContext = handoffContext,
             )
         }
     }

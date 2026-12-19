@@ -199,7 +199,7 @@
         previousDay = date.toDateString();
         blocks.push({ type: 'day', label: dayLabel.format(date) });
       }
-      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e) && !parseGitHubNotify(e)) {
+      if (e.role === 'TOOL' && !e.has_image && !parseActionBadge(e) && !parseFileCard(e) && !parseSettingsCard(e) && !parseAppCard(e) && !parseHandoffCard(e) && !parseGitHubNotify(e)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'tool_group') {
           last.items.push(e);
@@ -436,6 +436,37 @@
             </div>
           `);
         }
+      }
+      const hc = parseHandoffCard(e);
+      if (hc) {
+        const srcHandle = String(hc.source_handle || 'peer').replace(/^@+/, '');
+        const srcDev = hc.source_device_name || `@${srcHandle}`;
+        const srcBe = hc.source_backend || '';
+        const dstDev = hc.target_device_name || '';
+        const dstBe = hc.target_backend || '';
+        const routeText = `${srcDev}${srcBe ? ` (${srcBe})` : ''} -> ${dstDev}${dstBe ? ` (${dstBe})` : ''}`;
+        const xfer = Array.isArray(hc.transferred_items) ? hc.transferred_items.filter(Boolean) : [];
+        const xferHtml = xfer.length
+          ? `<div class="handoff-card-items"><span class="muted" style="font-size:11px">${esc(tr('handoff_card_transferred'))}:</span>${xfer.map((it) => `<span class="handoff-card-chip">${esc(it)}</span>`).join('')}</div>`
+          : '';
+        return card(`
+          <div class="handoff-card" data-handoff-source="${esc(srcHandle)}">
+            <div class="handoff-card-head">
+              <span class="creation-ico-box">${uiIco('send', 15)}</span>
+              <div class="handoff-card-title-wrap">
+                <div class="handoff-card-title">${esc(tr('handoff_card_badge', { handle: srcHandle }))}</div>
+                <div class="handoff-card-route" title="${esc(routeText)}">${esc(routeText)}</div>
+              </div>
+            </div>
+            ${hc.source_title ? `<div class="handoff-card-orig">${esc(tr('handoff_card_orig', { title: hc.source_title }))}</div>` : ''}
+            ${xferHtml}
+            <details class="handoff-card-details" open>
+              <summary><span>${esc(tr('handoff_card_summary'))}</span>${uiIco('chevronDown', 13)}</summary>
+              <div class="handoff-card-summary-body">${esc(hc.summary || '')}</div>
+            </details>
+            <div class="handoff-card-guardrail">${esc(tr('handoff_card_guardrail', { handle: srcHandle }))}</div>
+          </div>
+        `);
       }
       const fc = parseFileCard(e);
       if (fc) {

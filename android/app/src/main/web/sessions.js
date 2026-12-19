@@ -399,6 +399,7 @@
   }
 
   const SVG_ACT_COPY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+  const SVG_ACT_HANDOFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
   const SVG_ACT_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
   const SVG_ACT_DEL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
 
@@ -488,16 +489,200 @@
     });
   }
 
+  async function openSessionHandoffModal(session, sourcePeer = null) {
+    const title = (!session.title || session.title === 'New Chat') ? tr('new_chat_title') : session.title;
+    const allPeers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    const localDevName = (uiState?.status?.device_name || uiState?.peers?.local_device_name || '').trim();
+    const localTargetLabel = localDevName ? `${tr('peer_local_this_device')} (${localDevName})` : tr('peer_local_this_device');
+    const sourceLabel = sourcePeer
+      ? `${sourcePeer.name || sourcePeer.handle || sourcePeer.id} (@${sourcePeer.handle || sourcePeer.id})`
+      : localTargetLabel;
+
+    const targets = [];
+    if (sourcePeer) {
+      targets.push({ id: '__local__', label: localTargetLabel, online: true, peer: null });
+      for (const p of allPeers) {
+        if (p.id === sourcePeer.id) continue;
+        const lbl = `${p.name || p.handle || p.id}${p.online === true ? '' : ` (${tr('peer_offline')})`}`;
+        targets.push({ id: p.id, label: lbl, online: p.online === true, peer: p });
+      }
+    } else {
+      const sorted = [...allPeers].sort((a, b) => Number(b.online === true) - Number(a.online === true));
+      for (const p of sorted) {
+        const lbl = `${p.name || p.handle || p.id}${p.online === true ? '' : ` (${tr('peer_offline')})`}`;
+        targets.push({ id: p.id, label: lbl, online: p.online === true, peer: p });
+      }
+    }
+
+    if (!targets.length) {
+      openModal(`
+        <h3>${esc(tr('session_handoff_title'))}</h3>
+        <p class="muted" style="font-size:13px;line-height:1.5">${esc(tr('session_handoff_no_peers'))}</p>
+        <div class="btn-row"><button type="button" id="handoffClose" class="btn primary grow">${esc(tr('close'))}</button></div>
+      `);
+      $('handoffClose').onclick = closeModal;
+      return;
+    }
+
+    const optsHtml = targets.map((t, idx) =>
+      `<option value="${esc(t.id)}" ${idx === 0 ? 'selected' : ''}>${esc(t.label)}</option>`
+    ).join('');
+
+    openModal(`
+      <h3>${esc(tr('session_handoff_title'))}</h3>
+      <p class="muted" style="font-size:12px;line-height:1.45;margin:0 0 10px">${esc(tr('session_handoff_desc'))}</p>
+      <div class="handoff-modal-meta">
+        <div><strong>${esc(tr('session_handoff_from'))}:</strong> ${esc(sourceLabel)}</div>
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</div>
+        <div id="handoffPreviewMeta" class="muted" style="font-size:11px">${esc(tr('session_handoff_loading'))}</div>
+      </div>
+      <label>${esc(tr('session_handoff_target'))}
+        <select id="handoffTargetSel" class="field">${optsHtml}</select>
+      </label>
+      <div style="font-size:12px;color:var(--ink-secondary);margin-top:8px">${esc(tr('session_handoff_mode'))}</div>
+      <div class="handoff-mode-opts">
+        <label class="handoff-mode-opt"><input type="radio" name="handoffMode" value="structured" checked><span>${esc(tr('session_handoff_mode_fast'))}</span></label>
+        <label class="handoff-mode-opt"><input type="radio" name="handoffMode" value="ai"><span>${esc(tr('session_handoff_mode_ai'))}</span></label>
+      </div>
+      <div id="handoffArtWrap" style="display:none">
+        <div style="font-size:12px;color:var(--ink-secondary);margin-top:4px">${esc(tr('session_handoff_artifacts'))}</div>
+        <div id="handoffArtList" class="handoff-art-list"></div>
+      </div>
+      <label>${esc(tr('session_handoff_prompt'))}
+        <textarea id="handoffInitPrompt" class="field" rows="2" placeholder="${esc(tr('session_handoff_prompt_ph'))}"></textarea>
+      </label>
+      <div id="handoffErr" class="ota-err-box" style="display:none;margin:6px 0"></div>
+      <div class="btn-row" style="margin-top:10px">
+        <button type="button" id="handoffCancel" class="btn outline">${esc(tr('cancel'))}</button>
+        <button type="button" id="handoffSubmit" class="btn cyan grow">${uiIco('send', 13)}<span>${esc(tr('session_handoff_submit'))}</span></button>
+      </div>
+    `);
+
+    $('handoffCancel').onclick = closeModal;
+    let detectedArtifacts = [];
+    const previewPrefix = sourcePeer ? `/peer/${encodeURIComponent(sourcePeer.id)}` : '';
+    api(`${previewPrefix}/ui/sessions/handoff_preview?session_id=${encodeURIComponent(session.id)}`)
+      .then((pv) => {
+        const metaEl = $('handoffPreviewMeta');
+        if (!metaEl) return;
+        if (!pv || pv.ok === false) {
+          metaEl.textContent = '';
+          return;
+        }
+        const be = pv.source_backend ? ` · ${pv.source_backend}` : '';
+        metaEl.textContent = `${pv.source_device_name || ''}${be}${pv.entry_count ? ` · ${pv.entry_count} entries` : ''}`;
+        detectedArtifacts = Array.isArray(pv.artifacts) ? pv.artifacts : [];
+        const wrap = $('handoffArtWrap');
+        const listEl = $('handoffArtList');
+        if (wrap && listEl && detectedArtifacts.length) {
+          wrap.style.display = '';
+          listEl.innerHTML = detectedArtifacts.map((a, idx) => `
+            <label class="handoff-art-row">
+              <input type="checkbox" data-handoff-art="${idx}" ${idx < 5 ? 'checked' : ''}>
+              <span class="handoff-art-kind">${esc(a.kind || 'file')}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.title || a.name || a.id || '')}</span>
+            </label>
+          `).join('');
+        }
+      })
+      .catch(() => {
+        const metaEl = $('handoffPreviewMeta');
+        if (metaEl) metaEl.textContent = '';
+      });
+
+    $('handoffSubmit').onclick = async () => {
+      const targetId = $('handoffTargetSel')?.value || '';
+      if (!targetId) return;
+      const modeEl = document.querySelector('input[name="handoffMode"]:checked');
+      const aiSummary = modeEl?.value === 'ai';
+      const initialPrompt = ($('handoffInitPrompt')?.value || '').trim();
+      const selectedArts = [];
+      document.querySelectorAll('[data-handoff-art]').forEach((cb) => {
+        if (cb.checked) {
+          const item = detectedArtifacts[Number(cb.dataset.handoffArt)];
+          if (item) selectedArts.push(item);
+        }
+      });
+      const submitBtn = $('handoffSubmit');
+      const errEl = $('handoffErr');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = `<span>${esc(tr('session_handoff_sending'))}</span>`;
+      }
+      try {
+        const res = await checkedApi('/ui/sessions/handoff', {
+          source_peer_id: sourcePeer ? sourcePeer.id : '',
+          target_peer_id: targetId,
+          session_id: session.id,
+          ai_summary: aiSummary,
+          include_artifacts: selectedArts,
+          initial_prompt: initialPrompt,
+          switch_to: true,
+        });
+        if (targetId === '__local__') {
+          closeModal();
+          if (activeRemotePeer) exitRemotePeerChat({ skipPoll: true });
+          if (typeof switchTab === 'function' && activeTab !== 'agent') switchTab('agent');
+          closeDrawerIfOverlay();
+          lastEntriesSig = null;
+          await pollOnce();
+          if (isDrawerVisible()) renderDrawerSessions($('sessionSearchInput')?.value || '');
+          const notice = $('chatNotice');
+          if (notice) {
+            const msg = tr('session_handoff_done_local');
+            notice.textContent = msg;
+            setTimeout(() => { if (notice.textContent === msg) notice.textContent = ''; }, 3200);
+          }
+          return;
+        }
+        const targetObj = targets.find((t) => t.id === targetId);
+        const peerObj = targetObj?.peer || allPeers.find((p) => p.id === targetId);
+        const peerName = peerObj?.name || peerObj?.handle || targetId;
+        fetchPeerSessions(targetId, true);
+        openModal(`
+          <h3>${esc(tr('session_handoff_title'))}</h3>
+          <p style="font-size:13px;line-height:1.5;margin:0 0 12px">${esc(tr('session_handoff_done_peer', { name: peerName }))}</p>
+          <div class="btn-row">
+            <button type="button" id="handoffDoneClose" class="btn outline">${esc(tr('close'))}</button>
+            ${peerObj ? `<button type="button" id="handoffDoneOpen" class="btn cyan grow">${esc(tr('session_handoff_open_peer', { name: peerName }))}</button>` : ''}
+          </div>
+        `);
+        $('handoffDoneClose').onclick = closeModal;
+        if ($('handoffDoneOpen') && peerObj) {
+          $('handoffDoneOpen').onclick = () => {
+            closeModal();
+            collapsedDeviceGroups[peerObj.id] = false;
+            enterRemotePeerChat(peerObj, res.new_session_id || '');
+          };
+        }
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = failureText(err);
+          errEl.style.display = '';
+        }
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = `${uiIco('send', 13)}<span>${esc(tr('session_handoff_submit'))}</span>`;
+        }
+      }
+    };
+  }
+
   function sessionMenu(session, peer = null) {
     const title = session.title || tr('new_chat_title');
     const canDelete = !peer || peer.scope === 'full';
     const prefix = peer ? `/peer/${encodeURIComponent(peer.id)}` : '';
     const refStr = buildExtendedMentionRef(session, peer);
+    const handoffLbl = peer ? tr('session_handoff_pull_btn') : tr('session_handoff_btn');
     openModal(`
       <h3>${esc(tr('actions'))}</h3>
-      <div class="btn-row" style="margin-bottom:10px">
+      <div class="btn-row" style="margin-bottom:8px">
         <button type="button" id="sessionCopyRef" class="btn outline grow" title="${esc(refStr)}">${esc(tr('session_copy_mention'))}</button>
         <button type="button" id="sessionSummonBtn" class="btn outline grow">${esc(tr('session_summon_btn'))}</button>
+      </div>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button type="button" id="sessionHandoffBtn" class="btn outline grow ico-send">${uiIco('send', 13)}<span>${esc(handoffLbl)}</span></button>
       </div>
       <div class="muted" style="font-family:var(--font-mono);font-size:11px;margin-bottom:10px;word-break:break-all">${esc(refStr)}</div>
       <label>${esc(tr('rename'))}<input id="sessionTitle" class="field" maxlength="80" value="${esc(title)}"></label>
@@ -508,6 +693,7 @@
       </div>`);
     $('sessionCopyRef').onclick = () => { copyExtendedMention(session, peer); closeModal(); };
     $('sessionSummonBtn').onclick = () => { closeModal(); summonSessionInComposer(session, peer); };
+    $('sessionHandoffBtn').onclick = () => { closeModal(); openSessionHandoffModal(session, peer); };
     $('sessionCancel').onclick = closeModal;
     $('sessionSave').onclick = async () => {
       const name = $('sessionTitle').value.trim();
@@ -538,6 +724,7 @@
     let previous = '';
     const runningIds = Array.isArray(uiState?.status?.running_session_ids) ? uiState.status.running_session_ids : [];
     const runningSet = new Set(runningIds);
+    const hasPeers = Array.isArray(uiState?.peers?.peers) && uiState.peers.peers.length > 0;
     return sessions.map((session, i) => {
       const group = sessionGroup(session.updated_at_ms);
       const heading = group === previous ? '' : `<div class="section-label">${esc(tr(group))}</div>`;
@@ -554,6 +741,7 @@
           </span>
         </button>
         <div class="drawer-item-actions">
+          ${hasPeers ? `<button type="button" class="mono-act-btn" data-handoff-local="${i}" title="${esc(tr('session_handoff_btn'))}" aria-label="${esc(tr('session_handoff_btn'))}">${SVG_ACT_HANDOFF}</button>` : ''}
           <button type="button" class="mono-act-btn" data-copy-local="${i}" title="${esc(tr('session_copy_mention'))}" aria-label="${esc(tr('session_copy_mention'))}">${SVG_ACT_COPY}</button>
           <button type="button" class="mono-act-btn" data-actions="${i}" title="${esc(tr('rename'))}" aria-label="${esc(tr('actions'))}">${SVG_ACT_EDIT}</button>
           <button type="button" class="mono-act-btn danger" data-del-local="${i}" title="${esc(tr('delete'))}" aria-label="${esc(tr('delete'))}">${SVG_ACT_DEL}</button>
@@ -587,6 +775,12 @@
       const s = localSessions[Number(b.dataset.session)];
       b.onclick = () => changeSession('/sessions/switch', { id: s.id });
       attachLongPress(b, () => sessionMenu(s, null));
+    });
+    list.querySelectorAll('[data-handoff-local]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        openSessionHandoffModal(localSessions[Number(b.dataset.handoffLocal)], null);
+      };
     });
     list.querySelectorAll('[data-copy-local]').forEach((b) => {
       b.onclick = (ev) => {
@@ -670,6 +864,7 @@
               </span>
             </button>
             <div class="drawer-item-actions">
+              <button type="button" class="mono-act-btn" data-peer-handoff-id="${esc(p.id)}" data-peer-handoff-sidx="${si}" title="${esc(tr('session_handoff_pull_btn'))}" aria-label="${esc(tr('session_handoff_pull_btn'))}">${SVG_ACT_HANDOFF}</button>
               <button type="button" class="mono-act-btn" data-peer-copy-id="${esc(p.id)}" data-peer-copy-sidx="${si}" title="${esc(tr('session_copy_mention'))}" aria-label="${esc(tr('session_copy_mention'))}">${SVG_ACT_COPY}</button>
               <button type="button" class="mono-act-btn" data-peer-act-id="${esc(p.id)}" data-peer-act-sidx="${si}" title="${esc(tr('rename'))}" aria-label="${esc(tr('actions'))}">${SVG_ACT_EDIT}</button>
               ${canDel ? `<button type="button" class="mono-act-btn danger" data-peer-del-id="${esc(p.id)}" data-peer-del-sidx="${si}" title="${esc(tr('delete'))}" aria-label="${esc(tr('delete'))}">${SVG_ACT_DEL}</button>` : ''}
@@ -735,6 +930,14 @@
       const s = remotePeerSessionsCache[b.dataset.peerId]?.sessions?.[Number(b.dataset.peerSidx)];
       b.onclick = () => { if (p && s) enterRemotePeerChat(p, s.id); };
       if (p && s) attachLongPress(b, () => sessionMenu(s, p));
+    });
+    list.querySelectorAll('[data-peer-handoff-id]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const p = peers.find((x) => x.id === b.dataset.peerHandoffId);
+        const s = remotePeerSessionsCache[b.dataset.peerHandoffId]?.sessions?.[Number(b.dataset.peerHandoffSidx)];
+        if (p && s) openSessionHandoffModal(s, p);
+      };
     });
     list.querySelectorAll('[data-peer-copy-id]').forEach((b) => {
       b.onclick = (ev) => {
