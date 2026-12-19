@@ -9,6 +9,7 @@
   let drawerRequest = 0;
   let lastDrawerInfoSig = '';
   let lastDrawerSessionId = '';
+  let lastRunningSessionsSig = '';
   let activeSessionMeta = null;
   let cachedLocalSessions = [];
 
@@ -535,6 +536,8 @@
 
   function renderLocalSessionsHtml(sessions) {
     let previous = '';
+    const runningIds = Array.isArray(uiState?.status?.running_session_ids) ? uiState.status.running_session_ids : [];
+    const runningSet = new Set(runningIds);
     return sessions.map((session, i) => {
       const group = sessionGroup(session.updated_at_ms);
       const heading = group === previous ? '' : `<div class="section-label">${esc(tr(group))}</div>`;
@@ -542,10 +545,11 @@
       const cli = CLIS.find(c => c.id === session.cli);
       const model = session.model || tr('default_model');
       const isActive = !activeRemotePeer && !!session.active;
-      return `${heading}<div class="sess-item ${isActive ? 'active' : ''}" data-local-row="${i}">
+      const isSessRunning = !!session.running || runningSet.has(session.id) || (isActive && !!uiState?.status?.running && !runningIds.length);
+      return `${heading}<div class="sess-item ${isActive ? 'active' : ''} ${isSessRunning ? 'running' : ''}" data-local-row="${i}" data-session-id="${esc(session.id)}">
         <button class="sess-main" data-session="${i}">
           <span class="sess-info">
-            <span class="sess-title">${esc(session.title === 'New Chat' ? tr('new_chat_title') : session.title)}</span>
+            <span class="sess-title sess-title-row">${isSessRunning ? `<span class="sess-run-dot" title="${esc(tr('running_dots'))}" aria-label="${esc(tr('running_dots'))}"></span>` : ''}<span class="sess-title-text">${esc(session.title === 'New Chat' ? tr('new_chat_title') : session.title)}</span></span>
             <small>${cli ? esc(cli.short + ' · ' + model) : esc(new Date(session.updated_at_ms).toLocaleDateString())}</small>
           </span>
         </button>
@@ -556,6 +560,26 @@
         </div>
       </div>`;
     }).join('');
+  }
+
+  function syncRunningSessionIndicators(st) {
+    if (!st || !st.status) return;
+    const runningIds = Array.isArray(st.status.running_session_ids) ? st.status.running_session_ids : [];
+    const activeSid = st.status.active_session_id || '';
+    const sig = JSON.stringify([runningIds, !!st.status.running, activeSid]);
+    if (sig === lastRunningSessionsSig) return;
+    lastRunningSessionsSig = sig;
+    const runningSet = new Set(runningIds);
+    if (Array.isArray(cachedLocalSessions) && cachedLocalSessions.length) {
+      cachedLocalSessions = cachedLocalSessions.map((s) => ({
+        ...s,
+        active: activeSid ? s.id === activeSid : !!s.active,
+        running: runningSet.has(s.id) || (!runningIds.length && !!st.status.running && s.id === activeSid),
+      }));
+      if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
+        renderSidebarFromCache();
+      }
+    }
   }
 
   function bindLocalSessionActions(list, localSessions) {
@@ -631,7 +655,10 @@
             (activeRemotePeer.sessionId && activeRemotePeer.sessionId === s.id) ||
             (!activeRemotePeer.sessionId && s.active)
           );
-          const isPeerRunning = activeRemotePeer?.id === p.id && !!remotePeerState?.running && (remotePeerState?.active_session_id === s.id);
+          const peerRunningIds = Array.isArray(remotePeerState?.running_session_ids) ? remotePeerState.running_session_ids : [];
+          const isPeerRunning = !!s.running || (activeRemotePeer?.id === p.id && (
+            peerRunningIds.includes(s.id) || (!!remotePeerState?.running && remotePeerState?.active_session_id === s.id)
+          ));
           const cli = CLIS.find(c => c.id === s.cli);
           const subText = cli ? `${cli.short}${s.model ? ' · ' + s.model : ''}` : (s.updated_at_ms ? new Date(s.updated_at_ms).toLocaleDateString() : '');
           const canDel = p.scope === 'full';
@@ -1180,10 +1207,10 @@
     }
   });
   $('btnDrawerStop')?.addEventListener('click', () => {
-    const base = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer)
-      ? `/peer/${encodeURIComponent(activeRemotePeer.id)}`
-      : '';
-    api(`${base}/cancel`, { method: 'POST' }).catch(() => {});
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const base = rp ? `/peer/${encodeURIComponent(rp.id)}` : '';
+    const sid = rp ? (remotePeerState?.active_session_id || rp.sessionId || '') : (uiState?.status?.active_session_id || '');
+    api(`${base}/cancel`, { method: 'POST', body: JSON.stringify(sid ? { session_id: sid } : {}) }).catch(() => {});
   });
   $('btnDrawerUpdates')?.addEventListener('click', () => {
     closeStatusPopover();

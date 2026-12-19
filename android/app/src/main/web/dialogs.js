@@ -735,7 +735,7 @@
 
   function failureText(err) {
     const key = err?.message;
-    return tr(['session_busy', 'session_changed', 'agent_unavailable'].includes(key) ? key : 'request_failed');
+    return tr(['session_busy', 'session_changed', 'agent_unavailable', 'max_concurrent_sessions'].includes(key) ? key : 'request_failed');
   }
 
   async function checkedApi(path, body, method = 'POST') {

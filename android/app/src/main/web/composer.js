@@ -1041,10 +1041,10 @@
   }
   $('btnSend').addEventListener('click', () => sendPrompt());
   $('btnStop').addEventListener('click', async () => {
-    const base = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer)
-      ? `/peer/${encodeURIComponent(activeRemotePeer.id)}`
-      : '';
-    await api(`${base}/cancel`, { method: 'POST' });
+    const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const base = rp ? `/peer/${encodeURIComponent(rp.id)}` : '';
+    const sid = rp ? (remotePeerState?.active_session_id || rp.sessionId || '') : (uiState?.status?.active_session_id || draftId || '');
+    await api(`${base}/cancel`, { method: 'POST', body: JSON.stringify(sid ? { session_id: sid } : {}) });
     pollOnce();
   });
   $('btnSnapNow').addEventListener('click', () => {

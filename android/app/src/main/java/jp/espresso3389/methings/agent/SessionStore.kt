@@ -314,17 +314,35 @@ class SessionStore internal constructor(
 
     private val activeRunFile: File get() = File(dir, ACTIVE_RUN_FILE)
 
+    private fun snapshotToJson(snapshot: ActiveRunSnapshot): JSONObject = JSONObject().apply {
+        put("runId", snapshot.runId)
+        put("sessionId", snapshot.sessionId)
+        put("cliId", snapshot.cliId)
+        put("senderLabel", snapshot.senderLabel)
+        if (snapshot.streamEntryId != null) put("streamEntryId", snapshot.streamEntryId)
+        put("emittedAssistant", snapshot.emittedAssistant)
+        put("startedAtMs", snapshot.startedAtMs)
+    }
+
+    private fun parseSnapshot(obj: JSONObject): ActiveRunSnapshot? {
+        val runId = obj.optString("runId", "").trim()
+        val sessionId = obj.optString("sessionId", "").trim()
+        val cliId = obj.optString("cliId", "").trim()
+        if (runId.isEmpty() || sessionId.isEmpty()) return null
+        return ActiveRunSnapshot(
+            runId = runId,
+            sessionId = sessionId,
+            cliId = cliId,
+            senderLabel = obj.optString("senderLabel", "Assistant").ifBlank { "Assistant" },
+            streamEntryId = if (obj.has("streamEntryId") && !obj.isNull("streamEntryId")) obj.optLong("streamEntryId") else null,
+            emittedAssistant = obj.optBoolean("emittedAssistant", false),
+            startedAtMs = obj.optLong("startedAtMs", 0L),
+        )
+    }
+
     @Synchronized
     fun saveActiveRun(snapshot: ActiveRunSnapshot) {
-        val obj = JSONObject().apply {
-            put("runId", snapshot.runId)
-            put("sessionId", snapshot.sessionId)
-            put("cliId", snapshot.cliId)
-            put("senderLabel", snapshot.senderLabel)
-            if (snapshot.streamEntryId != null) put("streamEntryId", snapshot.streamEntryId)
-            put("emittedAssistant", snapshot.emittedAssistant)
-            put("startedAtMs", snapshot.startedAtMs)
-        }
+        val obj = snapshotToJson(snapshot)
         val f = activeRunFile
         val tmp = File(dir, "${f.name}.tmp")
         try {
@@ -339,30 +357,57 @@ class SessionStore internal constructor(
     }
 
     @Synchronized
-    fun loadActiveRun(maxAgeMs: Long = ACTIVE_RUN_TTL_MS, nowMs: Long = System.currentTimeMillis()): ActiveRunSnapshot? {
-        val f = activeRunFile
-        if (!f.exists()) return null
-        val snap = runCatching {
-            val obj = JSONObject(f.readText(Charsets.UTF_8))
-            val runId = obj.optString("runId", "").trim()
-            val sessionId = obj.optString("sessionId", "").trim()
-            val cliId = obj.optString("cliId", "").trim()
-            if (runId.isEmpty() || sessionId.isEmpty()) return@runCatching null
-            ActiveRunSnapshot(
-                runId = runId,
-                sessionId = sessionId,
-                cliId = cliId,
-                senderLabel = obj.optString("senderLabel", "Assistant").ifBlank { "Assistant" },
-                streamEntryId = if (obj.has("streamEntryId") && !obj.isNull("streamEntryId")) obj.optLong("streamEntryId") else null,
-                emittedAssistant = obj.optBoolean("emittedAssistant", false),
-                startedAtMs = obj.optLong("startedAtMs", 0L),
-            )
-        }.getOrNull()
-        if (snap == null || snap.startedAtMs <= 0L || (nowMs - snap.startedAtMs) > maxAgeMs) {
-            runCatching { f.delete() }
-            return null
+    fun saveActiveRuns(snapshots: List<ActiveRunSnapshot>) {
+        if (snapshots.isEmpty()) {
+            clearActiveRun()
+            return
         }
-        return snap
+        val root = JSONObject().apply {
+            put("runs", JSONArray().apply {
+                for (snap in snapshots) put(snapshotToJson(snap))
+            })
+        }
+        val f = activeRunFile
+        val tmp = File(dir, "${f.name}.tmp")
+        try {
+            tmp.outputStream().use {
+                it.write(root.toString().toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Synchronized
+    fun loadActiveRuns(maxAgeMs: Long = ACTIVE_RUN_TTL_MS, nowMs: Long = System.currentTimeMillis()): List<ActiveRunSnapshot> {
+        val f = activeRunFile
+        if (!f.exists()) return emptyList()
+        val parsed = runCatching {
+            val obj = JSONObject(f.readText(Charsets.UTF_8))
+            val arr = obj.optJSONArray("runs")
+            if (arr != null) {
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        parseSnapshot(item)?.let { add(it) }
+                    }
+                }
+            } else {
+                listOfNotNull(parseSnapshot(obj))
+            }
+        }.getOrDefault(emptyList())
+        val valid = parsed.filter { it.startedAtMs > 0L && (nowMs - it.startedAtMs) <= maxAgeMs }
+        if (valid.isEmpty()) {
+            runCatching { f.delete() }
+        }
+        return valid
+    }
+
+    @Synchronized
+    fun loadActiveRun(maxAgeMs: Long = ACTIVE_RUN_TTL_MS, nowMs: Long = System.currentTimeMillis()): ActiveRunSnapshot? {
+        return loadActiveRuns(maxAgeMs, nowMs).firstOrNull()
     }
 
     @Synchronized

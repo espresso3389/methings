@@ -811,6 +811,190 @@
     }
   }
 
+  function openLinuxDirInWorkspace(dirPath) {
+    wsLinuxCurPath = String(dirPath || '').trim() || '~';
+    openToolTab('linux_files');
+  }
+
+  async function openAndroidAppSource(appMeta) {
+    if (!appMeta || !appMeta.id) return;
+    const base = wsApiBase();
+    const appDir = String(appMeta.dir || `~/apps/${appMeta.id}`).replace(/\/+$/, '');
+    const entryRel = String(appMeta.entry_source || appMeta.android?.entry_source || '').trim();
+    if (entryRel) {
+      const fullPath = (entryRel.startsWith('/') || entryRel.startsWith('~'))
+        ? entryRel
+        : `${appDir}/${entryRel.replace(/^\/+/, '')}`;
+      try {
+        const r = await api(`${base}/ui/linux/fs/read?path=${encodeURIComponent(fullPath)}`);
+        if (r && r.ok && !r.binary) {
+          const name = r.name || fullPath.split('/').pop() || entryRel;
+          openWorkspaceTab({
+            id: `lf_${base}_${r.path || fullPath}`,
+            title: `📝 ${name}`,
+            name,
+            path: r.path || fullPath,
+            peerBase: base,
+            kind: 'linux_edit',
+            content: r.content || '',
+          });
+          return;
+        }
+      } catch (_) {}
+    }
+    openLinuxDirInWorkspace(appDir);
+  }
+
+  function buildAppOverflowMenuItems(a, opts = {}) {
+    const appId = a.id;
+    const title = a.title || appId;
+    const isAndroid = a.kind === 'android' || !!(a.android && a.android.package_name);
+    const isPkg = !!a.packaged || isAndroid;
+    const hasApk = !!a.has_apk;
+    const base = opts.base != null ? opts.base : wsApiBase();
+    const reqs = a.requirements || {};
+    const hasReqs = !!((reqs.pip && reqs.pip.length) || (reqs.apt && reqs.apt.length) || (reqs.npm && reqs.npm.length));
+    const exportSrcUrl = `${base}/ui/creations/export?${new URLSearchParams({ kind: 'app', id: appId }).toString()}`;
+    const exportApkUrl = `${base}/ui/creations/export?${new URLSearchParams({ kind: 'app', id: appId, format: 'apk' }).toString()}`;
+    const items = [];
+
+    if (typeof openCreationTransferModal === 'function') {
+      items.push({
+        id: 'send_peer',
+        icon: 'send',
+        label: tr('action_send_peer_dots'),
+        hint: 'me.me',
+        onClick: () => openCreationTransferModal({
+          kind: 'app',
+          id: appId,
+          title,
+          packaged: isPkg,
+          has_requirements: isAndroid ? true : hasReqs,
+        }),
+      });
+    }
+
+    if (isAndroid) {
+      if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+        items.push({
+          id: 'share',
+          icon: 'share',
+          label: tr('action_share_source_dots'),
+          hint: 'Android',
+          onClick: () => shareArtifactUrl(exportSrcUrl, `${appId}.mtapp.zip`, 'application/zip'),
+        });
+      }
+      items.push({
+        id: 'save',
+        icon: 'download',
+        label: tr('action_save_source'),
+        hint: '.mtapp.zip',
+        onClick: () => downloadCreation('app', { id: appId }, `${appId}.mtapp.zip`),
+      });
+      if (hasApk) {
+        if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+          items.push({
+            id: 'share_apk',
+            icon: 'share',
+            label: tr('action_share_apk_dots'),
+            hint: 'Android',
+            onClick: () => shareArtifactUrl(exportApkUrl, `${appId}.apk`, 'application/vnd.android.package-archive'),
+          });
+        }
+        items.push({
+          id: 'save_apk',
+          icon: 'download',
+          label: tr('action_save_apk'),
+          hint: '.apk',
+          onClick: () => downloadCreation('app', { id: appId, format: 'apk' }, `${appId}.apk`),
+        });
+      }
+      items.push({ sep: true });
+      items.push({
+        id: 'open_linux_files',
+        icon: 'folder',
+        label: tr('action_open_linux_files'),
+        hint: `~/apps/${appId}`,
+        onClick: () => openLinuxDirInWorkspace(a.dir || `~/apps/${appId}`),
+      });
+    } else {
+      const dlName = isPkg ? `${appId}.mtapp.zip` : `${appId}.html`;
+      const dlMime = isPkg ? 'application/zip' : 'text/html';
+      if (typeof hasNativeShare === 'function' && hasNativeShare()) {
+        items.push({
+          id: 'share',
+          icon: 'share',
+          label: tr('action_share_dots'),
+          hint: 'Android',
+          onClick: () => shareArtifactUrl(exportSrcUrl, dlName, dlMime),
+        });
+      }
+      items.push({
+        id: 'save',
+        icon: 'download',
+        label: tr('action_save_device'),
+        hint: isPkg ? '.mtapp.zip' : '.html',
+        onClick: () => downloadCreation('app', { id: appId }, dlName),
+      });
+      if (a.has_backend) {
+        items.push({ sep: true });
+        items.push({
+          id: 'logs',
+          icon: 'terminal',
+          label: tr('action_view_logs'),
+          onClick: async () => {
+            const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(appId)}&lines=120`);
+            if (typeof openWorkspaceTab === 'function') {
+              openWorkspaceTab({
+                id: `applog_${base}_${appId}`,
+                title: `${appId} logs`,
+                subtitle: `~/apps/${appId}/.app.log`,
+                kind: 'code',
+                content: r?.logs || '(no logs yet)',
+              });
+            }
+          },
+        });
+        if (a.backend_running) {
+          items.push({
+            id: 'stop',
+            icon: 'pause',
+            label: tr('action_stop_backend'),
+            onClick: async () => {
+              await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id: appId }) });
+              if (typeof opts.onAfterStop === 'function') opts.onAfterStop();
+            },
+          });
+        }
+      }
+    }
+
+    if (opts.inChat) {
+      if (!isAndroid && !a.has_backend) items.push({ sep: true });
+      items.push({
+        id: 'manage_hub',
+        icon: 'layers',
+        label: tr('action_manage_hub'),
+        onClick: () => {
+          activeCreationsSubTab = 'apps';
+          openToolTab('js_scripts');
+        },
+      });
+    }
+
+    if (typeof opts.onDelete === 'function') {
+      items.push({ sep: true });
+      items.push({
+        id: 'delete',
+        icon: 'trash',
+        label: tr('delete'),
+        danger: true,
+        onClick: opts.onDelete,
+      });
+    }
+    return items;
+  }
+
   /* Unified Apps & Scripts Hub (Managed App Packages + HTML Apps, QuickJS, Event Triggers) */
   let activeCreationsSubTab = 'apps';
   let creationsCache = { apps: [], js: [], triggers: [] };
@@ -990,21 +1174,28 @@
         return;
       }
       list.innerHTML = apps.map((a) => {
-        const isPkg = !!a.packaged;
+        const isAndroid = a.kind === 'android' || !!(a.android && a.android.package_name);
+        const isPkg = !!a.packaged || isAndroid;
         const hasBackend = !!a.has_backend;
         const running = !!a.backend_running;
         const port = Number(a.port || 0);
+        const pkgName = a.package_name || a.android?.package_name || '';
         const sz = `${Math.max(1, Math.round((a.size_bytes || 0) / 1024))} KB`;
-        const metaLine = isPkg
-          ? `${a.id}${a.version ? ` · v${a.version}` : ''}${port > 0 ? ` · :${port}` : ''}`
-          : `${a.id}.html · ${sz}`;
-        const statusPill = hasBackend
-          ? `<span class="pill ${running ? 'ok' : ''}" style="font-size:10px;flex-shrink:0">${running ? `● ${esc(tr('creations_pkg_running'))}` : `○ ${esc(tr('creations_pkg_stopped'))}`}</span>`
-          : (isPkg ? `<span class="pill info" style="font-size:10px;flex-shrink:0">pkg</span>` : '');
+        const metaLine = isAndroid
+          ? `${pkgName || a.id}${a.version ? ` · v${a.version}` : ''}`
+          : (isPkg
+            ? `${a.id}${a.version ? ` · v${a.version}` : ''}${port > 0 ? ` · :${port}` : ''}`
+            : `${a.id}.html · ${sz}`);
+        const statusPill = isAndroid
+          ? `<span class="pill info" style="font-size:10px;flex-shrink:0">Android</span>${typeof a.installed === 'boolean' ? `<span class="pill ${a.installed ? 'ok' : ''}" style="font-size:10px;flex-shrink:0">${esc(tr(a.installed ? 'app_android_installed' : 'app_android_not_installed'))}</span>` : ''}`
+          : (hasBackend
+            ? `<span class="pill ${running ? 'ok' : ''}" style="font-size:10px;flex-shrink:0">${running ? `● ${esc(tr('creations_pkg_running'))}` : `○ ${esc(tr('creations_pkg_stopped'))}`}</span>`
+            : (isPkg ? `<span class="pill info" style="font-size:10px;flex-shrink:0">pkg</span>` : ''));
+        const icoName = isAndroid ? 'apk' : (isPkg ? 'layers' : 'monitor');
         return `
-          <div class="creation-card" data-capp="${esc(a.id)}">
+          <div class="creation-card" data-capp="${esc(a.id)}" data-capp-kind="${esc(isAndroid ? 'android' : 'web')}">
             <div class="creation-card-head">
-              <span class="creation-ico-box">${uiIco(isPkg ? 'layers' : 'monitor', 16)}</span>
+              <span class="creation-ico-box">${uiIco(icoName, 16)}</span>
               <div class="creation-card-info">
                 <div class="creation-card-title">${esc(a.title || a.id)}</div>
                 <div class="creation-card-meta">${esc(metaLine)}</div>
@@ -1025,18 +1216,25 @@
         b.onclick = async () => {
           const a = findApp(b.dataset.cappRun);
           if (!a) return;
+          let r = null;
           if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && typeof launchRemotePeerHtmlApp === 'function') {
             await launchRemotePeerHtmlApp(activeRemotePeer, a.id, a.title || a.id);
           } else if (typeof launchHtmlApp === 'function') {
-            await launchHtmlApp(a.id, typeof getAppHostId === 'function' ? getAppHostId() : 'phone');
+            r = await launchHtmlApp(a.id, typeof getAppHostId === 'function' ? getAppHostId() : 'phone', a);
           }
-          if (a.has_backend && !a.backend_running) setTimeout(() => loadJsScripts(), 600);
+          if ((a.has_backend && !a.backend_running) || r?.installing_android) setTimeout(() => loadJsScripts(), 600);
         };
       });
       list.querySelectorAll('[data-capp-src]').forEach((b) => {
         b.onclick = () => {
           const a = findApp(b.dataset.cappSrc);
-          if (a && typeof openSharedSource === 'function') openSharedSource(`${base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
+          if (!a) return;
+          const isAndroid = a.kind === 'android' || !!(a.android && a.android.package_name);
+          if (isAndroid) {
+            openAndroidAppSource(a);
+          } else if (typeof openSharedSource === 'function') {
+            openSharedSource(`${base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
+          }
         };
       });
       list.querySelectorAll('[data-capp-menu]').forEach((b) => {
@@ -1044,72 +1242,10 @@
           ev.stopPropagation();
           const a = findApp(b.dataset.cappMenu);
           if (!a || typeof openCardMenu !== 'function') return;
-          const isPkg = !!a.packaged;
-          const reqs = a.requirements || {};
-          const hasReqs = !!((reqs.pip && reqs.pip.length) || (reqs.apt && reqs.apt.length) || (reqs.npm && reqs.npm.length));
-          const dlName = isPkg ? `${a.id}.mtapp.zip` : `${a.id}.html`;
-          const dlMime = isPkg ? 'application/zip' : 'text/html';
-          const items = [
-            {
-              id: 'send_peer',
-              icon: 'send',
-              label: tr('action_send_peer_dots'),
-              hint: 'me.me',
-              onClick: () => openCreationTransferModal({ kind: 'app', id: a.id, title: a.title || a.id, packaged: isPkg, has_requirements: hasReqs }),
-            },
-          ];
-          if (typeof hasNativeShare === 'function' && hasNativeShare()) {
-            items.push({
-              id: 'share',
-              icon: 'share',
-              label: tr('action_share_dots'),
-              hint: 'Android',
-              onClick: () => shareArtifactUrl(creationExportUrl('app', { id: a.id }), dlName, dlMime),
-            });
-          }
-          items.push({
-            id: 'save',
-            icon: 'download',
-            label: tr('action_save_device'),
-            hint: isPkg ? '.mtapp.zip' : '.html',
-            onClick: () => downloadCreation('app', { id: a.id }, dlName),
-          });
-          if (a.has_backend) {
-            items.push({ sep: true });
-            items.push({
-              id: 'logs',
-              icon: 'terminal',
-              label: tr('action_view_logs'),
-              onClick: async () => {
-                const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(a.id)}&lines=120`);
-                openWorkspaceTab({
-                  id: `applog_${base}_${a.id}`,
-                  title: `${a.id} logs`,
-                  subtitle: `~/apps/${a.id}/.app.log`,
-                  kind: 'code',
-                  content: r?.logs || '(no logs yet)',
-                });
-              },
-            });
-            if (a.backend_running) {
-              items.push({
-                id: 'stop',
-                icon: 'pause',
-                label: tr('action_stop_backend'),
-                onClick: async () => {
-                  await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id: a.id }) });
-                  loadJsScripts();
-                },
-              });
-            }
-          }
-          items.push({ sep: true });
-          items.push({
-            id: 'delete',
-            icon: 'trash',
-            label: tr('delete'),
-            danger: true,
-            onClick: async () => {
+          const items = buildAppOverflowMenuItems(a, {
+            base,
+            onAfterStop: () => loadJsScripts(),
+            onDelete: async () => {
               if (!(await confirmDelete(a.id))) return;
               await api(`${base}/ui/apps?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' });
               loadJsScripts();
@@ -1307,6 +1443,37 @@
 
   $('btnRefreshLinuxFiles')?.addEventListener('click', loadLinuxFiles);
   $('btnRefreshJsScripts')?.addEventListener('click', loadJsScripts);
+  $('btnImportAppPkg')?.addEventListener('click', () => $('wsAppImportInput')?.click());
+  $('wsAppImportInput')?.addEventListener('change', async (ev) => {
+    const f = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!f) return;
+    if (f.size > 20 * 1024 * 1024) {
+      await uiAlert(tr('file_limit'));
+      return;
+    }
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || '').split(',')[1] || '');
+        rd.onerror = reject;
+        rd.readAsDataURL(f);
+      });
+      const base = wsApiBase();
+      const r = await api(`${base}/ui/apps/import`, {
+        method: 'POST',
+        body: JSON.stringify({ zip_b64: b64, filename: f.name }),
+      });
+      if (!r?.ok) {
+        await uiAlert(r?.error || tr('creations_import_failed'));
+        return;
+      }
+      activeCreationsSubTab = 'apps';
+      await loadJsScripts();
+    } catch (e) {
+      await uiAlert(e?.message || tr('creations_import_failed'));
+    }
+  });
   $('btnWsLinuxUp')?.addEventListener('click', () => { if (wsLinuxParentPath) { wsLinuxCurPath = wsLinuxParentPath; loadLinuxFiles(); } });
   $('btnWsLinuxHome')?.addEventListener('click', () => { wsLinuxCurPath = ''; loadLinuxFiles(); });
   $('btnWsLinuxNew')?.addEventListener('click', async () => {

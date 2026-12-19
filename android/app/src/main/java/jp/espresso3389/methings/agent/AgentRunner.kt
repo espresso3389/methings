@@ -77,14 +77,56 @@ private class AsyncInvokeJob(
     val done: CompletableDeferred<JSONObject> = CompletableDeferred(),
 )
 
-class AgentRunner(
-    private val settingsStore: SettingsStore,
-    private val llmClient: LlmClient,
-    private val toolRegistry: ToolRegistry,
+internal class SessionRunState(
+    val sessionId: String,
+    val runId: String,
+    val cliId: String,
+    val senderLabel: String,
+    val startedAtMs: Long = System.currentTimeMillis(),
+    @Volatile var statusText: String = "Running...",
+    @Volatile var streamEntryId: Long? = null,
+    @Volatile var emittedAssistant: Boolean = false,
+    @Volatile var claudePartial: Boolean = false,
+    val toolTimes: CliToolTimes = CliToolTimes(),
+    @Volatile var job: Job? = null,
+    @Volatile var isCliRun: Boolean = false,
+)
+
+class AgentRunner private constructor(
+    private val settingsStore: SettingsStore?,
+    private val llmClient: LlmClient?,
+    private val toolRegistry: ToolRegistry?,
     private val sessionStore: SessionStore,
-    private val memoryStore: MemoryStore,
-    private val termuxBootstrap: TermuxBootstrapManager? = null,
+    private val memoryStore: MemoryStore?,
+    private val termuxBootstrap: TermuxBootstrapManager?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) {
+    constructor(
+        settingsStore: SettingsStore,
+        llmClient: LlmClient,
+        toolRegistry: ToolRegistry,
+        sessionStore: SessionStore,
+        memoryStore: MemoryStore,
+        termuxBootstrap: TermuxBootstrapManager? = null,
+    ) : this(
+        settingsStore = settingsStore,
+        llmClient = llmClient,
+        toolRegistry = toolRegistry,
+        sessionStore = sessionStore,
+        memoryStore = memoryStore,
+        termuxBootstrap = termuxBootstrap,
+        internalMarker = Unit,
+    )
+
+    internal constructor(sessionStore: SessionStore) : this(
+        settingsStore = null,
+        llmClient = null,
+        toolRegistry = null,
+        sessionStore = sessionStore,
+        memoryStore = null,
+        termuxBootstrap = null,
+        internalMarker = Unit,
+    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val history = mutableListOf<ConversationMessage>()
     private val cliSessionIds = mutableMapOf<String, String>()
@@ -92,16 +134,15 @@ class AgentRunner(
     private var activeSessionModel: String? = null
     private val mentionLock = Object()
     private var voiceStream: Channel<String>? = null
-    private var claudePartial = false
-    private val toolTimes = CliToolTimes()
+    private var voiceStreamSessionId: String? = null
     private val isolatedRuns = ConcurrentHashMap<String, IsolatedCliRun>()
     private val invokeJobs = ConcurrentHashMap<String, AsyncInvokeJob>()
-    private var activeRunId: String? = null
-    private var activeRunCliId: String? = null
-    private var activeRunStartedAtMs: Long = 0L
-    private var activeStreamEntryId: Long? = null
-    private var activeRunEmittedAssistant: Boolean = false
-    private var activeRunSenderLabel: String = "Assistant"
+    private val activeRuns = ConcurrentHashMap<String, SessionRunState>()
+    private val runIdToSessionId = ConcurrentHashMap<String, String>()
+    private val pendingTurns = ConcurrentHashMap<String, Any>()
+
+    @Volatile
+    var maxConcurrentSessions: Int = MAX_CONCURRENT_SESSIONS
 
     private val _sessions = MutableStateFlow<List<ChatSessionSummary>>(emptyList())
     val sessions: StateFlow<List<ChatSessionSummary>> = _sessions.asStateFlow()
@@ -118,18 +159,99 @@ class AgentRunner(
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+    private val _anyRunning = MutableStateFlow(false)
+    val anyRunning: StateFlow<Boolean> = _anyRunning.asStateFlow()
+
+    private val _runningSessionIds = MutableStateFlow<List<String>>(emptyList())
+    val runningSessionIds: StateFlow<List<String>> = _runningSessionIds.asStateFlow()
+
     private val _statusText = MutableStateFlow("Idle")
     val statusText: StateFlow<String> = _statusText.asStateFlow()
-
-    private var activeJob: Job? = null
 
     init {
         restoreOrInitSession()
     }
 
+    fun getRunningSessionIds(): List<String> = activeRuns.keys.toList().sorted()
+
+    fun isSessionRunning(sessionId: String): Boolean = activeRuns.containsKey(sessionId)
+
+    fun getRunningSessionsInfo(): Map<String, JSONObject> {
+        val out = LinkedHashMap<String, JSONObject>()
+        for ((sid, run) in activeRuns) {
+            out[sid] = JSONObject().apply {
+                put("run_id", run.runId)
+                put("cli_id", run.cliId)
+                put("sender_label", run.senderLabel)
+                put("status_text", run.statusText)
+                put("started_at_ms", run.startedAtMs)
+            }
+        }
+        return out
+    }
+
+    private fun isSessionBusy(sessionId: String): Boolean =
+        sessionId.isNotBlank() && (pendingTurns.containsKey(sessionId) || activeRuns.containsKey(sessionId))
+
+    private fun syncActiveSessionFlows() {
+        val sid = _activeSessionId.value
+        val curRun = activeRuns[sid]
+        _isRunning.value = curRun != null
+        _statusText.value = curRun?.statusText ?: "Idle"
+        _anyRunning.value = activeRuns.isNotEmpty()
+        _runningSessionIds.value = activeRuns.keys.toList().sorted()
+    }
+
+    private fun registerRun(run: SessionRunState) {
+        activeRuns[run.sessionId] = run
+        runIdToSessionId[run.runId] = run.sessionId
+        syncActiveSessionFlows()
+        if (run.isCliRun) {
+            persistActiveRunsSnapshot()
+        }
+    }
+
+    private fun finishRun(run: SessionRunState) {
+        if (activeRuns[run.sessionId] === run) {
+            activeRuns.remove(run.sessionId)
+        }
+        runIdToSessionId.remove(run.runId, run.sessionId)
+        if (run.isCliRun) {
+            persistActiveRunsSnapshot()
+        }
+        syncActiveSessionFlows()
+    }
+
+    private fun updateRunStatus(run: SessionRunState, status: String) {
+        run.statusText = status
+        if (run.sessionId == _activeSessionId.value && activeRuns[run.sessionId] === run) {
+            _statusText.value = status
+        }
+    }
+
+    internal fun registerExternalCliRun(
+        sessionId: String,
+        runId: String,
+        cliId: String,
+        senderLabel: String,
+        statusText: String = "$senderLabel running...",
+    ) {
+        synchronized(this) {
+            val run = SessionRunState(
+                sessionId = sessionId,
+                runId = runId,
+                cliId = cliId,
+                senderLabel = senderLabel,
+                statusText = statusText,
+                isCliRun = true,
+            )
+            registerRun(run)
+        }
+    }
+
     private fun restoreOrInitSession() {
-        val activeRun = sessionStore.loadActiveRun()
-        val lastId = activeRun?.sessionId ?: sessionStore.getLastActiveSessionId()
+        val restoredRuns = sessionStore.loadActiveRuns()
+        val lastId = sessionStore.getLastActiveSessionId() ?: restoredRuns.firstOrNull()?.sessionId
         val summaries = sessionStore.listSummaries()
         val toLoad = when {
             lastId != null -> sessionStore.loadSession(lastId)
@@ -143,23 +265,36 @@ class AgentRunner(
             sessionStore.saveSession(fresh)
             applySession(fresh)
         }
-        if (activeRun != null && _activeSessionId.value == activeRun.sessionId) {
-            activeRunId = activeRun.runId
-            activeRunCliId = activeRun.cliId.ifBlank { activeSessionCliId }
-            activeRunSenderLabel = activeRun.senderLabel
-            activeStreamEntryId = activeRun.streamEntryId
-            activeRunEmittedAssistant = activeRun.emittedAssistant
-            activeRunStartedAtMs = activeRun.startedAtMs
-            _isRunning.value = true
-            _statusText.value = "${activeRun.senderLabel} 継続中..."
-        } else if (activeRun != null) {
-            sessionStore.clearActiveRun()
+        var droppedAny = false
+        for (snap in restoredRuns) {
+            val exists = snap.sessionId == _activeSessionId.value || sessionStore.loadSession(snap.sessionId) != null
+            if (exists) {
+                val run = SessionRunState(
+                    sessionId = snap.sessionId,
+                    runId = snap.runId,
+                    cliId = snap.cliId.ifBlank { if (snap.sessionId == _activeSessionId.value) activeSessionCliId.orEmpty() else "" },
+                    senderLabel = snap.senderLabel,
+                    startedAtMs = snap.startedAtMs,
+                    statusText = "${snap.senderLabel} 継続中...",
+                    streamEntryId = snap.streamEntryId,
+                    emittedAssistant = snap.emittedAssistant,
+                    isCliRun = true,
+                )
+                activeRuns[snap.sessionId] = run
+                runIdToSessionId[snap.runId] = snap.sessionId
+            } else {
+                droppedAny = true
+            }
         }
+        if (droppedAny) {
+            persistActiveRunsSnapshot()
+        }
+        syncActiveSessionFlows()
         refreshSessionList()
     }
 
     private fun applySession(session: ChatSessionData) {
-        if (_activeSessionId.value.isNotEmpty()) toolRegistry.voice.cancelSession()
+        if (_activeSessionId.value.isNotEmpty()) toolRegistry?.voice?.cancelSession()
         history.clear()
         history.addAll(session.messages)
         cliSessionIds.clear()
@@ -179,12 +314,14 @@ class AgentRunner(
         _activeSessionTitle.value = session.title
         _chatEntries.value = session.entries
         sessionStore.setLastActiveSessionId(session.id)
+        syncActiveSessionFlows()
     }
 
     @Synchronized
     fun recordSessionAgentSelection(cli: CliHarness, model: String?, expectedSession: String?): Boolean {
-        if (sessionBusy || (expectedSession != null && expectedSession != _activeSessionId.value)) return false
-        toolRegistry.voice.cancelSession()
+        val targetSid = expectedSession ?: _activeSessionId.value
+        if (isSessionBusy(targetSid) || (expectedSession != null && expectedSession != _activeSessionId.value)) return false
+        toolRegistry?.voice?.cancelSession()
         termuxBootstrap?.selectActiveCli(cli)
         if (model != null) termuxBootstrap?.selectModelForCli(cli, model)
         activeSessionCliId = cli.id
@@ -213,46 +350,42 @@ class AgentRunner(
             lastModel = savedModel,
         )
         sessionStore.saveSession(data)
-        if (activeRunId != null) {
-            persistActiveRunSnapshot()
+        if (activeRuns.values.any { it.isCliRun }) {
+            persistActiveRunsSnapshot()
         }
         refreshSessionList()
     }
 
-    private fun persistActiveRunSnapshot() {
-        val rid = activeRunId ?: return
-        val sid = _activeSessionId.value.ifBlank { return }
-        sessionStore.saveActiveRun(
+    private fun persistActiveRunsSnapshot() {
+        val snapshots = activeRuns.values.filter { it.isCliRun }.map { run ->
             ActiveRunSnapshot(
-                runId = rid,
-                sessionId = sid,
-                cliId = activeRunCliId.orEmpty(),
-                senderLabel = activeRunSenderLabel,
-                streamEntryId = activeStreamEntryId,
-                emittedAssistant = activeRunEmittedAssistant,
-                startedAtMs = activeRunStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                runId = run.runId,
+                sessionId = run.sessionId,
+                cliId = run.cliId,
+                senderLabel = run.senderLabel,
+                streamEntryId = run.streamEntryId,
+                emittedAssistant = run.emittedAssistant,
+                startedAtMs = run.startedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
             )
-        )
+        }
+        sessionStore.saveActiveRuns(snapshots)
     }
 
     @Synchronized
     fun flushStateForRestart() {
         persistActiveSession()
-        if (activeRunId != null) {
-            persistActiveRunSnapshot()
-        }
+        persistActiveRunsSnapshot()
     }
 
     private fun refreshSessionList() {
         _sessions.value = sessionStore.listSummaries()
     }
 
-    private var pendingTurn: Any? = null
-    private val sessionBusy get() = pendingTurn != null || _isRunning.value || activeJob?.isActive == true
-
     @Synchronized
     fun newSession(): Boolean {
-        if (sessionBusy) return false
+        if (_activeSessionId.value.isNotBlank()) {
+            persistActiveSession()
+        }
         val curSt = termuxBootstrap?.status?.value
         val curCli = curSt?.selectedCli
         val fresh = ChatSessionData(
@@ -268,7 +401,9 @@ class AgentRunner(
     @Synchronized
     fun switchSession(id: String): Boolean {
         if (id == _activeSessionId.value) return true
-        if (sessionBusy) return false
+        if (_activeSessionId.value.isNotBlank()) {
+            persistActiveSession()
+        }
         val loaded = sessionStore.loadSession(id) ?: return false
         applySession(loaded)
         refreshSessionList()
@@ -277,8 +412,8 @@ class AgentRunner(
 
     @Synchronized
     fun deleteSession(id: String): Boolean {
+        if (isSessionBusy(id)) return false
         val deletingActive = id == _activeSessionId.value
-        if (deletingActive && sessionBusy) return false
         sessionStore.deleteSession(id)
         val remaining = sessionStore.listSummaries()
         if (deletingActive) {
@@ -347,7 +482,9 @@ class AgentRunner(
 
     @Synchronized
     fun importSessionJson(jsonText: String): Result<ChatSessionData> = runCatching {
-        check(!sessionBusy) { "Session busy" }
+        if (_activeSessionId.value.isNotBlank()) {
+            persistActiveSession()
+        }
         val imported = sessionStore.importSessionJson(jsonText)
         applySession(imported)
         refreshSessionList()
@@ -363,17 +500,23 @@ class AgentRunner(
         val stream = Channel<String>(2048)
         try {
             synchronized(this@AgentRunner) {
-                check(!sessionBusy && voiceStream == null) { "session_busy" }
+                check(!isSessionBusy(session) && voiceStream == null) { "session_busy" }
                 check(requestedCli(text, CliHarness.entries.first { it.id == cli }).id == cli) { "agent_changed" }
                 val rejection = sendUserMessage(text, triggerCli = true, expectedSession = session,
                     expectedCli = cli, voiceInput = true)
                 check(rejection == null) { rejection ?: "agent_unavailable" }
-                check(activeRunId != null) { "agent_start_failed" }
+                check(activeRuns[session]?.isCliRun == true) { "agent_start_failed" }
                 voiceStream = stream
+                voiceStreamSessionId = session
             }
             for (delta in stream) emit(delta)
         } finally {
-            synchronized(this@AgentRunner) { if (voiceStream === stream) voiceStream = null }
+            synchronized(this@AgentRunner) {
+                if (voiceStream === stream) {
+                    voiceStream = null
+                    voiceStreamSessionId = null
+                }
+            }
             stream.cancel()
         }
     }.flowOn(Dispatchers.IO)
@@ -423,7 +566,7 @@ class AgentRunner(
 
         val (inlineSummons, promptWithoutInline) = if (summons.isEmpty()) {
             val allMatch = Regex("""^@all(?:\s+([\s\S]*))?$""", RegexOption.IGNORE_CASE).matchEntire(trimmed)
-            val mesh = toolRegistry.peerMeshController
+            val mesh = toolRegistry?.peerMeshController
             if (allMatch != null && mesh != null) {
                 val peers = mesh.listPeers()
                 val online = peers.filter { it.lastOnline == true }
@@ -451,7 +594,7 @@ class AgentRunner(
 
         // Direct @<peer_handle> routing (when not using extended/all summons or explicit CLI override)
         val directPeerTarget = if (effectiveSummons.isEmpty() && !cliMention.containsMatchIn(trimmed) && !lower.contains("@all")) {
-            toolRegistry.peerMeshController?.findDirectPeerMention(trimmed)
+            toolRegistry?.peerMeshController?.findDirectPeerMention(trimmed)
         } else null
         val shouldTriggerCli = triggerCli ?: true
 
@@ -462,22 +605,27 @@ class AgentRunner(
                 return "agent_unavailable"
             }
         }
+        val targetSessionId = _activeSessionId.value
+        val sessionCurrentlyRunning = activeRuns.containsKey(targetSessionId)
         // If interrupting an active run or capturing live view right now, run async so we freeze hardware
         // & snap the exact frame/SLAM pose at this millisecond before dispatching the new turn.
-        val needsPreAction = (shouldTriggerCli && _isRunning.value && interrupt) || captureNow
-        if (!voiceInput && toolRegistry.voice.chatActive && shouldTriggerCli) return "session_busy"
-        if (pendingTurn != null || (shouldTriggerCli && _isRunning.value && !interrupt)) return "session_busy"
+        val needsPreAction = (shouldTriggerCli && sessionCurrentlyRunning && interrupt) || captureNow
+        if (!voiceInput && toolRegistry?.voice?.chatActive == true && shouldTriggerCli) return "session_busy"
+        if (pendingTurns.containsKey(targetSessionId) || (shouldTriggerCli && sessionCurrentlyRunning && !interrupt)) return "session_busy"
+        if (shouldTriggerCli && !sessionCurrentlyRunning && activeRuns.size >= maxConcurrentSessions) {
+            return "max_concurrent_sessions"
+        }
         if (needsPreAction) {
             val token = Any()
-            pendingTurn = token
+            pendingTurns[targetSessionId] = token
             scope.launch {
-                val wasRunning = _isRunning.value
+                val wasRunning = activeRuns.containsKey(targetSessionId)
                 if (wasRunning && interrupt) {
                     // Halt QuickJS script & M5Stack motors IMMEDIATELY, keeping ARCore SLAM alive!
-                    toolRegistry.emergencyStopHardware(stopSlam = false)
+                    toolRegistry?.emergencyStopHardware(stopSlam = false)
                 }
-                val snap = if (captureNow || (wasRunning && interrupt && attachment == null && toolRegistry.arCoreSlam.isRunning)) {
-                    runCatching { toolRegistry.captureInstantSnapshot(tag = "user_now") }.getOrNull()
+                val snap = if (captureNow || (wasRunning && interrupt && attachment == null && toolRegistry?.arCoreSlam?.isRunning == true)) {
+                    runCatching { toolRegistry?.captureInstantSnapshot(tag = "user_now") }.getOrNull()
                 } else null
                 val finalAttachment = attachment ?: snap?.let {
                     PendingAttachment(
@@ -490,9 +638,10 @@ class AgentRunner(
                     if (captureNow) "今カメラに映っているこれだよ！確認してください。" else ""
                 }
                 synchronized(this@AgentRunner) {
-                    if (pendingTurn !== token) return@launch
-                    if (wasRunning && interrupt) cancel(stopSlam = false, silent = true)
+                    if (pendingTurns[targetSessionId] !== token) return@launch
+                    if (wasRunning && interrupt) stopCurrentSession(sessionId = targetSessionId, stopSlam = false, silent = true)
                     dispatchUserMessageInternal(
+                        targetSessionId = targetSessionId,
                         trimmed = if (effectiveSummons.isNotEmpty() && summons.isEmpty()) promptWithoutInline else effectivePrompt,
                         attachment = finalAttachment,
                         maxSteps = maxSteps,
@@ -506,13 +655,14 @@ class AgentRunner(
                 }
             }.invokeOnCompletion {
                 synchronized(this@AgentRunner) {
-                    if (pendingTurn === token) pendingTurn = null
+                    pendingTurns.remove(targetSessionId, token)
                 }
             }
             return null
         }
 
         dispatchUserMessageInternal(
+            targetSessionId = targetSessionId,
             trimmed = if (effectiveSummons.isNotEmpty() && summons.isEmpty()) promptWithoutInline else trimmed,
             attachment = attachment,
             maxSteps = maxSteps,
@@ -529,6 +679,7 @@ class AgentRunner(
 
     // Both direct sends and asynchronous captures hold the session monitor here.
     private fun dispatchUserMessageInternal(
+        targetSessionId: String,
         trimmed: String,
         attachment: PendingAttachment?,
         maxSteps: Int,
@@ -541,9 +692,17 @@ class AgentRunner(
         summons: List<SummonTarget> = emptyList(),
     ) {
         // Auto-title session from the first user prompt
-        if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
-            val rawTitle = trimmed.ifBlank { attachment?.name ?: "New Chat" }
-            _activeSessionTitle.value = rawTitle.replace("\n", " ").take(32)
+        if (targetSessionId == _activeSessionId.value) {
+            if (_activeSessionTitle.value == "New Chat" && _chatEntries.value.isEmpty()) {
+                val rawTitle = trimmed.ifBlank { attachment?.name ?: "New Chat" }
+                _activeSessionTitle.value = rawTitle.replace("\n", " ").take(32)
+            }
+        } else {
+            val loaded = sessionStore.loadSession(targetSessionId)
+            if (loaded != null && loaded.title == "New Chat" && loaded.entries.isEmpty()) {
+                val rawTitle = trimmed.ifBlank { attachment?.name ?: "New Chat" }
+                sessionStore.saveSession(loaded.copy(title = rawTitle.replace("\n", " ").take(32)))
+            }
         }
 
         val llmText = buildString {
@@ -597,12 +756,13 @@ class AgentRunner(
         }
 
         if (attachment?.imageBase64Jpeg != null) {
-            toolRegistry.setReferenceImage(attachment.imageBase64Jpeg, attachment.name)
+            toolRegistry?.setReferenceImage(attachment.imageBase64Jpeg, attachment.name)
         } else if (attachment?.textContent != null) {
-            toolRegistry.setLatestAttachmentText(attachment.textContent, attachment.name)
+            toolRegistry?.setLatestAttachmentText(attachment.textContent, attachment.name)
         }
-        history.add(ConversationMessage.User(llmText, attachment?.imageBase64Jpeg))
-        appendEntry(
+        appendMessageForSession(targetSessionId, ConversationMessage.User(llmText, attachment?.imageBase64Jpeg))
+        appendEntryForSession(
+            targetSessionId,
             ChatEntry(
                 role = ChatRole.USER,
                 sender = normalizedSender,
@@ -613,15 +773,15 @@ class AgentRunner(
                 slamY = snap?.y,
                 slamYawDeg = snap?.yawDeg,
                 slamKeyframeId = snap?.keyframeId,
-            )
+            ),
+            persist = true,
         )
-        persistActiveSession()
         notifyMentionWaiters()
 
         if (!shouldTriggerCli) return
 
         // Multi-target summon (@handle#session_id chips or @all broadcast)
-        val mesh = toolRegistry.peerMeshController
+        val mesh = toolRegistry?.peerMeshController
         if (summons.isNotEmpty()) {
             val basePrompt = buildString {
                 if (trimmed.isNotEmpty()) append(trimmed)
@@ -632,8 +792,16 @@ class AgentRunner(
             }.ifBlank { if (attachment?.imageBase64Jpeg != null) "添付した画像を確認してください。" else "この話題について意見を聞かせてください。" }
             val localHandle = mesh?.getLocalHandle().orEmpty()
             val runParallel = summons.size > 1 && summons.all { it.sessionId.isBlank() }
-            activeJob = scope.launch {
-                _isRunning.value = true
+            val summonRun = SessionRunState(
+                sessionId = targetSessionId,
+                runId = "sum_" + UUID.randomUUID().toString().replace("-", "").take(12),
+                cliId = "mesh",
+                senderLabel = "me.me",
+                statusText = "me.me 応答待ち...",
+                isCliRun = false,
+            )
+            registerRun(summonRun)
+            summonRun.job = scope.launch {
                 val priorReplies = mutableListOf<Pair<String, String>>()
                 try {
                     suspend fun invokeOne(target: SummonTarget, turnPrompt: String): Pair<String, String>? {
@@ -696,29 +864,31 @@ class AgentRunner(
                                 }
                                 pairOut = finalBadge to textOut
                                 synchronized(this@AgentRunner) {
-                                    history.add(ConversationMessage.Assistant("[$finalBadge] $textOut", emptyList()))
-                                    appendEntry(
+                                    appendMessageForSession(targetSessionId, ConversationMessage.Assistant("[$finalBadge] $textOut", emptyList()))
+                                    appendEntryForSession(
+                                        targetSessionId,
                                         ChatEntry(
                                             role = ChatRole.ASSISTANT,
                                             sender = finalBadge,
                                             text = textOut,
                                             imageBase64Jpeg = replyImg,
-                                        )
+                                        ),
+                                        persist = true,
                                     )
-                                    persistActiveSession()
                                     notifyMentionWaiters()
                                 }
                             },
                             onFailure = { ex ->
                                 synchronized(this@AgentRunner) {
-                                    appendEntry(
+                                    appendEntryForSession(
+                                        targetSessionId,
                                         ChatEntry(
                                             role = ChatRole.ERROR,
                                             title = "me.me $badge",
                                             text = ex.message ?: "呼び出しに失敗しました",
-                                        )
+                                        ),
+                                        persist = true,
                                     )
-                                    persistActiveSession()
                                 }
                             },
                         )
@@ -727,14 +897,18 @@ class AgentRunner(
 
                     if (runParallel) {
                         val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
-                        _statusText.value = "me.me (0/${summons.size}): 並列一斉応答待ち..."
+                        synchronized(this@AgentRunner) {
+                            updateRunStatus(summonRun, "me.me (0/${summons.size}): 並列一斉応答待ち...")
+                        }
                         coroutineScope {
                             summons.map { target ->
                                 async {
                                     invokeOne(target, basePrompt)
                                     val c = doneCount.incrementAndGet()
                                     if (c < summons.size) {
-                                        _statusText.value = "me.me ($c/${summons.size}): 並列一斉応答待ち..."
+                                        synchronized(this@AgentRunner) {
+                                            updateRunStatus(summonRun, "me.me ($c/${summons.size}): 並列一斉応答待ち...")
+                                        }
                                     }
                                 }
                             }.awaitAll()
@@ -745,7 +919,9 @@ class AgentRunner(
                             val badge = if (target.sessionTitle.isNotBlank()) "@$cleanHandle · ${target.sessionTitle}"
                                 else if (target.sessionId.isNotBlank()) "@$cleanHandle#${target.sessionId}"
                                 else "@$cleanHandle"
-                            _statusText.value = "me.me (${idx + 1}/${summons.size}): $badge 応答待ち..."
+                            synchronized(this@AgentRunner) {
+                                updateRunStatus(summonRun, "me.me (${idx + 1}/${summons.size}): $badge 応答待ち...")
+                            }
 
                             val turnPrompt = if (priorReplies.isEmpty()) {
                                 basePrompt
@@ -765,8 +941,9 @@ class AgentRunner(
                         }
                     }
                 } finally {
-                    _isRunning.value = false
-                    _statusText.value = "Idle"
+                    synchronized(this@AgentRunner) {
+                        finishRun(summonRun)
+                    }
                 }
             }
             return
@@ -782,9 +959,16 @@ class AgentRunner(
                     append("Attached file `${attachment.name}`:\n```\n${attachment.textContent}\n```")
                 }
             }.ifBlank { if (attachment?.imageBase64Jpeg != null) "添付した画像を確認してください。" else "現在の状況を教えてください。" }
-            activeJob = scope.launch {
-                _isRunning.value = true
-                _statusText.value = "me.me: @${peer.effectiveHandle} (${peer.name}) 応答待ち..."
+            val peerRun = SessionRunState(
+                sessionId = targetSessionId,
+                runId = "peer_" + UUID.randomUUID().toString().replace("-", "").take(12),
+                cliId = "mesh",
+                senderLabel = "@${peer.effectiveHandle}",
+                statusText = "me.me: @${peer.effectiveHandle} (${peer.name}) 応答待ち...",
+                isCliRun = false,
+            )
+            registerRun(peerRun)
+            peerRun.job = scope.launch {
                 try {
                     val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
                         mesh.invokePeerChat(
@@ -807,35 +991,38 @@ class AgentRunner(
                                 else "（@${peer.effectiveHandle} はまだ処理中です）"
                             }
                             synchronized(this@AgentRunner) {
-                                history.add(ConversationMessage.Assistant("[@${peer.effectiveHandle}] $textOut", emptyList()))
-                                appendEntry(
+                                appendMessageForSession(targetSessionId, ConversationMessage.Assistant("[@${peer.effectiveHandle}] $textOut", emptyList()))
+                                appendEntryForSession(
+                                    targetSessionId,
                                     ChatEntry(
                                         role = ChatRole.ASSISTANT,
                                         sender = "@${peer.effectiveHandle}",
                                         text = textOut,
                                         imageBase64Jpeg = replyImg,
-                                    )
+                                    ),
+                                    persist = true,
                                 )
-                                persistActiveSession()
                                 notifyMentionWaiters()
                             }
                         },
                         onFailure = { ex ->
                             synchronized(this@AgentRunner) {
-                                appendEntry(
+                                appendEntryForSession(
+                                    targetSessionId,
                                     ChatEntry(
                                         role = ChatRole.ERROR,
                                         title = "me.me @${peer.effectiveHandle}",
                                         text = ex.message ?: "ペア端末への送信に失敗しました",
-                                    )
+                                    ),
+                                    persist = true,
                                 )
-                                persistActiveSession()
                             }
                         },
                     )
                 } finally {
-                    _isRunning.value = false
-                    _statusText.value = "Idle"
+                    synchronized(this@AgentRunner) {
+                        finishRun(peerRun)
+                    }
                 }
             }
             return
@@ -847,67 +1034,79 @@ class AgentRunner(
             val initialSt = bootstrap.status.value
             val chosenCli = requestedCli(trimmed, initialSt.selectedCli)
             if (!bootstrap.canAttemptOnDemandWake() && (!initialSt.linuxReady || chosenCli !in initialSt.authenticatedClis)) {
-                appendEntry(
+                appendEntryForSession(
+                    targetSessionId,
                     ChatEntry(
                         role = ChatRole.ERROR,
                         title = chosenCli.displayName,
                         text = "Agent unavailable. Sign in or choose another agent.",
-                    )
+                    ),
+                    persist = true,
                 )
-                persistActiveSession()
                 return
             }
-            _isRunning.value = true
-            _statusText.value = if (initialSt.linuxReady) "${chosenCli.displayName} 実行中..." else "Linux 環境を起動中..."
-            activeJob = scope.launch {
+            val runId = UUID.randomUUID().toString().replace("-", "").take(12)
+            val senderTag = when (chosenCli) {
+                CliHarness.ANTIGRAVITY -> "Antigravity"
+                CliHarness.CLAUDE -> "Claude"
+                CliHarness.CODEX -> "Codex"
+            }
+            val existingCliSession = if (targetSessionId == _activeSessionId.value) {
+                cliSessionIds[chosenCli.id]
+            } else {
+                sessionStore.loadSession(targetSessionId)?.cliSessionIds?.get(chosenCli.id)
+            }
+            val cliRun = SessionRunState(
+                sessionId = targetSessionId,
+                runId = runId,
+                cliId = chosenCli.id,
+                senderLabel = senderTag,
+                statusText = if (initialSt.linuxReady) "${chosenCli.displayName} 実行中..." else "Linux 環境を起動中...",
+                isCliRun = true,
+            )
+            registerRun(cliRun)
+            cliRun.job = scope.launch {
                 var st = bootstrap.status.value
                 if (bootstrap.canAttemptOnDemandWake() && (!st.linuxReady || !bootstrap.isLinuxBackendQuickHealthy())) {
-                    _statusText.value = "Linux 環境を起動中..."
+                    synchronized(this@AgentRunner) {
+                        updateRunStatus(cliRun, "Linux 環境を起動中...")
+                    }
                     bootstrap.ensureLinuxBackendAwake("chat_turn")
                     st = bootstrap.status.value
                 }
                 if (!st.linuxReady || chosenCli !in st.authenticatedClis) {
-                    _isRunning.value = false
-                    _statusText.value = "Idle"
-                    appendEntry(
-                        ChatEntry(
-                            role = ChatRole.ERROR,
-                            title = chosenCli.displayName,
-                            text = if (!st.linuxReady && !st.errorText.isNullOrBlank()) {
-                                st.errorText
-                            } else {
-                                "Agent unavailable. Sign in or choose another agent."
-                            },
+                    synchronized(this@AgentRunner) {
+                        finishRun(cliRun)
+                        appendEntryForSession(
+                            targetSessionId,
+                            ChatEntry(
+                                role = ChatRole.ERROR,
+                                title = chosenCli.displayName,
+                                text = if (!st.linuxReady && !st.errorText.isNullOrBlank()) {
+                                    st.errorText
+                                } else {
+                                    "Agent unavailable. Sign in or choose another agent."
+                                },
+                            ),
+                            persist = true,
                         )
-                    )
-                    persistActiveSession()
+                    }
                     return@launch
                 }
-                if (chosenCli != st.selectedCli) {
-                    bootstrap.selectActiveCli(chosenCli)
+                synchronized(this@AgentRunner) {
+                    if (activeRuns[targetSessionId] !== cliRun) return@launch
+                    if (targetSessionId == _activeSessionId.value) {
+                        if (chosenCli != st.selectedCli) {
+                            bootstrap.selectActiveCli(chosenCli)
+                        }
+                        activeSessionCliId = chosenCli.id
+                        activeSessionModel = st.selectedModels[chosenCli] ?: ""
+                    }
+                    updateRunStatus(cliRun, "${chosenCli.displayName} 実行中...")
+                    persistActiveRunsSnapshot()
                 }
-                activeSessionCliId = chosenCli.id
-                activeSessionModel = st.selectedModels[chosenCli] ?: ""
-                val runId = UUID.randomUUID().toString().replace("-", "").take(12)
-                val senderTag = when (chosenCli) {
-                    CliHarness.ANTIGRAVITY -> "Antigravity"
-                    CliHarness.CLAUDE -> "Claude"
-                    CliHarness.CODEX -> "Codex"
-                }
-                claudePartial = false
-                toolTimes.clear()
-                activeRunId = runId
-                activeRunCliId = chosenCli.id
-                activeRunStartedAtMs = System.currentTimeMillis()
-                activeStreamEntryId = null
-                activeRunEmittedAssistant = false
-                activeRunSenderLabel = senderTag
-                _isRunning.value = true
-                _statusText.value = "${chosenCli.displayName} 実行中..."
-                persistActiveRunSnapshot()
 
-                val existingCliSession = cliSessionIds[chosenCli.id]
-                val meshCtx = toolRegistry.peerMeshController?.formatMeshPromptContext().orEmpty()
+                val meshCtx = toolRegistry?.peerMeshController?.formatMeshPromptContext().orEmpty()
                 val includeMeshCtx = meshCtx.isNotEmpty() && (existingCliSession.isNullOrBlank() || llmText.contains("@"))
                 val taggedInput = if (includeMeshCtx) {
                     "$meshCtx\n[From: $normalizedSender]\n$llmText"
@@ -915,8 +1114,8 @@ class AgentRunner(
                     "[From: $normalizedSender]\n$llmText"
                 }
                 val promptForCli = if (existingCliSession.isNullOrBlank()) {
-                    val devPrompt = settingsStore.settings.value.formatDeviceSystemPromptForInjection()
-                    val mem = memoryStore.formatForSystemPrompt().trim()
+                    val devPrompt = settingsStore?.settings?.value?.formatDeviceSystemPromptForInjection().orEmpty()
+                    val mem = memoryStore?.formatForSystemPrompt().orEmpty().trim()
                     listOf(devPrompt, mem, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
                 } else {
                     taggedInput
@@ -927,46 +1126,67 @@ class AgentRunner(
                     runId = runId,
                     prompt = promptForCli,
                     cliSessionId = existingCliSession,
+                    sessionId = targetSessionId,
                     attachmentName = attachment?.name,
                     attachmentBase64 = attachment?.imageBase64Jpeg,
                     attachmentText = attachment?.textContent,
                 )
                 if (res.isFailure) {
-                    activeRunId = null
-                    activeRunCliId = null
-                    activeRunStartedAtMs = 0L
-                    activeStreamEntryId = null
-                    sessionStore.clearActiveRun()
-                    _isRunning.value = false
-                    _statusText.value = "Idle"
-                    appendEntry(
-                        ChatEntry(
-                            role = ChatRole.ERROR,
-                            title = "${chosenCli.displayName} 起動エラー",
-                            text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
+                    synchronized(this@AgentRunner) {
+                        finishRun(cliRun)
+                        appendEntryForSession(
+                            targetSessionId,
+                            ChatEntry(
+                                role = ChatRole.ERROR,
+                                title = "${chosenCli.displayName} 起動エラー",
+                                text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
+                            ),
+                            persist = true,
                         )
-                    )
-                    persistActiveSession()
+                    }
                 }
             }
             return
         }
 
-        activeJob = scope.launch {
-            _isRunning.value = true
-            _statusText.value = "Thinking..."
+        val llmRun = SessionRunState(
+            sessionId = targetSessionId,
+            runId = "llm_" + UUID.randomUUID().toString().replace("-", "").take(12),
+            cliId = "builtin",
+            senderLabel = "Assistant",
+            statusText = "Thinking...",
+            isCliRun = false,
+        )
+        registerRun(llmRun)
+        val initialHistorySnapshot = if (targetSessionId == _activeSessionId.value) {
+            history.toMutableList()
+        } else {
+            sessionStore.loadSession(targetSessionId)?.messages?.toMutableList() ?: mutableListOf()
+        }
+        llmRun.job = scope.launch {
             try {
                 var step = 0
                 var autoNudges = 0
+                val turnHistory = initialHistorySnapshot
                 while (step < maxSteps) {
                     step++
-                    _statusText.value = "Thinking (step $step)..."
-                    val baseSettings = settingsStore.settings.value
+                    synchronized(this@AgentRunner) {
+                        updateRunStatus(llmRun, "Thinking (step $step)...")
+                    }
+                    val baseSettings = settingsStore?.settings?.value ?: AgentSettings()
 
                     // Auto-compact when history grows large so long autonomous runs stay fast & never lose key context
-                    if (history.size >= AUTO_COMPACT_THRESHOLD) {
-                        _statusText.value = "Compacting context..."
-                        runCatching { performCompaction(baseSettings, keepTail = COMPACT_KEEP_TAIL) }
+                    if (turnHistory.size >= AUTO_COMPACT_THRESHOLD) {
+                        synchronized(this@AgentRunner) {
+                            updateRunStatus(llmRun, "Compacting context...")
+                        }
+                        runCatching {
+                            val compacted = performCompactionForSession(targetSessionId, turnHistory, baseSettings, keepTail = COMPACT_KEEP_TAIL)
+                            if (compacted != null) {
+                                turnHistory.clear()
+                                turnHistory.addAll(compacted)
+                            }
+                        }
                     }
 
                     val autonomousDirective = if (baseSettings.autonomousMode) {
@@ -992,26 +1212,36 @@ class AgentRunner(
                         systemPrompt = baseSettings.systemPrompt +
                             (if (devExtra.isNotEmpty()) "\n\n$devExtra" else "") +
                             autonomousDirective +
-                            memoryStore.formatForSystemPrompt()
+                            memoryStore?.formatForSystemPrompt().orEmpty()
                     )
-                    val requestMessages = buildLlmWindow(history.toList(), maxMessages = 180, maxImages = 2)
-                    val resp = llmClient.complete(effectiveSettings, requestMessages, toolRegistry.specs)
+                    val requestMessages = buildLlmWindow(turnHistory.toList(), maxMessages = 180, maxImages = 2)
+                    val resp = llmClient?.complete(effectiveSettings, requestMessages, toolRegistry?.specs.orEmpty())
+                        ?: throw IllegalStateException("LLM client unavailable")
 
-                    history.add(ConversationMessage.Assistant(resp.text, resp.toolCalls))
-                    if (resp.text.isNotBlank()) {
-                        appendEntry(ChatEntry(role = ChatRole.ASSISTANT, text = resp.text))
+                    val assistantMsg = ConversationMessage.Assistant(resp.text, resp.toolCalls)
+                    turnHistory.add(assistantMsg)
+                    synchronized(this@AgentRunner) {
+                        appendMessageForSession(targetSessionId, assistantMsg)
+                        if (resp.text.isNotBlank()) {
+                            appendEntryForSession(targetSessionId, ChatEntry(role = ChatRole.ASSISTANT, text = resp.text), persist = true)
+                        } else if (targetSessionId == _activeSessionId.value) {
+                            persistActiveSession()
+                        }
                     }
-                    persistActiveSession()
 
                     if (resp.toolCalls.isEmpty()) {
                         if (baseSettings.autonomousMode && autoNudges < 10 && looksLikePrematureCheckIn(resp.text)) {
                             autoNudges++
-                            _statusText.value = "Continuing autonomously ($autoNudges)..."
-                            history.add(
-                                ConversationMessage.User(
-                                    "[Auto-Continue] Do not stop with a status update or ask for confirmation. Keep the serial port open if needed and immediately call the next tool(s) to continue working toward the goal."
-                                )
+                            synchronized(this@AgentRunner) {
+                                updateRunStatus(llmRun, "Continuing autonomously ($autoNudges)...")
+                            }
+                            val nudge = ConversationMessage.User(
+                                "[Auto-Continue] Do not stop with a status update or ask for confirmation. Keep the serial port open if needed and immediately call the next tool(s) to continue working toward the goal."
                             )
+                            turnHistory.add(nudge)
+                            synchronized(this@AgentRunner) {
+                                appendMessageForSession(targetSessionId, nudge)
+                            }
                             continue
                         }
                         break
@@ -1019,75 +1249,144 @@ class AgentRunner(
 
                     val results = mutableListOf<ToolResult>()
                     for (tc in resp.toolCalls) {
-                        _statusText.value = "Running ${tc.name}..."
-                        appendEntry(
-                            ChatEntry(
-                                role = ChatRole.TOOL,
-                                title = "→ ${tc.name}",
-                                text = tc.arguments.toString(),
+                        synchronized(this@AgentRunner) {
+                            updateRunStatus(llmRun, "Running ${tc.name}...")
+                            appendEntryForSession(
+                                targetSessionId,
+                                ChatEntry(
+                                    role = ChatRole.TOOL,
+                                    title = "→ ${tc.name}",
+                                    text = tc.arguments.toString(),
+                                ),
+                                persist = false,
                             )
-                        )
-                        val result = toolRegistry.execute(tc)
+                        }
+                        val result = toolRegistry?.execute(tc)
+                            ?: ToolResult(tc.id, tc.name, "Tool registry unavailable", isError = true)
                         results.add(result)
-                        appendEntry(
-                            ChatEntry(
-                                role = if (result.isError) ChatRole.ERROR else ChatRole.TOOL,
-                                title = "← ${tc.name}${if (result.imageBase64Jpeg != null) " [+image]" else ""}",
-                                text = result.text.take(1200),
-                                durationMs = result.durationMs,
-                                imageBase64Jpeg = result.imageBase64Jpeg,
+                        synchronized(this@AgentRunner) {
+                            appendEntryForSession(
+                                targetSessionId,
+                                ChatEntry(
+                                    role = if (result.isError) ChatRole.ERROR else ChatRole.TOOL,
+                                    title = "← ${tc.name}${if (result.imageBase64Jpeg != null) " [+image]" else ""}",
+                                    text = result.text.take(1200),
+                                    durationMs = result.durationMs,
+                                    imageBase64Jpeg = result.imageBase64Jpeg,
+                                ),
+                                persist = false,
                             )
-                        )
+                        }
                     }
-                    history.add(ConversationMessage.ToolResults(results))
-                    persistActiveSession()
+                    val toolResultsMsg = ConversationMessage.ToolResults(results)
+                    turnHistory.add(toolResultsMsg)
+                    synchronized(this@AgentRunner) {
+                        appendMessageForSession(targetSessionId, toolResultsMsg)
+                        if (targetSessionId == _activeSessionId.value) {
+                            persistActiveSession()
+                        }
+                    }
                 }
                 if (step >= maxSteps) {
-                    appendEntry(ChatEntry(role = ChatRole.ERROR, text = "Stopped after reaching max steps ($maxSteps)."))
-                    persistActiveSession()
+                    synchronized(this@AgentRunner) {
+                        appendEntryForSession(targetSessionId, ChatEntry(role = ChatRole.ERROR, text = "Stopped after reaching max steps ($maxSteps)."), persist = true)
+                    }
                 }
             } catch (e: CancellationException) {
-                appendEntry(ChatEntry(role = ChatRole.ERROR, text = "Cancelled."))
-                persistActiveSession()
+                synchronized(this@AgentRunner) {
+                    appendEntryForSession(targetSessionId, ChatEntry(role = ChatRole.ERROR, text = "Cancelled."), persist = true)
+                }
                 throw e
             } catch (e: Exception) {
-                appendEntry(ChatEntry(role = ChatRole.ERROR, text = e.message ?: e.javaClass.simpleName))
-                persistActiveSession()
+                synchronized(this@AgentRunner) {
+                    appendEntryForSession(targetSessionId, ChatEntry(role = ChatRole.ERROR, text = e.message ?: e.javaClass.simpleName), persist = true)
+                }
             } finally {
-                _isRunning.value = false
-                _statusText.value = "Idle"
+                synchronized(this@AgentRunner) {
+                    finishRun(llmRun)
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun stopCurrentSession(
+        sessionId: String = _activeSessionId.value,
+        stopSlam: Boolean = true,
+        silent: Boolean = false,
+    ) {
+        val sid = sessionId.ifBlank { _activeSessionId.value }
+        pendingTurns.remove(sid)
+        if (voiceStreamSessionId == sid) {
+            voiceStream?.close(IllegalStateException("stopped"))
+            voiceStream = null
+            voiceStreamSessionId = null
+            toolRegistry?.voice?.emergencyStop()
+        }
+        val run = activeRuns.remove(sid)
+        if (run != null) {
+            runIdToSessionId.remove(run.runId, sid)
+            run.toolTimes.clear()
+            run.job?.cancel()
+            if (run.isCliRun) {
+                termuxBootstrap?.cancelCliChatTurn(runId = run.runId)
+            }
+            persistActiveRunsSnapshot()
+            syncActiveSessionFlows()
+            if (activeRuns.isEmpty()) {
+                scope.launch { toolRegistry?.emergencyStopHardware(stopSlam = stopSlam) }
+            }
+            if (!silent) {
+                appendEntryForSession(
+                    sid,
+                    ChatEntry(role = ChatRole.ERROR, text = "停止しました（スクリプト・SLAM・モーター緊急停止）。"),
+                    persist = true,
+                )
+            }
+        } else if (!silent && activeRuns.isEmpty()) {
+            toolRegistry?.voice?.emergencyStop()
+            scope.launch { toolRegistry?.emergencyStopHardware(stopSlam = stopSlam) }
+        }
+    }
+
+    @Synchronized
+    fun stopAll(stopSlam: Boolean = true, silent: Boolean = false) {
+        pendingTurns.clear()
+        voiceStream?.close(IllegalStateException("stopped"))
+        voiceStream = null
+        voiceStreamSessionId = null
+        toolRegistry?.voice?.emergencyStop()
+        val stoppedRuns = activeRuns.values.toList()
+        activeRuns.clear()
+        runIdToSessionId.clear()
+        sessionStore.clearActiveRun()
+        var hadCliRun = false
+        for (run in stoppedRuns) {
+            run.toolTimes.clear()
+            run.job?.cancel()
+            if (run.isCliRun) hadCliRun = true
+        }
+        if (hadCliRun) {
+            termuxBootstrap?.cancelCliChatTurn(runId = null)
+        }
+        syncActiveSessionFlows()
+        if (stoppedRuns.isNotEmpty() || !silent) {
+            scope.launch { toolRegistry?.emergencyStopHardware(stopSlam = stopSlam) }
+        }
+        if (!silent) {
+            for (run in stoppedRuns) {
+                appendEntryForSession(
+                    run.sessionId,
+                    ChatEntry(role = ChatRole.ERROR, text = "停止しました（スクリプト・SLAM・モーター緊急停止）。"),
+                    persist = true,
+                )
             }
         }
     }
 
     @Synchronized
     fun cancel(stopSlam: Boolean = true, silent: Boolean = false) {
-        pendingTurn = null
-        voiceStream?.close(IllegalStateException("stopped"))
-        voiceStream = null
-        toolRegistry.voice.emergencyStop()
-        toolTimes.clear()
-        val hadCliRun = activeRunId != null
-        activeRunId = null
-        activeRunCliId = null
-        activeRunStartedAtMs = 0L
-        activeStreamEntryId = null
-        sessionStore.clearActiveRun()
-        if (hadCliRun) {
-            termuxBootstrap?.cancelCliChatTurn()
-            scope.launch { toolRegistry.emergencyStopHardware(stopSlam = stopSlam) }
-            _isRunning.value = false
-            _statusText.value = "Idle"
-            if (!silent) {
-                appendEntry(ChatEntry(role = ChatRole.ERROR, text = "停止しました（スクリプト・SLAM・モーター緊急停止）。"))
-            }
-            persistActiveSession()
-        } else if (!silent) {
-            // Even if no CLI turn is active, allow Stop to halt any lingering script/SLAM/motors
-            scope.launch { toolRegistry.emergencyStopHardware(stopSlam = stopSlam) }
-        }
-        activeJob?.cancel()
-        activeJob = null
+        stopCurrentSession(sessionId = _activeSessionId.value, stopSlam = stopSlam, silent = silent)
     }
 
     /**
@@ -1162,9 +1461,9 @@ class AgentRunner(
         val cleanPrompt = prompt.trim()
         val normWrite = if (writeMode.equals("append", ignoreCase = true)) "append" else "readonly"
         val (sessionTitle, sessionCtx) = formatSessionContextForInvocation(targetSessionId)
-        val devPrompt = settingsStore.settings.value.formatDeviceSystemPromptForInjection()
-        val mem = memoryStore.formatForSystemPrompt().trim()
-        val meshCtx = toolRegistry.peerMeshController?.formatMeshPromptContext().orEmpty()
+        val devPrompt = settingsStore?.settings?.value?.formatDeviceSystemPromptForInjection().orEmpty()
+        val mem = memoryStore?.formatForSystemPrompt().orEmpty().trim()
+        val meshCtx = toolRegistry?.peerMeshController?.formatMeshPromptContext().orEmpty()
         val fullPrompt = listOf(
             devPrompt,
             mem,
@@ -1193,6 +1492,7 @@ class AgentRunner(
                     runId = runId,
                     prompt = fullPrompt,
                     cliSessionId = null,
+                    sessionId = targetSessionId.ifBlank { "isolated" },
                     attachmentName = attachment?.name,
                     attachmentBase64 = attachment?.imageBase64Jpeg,
                     attachmentText = attachment?.textContent,
@@ -1244,13 +1544,14 @@ class AgentRunner(
         }
 
         // Fallback: built-in LLM client if configured
-        val baseSettings = settingsStore.settings.value
+        val baseSettings = settingsStore?.settings?.value ?: return JSONObject().put("ok", false).put("error", "agent_unavailable")
+        val client = llmClient ?: return JSONObject().put("ok", false).put("error", "agent_unavailable")
         if (baseSettings.apiKey.isBlank()) {
             return JSONObject().put("ok", false).put("error", "agent_unavailable")
         }
         val sys = listOf(baseSettings.systemPrompt, devPrompt, mem, sessionCtx).filter { it.isNotBlank() }.joinToString("\n\n")
         val replyRes = runCatching {
-            val r = llmClient.complete(
+            val r = client.complete(
                 settings = baseSettings.copy(systemPrompt = sys),
                 messages = listOf(ConversationMessage.User("[From: $sender]\n$cleanPrompt", attachment?.imageBase64Jpeg)),
                 tools = emptyList(),
@@ -1398,33 +1699,35 @@ class AgentRunner(
             return
         }
         synchronized(this) {
-            if (activeRunId == null || runId != activeRunId) return
+            val sid = runIdToSessionId[runId] ?: return
+            val run = activeRuns[sid] ?: return
+            if (run.runId != runId) return
             val cliName = CliHarness.entries.firstOrNull { it.id == cliId }?.displayName ?: cliId
 
             // Final process completion sentinel
             if (json.optBoolean("_methings_done", false)) {
                 val rc = json.optInt("rc", 0)
                 val errTail = json.optString("stderr_tail", "").trim()
-                if (rc != 0 && !activeRunEmittedAssistant) {
-                    appendEntry(
+                if (rc != 0 && !run.emittedAssistant) {
+                    appendEntryForSession(
+                        run.sessionId,
                         ChatEntry(
                             role = ChatRole.ERROR,
                             title = "$cliName エラー (rc=$rc)",
                             text = errTail.ifEmpty { "CLI がエラー終了しました (exit code $rc)" },
-                        )
+                        ),
+                        persist = true,
                     )
+                } else if (run.sessionId == _activeSessionId.value) {
+                    persistActiveSession()
                 }
-                toolTimes.clear()
-                voiceStream?.close(if (rc == 0) null else IllegalStateException("agent_error"))
-                voiceStream = null
-                activeRunId = null
-                activeRunCliId = null
-                activeRunStartedAtMs = 0L
-                activeStreamEntryId = null
-                sessionStore.clearActiveRun()
-                _isRunning.value = false
-                _statusText.value = "Idle"
-                persistActiveSession()
+                run.toolTimes.clear()
+                if (voiceStreamSessionId == run.sessionId) {
+                    voiceStream?.close(if (rc == 0) null else IllegalStateException("agent_error"))
+                    voiceStream = null
+                    voiceStreamSessionId = null
+                }
+                finishRun(run)
                 notifyMentionWaiters()
                 return
             }
@@ -1435,38 +1738,40 @@ class AgentRunner(
                 val convId = json.optString("conversation_id", "").trim()
                     .ifEmpty { json.optJSONObject("result")?.optString("conversation_id", "").orEmpty().trim() }
                     .ifEmpty { json.optJSONObject("step_update")?.optString("conversation_id", "").orEmpty().trim() }
-                if (convId.isNotEmpty()) cliSessionIds[cliId] = convId
+                if (convId.isNotEmpty()) updateCliSessionIdForSession(run.sessionId, cliId, convId)
 
                 when (agyEvent) {
-                    "init" -> _statusText.value = "$cliName 思考中..."
+                    "init" -> updateRunStatus(run, "$cliName 思考中...")
                     "step_update" -> {
                         val su = json.optJSONObject("step_update") ?: return
                         val stepType = su.optString("step_type", "")
                         val delta = su.optString("text_delta", "")
                         if (stepType == "agent_response" && delta.isNotEmpty()) {
-                            appendStreamingAssistantDelta(delta)
+                            appendStreamingAssistantDeltaForSession(run, delta)
                         } else if (stepType.isNotEmpty() && stepType != "user_input" && stepType != "agent_response") {
                             val toolName = su.optString("tool_name", "").ifEmpty { stepType }
-                            _statusText.value = "$cliName: $toolName"
-                            // Skip noisy internal/generic MCP wrapper steps (real MCP tool cards arrive via onMcpToolExecuted)
+                            updateRunStatus(run, "$cliName: $toolName")
+                            // Skip noisy internal/generic MCP wrapper steps (real MCP tool cards arrive via onExternalMcpToolResult)
                             val skipGeneric = toolName == "system_message" || toolName == "call_mcp_tool"
                             val stepId = su.optString("step_id").ifEmpty { su.optString("step_index") }
                             val state = su.optString("state")
                             if (state in listOf("STARTED", "RUNNING", "IN_PROGRESS") && !skipGeneric) {
-                                toolTimes.start(stepId)
+                                run.toolTimes.start(stepId)
                             }
                             if (state == "DONE" && !skipGeneric) {
-                                activeStreamEntryId = null
+                                run.streamEntryId = null
                                 val summary = su.optString("summary", "")
                                     .ifEmpty { su.optString("output", "") }
                                     .take(280)
-                                appendEntry(
+                                appendEntryForSession(
+                                    run.sessionId,
                                     ChatEntry(
                                         role = ChatRole.TOOL,
                                         title = "🔧 $toolName",
                                         text = summary.ifEmpty { "完了" },
-                                        durationMs = toolTimes.finish(stepId, su)?.elapsedMs,
-                                    )
+                                        durationMs = run.toolTimes.finish(stepId, su)?.elapsedMs,
+                                    ),
+                                    persist = true,
                                 )
                             }
                         }
@@ -1474,11 +1779,16 @@ class AgentRunner(
                     "result" -> {
                         val resObj = json.optJSONObject("result")
                         val finalResp = resObj?.optString("response", "").orEmpty().trim()
-                        if (!activeRunEmittedAssistant && finalResp.isNotEmpty()) {
-                            appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = finalResp))
-                            activeRunEmittedAssistant = true
+                        if (!run.emittedAssistant && finalResp.isNotEmpty()) {
+                            appendEntryForSession(
+                                run.sessionId,
+                                ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = finalResp),
+                                persist = true,
+                            )
+                            run.emittedAssistant = true
+                        } else if (run.sessionId == _activeSessionId.value) {
+                            persistActiveSession()
                         }
-                        persistActiveSession()
                     }
                 }
                 return
@@ -1488,21 +1798,23 @@ class AgentRunner(
             val type = json.optString("type", "")
             when (type) {
                 "system" -> {
-                    val sid = json.optString("session_id", "").trim()
-                    if (sid.isNotEmpty()) cliSessionIds[cliId] = sid
-                    _statusText.value = "$cliName 思考中..."
+                    val sidExt = json.optString("session_id", "").trim()
+                    if (sidExt.isNotEmpty()) updateCliSessionIdForSession(run.sessionId, cliId, sidExt)
+                    updateRunStatus(run, "$cliName 思考中...")
                 }
                 "thread.started" -> {
                     val tid = json.optString("thread_id", "").trim()
-                    if (tid.isNotEmpty()) cliSessionIds[cliId] = tid
-                    _statusText.value = "$cliName 思考中..."
+                    if (tid.isNotEmpty()) updateCliSessionIdForSession(run.sessionId, cliId, tid)
+                    updateRunStatus(run, "$cliName 思考中...")
                 }
                 "stream_event" -> {
                     val event = json.optJSONObject("event") ?: return
                     val delta = event.optJSONObject("delta") ?: return
                     if (delta.optString("type") == "text_delta") {
-                        claudePartial = true
-                        voiceDelta(delta.optString("text"))
+                        run.claudePartial = true
+                        if (voiceStreamSessionId == run.sessionId) {
+                            voiceDelta(delta.optString("text"))
+                        }
                     }
                 }
                 "user" -> {
@@ -1511,56 +1823,63 @@ class AgentRunner(
                     for (i in 0 until content.length()) {
                         val block = content.optJSONObject(i) ?: continue
                         if (block.optString("type") != "tool_result") continue
-                        val timing = toolTimes.finish(block.optString("tool_use_id"), block) ?: continue
+                        val timing = run.toolTimes.finish(block.optString("tool_use_id"), block) ?: continue
                         timing.entryId?.let { completed[it] = timing.elapsedMs }
                     }
                     if (completed.isNotEmpty()) {
-                        _chatEntries.value = _chatEntries.value.map { entry ->
-                            completed[entry.id]?.let { entry.copy(durationMs = it) } ?: entry
-                        }
-                        persistActiveSession()
+                        updateEntryDurationsForSession(run.sessionId, completed)
                     }
                 }
                 "assistant" -> {
                     val contentArr = json.optJSONObject("message")?.optJSONArray("content") ?: return
+                    var appendedAny = false
                     for (i in 0 until contentArr.length()) {
                         val block = contentArr.optJSONObject(i) ?: continue
                         when (block.optString("type", "")) {
                             "text" -> {
                                 val txt = block.optString("text", "").trim()
                                 if (txt.isNotEmpty()) {
-                                    activeStreamEntryId = null
-                                    appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = txt))
-                                    activeRunEmittedAssistant = true
+                                    run.streamEntryId = null
+                                    appendEntryForSession(
+                                        run.sessionId,
+                                        ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = txt),
+                                        persist = false,
+                                        run = run,
+                                    )
+                                    run.emittedAssistant = true
+                                    appendedAny = true
                                 }
                             }
                             "tool_use" -> {
                                 val tName = block.optString("name", "tool")
                                 val tInput = block.opt("input")?.toString().orEmpty().take(260)
-                                _statusText.value = "$cliName: $tName"
-                                activeStreamEntryId = null
+                                updateRunStatus(run, "$cliName: $tName")
+                                run.streamEntryId = null
                                 val entry = ChatEntry(
                                     role = ChatRole.TOOL,
                                     title = "🔧 $tName",
                                     text = tInput.ifEmpty { "{}" },
                                 )
-                                toolTimes.start(block.optString("id"), entry.id)
-                                appendEntry(entry)
+                                run.toolTimes.start(block.optString("id"), entry.id)
+                                appendEntryForSession(run.sessionId, entry, persist = false)
+                                appendedAny = true
                             }
                         }
                     }
-                    persistActiveSession()
+                    if (appendedAny && run.sessionId == _activeSessionId.value) {
+                        persistActiveSession()
+                    }
                 }
                 "item.started" -> {
                     val item = json.optJSONObject("item") ?: return
                     val itemType = item.optString("type", "")
                     if (itemType == "mcp_tool_call" || itemType == "command_execution") {
-                        toolTimes.start(item.optString("id"))
+                        run.toolTimes.start(item.optString("id"))
                         val label = item.optString("tool", "")
                             .ifEmpty { item.optString("name", "") }
                             .ifEmpty { item.optString("command", "").take(48) }
                             .ifEmpty { itemType }
-                        _statusText.value = "$cliName: $label"
+                        updateRunStatus(run, "$cliName: $label")
                     }
                 }
                 "item.completed" -> {
@@ -1569,10 +1888,14 @@ class AgentRunner(
                         "agent_message" -> {
                             val txt = item.optString("text", "").trim()
                             if (txt.isNotEmpty()) {
-                                activeStreamEntryId = null
-                                appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = txt))
-                                activeRunEmittedAssistant = true
-                                persistActiveSession()
+                                run.streamEntryId = null
+                                appendEntryForSession(
+                                    run.sessionId,
+                                    ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = txt),
+                                    persist = true,
+                                    run = run,
+                                )
+                                run.emittedAssistant = true
                             }
                         }
                         "mcp_tool_call", "command_execution" -> {
@@ -1584,16 +1907,17 @@ class AgentRunner(
                                 .ifEmpty { item.opt("result")?.toString().orEmpty() }
                                 .ifEmpty { item.opt("arguments")?.toString().orEmpty() }
                                 .take(280)
-                            activeStreamEntryId = null
-                            appendEntry(
+                            run.streamEntryId = null
+                            appendEntryForSession(
+                                run.sessionId,
                                 ChatEntry(
                                     role = ChatRole.TOOL,
                                     title = "🔧 $label",
                                     text = detail.ifEmpty { "完了" },
-                                    durationMs = toolTimes.finish(item.optString("id"), item)?.elapsedMs,
-                                )
+                                    durationMs = run.toolTimes.finish(item.optString("id"), item)?.elapsedMs,
+                                ),
+                                persist = true,
                             )
-                            persistActiveSession()
                         }
                     }
                 }
@@ -1601,45 +1925,80 @@ class AgentRunner(
                     val isErr = json.optBoolean("is_error", false)
                     val resText = json.optString("result", "").trim()
                     if (isErr && resText.isNotEmpty()) {
-                        appendEntry(ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = resText))
-                    } else if (!activeRunEmittedAssistant && resText.isNotEmpty()) {
-                        appendEntry(ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = resText))
-                        activeRunEmittedAssistant = true
+                        appendEntryForSession(
+                            run.sessionId,
+                            ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = resText),
+                            persist = true,
+                        )
+                    } else if (!run.emittedAssistant && resText.isNotEmpty()) {
+                        appendEntryForSession(
+                            run.sessionId,
+                            ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = resText),
+                            persist = true,
+                            run = run,
+                        )
+                        run.emittedAssistant = true
+                    } else if (run.sessionId == _activeSessionId.value) {
+                        persistActiveSession()
                     }
-                    persistActiveSession()
                 }
                 "error" -> {
                     val msg = json.optString("message", "").ifEmpty { json.toString().take(240) }
-                    appendEntry(ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = msg))
-                    persistActiveSession()
+                    appendEntryForSession(
+                        run.sessionId,
+                        ChatEntry(role = ChatRole.ERROR, title = "$cliName エラー", text = msg),
+                        persist = true,
+                    )
                 }
             }
         }
     }
 
     /**
-     * Called by DebugBridgeServer whenever an external CLI invokes a real Android hardware tool via POST /mcp,
-     * surfacing live photos (camera_capture / camera_stitch / slam_map) and tool results directly in Chat UI.
+     * Called by DebugBridgeServer whenever an external CLI invokes a real Android hardware tool via POST /mcp
+     * or POST /tool, routing live photos and tool cards to the EXACT originating session without cross-talk.
      */
-    fun onMcpToolExecuted(toolName: String, res: ToolResult) {
-        if (isolatedRuns.isNotEmpty()) {
-            for (iso in isolatedRuns.values) {
-                if (res.imageBase64Jpeg != null) iso.capturedImageB64 = res.imageBase64Jpeg
-                if (toolName == "peer_file_send" && !res.isError) iso.sentFileToPeer = true
+    fun onExternalMcpToolResult(
+        toolName: String,
+        args: JSONObject = JSONObject(),
+        result: ToolResult,
+        runId: String? = null,
+        sessionId: String? = null,
+    ) {
+        val cleanRunId = runId?.trim().orEmpty()
+        val cleanSessionId = sessionId?.trim().orEmpty()
+        if (cleanRunId.isNotEmpty()) {
+            val iso = isolatedRuns[cleanRunId]
+            if (iso != null) {
+                if (result.imageBase64Jpeg != null) iso.capturedImageB64 = result.imageBase64Jpeg
+                if (toolName == "peer_file_send" && !result.isError) iso.sentFileToPeer = true
+                return
+            }
+        } else if (cleanSessionId.isEmpty() && isolatedRuns.size == 1) {
+            val iso = isolatedRuns.values.firstOrNull()
+            if (iso != null) {
+                if (result.imageBase64Jpeg != null) iso.capturedImageB64 = result.imageBase64Jpeg
+                if (toolName == "peer_file_send" && !result.isError) iso.sentFileToPeer = true
             }
         }
         synchronized(this) {
-            if (activeRunId == null) return
-            activeStreamEntryId = null
-            _statusText.value = "MCP: $toolName"
-            val preview = res.text.trim().take(360)
+            val targetRun: SessionRunState? = when {
+                cleanRunId.isNotEmpty() -> runIdToSessionId[cleanRunId]?.let { activeRuns[it] }
+                cleanSessionId.isNotEmpty() -> activeRuns[cleanSessionId]
+                activeRuns.size == 1 -> activeRuns.values.firstOrNull()
+                else -> activeRuns[_activeSessionId.value]
+            }
+            if (targetRun == null) return
+            targetRun.streamEntryId = null
+            updateRunStatus(targetRun, "MCP: $toolName")
+            val preview = result.text.trim().take(360)
             var slamX: Double? = null
             var slamY: Double? = null
             var slamYaw: Double? = null
             var slamKfId: String? = null
-            if (res.imageBase64Jpeg != null && res.text.trimStart().startsWith("{")) {
+            if (result.imageBase64Jpeg != null && result.text.trimStart().startsWith("{")) {
                 runCatching {
-                    val obj = JSONObject(res.text)
+                    val obj = JSONObject(result.text)
                     val arPose = obj.optJSONObject("ar_pose")
                     if (arPose != null && arPose.has("x") && arPose.has("y")) {
                         slamX = kotlin.math.round(arPose.getDouble("x") * 100.0) / 100.0
@@ -1654,8 +2013,8 @@ class AgentRunner(
                     slamKfId = obj.optString("photo_keyframe_id", "").takeIf { it.isNotBlank() }
                 }
             }
-            if (res.imageBase64Jpeg != null && slamX == null) {
-                val latestKf = toolRegistry.slamEngine.getLatestPhotoKeyframe()
+            if (result.imageBase64Jpeg != null && slamX == null) {
+                val latestKf = toolRegistry?.slamEngine?.getLatestPhotoKeyframe()
                 if (latestKf != null && (System.currentTimeMillis() - latestKf.timestampMs) <= 15_000L) {
                     slamX = kotlin.math.round(latestKf.x * 100.0) / 100.0
                     slamY = kotlin.math.round(latestKf.y * 100.0) / 100.0
@@ -1663,21 +2022,26 @@ class AgentRunner(
                     slamKfId = latestKf.id
                 }
             }
-            appendEntry(
+            appendEntryForSession(
+                targetRun.sessionId,
                 ChatEntry(
                     role = ChatRole.TOOL,
-                    title = if (res.isError) "⚠ $toolName" else "⚡ $toolName",
+                    title = if (result.isError) "⚠ $toolName" else "⚡ $toolName",
                     text = preview.ifEmpty { "OK" },
-                    durationMs = res.durationMs,
-                    imageBase64Jpeg = res.imageBase64Jpeg,
+                    durationMs = result.durationMs,
+                    imageBase64Jpeg = result.imageBase64Jpeg,
                     slamX = slamX,
                     slamY = slamY,
                     slamYawDeg = slamYaw,
                     slamKeyframeId = slamKfId,
-                )
+                ),
+                persist = true,
             )
-            persistActiveSession()
         }
+    }
+
+    fun onMcpToolExecuted(toolName: String, res: ToolResult) {
+        onExternalMcpToolResult(toolName = toolName, result = res)
     }
 
     /**
@@ -1858,25 +2222,107 @@ class AgentRunner(
         }
     }
 
-    private fun appendStreamingAssistantDelta(delta: String) {
-        voiceDelta(delta)
-        val currentId = activeStreamEntryId
-        val list = _chatEntries.value
+    private fun appendStreamingAssistantDeltaForSession(run: SessionRunState, delta: String) {
+        if (voiceStreamSessionId == run.sessionId) {
+            voiceDelta(delta)
+        }
+        val currentId = run.streamEntryId
+        if (run.sessionId == _activeSessionId.value) {
+            val list = _chatEntries.value
+            if (currentId != null) {
+                val idx = list.indexOfLast { it.id == currentId }
+                if (idx >= 0) {
+                    val updated = list.toMutableList()
+                    val old = updated[idx]
+                    updated[idx] = old.copy(text = old.text + delta)
+                    _chatEntries.value = updated
+                    run.emittedAssistant = true
+                    return
+                }
+            }
+            val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = delta)
+            run.streamEntryId = fresh.id
+            run.emittedAssistant = true
+            _chatEntries.value = list + fresh
+            return
+        }
+        val existing = sessionStore.loadSession(run.sessionId) ?: return
+        val entries = existing.entries.toMutableList()
         if (currentId != null) {
-            val idx = list.indexOfLast { it.id == currentId }
+            val idx = entries.indexOfLast { it.id == currentId }
             if (idx >= 0) {
-                val updated = list.toMutableList()
-                val old = updated[idx]
-                updated[idx] = old.copy(text = old.text + delta)
-                _chatEntries.value = updated
-                activeRunEmittedAssistant = true
+                val old = entries[idx]
+                entries[idx] = old.copy(text = old.text + delta)
+                run.emittedAssistant = true
+                sessionStore.saveSession(existing.copy(entries = entries, updatedAtMs = System.currentTimeMillis()))
                 return
             }
         }
-        val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = activeRunSenderLabel, text = delta)
-        activeStreamEntryId = fresh.id
-        activeRunEmittedAssistant = true
-        _chatEntries.value = list + fresh
+        val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = delta)
+        run.streamEntryId = fresh.id
+        run.emittedAssistant = true
+        entries.add(fresh)
+        sessionStore.saveSession(existing.copy(entries = trimImagesInEntries(entries, maxImages = 8), updatedAtMs = System.currentTimeMillis()))
+        refreshSessionList()
+    }
+
+    private fun appendEntryForSession(
+        sessionId: String,
+        entry: ChatEntry,
+        persist: Boolean = true,
+        run: SessionRunState? = null,
+    ) {
+        if (entry.role == ChatRole.ASSISTANT && voiceStream != null && voiceStreamSessionId == sessionId) {
+            val partial = run?.claudePartial == true
+            if (!partial) voiceDelta(entry.text)
+            voiceDelta("\n")
+            if (run != null) run.claudePartial = false
+        }
+        if (sessionId == _activeSessionId.value) {
+            _chatEntries.value = _chatEntries.value + entry
+            if (persist) persistActiveSession()
+            return
+        }
+        val existing = sessionStore.loadSession(sessionId) ?: return
+        val updatedEntries = trimImagesInEntries(existing.entries + entry, maxImages = 8)
+        sessionStore.saveSession(existing.copy(entries = updatedEntries, updatedAtMs = System.currentTimeMillis()))
+        refreshSessionList()
+    }
+
+    private fun appendMessageForSession(sessionId: String, msg: ConversationMessage) {
+        if (sessionId == _activeSessionId.value) {
+            history.add(msg)
+            return
+        }
+        val existing = sessionStore.loadSession(sessionId) ?: return
+        val updatedMessages = trimImagesInMessages(existing.messages + msg, maxImages = 2)
+        sessionStore.saveSession(existing.copy(messages = updatedMessages, updatedAtMs = System.currentTimeMillis()))
+    }
+
+    private fun updateCliSessionIdForSession(sessionId: String, cliId: String, externalSessionId: String) {
+        if (sessionId == _activeSessionId.value) {
+            cliSessionIds[cliId] = externalSessionId
+            return
+        }
+        val existing = sessionStore.loadSession(sessionId) ?: return
+        val updatedCliIds = existing.cliSessionIds.toMutableMap().apply { put(cliId, externalSessionId) }
+        sessionStore.saveSession(existing.copy(cliSessionIds = updatedCliIds, updatedAtMs = System.currentTimeMillis()))
+    }
+
+    private fun updateEntryDurationsForSession(sessionId: String, completed: Map<Long, Long>) {
+        if (sessionId == _activeSessionId.value) {
+            _chatEntries.value = _chatEntries.value.map { entry ->
+                completed[entry.id]?.let { entry.copy(durationMs = it) } ?: entry
+            }
+            persistActiveSession()
+            return
+        }
+        val existing = sessionStore.loadSession(sessionId) ?: return
+        val mapped = existing.entries.map { entry ->
+            completed[entry.id]?.let { entry.copy(durationMs = it) } ?: entry
+        }
+        sessionStore.saveSession(existing.copy(entries = mapped, updatedAtMs = System.currentTimeMillis()))
+        refreshSessionList()
     }
 
     private fun notifyMentionWaiters() {
@@ -1915,7 +2361,8 @@ class AgentRunner(
 
     @Synchronized
     fun compactNow() {
-        if (sessionBusy) return
+        val targetSessionId = _activeSessionId.value
+        if (isSessionBusy(targetSessionId)) return
         if (history.size < 6) {
             appendEntry(
                 ChatEntry(
@@ -1926,32 +2373,49 @@ class AgentRunner(
             )
             return
         }
-        activeJob = scope.launch {
-            _isRunning.value = true
-            _statusText.value = "Compacting context..."
+        val compactRun = SessionRunState(
+            sessionId = targetSessionId,
+            runId = "cmp_" + UUID.randomUUID().toString().replace("-", "").take(12),
+            cliId = "compact",
+            senderLabel = "Compact",
+            statusText = "Compacting context...",
+            isCliRun = false,
+        )
+        registerRun(compactRun)
+        val historySnapshot = history.toList()
+        compactRun.job = scope.launch {
             try {
-                performCompaction(settingsStore.settings.value, keepTail = 6)
+                val st = settingsStore?.settings?.value ?: return@launch
+                performCompactionForSession(targetSessionId, historySnapshot, st, keepTail = 6)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                appendEntry(ChatEntry(role = ChatRole.ERROR, title = "Compact failed", text = e.message ?: "Unknown error"))
+                synchronized(this@AgentRunner) {
+                    appendEntryForSession(targetSessionId, ChatEntry(role = ChatRole.ERROR, title = "Compact failed", text = e.message ?: "Unknown error"))
+                }
             } finally {
-                _isRunning.value = false
-                _statusText.value = "Idle"
+                synchronized(this@AgentRunner) {
+                    finishRun(compactRun)
+                }
             }
         }
     }
 
-    private suspend fun performCompaction(baseSettings: AgentSettings, keepTail: Int) {
-        val sanitized = sanitizeForApi(history.toList())
-        if (sanitized.size <= keepTail + 2) return
+    private suspend fun performCompactionForSession(
+        targetSessionId: String,
+        sourceHistory: List<ConversationMessage>,
+        baseSettings: AgentSettings,
+        keepTail: Int,
+    ): List<ConversationMessage>? {
+        val sanitized = sanitizeForApi(sourceHistory)
+        if (sanitized.size <= keepTail + 2) return null
 
         var splitIdx = (sanitized.size - keepTail).coerceAtLeast(1)
         // Never leave an orphaned ToolResults at the start of tail
         while (splitIdx < sanitized.size && sanitized[splitIdx] is ConversationMessage.ToolResults) {
             splitIdx++
         }
-        if (splitIdx <= 1) return
+        if (splitIdx <= 1) return null
 
         val older = sanitized.subList(0, splitIdx)
         val tail = sanitized.subList(splitIdx, sanitized.size)
@@ -1989,14 +2453,14 @@ class AgentRunner(
             """.trimIndent()
         )
 
-        val resp = llmClient.complete(
+        val resp = llmClient?.complete(
             settings = compactSettings,
             messages = listOf(ConversationMessage.User("Compact this session transcript:\n\n$transcript")),
             tools = emptyList(),
-        )
-        val summary = resp.text.trim().ifBlank { return }
+        ) ?: return null
+        val summary = resp.text.trim().ifBlank { return null }
 
-        val oldSize = history.size
+        val oldSize = sourceHistory.size
         val newHistory = mutableListOf<ConversationMessage>()
         newHistory.add(
             ConversationMessage.User(
@@ -2010,22 +2474,39 @@ class AgentRunner(
         }
         newHistory.addAll(tail)
 
-        history.clear()
-        history.addAll(newHistory)
-        appendEntry(
-            ChatEntry(
+        synchronized(this@AgentRunner) {
+            val compactEntry = ChatEntry(
                 role = ChatRole.TOOL,
-                title = "🗜 Compacted context ($oldSize → ${history.size} msgs)",
+                title = "🗜 Compacted context ($oldSize → ${newHistory.size} msgs)",
                 text = summary,
             )
-        )
-        persistActiveSession()
+            if (targetSessionId == _activeSessionId.value) {
+                history.clear()
+                history.addAll(newHistory)
+                appendEntry(compactEntry)
+                persistActiveSession()
+            } else {
+                val existing = sessionStore.loadSession(targetSessionId)
+                if (existing != null) {
+                    sessionStore.saveSession(
+                        existing.copy(
+                            messages = trimImagesInMessages(newHistory, maxImages = 2),
+                            entries = trimImagesInEntries(existing.entries + compactEntry, maxImages = 8),
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                    refreshSessionList()
+                }
+            }
+        }
+        return newHistory
     }
 
     @Synchronized
     fun clearHistory(expectedSession: String? = null): Boolean {
-        if (sessionBusy || (expectedSession != null && _activeSessionId.value != expectedSession)) return false
-        toolRegistry.voice.cancelSession()
+        val sid = _activeSessionId.value
+        if (isSessionBusy(sid) || (expectedSession != null && sid != expectedSession)) return false
+        toolRegistry?.voice?.cancelSession()
         history.clear()
         cliSessionIds.clear()
         _chatEntries.value = emptyList()
@@ -2035,17 +2516,19 @@ class AgentRunner(
     }
 
     private fun appendEntry(entry: ChatEntry) {
-        if (entry.role == ChatRole.ASSISTANT && voiceStream != null) {
-            if (!claudePartial) voiceDelta(entry.text)
+        if (entry.role == ChatRole.ASSISTANT && voiceStream != null && voiceStreamSessionId == _activeSessionId.value) {
+            val run = activeRuns[_activeSessionId.value]
+            if (run?.claudePartial != true) voiceDelta(entry.text)
             voiceDelta("\n")
-            claudePartial = false
+            if (run != null) run.claudePartial = false
         }
         _chatEntries.value = _chatEntries.value + entry
     }
 
-    internal companion object {
-        const val AUTO_COMPACT_THRESHOLD = 80
-        const val COMPACT_KEEP_TAIL = 16
+    companion object {
+        const val MAX_CONCURRENT_SESSIONS = 3
+        internal const val AUTO_COMPACT_THRESHOLD = 80
+        internal const val COMPACT_KEEP_TAIL = 16
 
         fun buildLlmWindow(
             allMessages: List<ConversationMessage>,

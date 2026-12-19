@@ -2478,7 +2478,7 @@
       border-color: rgba(6, 182, 212, 0.45);
       background: rgba(6, 182, 212, 0.08);
     }
-    .creations-refresh-btn:hover .ui-ico {
+    #btnRefreshJsScripts:hover .ui-ico {
       transform: rotate(45deg);
     }
     .creations-refresh-btn.spinning .ui-ico {
@@ -4261,13 +4261,39 @@
       background: rgba(56, 189, 248, 0.14);
       border-color: rgba(56, 189, 248, 0.38);
     }
+    @keyframes sess-run-pulse {
+      0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55);
+      }
+      50% {
+        opacity: 0.72;
+        transform: scale(1.18);
+        box-shadow: 0 0 0 4px rgba(56, 189, 248, 0);
+      }
+    }
     .sess-run-dot {
-      width: 6px;
-      height: 6px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: var(--amber);
-      box-shadow: 0 0 6px var(--amber);
+      background: var(--cyan);
+      box-shadow: 0 0 6px var(--cyan);
       flex-shrink: 0;
+      display: inline-block;
+      animation: sess-run-pulse 1.6s ease-in-out infinite;
+    }
+    .sess-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .sess-title-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
     }
 
     /* Popover Device Status Details */
@@ -5261,6 +5287,10 @@
               <button type="button" class="creations-tab" data-ctab="js"><span data-i18n="creations_tab_js">JS</span><span class="ct-cnt" id="ctCntJs">0</span></button>
               <button type="button" class="creations-tab" data-ctab="triggers"><span data-i18n="creations_tab_triggers">Triggers</span><span class="ct-cnt" id="ctCntTriggers">0</span></button>
             </div>
+            <input type="file" id="wsAppImportInput" accept=".zip,.mtapp.zip,application/zip" style="display:none" />
+            <button type="button" class="creations-refresh-btn" id="btnImportAppPkg" data-i18n-title="creations_import_pkg" title="Import .mtapp.zip" aria-label="Import .mtapp.zip">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </button>
             <button type="button" class="creations-refresh-btn" id="btnRefreshJsScripts" title="Refresh" aria-label="Refresh">
               <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             </button>

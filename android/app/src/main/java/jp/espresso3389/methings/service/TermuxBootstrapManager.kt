@@ -163,9 +163,9 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
-        private const val CURRENT_ME_CLI_VERSION = 3
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-26"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-26 -->
+        private const val CURRENT_ME_CLI_VERSION = 4
+        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-27"
+        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-27 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -206,6 +206,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - `app_pkg_save` stores everything cleanly under `~/apps/<id>/` with a canonical `methings.app.json` (`schema: "methings-app/v1"`), **automatically allocates a collision-free port in `34000–34099`**, and manages start/stop/health/logs via `app_pkg_control`.
   - Backend processes receive `PORT` in env (and `${'$'}{PORT}` expanded in `backend.command`) — always bind `127.0.0.1` on `int(os.environ["PORT"])`!
   - Frontend HTML UIs automatically receive `window.methings.app` (`{ id, title, port, apiBase }`) where `apiBase` is `"/proxy/<port>"` — always call `fetch(window.methings.app.apiBase + "/...")` with zero hardcoded ports so packages port seamlessly across `me.me` phones even when re-allocated to a different port!
+  - **Native Android App Packages (`kind: "android"`)**: Whenever you scaffold or build a native Android app (e.g. via `me apk init` / `me apk build`), place the project inside `~/apps/<id>/` and register it with `app_pkg_save(id="<id>", kind="android", title="...", package_name="...", apk_path="dist/app-debug.apk", entry_source="app/src/main/java/.../MainActivity.kt")` so it appears alongside HTML apps in chat and Apps & Scripts Hub with 1-tap launch/install, source viewing, and clean secret-free `.mtapp.zip` / `.apk` sharing!
   - For tiny standalone 1-file HTML apps with no backend, `ui_app_create` is still fine.
 
 ## Clean Architecture: Native Hardware Primitives + Editable JS Libraries (`require(...)`)
@@ -480,7 +481,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                         j.optInt("me_cli_version", 0) < CURRENT_ME_CLI_VERSION ||
                         !j.optBoolean("fs_proxy_support", false) ||
                         !j.optBoolean("proxy_retry_support", false) ||
-                        !j.optBoolean("app_pkg_support", false))
+                        !j.optBoolean("app_pkg_support", false) ||
+                        !j.optBoolean("android_pkg_support", false))
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -541,6 +543,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         return j0 != null &&
             j0.optBoolean("fs_proxy_support", false) &&
             j0.optBoolean("app_pkg_support", false) &&
+            j0.optBoolean("android_pkg_support", false) &&
             j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION
     }
 
@@ -709,7 +712,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             Thread.sleep(250L)
             val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
             val j = if (hc == 200) runCatching { JSONObject(hb) }.getOrNull() else null
-            if (j != null && j.optBoolean("pty_support", false) && j.optBoolean("app_pkg_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+            if (j != null && j.optBoolean("pty_support", false) && j.optBoolean("app_pkg_support", false) && j.optBoolean("android_pkg_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
                 return true
             }
         }
@@ -792,7 +795,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true") && hb.contains("\"app_pkg_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true") && hb.contains("\"app_pkg_support\": true") && hb.contains("\"android_pkg_support\": true")) {
                     return true
                 }
             }
@@ -817,6 +820,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 #!/usr/bin/env python3
 import base64
 import fcntl
+import fnmatch
 import http.client
 import io
 import json
@@ -841,9 +845,71 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 APP_PORT_MIN = 34000
 APP_PORT_MAX = 34099
 APP_MANIFEST_NAME = "methings.app.json"
-APP_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", ".gradle", "target", ".cache"}
+APP_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "build", ".gradle", ".cxx", ".idea", "target", ".cache", "dist_cache"}
+APP_SECRET_EXACT = {"local.properties", ".env", "google-services.json", "secrets.properties"}
+APP_SECRET_PATTERNS = ("*.keystore", "*.jks", ".env.*", "*.pem", "*.key")
+APP_MAX_APK_BYTES = 80 * 1024 * 1024
 APP_PROCS = {}
 APP_LOCK = threading.Lock()
+
+def _is_secret_export_file(fn, rel=""):
+    name = os.path.basename(str(fn or "")).lower()
+    if not name:
+        return True
+    if name in APP_SECRET_EXACT:
+        return True
+    for pat in APP_SECRET_PATTERNS:
+        if fnmatch.fnmatch(name, pat):
+            return True
+    return False
+
+def _normalize_app_kind(manifest):
+    raw = str((manifest or {}).get("kind") or "web").strip().lower()
+    return "android" if raw == "android" else "web"
+
+def _normalize_android_meta(manifest):
+    a = (manifest or {}).get("android")
+    if not isinstance(a, dict):
+        return {}
+    return {
+        "package_name": str(a.get("package_name") or "").strip(),
+        "apk_path": str(a.get("apk_path") or "").strip(),
+        "entry_source": str(a.get("entry_source") or "").strip(),
+        "repo_url": str(a.get("repo_url") or "").strip(),
+    }
+
+def _resolve_app_apk(app_dir, manifest):
+    a = _normalize_android_meta(manifest)
+    apk_rel = a.get("apk_path") or ""
+    if apk_rel:
+        try:
+            clean, full = _safe_rel_path(app_dir, apk_rel)
+            if os.path.isfile(full):
+                return clean, full
+        except Exception:
+            pass
+    candidates = []
+    search_roots = [
+        os.path.join(app_dir, "dist"),
+        os.path.join(app_dir, "app", "build", "outputs", "apk", "debug"),
+        os.path.join(app_dir, "app", "build", "outputs", "apk", "release"),
+        os.path.join(app_dir, "build", "outputs", "apk", "debug"),
+    ]
+    for sroot in search_roots:
+        if not os.path.isdir(sroot):
+            continue
+        for rd, _, files in os.walk(sroot):
+            for fn in files:
+                if fn.lower().endswith(".apk"):
+                    fp = os.path.join(rd, fn)
+                    try:
+                        candidates.append((os.path.getmtime(fp), os.path.relpath(fp, app_dir).replace("\\", "/"), fp))
+                    except Exception:
+                        pass
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return candidates[0][1], candidates[0][2]
+    return None, None
 
 def _apps_root():
     root = os.path.join(os.path.expanduser("~"), "apps")
@@ -1108,14 +1174,31 @@ def _list_app_packages():
         if not isinstance(m, dict):
             continue
         sid = _sanitize_app_id(m.get("id") or nm) or nm
+        kind = _normalize_app_kind(m)
+        android_meta = _normalize_android_meta(m)
         st = _app_runtime_status(sid, m)
         ui = m.get("ui") if isinstance(m.get("ui"), dict) else {}
-        ui_entry = str(ui.get("entry") or "ui/index.html")
-        ui_path = os.path.join(adir, ui_entry)
-        ui_exists = os.path.isfile(ui_path)
+        ui_entry = str(ui.get("entry") or ("ui/index.html" if kind == "web" else ""))
+        ui_path = os.path.join(adir, ui_entry) if ui_entry else ""
+        ui_exists = bool(ui_path and os.path.isfile(ui_path))
         ui_size = os.path.getsize(ui_path) if ui_exists else 0
+        apk_rel, apk_full = _resolve_app_apk(adir, m) if (kind == "android" or android_meta) else (None, None)
+        has_apk = bool(apk_full and os.path.isfile(apk_full))
+        apk_filename = os.path.basename(apk_full) if has_apk else ""
+        apk_size = os.path.getsize(apk_full) if has_apk else 0
+        entry_source = str(android_meta.get("entry_source") or "").strip()
+        pkg_name = str(android_meta.get("package_name") or "").strip()
+        size_bytes = apk_size if (kind == "android" and has_apk) else ui_size
+        if kind == "android" and size_bytes == 0 and entry_source:
+            try:
+                _, es_full = _safe_rel_path(adir, entry_source)
+                if os.path.isfile(es_full):
+                    size_bytes = os.path.getsize(es_full)
+            except Exception:
+                pass
         out.append({
             "id": sid,
+            "kind": kind,
             "title": str(m.get("title") or sid),
             "version": str(m.get("version") or "1.0.0"),
             "description": str(m.get("description") or ""),
@@ -1123,12 +1206,19 @@ def _list_app_packages():
             "dir": adir,
             "ui_entry": ui_entry,
             "ui_exists": ui_exists,
-            "size_bytes": ui_size,
+            "size_bytes": size_bytes,
             "updated_at_ms": int(m.get("updated_at_ms") or (os.path.getmtime(adir) * 1000)),
             "has_backend": st["has_backend"],
             "backend_running": st["running"],
             "backend_pid": st["pid"],
             "port": st["port"],
+            "android": android_meta if (kind == "android" or any(android_meta.values())) else None,
+            "package_name": pkg_name,
+            "has_apk": has_apk,
+            "apk_filename": apk_filename,
+            "apk_path": apk_rel or str(android_meta.get("apk_path") or ""),
+            "apk_size_bytes": apk_size,
+            "entry_source": entry_source,
             "requirements": m.get("requirements") if isinstance(m.get("requirements"), dict) else {},
             "manifest": m,
         })
@@ -1502,6 +1592,7 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "fs_proxy_support": True,
                 "proxy_retry_support": True,
                 "app_pkg_support": True,
+                "android_pkg_support": True,
             })
         if parsed.path == "/apps/list":
             return self._send_json(200, {"ok": True, "root": _apps_root(), "port_range": [APP_PORT_MIN, APP_PORT_MAX], "apps": _list_app_packages()})
@@ -1535,6 +1626,7 @@ class RunnerHandler(BaseHTTPRequestHandler):
         if parsed.path == "/apps/export_zip":
             qs = urllib.parse.parse_qs(parsed.query)
             raw_id = (qs.get("id") or [""])[0]
+            include_apk = str((qs.get("include_apk") or ["0"])[0]).strip().lower() in ("1", "true", "yes")
             try:
                 sid, adir = _app_dir(raw_id)
                 m = _read_manifest(adir)
@@ -1543,6 +1635,9 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 buf = io.BytesIO()
                 total_bytes = 0
                 file_count = 0
+                max_file_bytes = APP_MAX_APK_BYTES if include_apk else 4 * 1024 * 1024
+                max_total_bytes = APP_MAX_APK_BYTES if include_apk else 15 * 1024 * 1024
+                added_rels = set()
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
                     for root_d, dirs, files in os.walk(adir):
                         dirs[:] = [d for d in dirs if d not in APP_SKIP_DIRS and not d.startswith(".")]
@@ -1551,14 +1646,54 @@ class RunnerHandler(BaseHTTPRequestHandler):
                                 continue
                             fp = os.path.join(root_d, fn)
                             rel = os.path.relpath(fp, adir).replace("\\", "/")
+                            if _is_secret_export_file(fn, rel):
+                                continue
+                            fn_low = fn.lower()
+                            if not include_apk and fn_low.endswith((".apk", ".idsig", ".aab")):
+                                continue
                             sz = os.path.getsize(fp)
-                            if sz > 4 * 1024 * 1024 or total_bytes + sz > 15 * 1024 * 1024 or file_count >= 200:
+                            if sz > max_file_bytes or total_bytes + sz > max_total_bytes or file_count >= 400:
                                 continue
                             zf.write(fp, rel)
+                            added_rels.add(rel)
                             total_bytes += sz
                             file_count += 1
+                    if include_apk:
+                        apk_rel, apk_full = _resolve_app_apk(adir, m)
+                        if apk_rel and apk_full and apk_rel not in added_rels and os.path.isfile(apk_full):
+                            sz = os.path.getsize(apk_full)
+                            if sz <= max_file_bytes and total_bytes + sz <= max_total_bytes:
+                                zf.write(apk_full, apk_rel)
+                                total_bytes += sz
+                                file_count += 1
                 raw_zip = buf.getvalue()
-                return self._send_json(200, {"ok": True, "id": sid, "filename": f"{sid}.mtapp.zip", "size_bytes": len(raw_zip), "file_count": file_count, "zip_b64": base64.b64encode(raw_zip).decode("ascii")})
+                return self._send_json(200, {"ok": True, "id": sid, "include_apk": include_apk, "filename": f"{sid}.mtapp.zip", "size_bytes": len(raw_zip), "file_count": file_count, "zip_b64": base64.b64encode(raw_zip).decode("ascii")})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+        if parsed.path == "/apps/export_apk":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_id = (qs.get("id") or [""])[0]
+            try:
+                sid, adir = _app_dir(raw_id)
+                m = _read_manifest(adir)
+                if not m:
+                    return self._send_json(404, {"ok": False, "error": "manifest_not_found"})
+                apk_rel, apk_full = _resolve_app_apk(adir, m)
+                if not apk_full or not os.path.isfile(apk_full):
+                    return self._send_json(404, {"ok": False, "error": "apk_not_found"})
+                sz = os.path.getsize(apk_full)
+                if sz > APP_MAX_APK_BYTES:
+                    return self._send_json(413, {"ok": False, "error": "apk_too_large", "size_bytes": sz})
+                with open(apk_full, "rb") as f:
+                    raw_apk = f.read()
+                return self._send_json(200, {
+                    "ok": True,
+                    "id": sid,
+                    "filename": os.path.basename(apk_full),
+                    "apk_path": apk_rel,
+                    "size_bytes": len(raw_apk),
+                    "apk_b64": base64.b64encode(raw_apk).decode("ascii"),
+                })
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})
         if parsed.path == "/fs/list":
@@ -1739,18 +1874,23 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 sid, adir = _app_dir(req.get("id"))
                 os.makedirs(adir, exist_ok=True)
                 prev = _read_manifest(adir) or {}
+                kind_raw = str(req.get("kind") or prev.get("kind") or "web").strip().lower()
+                kind = "android" if kind_raw == "android" else "web"
                 title = str(req.get("title") or prev.get("title") or sid).strip()
                 version = str(req.get("version") or prev.get("version") or "1.0.0").strip()
                 desc = str(req.get("description") if "description" in req else prev.get("description", "")).strip()
                 ui_in = req.get("ui") if isinstance(req.get("ui"), dict) else {}
                 prev_ui = prev.get("ui") if isinstance(prev.get("ui"), dict) else {}
-                ui_entry_raw = str(req.get("ui_entry") or ui_in.get("entry") or prev_ui.get("entry") or "ui/index.html").strip()
-                ui_entry, ui_full = _safe_rel_path(adir, ui_entry_raw)
-                fullscreen = bool(req.get("fullscreen", ui_in.get("fullscreen", prev_ui.get("fullscreen", True))))
-                if req.get("ui_html") is not None:
-                    os.makedirs(os.path.dirname(ui_full), exist_ok=True)
-                    with open(ui_full, "w", encoding="utf-8") as f:
-                        f.write(str(req.get("ui_html")))
+                ui_out = None
+                if kind == "web" or req.get("ui_html") is not None or req.get("ui_entry") or ui_in or prev_ui:
+                    ui_entry_raw = str(req.get("ui_entry") or ui_in.get("entry") or prev_ui.get("entry") or "ui/index.html").strip()
+                    ui_entry, ui_full = _safe_rel_path(adir, ui_entry_raw)
+                    fullscreen = bool(req.get("fullscreen", ui_in.get("fullscreen", prev_ui.get("fullscreen", True))))
+                    if req.get("ui_html") is not None:
+                        os.makedirs(os.path.dirname(ui_full), exist_ok=True)
+                        with open(ui_full, "w", encoding="utf-8") as f:
+                            f.write(str(req.get("ui_html")))
+                    ui_out = {"entry": ui_entry, "fullscreen": fullscreen}
                 files_map = req.get("files")
                 if isinstance(files_map, dict):
                     for rel_k, content in files_map.items():
@@ -1758,6 +1898,28 @@ class RunnerHandler(BaseHTTPRequestHandler):
                         os.makedirs(os.path.dirname(ffull), exist_ok=True)
                         with open(ffull, "w", encoding="utf-8") as f:
                             f.write(str(content))
+                android_in = req.get("android") if isinstance(req.get("android"), dict) else {}
+                prev_android = _normalize_android_meta(prev)
+                android_out = None
+                has_android_fields = (
+                    kind == "android"
+                    or bool(android_in)
+                    or any(k in req for k in ("package_name", "apk_path", "entry_source", "repo_url"))
+                    or any(prev_android.values())
+                )
+                if has_android_fields:
+                    pkg_name = str(req.get("package_name") if "package_name" in req else (android_in.get("package_name") if "package_name" in android_in else prev_android.get("package_name", ""))).strip()
+                    apk_path_raw = str(req.get("apk_path") if "apk_path" in req else (android_in.get("apk_path") if "apk_path" in android_in else prev_android.get("apk_path", ""))).strip()
+                    entry_src_raw = str(req.get("entry_source") if "entry_source" in req else (android_in.get("entry_source") if "entry_source" in android_in else prev_android.get("entry_source", ""))).strip()
+                    repo_url = str(req.get("repo_url") if "repo_url" in req else (android_in.get("repo_url") if "repo_url" in android_in else prev_android.get("repo_url", ""))).strip()
+                    apk_path_clean = _safe_rel_path(adir, apk_path_raw)[0] if apk_path_raw else ""
+                    entry_src_clean = _safe_rel_path(adir, entry_src_raw)[0] if entry_src_raw else ""
+                    android_out = {
+                        "package_name": pkg_name,
+                        "apk_path": apk_path_clean,
+                        "entry_source": entry_src_clean,
+                        "repo_url": repo_url,
+                    }
                 backend_out = None
                 if "backend" in req:
                     b_in = req.get("backend")
@@ -1782,17 +1944,34 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 manifest = {
                     "schema": "methings-app/v1",
                     "id": sid,
+                    "kind": kind,
                     "title": title,
                     "version": version,
                     "description": desc,
-                    "ui": {"entry": ui_entry, "fullscreen": fullscreen},
+                    "ui": ui_out,
+                    "android": android_out,
                     "backend": backend_out,
                     "requirements": reqs_out,
                     "updated_at_ms": int(time.time() * 1000),
                 }
                 with open(os.path.join(adir, APP_MANIFEST_NAME), "w", encoding="utf-8") as f:
                     json.dump(manifest, f, indent=2, ensure_ascii=False)
-                return self._send_json(200, {"ok": True, "id": sid, "dir": adir, "port": (backend_out or {}).get("port"), "manifest": manifest})
+                apk_rel, apk_full = _resolve_app_apk(adir, manifest) if (kind == "android" or android_out) else (None, None)
+                has_apk = bool(apk_full and os.path.isfile(apk_full))
+                return self._send_json(200, {
+                    "ok": True,
+                    "id": sid,
+                    "kind": kind,
+                    "dir": adir,
+                    "port": (backend_out or {}).get("port"),
+                    "android": android_out,
+                    "package_name": (android_out or {}).get("package_name", ""),
+                    "has_apk": has_apk,
+                    "apk_filename": os.path.basename(apk_full) if has_apk else "",
+                    "apk_path": apk_rel or (android_out or {}).get("apk_path", ""),
+                    "entry_source": (android_out or {}).get("entry_source", ""),
+                    "manifest": manifest,
+                })
             if parsed.path == "/apps/start":
                 req = self._read_json()
                 res = _start_app_backend(req.get("id"))
@@ -1817,10 +1996,25 @@ class RunnerHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"ok": False, "error": "missing_zip_b64"})
                 zbytes = base64.b64decode(raw_b64)
                 with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
-                    if APP_MANIFEST_NAME not in zf.namelist():
+                    names = [n.replace("\\", "/").lstrip("/") for n in zf.namelist()]
+                    manifest_entry = None
+                    strip_prefix = ""
+                    if APP_MANIFEST_NAME in names:
+                        manifest_entry = APP_MANIFEST_NAME
+                    else:
+                        cands = [n for n in names if n.endswith("/" + APP_MANIFEST_NAME) and n.count("/") == 1]
+                        if len(cands) == 1:
+                            manifest_entry = cands[0]
+                            strip_prefix = cands[0].split("/", 1)[0] + "/"
+                    if not manifest_entry:
                         return self._send_json(400, {"ok": False, "error": "missing_methings_app_json"})
-                    m_raw = json.loads(zf.read(APP_MANIFEST_NAME).decode("utf-8"))
-                    sid, adir = _app_dir(req.get("id") or m_raw.get("id"))
+                    orig_manifest_name = next((n for n in zf.namelist() if n.replace("\\", "/").lstrip("/") == manifest_entry), manifest_entry)
+                    m_raw = json.loads(zf.read(orig_manifest_name).decode("utf-8"))
+                    fallback_stem = str(req.get("filename") or "").strip()
+                    for suf in (".mtapp.zip", ".zip"):
+                        if fallback_stem.lower().endswith(suf):
+                            fallback_stem = fallback_stem[:-len(suf)]
+                    sid, adir = _app_dir(req.get("id") or m_raw.get("id") or fallback_stem)
                     _stop_app_backend(sid)
                     os.makedirs(adir, exist_ok=True)
                     extracted = 0
@@ -1828,6 +2022,8 @@ class RunnerHandler(BaseHTTPRequestHandler):
                         if zi.is_dir():
                             continue
                         rel = zi.filename.replace("\\", "/").lstrip("/")
+                        if strip_prefix and rel.startswith(strip_prefix):
+                            rel = rel[len(strip_prefix):]
                         if not rel or ".." in rel.split("/") or rel == ".app.log":
                             continue
                         _, dest = _safe_rel_path(adir, rel)
@@ -1837,6 +2033,8 @@ class RunnerHandler(BaseHTTPRequestHandler):
                         extracted += 1
                 m = _read_manifest(adir) or m_raw
                 m["id"] = sid
+                kind = _normalize_app_kind(m)
+                m["kind"] = kind
                 b = m.get("backend")
                 reallocated_port = None
                 if isinstance(b, dict) and (b.get("command") or b.get("entry")):
@@ -1845,9 +2043,26 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 m["updated_at_ms"] = int(time.time() * 1000)
                 with open(os.path.join(adir, APP_MANIFEST_NAME), "w", encoding="utf-8") as f:
                     json.dump(m, f, indent=2, ensure_ascii=False)
+                android_meta = _normalize_android_meta(m)
+                apk_rel, apk_full = _resolve_app_apk(adir, m) if (kind == "android" or any(android_meta.values())) else (None, None)
+                has_apk = bool(apk_full and os.path.isfile(apk_full))
                 reqs = m.get("requirements") if isinstance(m.get("requirements"), dict) else {}
                 has_reqs = bool(reqs.get("pip") or reqs.get("apt") or reqs.get("npm"))
-                return self._send_json(200, {"ok": True, "id": sid, "dir": adir, "port": reallocated_port, "extracted_files": extracted, "has_requirements": has_reqs, "manifest": m})
+                return self._send_json(200, {
+                    "ok": True,
+                    "id": sid,
+                    "kind": kind,
+                    "dir": adir,
+                    "port": reallocated_port,
+                    "extracted_files": extracted,
+                    "has_requirements": has_reqs,
+                    "android": android_meta if (kind == "android" or any(android_meta.values())) else None,
+                    "package_name": android_meta.get("package_name", ""),
+                    "has_apk": has_apk,
+                    "apk_filename": os.path.basename(apk_full) if has_apk else "",
+                    "entry_source": android_meta.get("entry_source", ""),
+                    "manifest": m,
+                })
             if parsed.path == "/vmproxy":
                 req = self._read_json()
                 port = int(req.get("port") or 0)
@@ -2306,11 +2521,13 @@ PY
         runId: String,
         prompt: String,
         cliSessionId: String? = null,
+        sessionId: String = "",
         attachmentName: String? = null,
         attachmentBase64: String? = null,
         attachmentText: String? = null,
     ): Result<Unit> {
         val safeRunId = runId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24).ifEmpty { "run" }
+        val safeSessionId = sessionId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(48).ifEmpty { "default" }
         val attachDir = File(context.cacheDir, "attachments").apply { mkdirs() }
 
         // Save prompt & any attached image/file to local cache and fetch over 127.0.0.1:33390/attachments
@@ -2340,6 +2557,8 @@ PY
             .orEmpty()
         val modelFlag = if (safeModel.isNotEmpty()) "--model '$safeModel' " else ""
         val partial = if (streamSpeech) "--include-partial-messages " else ""
+        val scopedMcpUrl = "$MCP_URL?run=$safeRunId&session=$safeSessionId"
+        val claudeMcpConfigPath = "/tmp/methings_mcp_${safeRunId}.json"
         val cliCmd = when (cli) {
             CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
                 "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
@@ -2347,14 +2566,14 @@ PY
                 "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
             }
             CliHarness.CLAUDE -> if (safeSessId.isNotEmpty()) {
-                "claude ${partial}${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+                "claude ${partial}${modelFlag}--mcp-config '$claudeMcpConfigPath' -p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
             } else {
-                "claude ${partial}${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+                "claude ${partial}${modelFlag}--mcp-config '$claudeMcpConfigPath' -p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
             }
             CliHarness.CODEX -> if (safeSessId.isNotEmpty()) {
-                "codex exec resume ${modelFlag}--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
+                "codex exec resume ${modelFlag}-c 'mcp_servers.methings.url=\"$scopedMcpUrl\"' --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
             } else {
-                "codex exec ${modelFlag}--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
+                "codex exec ${modelFlag}-c 'mcp_servers.methings.url=\"$scopedMcpUrl\"' --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
             }
         }
         val eventEndpoint = "$CHAT_EVENT_URL?run_id=$safeRunId&cli=${cli.id}"
@@ -2370,6 +2589,9 @@ PY
         )
         val ensureCliMcp = when (cli) {
             CliHarness.CLAUDE -> """
+            cat <<'MCPEOF' > '$claudeMcpConfigPath'
+{"mcpServers":{"methings":{"type":"http","url":"$scopedMcpUrl","headers":{"X-Methings-Run-Id":"$safeRunId","X-Methings-Session-Id":"$safeSessionId"}}}}
+MCPEOF
             python3 - <<'PY' >/dev/null 2>&1 || true
 import json, os
 p = os.path.expanduser('~/.claude.json')
@@ -2401,15 +2623,20 @@ PY
         val inner = """
             export PATH="${'$'}HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export BROWSER=/bin/true
+            export METHINGS_SESSION_ID="$safeSessionId"
+            export METHINGS_RUN_ID="$safeRunId"
+            export METHINGS_MCP_URL="$scopedMcpUrl"
             [ -f ~/.methings_env ] && source ~/.methings_env
-            mkdir -p "${'$'}HOME/workspace"
-            cd "${'$'}HOME/workspace"
+            SESSION_WORKDIR="${'$'}HOME/sessions/$safeSessionId"
+            mkdir -p "${'$'}HOME/workspace" "${'$'}SESSION_WORKDIR"
             if ! grep -q 'methings-guide:$WORKSPACE_GUIDE_VERSION' "${'$'}HOME/workspace/AGENTS.md" 2>/dev/null || ! grep -q '$effectiveMcpUrl' "${'$'}HOME/workspace/AGENTS.md" 2>/dev/null; then
               printf '%s' '$guideB64' | base64 -d > "${'$'}HOME/workspace/AGENTS.md"
             fi
+            ln -sf "${'$'}HOME/workspace/AGENTS.md" "${'$'}SESSION_WORKDIR/AGENTS.md" 2>/dev/null || cp -f "${'$'}HOME/workspace/AGENTS.md" "${'$'}SESSION_WORKDIR/AGENTS.md" 2>/dev/null || true
             if grep -q 'methings-guide:' "${'$'}HOME/workspace/CLAUDE.md" 2>/dev/null; then
               rm -f "${'$'}HOME/workspace/CLAUDE.md"
             fi
+            cd "${'$'}SESSION_WORKDIR"
             $ensureCliMcp
             curl -fsSL --retry 15 --retry-delay 1 --retry-all-errors --connect-timeout 3 "$ATTACHMENTS_BASE_URL/$promptFileName" -o /tmp/methings_prompt_${safeRunId}.txt
             PROMPT=${'$'}(cat /tmp/methings_prompt_${safeRunId}.txt)
@@ -2420,7 +2647,7 @@ PY
               echo ${'$'}? > /tmp/methings_chat_${safeRunId}.rc
             ) &
             CLI_WRAPPER_PID=${'$'}!
-            echo "${'$'}CLI_WRAPPER_PID" > /tmp/methings_chat_active.pid
+            echo "${'$'}CLI_WRAPPER_PID" > /tmp/methings_chat_${safeRunId}.pid
             while IFS= read -r LINE; do
               case "${'$'}LINE" in
                 \{*)
@@ -2431,34 +2658,53 @@ PY
             wait "${'$'}CLI_WRAPPER_PID" 2>/dev/null || true
             RC=${'$'}(cat /tmp/methings_chat_${safeRunId}.rc 2>/dev/null || echo 0)
             ERR_TAIL=${'$'}(tail -n 3 /tmp/methings_chat_${safeRunId}.err 2>/dev/null | tr '\r\n' ' ' | tr '"' "'" | cut -c1-220)
-            rm -f /tmp/methings_chat_${safeRunId}.pipe /tmp/methings_chat_${safeRunId}.rc /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_active.pid
+            rm -f /tmp/methings_chat_${safeRunId}.pipe /tmp/methings_chat_${safeRunId}.rc /tmp/methings_chat_${safeRunId}.err /tmp/methings_chat_${safeRunId}.pid '$claudeMcpConfigPath'
             curl -sS --retry 30 --retry-delay 1 --retry-all-errors --connect-timeout 3 --max-time 45 -X POST "$eventEndpoint" -H 'Content-Type: application/json' \
               -d "{\"_methings_done\":true,\"rc\":${'$'}RC,\"stderr_tail\":\"${'$'}ERR_TAIL\"}" >/dev/null 2>&1 || true
         """.trimIndent()
         return runLinuxBash(
             innerScript = inner,
             label = "${cli.displayName} 実行中...",
-            logName = "methings_chat_${cli.id}.log",
+            logName = "methings_chat_${cli.id}_${safeRunId}.log",
             background = true,
             useWakeLock = true,
         )
     }
 
     /**
-     * Immediately stops any active external CLI chat process inside Ubuntu.
+     * Immediately stops a specific CLI chat turn (when [runId] is provided) or all active CLI turns.
      */
-    fun cancelCliChatTurn() {
-        val inner = """
-            if [ -f /tmp/methings_chat_active.pid ]; then
-              PID=${'$'}(cat /tmp/methings_chat_active.pid 2>/dev/null || true)
+    fun cancelCliChatTurn(runId: String? = null) {
+        val safeRunId = runId?.replace(Regex("[^A-Za-z0-9_-]"), "")?.take(24).orEmpty()
+        val inner = if (safeRunId.isNotEmpty()) {
+            """
+            PID_FILE="/tmp/methings_chat_${safeRunId}.pid"
+            if [ -f "${'$'}PID_FILE" ]; then
+              PID=${'$'}(cat "${'$'}PID_FILE" 2>/dev/null || true)
               if [ -n "${'$'}PID" ]; then
                 pkill -TERM -P "${'$'}PID" 2>/dev/null || true
                 kill -TERM "${'$'}PID" 2>/dev/null || true
               fi
-              rm -f /tmp/methings_chat_active.pid
+              rm -f "${'$'}PID_FILE"
             fi
+            rm -f "/tmp/methings_mcp_${safeRunId}.json"
+            """.trimIndent()
+        } else {
+            """
+            for PF in /tmp/methings_chat_*.pid /tmp/methings_chat_active.pid; do
+              if [ -f "${'$'}PF" ]; then
+                PID=${'$'}(cat "${'$'}PF" 2>/dev/null || true)
+                if [ -n "${'$'}PID" ]; then
+                  pkill -TERM -P "${'$'}PID" 2>/dev/null || true
+                  kill -TERM "${'$'}PID" 2>/dev/null || true
+                fi
+                rm -f "${'$'}PF"
+              fi
+            done
+            rm -f /tmp/methings_mcp_*.json
             pkill -f 'agy -p|claude -p|codex exec' 2>/dev/null || true
-        """.trimIndent()
+            """.trimIndent()
+        }
         runLinuxBash(inner, "停止しました", logName = "methings_cancel.log", background = true)
     }
 

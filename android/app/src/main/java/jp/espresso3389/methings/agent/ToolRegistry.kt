@@ -92,6 +92,7 @@ class ToolRegistry(
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
     @Volatile var appActionHandler: ((action: String, args: JSONObject) -> JSONObject)? = null
     private val appUpdater = AppUpdater(context)
+    val hardwareLock = HardwareResourceLock()
     private val inFlightTools = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
 
     /**
@@ -614,17 +615,26 @@ class ToolRegistry(
         ),
         tool(
             "app_pkg_save",
-            "Create or update a managed me.things App Package (schema: methings-app/v1) under ~/apps/<id>/ with canonical methings.app.json and automatic collision-free port allocation (34000-34099). ALWAYS use this instead of picking arbitrary ports when an app has a Linux backend/server. The backend receives PORT in env (and \${PORT} in command); the HTML UI automatically receives window.methings.app = { id, title, port, apiBase } where apiBase is '/proxy/<port>'.",
+            "Create or update a managed me.things App Package (schema: methings-app/v1) under ~/apps/<id>/ with canonical methings.app.json. Supports kind='web' (default, HTML UI + optional managed backend with automatic port allocation 34000-34099) and kind='android' (native Android app project/APK with package_name, apk_path, entry_source, repo_url). For kind='web', the backend receives PORT in env and the HTML UI receives window.methings.app = { id, title, port, apiBase }. For kind='android', registering makes the app appear alongside HTML apps in chat and Apps & Scripts Hub with 1-tap launch/install, source viewing, and clean secret-free .mtapp.zip / .apk sharing.",
             obj(
-                "id" to prop("string", "Package id (lowercase alphanumeric/underscore/hyphen, e.g. 'insta360_link')."),
+                "id" to prop("string", "Package id (lowercase alphanumeric/underscore/hyphen, e.g. 'insta360_link' or 'my_counter')."),
+                "kind" to prop("string", "Package kind: 'web' (default) or 'android'."),
                 "title" to prop("string", "Display title."),
                 "version" to prop("string", "Semver version (default '1.0.0')."),
                 "description" to prop("string", "Short description of the app."),
-                "ui_entry" to prop("string", "Relative UI HTML path inside ~/apps/<id>/ (default 'ui/index.html')."),
-                "ui_html" to prop("string", "Optional HTML content to write to ui_entry."),
+                "package_name" to prop("string", "Android applicationId / package name for kind='android' (e.g. 'jp.espresso3389.mycounter')."),
+                "apk_path" to prop("string", "Relative path to built APK inside ~/apps/<id>/ for kind='android' (e.g. 'dist/app-debug.apk')."),
+                "entry_source" to prop("string", "Relative path to primary source file inside ~/apps/<id>/ for kind='android' (e.g. 'app/src/main/java/.../MainActivity.kt')."),
+                "repo_url" to prop("string", "Optional Git repository URL for kind='android'."),
+                "android" to JSONObject().apply {
+                    put("type", "object")
+                    put("description", "Optional Android metadata object: { package_name, apk_path, entry_source, repo_url }.")
+                },
+                "ui_entry" to prop("string", "Relative UI HTML path inside ~/apps/<id>/ for kind='web' (default 'ui/index.html')."),
+                "ui_html" to prop("string", "Optional HTML content to write to ui_entry (kind='web')."),
                 "backend" to JSONObject().apply {
                     put("type", "object")
-                    put("description", "Optional managed backend config: { entry: 'server.py', command: ['python3','server.py'], health: '/status', env: {} }. Port is auto-allocated in 34000-34099.")
+                    put("description", "Optional managed backend config for kind='web': { entry: 'server.py', command: ['python3','server.py'], health: '/status', env: {} }. Port is auto-allocated in 34000-34099.")
                 },
                 "requirements" to JSONObject().apply {
                     put("type", "object")
@@ -635,14 +645,15 @@ class ToolRegistry(
                     put("description", "Optional map of relative paths to UTF-8 text file contents to write inside ~/apps/<id>/.")
                 },
                 "start" to prop("boolean", "Start the managed backend immediately after saving (default true when backend is configured)."),
-                "show" to prop("boolean", "Display the app UI after saving (default true)."),
-                "fullscreen" to prop("boolean", "Display maximized fullscreen (default true)."),
+                "show" to prop("boolean", "Display the web app UI after saving (default true for kind='web')."),
+                "emit_card" to prop("boolean", "Emit an inline app card in chat (default true)."),
+                "fullscreen" to prop("boolean", "Display maximized fullscreen (default true, kind='web')."),
             ),
             listOf("id"),
         ),
         tool(
             "app_pkg_list",
-            "List all managed me.things App Packages (~/apps/*/methings.app.json) and standalone HTML apps, including assigned ports and live backend running status.",
+            "List all managed me.things App Packages (~/apps/*/methings.app.json, both kind='web' and kind='android') and standalone HTML apps, including assigned ports, live backend running status, APK availability, and Android installed status.",
             obj(),
         ),
         tool(
@@ -1535,7 +1546,11 @@ class ToolRegistry(
         val counter = inFlightTools.computeIfAbsent(call.name) { java.util.concurrent.atomic.AtomicInteger(0) }
         counter.incrementAndGet()
         val result = try {
-            dispatch(call)
+            hardwareLock.withResourceLock(call.name) {
+                dispatch(call)
+            }
+        } catch (e: HardwareResourceBusyException) {
+            err(call, e.message ?: "Hardware resource '${e.bucket}' is busy by another session")
         } finally {
             counter.decrementAndGet()
         }

@@ -130,9 +130,10 @@ class MainActivity : ComponentActivity() {
         val app = application as MethingsApp
         setContent {
             val isRunning by app.agentRunner.isRunning.collectAsState()
+            val anyRunning by app.agentRunner.anyRunning.collectAsState()
             val arState by app.toolRegistry.arCoreSlam.liveState.collectAsState()
             val isImmersive = immersiveFullscreen.value
-            val keepAwake = isRunning || arState.running || isImmersive
+            val keepAwake = isRunning || anyRunning || arState.running || isImmersive
             val rootView = LocalView.current
             DisposableEffect(rootView, keepAwake) {
                 rootView.keepScreenOn = keepAwake

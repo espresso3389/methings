@@ -443,19 +443,29 @@
       }
       const ac = parseAppCard(e);
       if (ac) {
-        const openLbl = bridge()
-          ? (currentLang() === 'ja' ? '開く' : 'Open')
-          : (currentLang() === 'ja' ? '開く' : 'Open');
+        const isAndroid = ac.kind === 'android' || !!(ac.android && ac.android.package_name);
+        const openLbl = currentLang() === 'ja' ? '開く' : 'Open';
         const srcLbl = tr('app_view_source');
+        const pkgName = ac.package_name || ac.android?.package_name || '';
+        const entrySrc = ac.entry_source || ac.android?.entry_source || '';
+        const hasApk = !!ac.has_apk;
+        const icoName = isAndroid ? 'apk' : (ac.packaged ? 'layers' : 'monitor');
         const sz = ac.size_bytes ? `${Math.max(1, Math.round(ac.size_bytes / 1024))} KB` : 'HTML App';
+        const metaText = isAndroid
+          ? `${pkgName || ac.id}${ac.version ? ` · v${ac.version}` : ''}`
+          : `${ac.id} · ${sz}`;
+        const pills = isAndroid
+          ? `<span class="pill info" style="font-size:10px;flex-shrink:0">Android</span>${typeof ac.installed === 'boolean' ? `<span class="pill ${ac.installed ? 'ok' : ''}" style="font-size:10px;flex-shrink:0">${esc(tr(ac.installed ? 'app_android_installed' : 'app_android_not_installed'))}</span>` : ''}`
+          : '';
         return card(`
-          <div class="file-card app-card">
+          <div class="file-card app-card" data-app-kind="${esc(isAndroid ? 'android' : 'web')}" data-app-dir="${esc(ac.dir || '')}" data-app-entry-source="${esc(entrySrc)}" data-app-has-apk="${hasApk ? '1' : '0'}" data-app-pkg="${esc(pkgName)}" data-app-packaged="${(ac.packaged || isAndroid) ? '1' : '0'}">
             <div class="app-card-head">
-              <span class="creation-ico-box">${uiIco(ac.packaged ? 'layers' : 'monitor', 16)}</span>
+              <span class="creation-ico-box">${uiIco(icoName, 16)}</span>
               <div class="file-card-info">
                 <div class="file-card-name">${esc(ac.title || ac.id)}</div>
-                <div class="file-card-meta">${esc(ac.id)} · ${esc(sz)}</div>
+                <div class="file-card-meta">${esc(metaText)}</div>
               </div>
+              ${pills}
               <button type="button" class="icon-btn ghost card-more-btn" data-app-menu="${esc(ac.id)}" data-app-title="${esc(ac.title || ac.id)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
             </div>
             <div class="app-card-actions">
@@ -671,10 +681,47 @@
         sendPrompt(tr('return_photo_prompt', { kf: kfLabel, x, y, yaw: yawLabel }), { interrupt: true });
       };
     });
+    const readAppCardFallback = (el, appId, fallbackTitle) => {
+      const cardEl = el?.closest?.('.app-card');
+      const d = cardEl?.dataset || {};
+      const kind = d.appKind === 'android' ? 'android' : 'web';
+      return {
+        id: appId,
+        title: fallbackTitle || cardEl?.querySelector?.('.file-card-name')?.textContent?.trim() || appId,
+        kind,
+        packaged: d.appPackaged === '1' || kind === 'android',
+        dir: d.appDir || `~/apps/${appId}`,
+        entry_source: d.appEntrySource || '',
+        has_apk: d.appHasApk === '1',
+        package_name: d.appPkg || '',
+        has_backend: false,
+        backend_running: false,
+        requirements: {},
+      };
+    };
+    const fetchAppMetaForCard = async (appId, fallbackTitle, el = null) => {
+      const fb = readAppCardFallback(el, appId, fallbackTitle);
+      const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
+      try {
+        const res = await api(`${base}/ui/apps`);
+        const found = (res?.apps || []).find((a) => a.id === appId);
+        if (found) return { ...fb, ...found };
+      } catch (_) {}
+      return fb;
+    };
     list.querySelectorAll('[data-view-app-src]').forEach((btn) => {
-      btn.onclick = () => {
+      btn.onclick = async () => {
         const appId = btn.dataset.viewAppSrc;
-        if (!appId || typeof openSharedSource !== 'function') return;
+        if (!appId) return;
+        const fb = readAppCardFallback(btn, appId, btn.dataset.viewAppTitle || appId);
+        if (fb.kind === 'android') {
+          const meta = await fetchAppMetaForCard(appId, fb.title, btn);
+          if (typeof openAndroidAppSource === 'function') {
+            await openAndroidAppSource(meta);
+          }
+          return;
+        }
+        if (typeof openSharedSource !== 'function') return;
         const appUrl = typeof peerUrl === 'function' ? peerUrl(`/apps/${encodeURIComponent(appId)}`) : `/apps/${encodeURIComponent(appId)}`;
         openSharedSource(appUrl, `${appId}.html`);
       };
@@ -733,97 +780,19 @@
         openCardMenu(btn, items);
       };
     });
-    const fetchAppMetaForCard = async (appId, fallbackTitle) => {
-      const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
-      try {
-        const res = await api(`${base}/ui/apps`);
-        const found = (res?.apps || []).find((a) => a.id === appId);
-        if (found) return found;
-      } catch (_) {}
-      return { id: appId, title: fallbackTitle || appId, packaged: false, has_backend: false, backend_running: false, requirements: {} };
-    };
     list.querySelectorAll('[data-app-menu]').forEach((btn) => {
       btn.onclick = async (ev) => {
         ev.stopPropagation();
         if (typeof openCardMenu !== 'function') return;
         const appId = btn.dataset.appMenu;
         const fallbackTitle = btn.dataset.appTitle || appId;
-        const meta = await fetchAppMetaForCard(appId, fallbackTitle);
-        const isPkg = !!meta.packaged;
+        const meta = await fetchAppMetaForCard(appId, fallbackTitle, btn);
         const base = typeof peerApiPrefix === 'function' ? peerApiPrefix() : '';
-        const dlName = isPkg ? `${appId}.mtapp.zip` : `${appId}.html`;
-        const dlMime = isPkg ? 'application/zip' : 'text/html';
-        const exportUrl = `${base}/ui/creations/export?${new URLSearchParams({ kind: 'app', id: appId }).toString()}`;
-        const reqs = meta.requirements || {};
-        const hasReqs = !!((reqs.pip && reqs.pip.length) || (reqs.apt && reqs.apt.length) || (reqs.npm && reqs.npm.length));
-        const items = [];
-        if (typeof openCreationTransferModal === 'function') {
-          items.push({
-            id: 'send_peer',
-            icon: 'send',
-            label: tr('action_send_peer_dots'),
-            hint: 'me.me',
-            onClick: () => openCreationTransferModal({ kind: 'app', id: appId, title: meta.title || fallbackTitle, packaged: isPkg, has_requirements: hasReqs }),
-          });
+        if (typeof buildAppOverflowMenuItems === 'function') {
+          openCardMenu(btn, buildAppOverflowMenuItems(meta, { base, inChat: true }));
+          return;
         }
-        if (typeof hasNativeShare === 'function' && hasNativeShare()) {
-          items.push({
-            id: 'share',
-            icon: 'share',
-            label: tr('action_share_dots'),
-            hint: 'Android',
-            onClick: () => shareArtifactUrl(exportUrl, dlName, dlMime),
-          });
-        }
-        items.push({
-          id: 'save',
-          icon: 'download',
-          label: tr('action_save_device'),
-          hint: isPkg ? '.mtapp.zip' : '.html',
-          onClick: () => typeof downloadCreation === 'function'
-            ? downloadCreation('app', { id: appId }, dlName)
-            : saveArtifactUrl(exportUrl, dlName, dlMime),
-        });
-        items.push({ sep: true });
-        if (meta.has_backend) {
-          items.push({
-            id: 'logs',
-            icon: 'terminal',
-            label: tr('action_view_logs'),
-            onClick: async () => {
-              const r = await api(`${base}/ui/apps/logs?id=${encodeURIComponent(appId)}&lines=120`);
-              if (typeof openWorkspaceTab === 'function') {
-                openWorkspaceTab({
-                  id: `applog_${base}_${appId}`,
-                  title: `${appId} logs`,
-                  subtitle: `~/apps/${appId}/.app.log`,
-                  kind: 'code',
-                  content: r?.logs || '(no logs yet)',
-                });
-              }
-            },
-          });
-          if (meta.backend_running) {
-            items.push({
-              id: 'stop',
-              icon: 'pause',
-              label: tr('action_stop_backend'),
-              onClick: async () => {
-                await api(`${base}/ui/apps/stop`, { method: 'POST', body: JSON.stringify({ id: appId }) });
-              },
-            });
-          }
-        }
-        items.push({
-          id: 'manage_hub',
-          icon: 'layers',
-          label: tr('action_manage_hub'),
-          onClick: () => {
-            if (typeof activeCreationsSubTab !== 'undefined') activeCreationsSubTab = 'apps';
-            if (typeof openToolTab === 'function') openToolTab('js_scripts');
-          },
-        });
-        openCardMenu(btn, items);
+        openCardMenu(btn, []);
       };
     });
     list.querySelectorAll('[data-launch-app]').forEach((btn) => {
@@ -836,7 +805,7 @@
           if (activeRemotePeer && typeof launchRemotePeerHtmlApp === 'function') {
             await launchRemotePeerHtmlApp(activeRemotePeer, appId, appTitle);
           } else if (typeof launchHtmlApp === 'function') {
-            await launchHtmlApp(appId);
+            await launchHtmlApp(appId, undefined, { id: appId, title: appTitle });
           } else {
             const r = await api('/ui/apps/show', { method: 'POST', body: JSON.stringify({ id: appId, fullscreen: true, host: getAppHostId() }) });
             if (r && r.active_app) openHtmlAppOverlay(r.active_app, { force: true });

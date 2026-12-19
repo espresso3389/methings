@@ -250,6 +250,8 @@ class DebugBridgeServer(
             var peerIdHeader = ""
             var peerScopeHeader = ""
             var peerKidHeader = ""
+            var mcpRunIdHeader = ""
+            var mcpSessionIdHeader = ""
             val fromLoopback = sock.inetAddress?.isLoopbackAddress == true
             for (line in lines.drop(1)) {
                 val idx = line.indexOf(':')
@@ -266,6 +268,8 @@ class DebugBridgeServer(
                         "x-methings-peer-id" -> if (fromLoopback) peerIdHeader = v
                         "x-methings-peer-scope" -> if (fromLoopback) peerScopeHeader = v
                         "x-methings-peer-kid" -> if (fromLoopback) peerKidHeader = v
+                        "x-methings-run-id" -> mcpRunIdHeader = v
+                        "x-methings-session-id" -> mcpSessionIdHeader = v
                     }
                 }
             }
@@ -314,7 +318,8 @@ class DebugBridgeServer(
                     handlePeerHttpProxy(method, path, query, contentTypeHeader, input, contentLength)
                 }
             } else {
-                val bodyStr = if (contentLength > 0 && contentLength <= 8 * 1024 * 1024) {
+                val maxBodyLen = if (method == "POST" && path == "/ui/apps/import") 24 * 1024 * 1024 else 8 * 1024 * 1024
+                val bodyStr = if (contentLength > 0 && contentLength <= maxBodyLen) {
                     val buf = ByteArray(contentLength)
                     var read = 0
                     while (read < contentLength) {
@@ -331,7 +336,7 @@ class DebugBridgeServer(
                 if (peerToolDenied) {
                     jsonResp(403, JSONObject().put("ok", false).put("error", "peer_scope_denied").put("scope", peerScopeHeader).toString())
                 } else {
-                    route(method, path, query, bodyStr, rangeHeader, peerIdHeader, peerKidHeader)
+                    route(method, path, query, bodyStr, rangeHeader, peerIdHeader, peerKidHeader, mcpRunIdHeader, mcpSessionIdHeader)
                 }
             }
             val statusText = when (resp.status) {
@@ -679,6 +684,8 @@ class DebugBridgeServer(
         rangeHeader: String = "",
         peerId: String = "",
         peerKid: String = "",
+        runIdHeader: String = "",
+        sessionIdHeader: String = "",
     ): HttpResp {
         return try {
             when {
@@ -814,7 +821,7 @@ class DebugBridgeServer(
                 }
 
                 else -> {
-                    val (status, respJson) = routeJson(method, path, query, body, peerId, peerKid)
+                    val (status, respJson) = routeJson(method, path, query, body, peerId, peerKid, runIdHeader, sessionIdHeader)
                     jsonResp(status, respJson)
                 }
             }
@@ -838,7 +845,15 @@ class DebugBridgeServer(
         body: String,
         peerId: String = "",
         peerKid: String = "",
+        runIdHeader: String = "",
+        sessionIdHeader: String = "",
     ): Pair<Int, String> {
+        val reqRunId = query["run"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: query["run_id"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: runIdHeader.trim().takeIf { it.isNotEmpty() }
+        val reqSessionId = query["session"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: query["session_id"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sessionIdHeader.trim().takeIf { it.isNotEmpty() }
         return try {
             when {
                 method == "GET" && path == "/status" -> 200 to buildStatusJson().toString(2)
@@ -911,6 +926,15 @@ class DebugBridgeServer(
                     val args = req.optJSONObject("arguments") ?: JSONObject()
                     val call = ToolCall("ext_${UUID.randomUUID().toString().take(8)}", name, args)
                     val res = runBlocking { app.toolRegistry.execute(call) }
+                    if ((reqRunId != null || reqSessionId != null) && !name.startsWith("stt_") && name != "voice_chat") {
+                        app.agentRunner.onExternalMcpToolResult(
+                            toolName = name,
+                            args = args,
+                            result = res,
+                            runId = reqRunId,
+                            sessionId = reqSessionId,
+                        )
+                    }
                     val out = JSONObject().apply {
                         put("ok", !res.isError)
                         put("tool", res.toolName)
@@ -1054,7 +1078,19 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/cancel" -> {
-                    app.agentRunner.cancel()
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val stopAllFlag = req.optBoolean("all", false) || query["all"] == "true" || query["all"] == "1"
+                    val targetSid = req.optString("session_id", "").trim().ifEmpty { query["session_id"].orEmpty().trim() }
+                    when {
+                        stopAllFlag -> app.agentRunner.stopAll(stopSlam = true)
+                        targetSid.isNotEmpty() -> app.agentRunner.stopCurrentSession(sessionId = targetSid, stopSlam = true)
+                        else -> app.agentRunner.stopCurrentSession(stopSlam = true)
+                    }
+                    200 to JSONObject().put("ok", true).toString()
+                }
+
+                method == "POST" && path == "/cancel/all" -> {
+                    app.agentRunner.stopAll(stopSlam = true)
                     200 to JSONObject().put("ok", true).toString()
                 }
 
@@ -1074,6 +1110,7 @@ class DebugBridgeServer(
                             put("cli", s.lastCliId)
                             put("model", s.lastModel)
                             put("active", s.id == app.agentRunner.activeSessionId.value)
+                            put("running", app.agentRunner.isSessionRunning(s.id))
                         })
                     }
                     200 to JSONObject().put("count", arr.length()).put("sessions", arr).toString(2)
@@ -1882,11 +1919,16 @@ class DebugBridgeServer(
                     val safeId = sanitizeAppId(req.optString("id", ""))
                     val host = sanitizeAppHost(req.optString("host", "phone"))
                     val fullscreen = req.optBoolean("fullscreen", true)
-                    val active = activateAppForDisplay(safeId, host, fullscreen)
-                    if (active == null) {
-                        404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
+                    val androidRes = launchOrInstallAndroidApp(safeId)
+                    if (androidRes != null) {
+                        androidRes.first to androidRes.second.toString()
                     } else {
-                        200 to JSONObject().put("ok", true).put("active_app", active).toString()
+                        val active = activateAppForDisplay(safeId, host, fullscreen)
+                        if (active == null) {
+                            404 to JSONObject().put("ok", false).put("error", "App not found: $safeId").toString()
+                        } else {
+                            200 to JSONObject().put("ok", true).put("active_app", active).toString()
+                        }
                     }
                 }
 
@@ -1945,6 +1987,8 @@ class DebugBridgeServer(
                         put("device_name", st.optString("device_name", getDeviceName()))
                         put("app_version", BuildConfig.VERSION_NAME)
                         put("running", st.optBoolean("running", false))
+                        put("any_running", st.optBoolean("any_running", false))
+                        put("running_session_ids", st.optJSONArray("running_session_ids") ?: JSONArray())
                         put("status_text", st.optString("status_text", ""))
                         put("active_session_id", st.optString("active_session_id", ""))
                         put("active_session_title", st.optString("active_session_title", ""))
@@ -2447,7 +2491,7 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", r.isSuccess).put("error", r.exceptionOrNull()?.message).toString()
                 }
 
-                method == "POST" && path == "/mcp" -> handleMcpJsonRpc(body)
+                method == "POST" && path == "/mcp" -> handleMcpJsonRpc(body, runId = reqRunId, sessionId = reqSessionId)
                 method == "GET" && path == "/mcp" -> 405 to JSONObject().put("error", "Use POST for MCP Streamable HTTP").toString()
                 method == "DELETE" && path == "/mcp" -> 200 to JSONObject().put("ok", true).toString()
 
@@ -2490,7 +2534,11 @@ class DebugBridgeServer(
         }
     }
 
-    private fun handleMcpJsonRpc(body: String): Pair<Int, String> {
+    private fun handleMcpJsonRpc(
+        body: String,
+        runId: String? = null,
+        sessionId: String? = null,
+    ): Pair<Int, String> {
         val req = JSONObject(body)
         val id = req.opt("id")
         val method = req.optString("method")
@@ -2572,7 +2620,13 @@ class DebugBridgeServer(
                         val res = runBlocking { app.toolRegistry.execute(call) }
                         // Keep transcript fragments and voice session handles out of chat/tool previews.
                         if (!name.startsWith("stt_") && name != "voice_chat") {
-                            app.agentRunner.onMcpToolExecuted(name, res)
+                            app.agentRunner.onExternalMcpToolResult(
+                                toolName = name,
+                                args = args,
+                                result = res,
+                                runId = runId,
+                                sessionId = sessionId,
+                            )
                         }
                         val content = JSONArray().apply {
                             put(JSONObject().put("type", "text").put("text", res.text))
@@ -3075,6 +3129,7 @@ class DebugBridgeServer(
                             put("updated_at_ms", s.updatedAtMs)
                             put("message_count", s.messageCount)
                             put("active", s.id == activeId)
+                    put("running", app.agentRunner.isSessionRunning(s.id))
                         })
                     }
                     JSONObject().put("ok", true).put("active_session_id", activeId).put("sessions", arr)
@@ -3413,6 +3468,10 @@ class DebugBridgeServer(
                     } else {
                         "phone"
                     }
+                    val androidRes = launchOrInstallAndroidApp(safeId)
+                    if (androidRes != null) {
+                        return androidRes.second
+                    }
                     val active = activateAppForDisplay(safeId, host, fullscreen)
                         ?: return JSONObject().put("ok", false).put("error", "Web app not found: $safeId")
                     JSONObject().apply {
@@ -3459,6 +3518,40 @@ class DebugBridgeServer(
                         return resObj
                     }
                     val manifest = resObj.optJSONObject("manifest") ?: JSONObject()
+                    val pkgKind = manifest.optString("kind", args.optString("kind", "web")).trim().lowercase()
+                        .let { if (it == "android") "android" else "web" }
+                    val emitCard = args.optBoolean("emit_card", true)
+                    val title = manifest.optString("title", safeId)
+                    val version = manifest.optString("version", "1.0.0")
+                    if (pkgKind == "android") {
+                        val androidObj = manifest.optJSONObject("android") ?: resObj.optJSONObject("android")
+                        val pkgName = resObj.optString("package_name", "")
+                            .ifBlank { androidObj?.optString("package_name", "").orEmpty() }
+                            .trim()
+                        val hasApk = resObj.optBoolean("has_apk", false)
+                        val apkFilename = resObj.optString("apk_filename", "")
+                        val entrySource = resObj.optString("entry_source", "")
+                            .ifBlank { androidObj?.optString("entry_source", "").orEmpty() }
+                            .trim()
+                        val installed = isAndroidPackageInstalled(pkgName)
+                        return JSONObject().apply {
+                            put("ok", true)
+                            put("app_card", emitCard)
+                            put("packaged", true)
+                            put("kind", "android")
+                            put("id", safeId)
+                            put("title", title)
+                            put("version", version)
+                            put("dir", resObj.optString("dir", "~/apps/$safeId"))
+                            if (androidObj != null) put("android", androidObj)
+                            put("package_name", pkgName)
+                            put("has_apk", hasApk)
+                            put("apk_filename", apkFilename)
+                            put("entry_source", entrySource)
+                            put("installed", installed)
+                            put("manifest", manifest)
+                        }
+                    }
                     val hasBackend = manifest.optJSONObject("backend") != null
                     var backendRunning = false
                     var startLog = ""
@@ -3470,7 +3563,6 @@ class DebugBridgeServer(
                         startLog = sj?.optString("log_tail", "").orEmpty()
                     }
                     val port = manifest.optJSONObject("backend")?.optInt("port", 0) ?: 0
-                    val title = manifest.optString("title", safeId)
                     val wantShow = args.optBoolean("show", true)
                     val fullscreen = args.optBoolean("fullscreen", true)
                     if (wantShow) {
@@ -3484,10 +3576,12 @@ class DebugBridgeServer(
                     }
                     JSONObject().apply {
                         put("ok", true)
-                        put("app_card", true)
+                        put("app_card", emitCard)
                         put("packaged", true)
+                        put("kind", "web")
                         put("id", safeId)
                         put("title", title)
+                        put("version", version)
                         put("dir", resObj.optString("dir", "~/apps/$safeId"))
                         put("url", "/apps/$safeId")
                         if (port > 0) {
@@ -3563,6 +3657,141 @@ class DebugBridgeServer(
         }.getOrNull()
     }
 
+    private fun isAndroidPackageInstalled(packageName: String): Boolean {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return false
+        return try {
+            @Suppress("DEPRECATION")
+            app.packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun findAppPackageMeta(safeId: String): JSONObject? {
+        if (safeId.isBlank()) return null
+        val (code, body) = app.termuxBootstrap.avfTermRequest("GET", "/apps/list", null)
+        if (code != 200) return null
+        val arr = runCatching { JSONObject(body).optJSONArray("apps") }.getOrNull() ?: return null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") == safeId) return o
+        }
+        return null
+    }
+
+    private fun launchOrInstallAndroidApp(safeId: String): Pair<Int, JSONObject>? {
+        val meta = findAppPackageMeta(safeId) ?: return null
+        val kind = meta.optString("kind", "web").trim().lowercase()
+        if (kind != "android") return null
+        val title = meta.optString("title", safeId)
+        val androidObj = meta.optJSONObject("android")
+        val pkgName = meta.optString("package_name", "")
+            .ifBlank { androidObj?.optString("package_name", "").orEmpty() }
+            .trim()
+        val hasApk = meta.optBoolean("has_apk", false)
+
+        // 1. Already installed on this device -> launch directly
+        if (pkgName.isNotEmpty() && isAndroidPackageInstalled(pkgName)) {
+            val launchIntent = runCatching { app.packageManager.getLaunchIntentForPackage(pkgName) }.getOrNull()
+            if (launchIntent != null) {
+                launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { app.startActivity(launchIntent) }
+                return 200 to JSONObject()
+                    .put("ok", true)
+                    .put("kind", "android")
+                    .put("launched_android", true)
+                    .put("id", safeId)
+                    .put("title", title)
+                    .put("package_name", pkgName)
+            }
+        }
+
+        // 2. Not installed yet, but built APK is present -> fetch and install via Wireless ADB or PackageInstaller UI
+        if (hasApk) {
+            val enc = java.net.URLEncoder.encode(safeId, "UTF-8")
+            val (aCode, aBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/export_apk?id=$enc", null)
+            val aj = runCatching { JSONObject(aBody) }.getOrNull()
+            val apkB64 = aj?.optString("apk_b64", "").orEmpty()
+            if (aCode != 200 || aj == null || !aj.optBoolean("ok", false) || apkB64.isEmpty()) {
+                return 500 to JSONObject()
+                    .put("ok", false)
+                    .put("kind", "android")
+                    .put("id", safeId)
+                    .put("error", aj?.optString("error", "apk_fetch_failed") ?: "apk_fetch_failed")
+            }
+            val apkBytes = runCatching { Base64.decode(apkB64, Base64.DEFAULT) }.getOrNull()
+                ?: return 500 to JSONObject().put("ok", false).put("error", "invalid_apk_base64")
+            val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+            val apkFile = File(updatesDir, "$safeId.apk")
+            try {
+                apkFile.writeBytes(apkBytes)
+                @Suppress("DEPRECATION")
+                val pkgInfo = runCatching { app.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0) }.getOrNull()
+                val resolvedPkg = pkgName.ifBlank { pkgInfo?.packageName.orEmpty() }
+                if (app.toolRegistry.localAdbController.isReady()) {
+                    val r = runBlocking {
+                        app.toolRegistry.localAdbController.installExternalApk(
+                            apkFile = apkFile,
+                            grantPermissions = true,
+                            launchPackage = resolvedPkg,
+                        )
+                    }
+                    if (r.isSuccess) {
+                        apkFile.delete()
+                        return 200 to JSONObject()
+                            .put("ok", true)
+                            .put("kind", "android")
+                            .put("installing_android", true)
+                            .put("launched_android", resolvedPkg.isNotEmpty())
+                            .put("method", "local_adb")
+                            .put("id", safeId)
+                            .put("title", title)
+                            .put("package_name", resolvedPkg)
+                    }
+                }
+                if (app.appUpdater.canInstallPackages()) {
+                    app.appUpdater.setLastDownloadedApk(apkFile)
+                    runCatching { app.startActivity(app.appUpdater.createInstallIntent(apkFile)) }
+                    return 200 to JSONObject()
+                        .put("ok", true)
+                        .put("kind", "android")
+                        .put("installing_android", true)
+                        .put("method", "android_installer_ui")
+                        .put("id", safeId)
+                        .put("title", title)
+                        .put("package_name", resolvedPkg)
+                }
+                apkFile.delete()
+                return 503 to JSONObject()
+                    .put("ok", false)
+                    .put("kind", "android")
+                    .put("id", safeId)
+                    .put("package_name", resolvedPkg)
+                    .put("error", "installer_unavailable")
+                    .put("message", "Wireless ADB is not connected and Install Unknown Apps permission is not granted.")
+            } catch (e: Exception) {
+                apkFile.delete()
+                return 500 to JSONObject()
+                    .put("ok", false)
+                    .put("kind", "android")
+                    .put("id", safeId)
+                    .put("error", e.message ?: "install_apk_failed")
+            }
+        }
+
+        // 3. Source-only Android package -> let UI offer 1-tap "Ask agent to build & install"
+        return 200 to JSONObject()
+            .put("ok", true)
+            .put("kind", "android")
+            .put("needs_build", true)
+            .put("id", safeId)
+            .put("title", title)
+            .put("package_name", pkgName)
+            .put("dir", "~/apps/$safeId")
+    }
+
     private fun activateAppForDisplay(safeId: String, host: String, fullscreen: Boolean, autoStart: Boolean = true): JSONObject? {
         val pkgUi = fetchPackagedAppUi(safeId)
         val now = System.currentTimeMillis()
@@ -3629,9 +3858,20 @@ class DebugBridgeServer(
                     val id = o.optString("id", "")
                     if (id.isBlank()) continue
                     seenIds.add(id)
-                    o.put("url", "/apps/$id")
-                    val p = o.optInt("port", 0)
-                    if (p > 0) o.put("api_base", "/proxy/$p")
+                    val kind = o.optString("kind", "web").trim().lowercase()
+                        .let { if (it == "android") "android" else "web" }
+                    o.put("kind", kind)
+                    if (kind == "android") {
+                        val pkgName = o.optString("package_name", "")
+                            .ifBlank { o.optJSONObject("android")?.optString("package_name", "").orEmpty() }
+                            .trim()
+                        o.put("package_name", pkgName)
+                        o.put("installed", isAndroidPackageInstalled(pkgName))
+                    } else {
+                        o.put("url", "/apps/$id")
+                        val p = o.optInt("port", 0)
+                        if (p > 0) o.put("api_base", "/proxy/$p")
+                    }
                     arr.put(o)
                 }
             }
@@ -3643,7 +3883,7 @@ class DebugBridgeServer(
             ?.forEach { f ->
                 val id = f.name.removeSuffix(".html")
                 if (seenIds.add(id)) {
-                    arr.put(readWebAppMeta(id, f).put("packaged", false))
+                    arr.put(readWebAppMeta(id, f).put("packaged", false).put("kind", "web"))
                 }
             }
         return JSONObject()
@@ -3732,7 +3972,15 @@ class DebugBridgeServer(
     private fun buildStatusJson(): JSONObject {
         val settings = app.settingsStore.settings.value
         return JSONObject().apply {
+            val runningIds = app.agentRunner.getRunningSessionIds()
+            val runningMap = app.agentRunner.getRunningSessionsInfo()
             put("running", app.agentRunner.isRunning.value)
+            put("any_running", app.agentRunner.anyRunning.value)
+            put("running_session_ids", JSONArray(runningIds))
+            put("running_sessions", JSONObject().apply {
+                for ((sid, info) in runningMap) put(sid, info)
+            })
+            put("max_concurrent_sessions", app.agentRunner.maxConcurrentSessions)
             put("voice_chat_active", app.toolRegistry.voice.chatActive)
             put("voice_chat_state", app.toolRegistry.voice.activeState)
             put("voice_chat_partial", app.toolRegistry.voice.activePartial)
@@ -3861,15 +4109,36 @@ class DebugBridgeServer(
         path: String,
         forceBundle: Boolean,
         includeLinux: Boolean = true,
+        format: String = "",
+        includeApk: Boolean = false,
     ): Result<ExportPayload> = runCatching {
         val devHandle = app.peerMeshController.getLocalHandle()
         val devName = app.peerMeshController.getLocalDisplayName()
         when (kind.lowercase()) {
             "app" -> {
                 val safeId = sanitizeAppId(id)
-                // 1. Managed App Package (~/apps/<id>/methings.app.json) -> native .mtapp.zip
                 val enc = java.net.URLEncoder.encode(safeId, "UTF-8")
-                val (zCode, zBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/export_zip?id=$enc", null)
+                // 0. Native Android APK export when format=apk
+                if (format.equals("apk", ignoreCase = true)) {
+                    val (aCode, aBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/export_apk?id=$enc", null)
+                    val aj = runCatching { JSONObject(aBody) }.getOrNull()
+                    val aB64 = aj?.optString("apk_b64", "").orEmpty()
+                    if (aCode != 200 || aj == null || !aj.optBoolean("ok", false) || aB64.isEmpty()) {
+                        throw IllegalArgumentException(aj?.optString("error", "apk_not_found") ?: "apk_not_found")
+                    }
+                    val aBytes = Base64.decode(aB64, Base64.DEFAULT)
+                    val outFn = "$safeId.apk"
+                    return@runCatching ExportPayload(
+                        filename = outFn,
+                        mime = "application/vnd.android.package-archive",
+                        bytes = aBytes,
+                        isBundle = false,
+                        summary = "Android APK '$safeId' ($outFn)",
+                    )
+                }
+                // 1. Managed App Package (~/apps/<id>/methings.app.json) -> clean secret-free .mtapp.zip
+                val zQuery = if (includeApk) "/apps/export_zip?id=$enc&include_apk=1" else "/apps/export_zip?id=$enc"
+                val (zCode, zBody) = app.termuxBootstrap.avfTermRequest("GET", zQuery, null)
                 if (zCode == 200) {
                     val zj = runCatching { JSONObject(zBody) }.getOrNull()
                     val zB64 = zj?.optString("zip_b64", "").orEmpty()
@@ -4022,7 +4291,9 @@ class DebugBridgeServer(
         val name = query["name"]?.trim().orEmpty()
         val path = query["path"]?.trim().orEmpty()
         val bundle = query["bundle"] == "1" || query["bundle"] == "true"
-        val res = buildLocalCreationExport(kind, id, name, path, forceBundle = bundle)
+        val format = query["format"]?.trim().orEmpty()
+        val includeApk = query["include_apk"] == "1" || query["include_apk"] == "true"
+        val res = buildLocalCreationExport(kind, id, name, path, forceBundle = bundle, format = format, includeApk = includeApk)
         return res.fold(
             onSuccess = { p ->
                 val safeFn = p.filename.replace("\"", "_")
@@ -4321,10 +4592,15 @@ class DebugBridgeServer(
                 val impId = preImported.optString("id", sanitizeAppId(id))
                 val impDir = preImported.optString("dir", "~/apps/$impId")
                 val impPort = preImported.optInt("port", 0)
+                val impKind = preImported.optString("kind", "web")
                 append("Imported managed package `$impId` into `$impDir` (`methings.app.json`)")
                 if (impPort > 0) append(" with auto-allocated port `$impPort` (`/proxy/$impPort`)")
                 append(".\n")
-                append("Please inspect `$impDir/methings.app.json`, install any `requirements` (pip/apt/permissions), verify/adapt for this device, and start it with `app_pkg_control(id=\"$impId\", action=\"start\")`.")
+                if (impKind == "android") {
+                    append("Please inspect `$impDir/methings.app.json`, build and install the native Android app on this device (e.g. via `me apk build`), and update its registration via `app_pkg_save(id=\"$impId\", kind=\"android\", ...)`.")
+                } else {
+                    append("Please inspect `$impDir/methings.app.json`, install any `requirements` (pip/apt/permissions), verify/adapt for this device, and start it with `app_pkg_control(id=\"$impId\", action=\"start\")`.")
+                }
             } else {
                 append("Transferred `${payload.filename}` (${payload.summary})")
                 if (uploadedUrl.isNotEmpty()) append(" — attached at `$uploadedUrl` (call `attachment_get` or read the uploaded file).")

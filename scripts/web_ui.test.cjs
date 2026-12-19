@@ -2971,3 +2971,449 @@ test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consi
   assert.equal(sharedCalls[0].u, '/files/bundle.tar.gz');
   assert.equal(sharedCalls[0].fn, 'bundle.tar.gz');
 });
+
+test('multi-session concurrent sidebar indicators, switching while running, and automatic badge clear', async t => {
+  const now = Date.now();
+  const state = {
+    status: {
+      active_session_id: 's1',
+      running: true,
+      any_running: true,
+      status_text: 'Claude running...',
+      running_session_ids: ['s1', 's2'],
+      running_sessions: {
+        s1: { run_id: 'r1', cli_id: 'claude', status_text: 'Claude running...', started_at_ms: now - 5000 },
+        s2: { run_id: 'r2', cli_id: 'codex', status_text: 'Codex running...', started_at_ms: now - 3000 },
+      },
+      entries_rev: 's1:1:101:12:0',
+    },
+    permissions: {},
+    termux: {
+      selected_cli: 'claude',
+      authenticated_clis: ['claude', 'codex'],
+      selected_models: { claude: 'sonnet', codex: 'gpt-5.4' },
+      base_ubuntu_ready: true,
+      model_refresh: {},
+    },
+  };
+  const sessions = [
+    { id: 's1', title: 'Alpha Chat', cli: 'claude', model: 'sonnet', updated_at_ms: now, active: true, running: true },
+    { id: 's2', title: 'Beta Chat', cli: 'codex', model: 'gpt-5.4', updated_at_ms: now - 1000, active: false, running: true },
+    { id: 's3', title: 'Gamma Idle', cli: 'claude', model: 'sonnet', updated_at_ms: now - 2000, active: false, running: false },
+  ];
+  const entriesBySession = {
+    s1: [{ id: 101, role: 'USER', text: 'Work in Alpha' }],
+    s2: [{ id: 201, role: 'USER', text: 'Work in Beta' }],
+    s3: [{ id: 301, role: 'USER', text: 'Idle chat' }],
+  };
+  const switchCalls = [];
+  const newCalls = [];
+  const cancelCalls = [];
+  let pollFn = null;
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on('jsdomError', e => errors.push(e.message));
+
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/',
+    runScripts: 'dangerously',
+    virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'en');
+      w.setInterval = (fn, ms) => { if (ms === 750) pollFn = fn; return 1; };
+      w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts = {}) => {
+        const u = String(url || '');
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        if (u === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (u === '/sessions') {
+          const out = sessions.map(s => ({
+            ...s,
+            active: s.id === state.status.active_session_id,
+            running: state.status.running_session_ids.includes(s.id),
+          }));
+          return { ok: true, json: async () => ({ sessions: out }) };
+        }
+        if (u.startsWith('/entries?')) {
+          const sid = state.status.active_session_id;
+          return { ok: true, json: async () => ({ session_id: sid, entries: entriesBySession[sid] || [] }) };
+        }
+        if (u === '/sessions/switch') {
+          switchCalls.push(body.id);
+          state.status.active_session_id = body.id;
+          state.status.running = state.status.running_session_ids.includes(body.id);
+          state.status.status_text = state.status.running_sessions[body.id]?.status_text || 'Idle';
+          return { ok: true, json: async () => ({ ok: true, session_id: body.id }) };
+        }
+        if (u === '/sessions/new') {
+          const nid = 's4';
+          newCalls.push(nid);
+          sessions.unshift({ id: nid, title: 'New Chat', cli: 'claude', model: 'sonnet', updated_at_ms: Date.now(), active: true, running: false });
+          entriesBySession[nid] = [];
+          state.status.active_session_id = nid;
+          state.status.running = false;
+          state.status.status_text = 'Idle';
+          return { ok: true, json: async () => ({ ok: true, session_id: nid }) };
+        }
+        if (u === '/cancel') {
+          cancelCalls.push(body);
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  await tick();
+  await tick();
+  await tick();
+
+  // Both running sessions s1 and s2 show animated cyan .sess-run-dot indicators, while idle s3 does not
+  const row1 = doc.querySelector('[data-session-id="s1"]');
+  const row2 = doc.querySelector('[data-session-id="s2"]');
+  const row3 = doc.querySelector('[data-session-id="s3"]');
+  assert.ok(row1 && row1.classList.contains('running') && row1.querySelector('.sess-run-dot'), 's1 must show running badge');
+  assert.ok(row2 && row2.classList.contains('running') && row2.querySelector('.sess-run-dot'), 's2 must show running badge');
+  assert.ok(row3 && !row3.classList.contains('running') && !row3.querySelector('.sess-run-dot'), 'idle s3 must not show running badge');
+  assert.equal(doc.getElementById('thinkingBar').classList.contains('visible'), true);
+
+  // Clicking idle s3 while s1 and s2 are running must switch cleanly without any client-side block
+  row3.querySelector('[data-session]').click();
+  await tick();
+  await tick();
+  assert.deepEqual(switchCalls, ['s3']);
+  assert.equal(doc.getElementById('thinkingBar').classList.contains('visible'), false);
+  // s1 and s2 still show running badges in sidebar while viewing idle s3
+  assert.ok(doc.querySelector('[data-session-id="s1"] .sess-run-dot'));
+  assert.ok(doc.querySelector('[data-session-id="s2"] .sess-run-dot'));
+
+  // Clicking + New Chat while s1 & s2 are running must also succeed without any block
+  doc.getElementById('btnDrawerNew').click();
+  await tick();
+  await tick();
+  assert.deepEqual(newCalls, ['s4']);
+
+  // Background session s2 finishes -> poll updates sidebar badge automatically without manual drawer reopen
+  state.status.running_session_ids = ['s1'];
+  delete state.status.running_sessions.s2;
+  await pollFn();
+  await tick();
+  assert.ok(doc.querySelector('[data-session-id="s1"] .sess-run-dot'), 's1 still running');
+  assert.equal(doc.querySelector('[data-session-id="s2"] .sess-run-dot'), null, 's2 running badge must clear automatically');
+
+  // Switching back to running s1 shows thinkingBar & Stop targets session_id s1
+  doc.querySelector('[data-session-id="s1"] [data-session]').click();
+  await tick();
+  await tick();
+  assert.equal(doc.getElementById('thinkingBar').classList.contains('visible'), true);
+  doc.getElementById('btnStop').click();
+  await tick();
+  assert.equal(cancelCalls.length, 1);
+  assert.equal(cancelCalls[0].session_id, 's1');
+  assert.deepEqual(errors, []);
+});
+
+test('native Android app packages (kind="android") unify chat cards, Hub, source view, launch/needs_build, clean source + APK sharing, and .mtapp.zip import', async t => {
+  const calls = [];
+  const sharedCalls = [];
+  const savedCalls = [];
+  const state = {
+    status: {
+      active_session_id: 's1',
+      active_session_title: 'Android Apps',
+      running: false,
+      device_name: 'Pixel 11 Pro',
+      app_version: '2.0.0-alpha277',
+    },
+    permissions: { camera: true, accessibility: true, notifications: true, battery: true, location: true, overlay: true, post_notifications: true },
+    peers: {
+      local_device_id: 'd_local',
+      local_device_name: 'Pixel 11 Pro',
+      local_handle: 'pixel11pro',
+      peers: [{ id: 'p_9a', name: 'Pixel 9a', handle: 'pixel9a', scope: 'full', online: true }],
+    },
+    termux: {
+      backend: 'linux_terminal',
+      linux_ready: true,
+      linux_terminal_ready: true,
+      base_ubuntu_ready: true,
+      selected_cli: 'claude',
+      authenticated_clis: ['claude'],
+      selected_models: {},
+      model_refresh: {},
+    },
+  };
+  const apps = [
+    {
+      id: 'my_counter',
+      kind: 'android',
+      title: 'My Counter',
+      version: '1.2.0',
+      description: 'Native Kotlin counter app',
+      packaged: true,
+      dir: '/home/droid/apps/my_counter',
+      package_name: 'jp.espresso3389.mycounter',
+      has_apk: true,
+      apk_filename: 'app-debug.apk',
+      entry_source: 'app/src/main/java/jp/espresso3389/mycounter/MainActivity.kt',
+      installed: true,
+      android: {
+        package_name: 'jp.espresso3389.mycounter',
+        apk_path: 'dist/app-debug.apk',
+        entry_source: 'app/src/main/java/jp/espresso3389/mycounter/MainActivity.kt',
+        repo_url: '',
+      },
+    },
+    {
+      id: 'source_only_app',
+      kind: 'android',
+      title: 'Source Only App',
+      version: '0.1.0',
+      packaged: true,
+      dir: '/home/droid/apps/source_only_app',
+      package_name: 'jp.espresso3389.sourceonly',
+      has_apk: false,
+      apk_filename: '',
+      entry_source: '',
+      installed: false,
+      android: {
+        package_name: 'jp.espresso3389.sourceonly',
+        apk_path: '',
+        entry_source: '',
+        repo_url: '',
+      },
+    },
+  ];
+
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/',
+    runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {}, removeEventListener() {} });
+      w.MethingsBridge = {
+        shareUrl(u, fn, mime) { sharedCalls.push({ u, fn, mime }); },
+        saveUrl(u, fn, mime) { savedCalls.push({ u, fn, mime }); },
+      };
+      w.fetch = async (url, opts) => {
+        const u = String(url || '');
+        let body = null;
+        if (opts && typeof opts.body === 'string') {
+          try { body = JSON.parse(opts.body); } catch (_) { body = opts.body; }
+        }
+        calls.push({ url: u, method: opts?.method || 'GET', body });
+        if (u === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (u === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 's1', title: 'Android Apps', active: true }] }) };
+        if (u.startsWith('/entries?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              session_id: 's1',
+              entries: [
+                {
+                  id: 'e_and1',
+                  role: 'TOOL',
+                  text: JSON.stringify({
+                    ok: true,
+                    app_card: true,
+                    packaged: true,
+                    kind: 'android',
+                    id: 'my_counter',
+                    title: 'My Counter',
+                    version: '1.2.0',
+                    dir: '/home/droid/apps/my_counter',
+                    package_name: 'jp.espresso3389.mycounter',
+                    has_apk: true,
+                    entry_source: 'app/src/main/java/jp/espresso3389/mycounter/MainActivity.kt',
+                    installed: true,
+                  }),
+                },
+                {
+                  id: 'e_and2',
+                  role: 'TOOL',
+                  text: JSON.stringify({
+                    ok: true,
+                    app_card: true,
+                    packaged: true,
+                    kind: 'android',
+                    id: 'source_only_app',
+                    title: 'Source Only App',
+                    version: '0.1.0',
+                    dir: '/home/droid/apps/source_only_app',
+                    package_name: 'jp.espresso3389.sourceonly',
+                    has_apk: false,
+                    installed: false,
+                  }),
+                },
+              ],
+            }),
+          };
+        }
+        if (u === '/ui/apps') return { ok: true, json: async () => ({ ok: true, apps: structuredClone(apps) }) };
+        if (u === '/ui/apps/show') {
+          if (body?.id === 'my_counter') {
+            return { ok: true, json: async () => ({ ok: true, kind: 'android', launched_android: true, id: 'my_counter', package_name: 'jp.espresso3389.mycounter' }) };
+          }
+          if (body?.id === 'source_only_app') {
+            return { ok: true, json: async () => ({ ok: true, kind: 'android', needs_build: true, id: 'source_only_app', title: 'Source Only App', dir: '~/apps/source_only_app' }) };
+          }
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        if (u.startsWith('/ui/linux/fs/read?')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              path: '/home/droid/apps/my_counter/app/src/main/java/jp/espresso3389/mycounter/MainActivity.kt',
+              name: 'MainActivity.kt',
+              binary: false,
+              content: 'class MainActivity : Activity() {}',
+            }),
+          };
+        }
+        if (u.startsWith('/ui/linux/fs/list?')) {
+          const p = new URL('http://127.0.0.1' + u).searchParams.get('path') || '/home/droid';
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              path: p,
+              parent: '/home/droid/apps',
+              entries: [{ name: 'methings.app.json', path: `${p}/methings.app.json`, is_dir: false, size: 220 }],
+            }),
+          };
+        }
+        if (u === '/ui/apps/import') {
+          apps.push({
+            id: 'imported_calc',
+            kind: 'android',
+            title: 'Imported Calc',
+            version: '1.0.0',
+            packaged: true,
+            dir: '/home/droid/apps/imported_calc',
+            package_name: 'jp.espresso3389.importedcalc',
+            has_apk: false,
+            installed: false,
+          });
+          return { ok: true, json: async () => ({ ok: true, id: 'imported_calc', kind: 'android', dir: '/home/droid/apps/imported_calc' }) };
+        }
+        if (u === '/chat') return { ok: true, json: async () => ({ ok: true }) };
+        if (u === '/tool' && body?.name === 'script_lib_list') return { ok: true, json: async () => ({ ok: true, text: JSON.stringify({ count: 0, modules: [] }) }) };
+        if (u === '/ui/triggers') return { ok: true, json: async () => ({ ok: true, triggers: [] }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+  // 1. Chat .app-card for kind="android" renders apk SVG, Android + Installed/Not installed pills, and exact 2 buttons + overflow menu
+  const androidCards = doc.querySelectorAll('.app-card[data-app-kind="android"]');
+  assert.equal(androidCards.length, 2, 'both Android app cards must render in chat');
+  const card1 = androidCards[0];
+  assert.equal(card1.querySelectorAll('.app-card-actions .btn').length, 2, 'Android chat card must keep exactly 2 balanced buttons');
+  assert.match(card1.textContent, /Android/);
+  assert.match(card1.textContent, /Installed|導入済/);
+
+  // Clicking Source on card1 opens entry_source directly in Workspace code viewer
+  card1.querySelector('[data-view-app-src="my_counter"]').click();
+  await tick();
+  await tick();
+  assert.ok(
+    calls.some((c) => c.url.startsWith('/ui/linux/fs/read?path=') && decodeURIComponent(c.url).includes('MainActivity.kt')),
+    'Source button on Android app with entry_source must read that file into Workspace viewer',
+  );
+  assert.match(doc.getElementById('wsBodyPreview').textContent, /class MainActivity/);
+
+  // Clicking Open on installed Android app calls POST /ui/apps/show (launched_android)
+  card1.querySelector('[data-launch-app="my_counter"]').click();
+  await tick();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/apps/show' && c.body?.id === 'my_counter'));
+
+  // Clicking Open on source-only Android app triggers needs_build confirmation -> sends agent build prompt
+  const card2 = androidCards[1];
+  assert.match(card2.textContent, /Not installed|未導入/);
+  card2.querySelector('[data-launch-app="source_only_app"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.getElementById('sysDialogWrap')?.classList.contains('open'), 'needs_build must open confirmation dialog');
+  doc.getElementById('sysDlgOk').click();
+  await tick();
+  await tick();
+  const buildChat = calls.find((c) => c.url === '/chat' && c.method === 'POST' && String(c.body?.prompt || '').includes('source_only_app'));
+  assert.ok(buildChat, 'confirming needs_build must ask the agent to build & install ~/apps/source_only_app');
+
+  // Chat card ⋯ menu for has_apk=true exposes clean source share/save AND APK share/save + Open in Linux Files
+  card1.querySelector('[data-app-menu="my_counter"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="share"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="save"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="share_apk"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="save_apk"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="open_linux_files"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="manage_hub"]'));
+  doc.querySelector('.card-popover-menu [data-menu-action="share_apk"]').click();
+  await tick();
+  assert.equal(sharedCalls.length, 1);
+  assert.match(sharedCalls[0].u, /\/ui\/creations\/export\?kind=app&id=my_counter&format=apk/);
+  assert.equal(sharedCalls[0].fn, 'my_counter.apk');
+  assert.equal(sharedCalls[0].mime, 'application/vnd.android.package-archive');
+
+  // Chat card ⋯ menu for source-only (!has_apk) omits APK share/save
+  card2.querySelector('[data-app-menu="source_only_app"]').click();
+  await tick();
+  await tick();
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="share"]'));
+  assert.equal(doc.querySelector('.card-popover-menu [data-menu-action="share_apk"]'), null, 'source-only package must not show Share APK');
+  assert.equal(doc.querySelector('.card-popover-menu [data-menu-action="save_apk"]'), null, 'source-only package must not show Save APK');
+
+  // Navigate to Apps & Scripts Hub via manage_hub
+  doc.querySelector('.card-popover-menu [data-menu-action="manage_hub"]').click();
+  await tick();
+  await tick();
+  assert.equal(doc.getElementById('ctCntApps').textContent, '2');
+  const hubCard = doc.querySelector('[data-capp="my_counter"][data-capp-kind="android"]');
+  assert.ok(hubCard, 'Hub must render kind="android" card');
+  assert.equal(hubCard.querySelectorAll('.creation-card-actions .btn').length, 2, 'Hub Android card must have 2 balanced buttons');
+
+  // Hub ⋯ menu includes Open in Linux Files -> navigates Linux Files to ~/apps/my_counter
+  hubCard.querySelector('[data-capp-menu="my_counter"]').click();
+  await tick();
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="save_apk"]'));
+  assert.ok(doc.querySelector('.card-popover-menu [data-menu-action="delete"]'));
+  doc.querySelector('.card-popover-menu [data-menu-action="open_linux_files"]').click();
+  await tick();
+  await tick();
+  assert.ok(
+    calls.some((c) => c.url.startsWith('/ui/linux/fs/list?path=') && decodeURIComponent(c.url).includes('/home/droid/apps/my_counter')),
+    'Open in Linux Files must list the app package directory',
+  );
+
+  // Switch back to Apps & Scripts Hub and test .mtapp.zip Import button
+  doc.querySelector('[data-wst="js_scripts"]')?.click();
+  await tick();
+  const impBtn = doc.getElementById('btnImportAppPkg');
+  const impInput = doc.getElementById('wsAppImportInput');
+  assert.ok(impBtn && impInput, 'Apps & Scripts Hub header must include .mtapp.zip Import button and file input');
+  const fakeZip = new dom.window.File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'imported_calc.mtapp.zip', { type: 'application/zip' });
+  Object.defineProperty(impInput, 'files', { value: [fakeZip], configurable: true });
+  impInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await tick();
+  await tick();
+  await tick();
+  await tick();
+  const impCall = calls.find((c) => c.url === '/ui/apps/import' && c.method === 'POST');
+  assert.ok(impCall, 'selecting a .mtapp.zip file must POST to /ui/apps/import');
+  assert.equal(impCall.body?.zip_b64, 'UEsDBA==');
+  assert.equal(impCall.body?.filename, 'imported_calc.mtapp.zip');
+  assert.equal(doc.getElementById('ctCntApps').textContent, '3', 'Apps tab must refresh immediately after import');
+  assert.ok(doc.querySelector('[data-capp="imported_calc"]'), 'newly imported Android app must appear in Apps tab');
+});

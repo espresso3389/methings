@@ -154,6 +154,7 @@
       syncTopUpdateUi(st);
       if (typeof syncPeerPairingModals === 'function') syncPeerPairingModals(st);
       syncDrawerInfo(st);
+      if (typeof syncRunningSessionIndicators === 'function') syncRunningSessionIndicators(st);
       // Keep sidebar remote peer groups synced whenever paired peer list or presence changes
       const peersList = Array.isArray(st.peers?.peers) ? st.peers.peers : [];
       const peersSig = JSON.stringify(peersList.map((p) => [p.id, p.name, p.handle, p.online, p.via, p.scope, p.lan_available]));
@@ -184,6 +185,7 @@
       if (st.status.active_session_id && st.status.active_session_id !== lastDrawerSessionId) {
         const prevSid = lastDrawerSessionId;
         lastDrawerSessionId = st.status.active_session_id;
+        runStartedAt = 0;
         if (prevSid && isDrawerVisible()) {
           renderDrawerSessions($('sessionSearchInput')?.value || '');
         } else if (prevSid && !activeRemotePeer) {
@@ -243,8 +245,14 @@
         $('btnMentionAt').disabled = !composerOk;
 
         if (running) {
-          if (!runStartedAt) runStartedAt = Date.now();
-          const elapsed = Math.floor((Date.now() - runStartedAt) / 1000);
+          const activeSid = st.status.active_session_id || '';
+          const srvStarted = Number(st.status.running_sessions?.[activeSid]?.started_at_ms || 0);
+          if (srvStarted > 0 && srvStarted <= Date.now()) {
+            runStartedAt = srvStarted;
+          } else if (!runStartedAt) {
+            runStartedAt = Date.now();
+          }
+          const elapsed = Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000));
           $('thinkingBar').classList.add('visible');
           $('thinkingIcon').src = cliObj.icon;
           $('thinkingText').textContent = st.status.status_text || tr('cli_thinking', { cli: cliObj.short });
@@ -392,7 +400,7 @@
     const st = uiState?.status;
     const termux = uiState?.termux;
     const refreshing = termux?.model_refresh && Object.values(termux.model_refresh).some((v) => String(v || '').endsWith(':pending'));
-    const active = !!(st?.running || remotePeerState?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || termux?.github?.installing || termux?.github?.authenticating || refreshing);
+    const active = !!(st?.running || st?.any_running || remotePeerState?.running || st?.voice_chat_active || termux?.installing_cli || termux?.checking_cli || termux?.checking_updates || termux?.github?.installing || termux?.github?.authenticating || refreshing);
     return active ? 1500 : 4000;
   }
 

@@ -65,6 +65,12 @@ def _request(method, path, body=None, content_type="application/json", timeout=3
     tok = os.environ.get("METHINGS_TOKEN", "").strip()
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
+    run_id = os.environ.get("METHINGS_RUN_ID", "").strip()
+    if run_id:
+        headers["X-Methings-Run-Id"] = run_id
+    sess_id = os.environ.get("METHINGS_SESSION_ID", "").strip()
+    if sess_id:
+        headers["X-Methings-Session-Id"] = sess_id
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

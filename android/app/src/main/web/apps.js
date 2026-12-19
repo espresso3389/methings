@@ -174,6 +174,34 @@
     return buildHtmlAppSrcdoc(await resp.text(), rewriteLocalToProxy, peerBasePrefix, appInfo);
   }
 
+  async function handleAppShowResponse(r, fallback = {}) {
+    if (!r) return false;
+    if (r.active_app) {
+      await openHtmlAppOverlay(r.active_app, { force: true });
+      return true;
+    }
+    if (r.needs_build) {
+      const appId = r.id || fallback.id || '';
+      const title = r.title || fallback.title || appId;
+      const dir = r.dir || `~/apps/${appId}`;
+      const ok = typeof uiConfirm === 'function'
+        ? await uiConfirm(tr('android_app_needs_build_confirm', { title, dir }))
+        : true;
+      if (ok && typeof sendPrompt === 'function') {
+        await sendPrompt(tr('android_app_build_prompt', { id: appId, title, dir }));
+      }
+      return true;
+    }
+    if (r.launched_android || r.installing_android) {
+      return true;
+    }
+    if (r.ok === false && r.error && typeof uiAlert === 'function') {
+      await uiAlert(r.message || r.error);
+      return true;
+    }
+    return false;
+  }
+
   async function launchRemotePeerHtmlApp(peer, appId, appTitle = '') {
     if (!peer || !peer.id || !appId) return false;
     const base = `/peer/${encodeURIComponent(peer.id)}`;
@@ -186,6 +214,10 @@
         method: 'POST',
         body: JSON.stringify({ id: appId, fullscreen: true, host: claimHost }),
       });
+      if (r && (r.needs_build || r.launched_android || r.installing_android || (r.ok === false && r.kind === 'android'))) {
+        await handleAppShowResponse(r, { id: appId, title: appTitle || appId });
+        return true;
+      }
       shownApp = r?.active_app || null;
     } catch (_) {}
     const srcdoc = await fetchHtmlAppSrcdoc({
@@ -245,16 +277,14 @@
     return false;
   }
 
-  async function launchHtmlApp(appId, targetHost) {
+  async function launchHtmlApp(appId, targetHost, fallbackMeta = null) {
     if (!appId) return null;
     const host = targetHost || getAppHostId();
     const r = await api('/ui/apps/show', {
       method: 'POST',
       body: JSON.stringify({ id: appId, fullscreen: true, host }),
     });
-    if (r && r.active_app) {
-      await openHtmlAppOverlay(r.active_app, { force: true });
-    }
+    await handleAppShowResponse(r, fallbackMeta || { id: appId });
     return r;
   }
 
