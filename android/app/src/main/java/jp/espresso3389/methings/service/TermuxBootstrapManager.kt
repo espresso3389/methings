@@ -490,7 +490,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                         !j.optBoolean("fs_proxy_support", false) ||
                         !j.optBoolean("proxy_retry_support", false) ||
                         !j.optBoolean("app_pkg_support", false) ||
-                        !j.optBoolean("android_pkg_support", false))
+                        !j.optBoolean("android_pkg_support", false) ||
+                        !j.optBoolean("storage_health_support", false))
                 ) {
                     avfRunnerAutoUpgradeTriggered = true
                     Thread {
@@ -552,6 +553,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             j0.optBoolean("fs_proxy_support", false) &&
             j0.optBoolean("app_pkg_support", false) &&
             j0.optBoolean("android_pkg_support", false) &&
+            j0.optBoolean("storage_health_support", false) &&
             j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION
     }
 
@@ -720,7 +722,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             Thread.sleep(250L)
             val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
             val j = if (hc == 200) runCatching { JSONObject(hb) }.getOrNull() else null
-            if (j != null && j.optBoolean("pty_support", false) && j.optBoolean("app_pkg_support", false) && j.optBoolean("android_pkg_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+            if (j != null && j.optBoolean("pty_support", false) && j.optBoolean("app_pkg_support", false) && j.optBoolean("android_pkg_support", false) && j.optBoolean("storage_health_support", false) && j.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
                 return true
             }
         }
@@ -803,7 +805,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             for (i in 1..16) {
                 Thread.sleep(400L)
                 val (hc, hb) = rawAvfRequest("GET", "/health", null)
-                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true") && hb.contains("\"app_pkg_support\": true") && hb.contains("\"android_pkg_support\": true")) {
+                if (hc == 200 && hb.contains("\"pty_support\": true") && hb.contains("\"rfc2217_proxy_port\"") && hb.contains("\"me_cli_version\": $CURRENT_ME_CLI_VERSION") && hb.contains("\"fs_proxy_support\": true") && hb.contains("\"proxy_retry_support\": true") && hb.contains("\"app_pkg_support\": true") && hb.contains("\"android_pkg_support\": true") && hb.contains("\"storage_health_support\": true")) {
                     return true
                 }
             }
@@ -1601,7 +1603,17 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 "proxy_retry_support": True,
                 "app_pkg_support": True,
                 "android_pkg_support": True,
+                "storage_health_support": True,
             })
+        if parsed.path == "/health/storage":
+            qs = urllib.parse.parse_qs(parsed.query)
+            keep_raw = (qs.get("keep_sessions") or [""])[0]
+            keep_set = {x.strip() for x in keep_raw.split(",") if x.strip()}
+            try:
+                max_age_days = max(1, min(365, int((qs.get("max_age_days") or ["14"])[0])))
+            except Exception:
+                max_age_days = 14
+            return self._send_json(200, _collect_storage_health(keep_set, max_age_days))
         if parsed.path == "/apps/list":
             return self._send_json(200, {"ok": True, "root": _apps_root(), "port_range": [APP_PORT_MIN, APP_PORT_MAX], "apps": _list_app_packages()})
         if parsed.path == "/apps/ui":
@@ -2103,12 +2115,26 @@ class RunnerHandler(BaseHTTPRequestHandler):
                     })
                 finally:
                     conn.close()
+            if parsed.path == "/health/storage/clean":
+                req = self._read_json()
+                mode = str(req.get("mode") or "safe").strip().lower()
+                cats = req.get("categories") if isinstance(req.get("categories"), list) else []
+                keep_list = req.get("keep_sessions") if isinstance(req.get("keep_sessions"), list) else []
+                keep_set = {str(x).strip() for x in keep_list if str(x).strip()}
+                try:
+                    max_age_days = max(1, min(365, int(req.get("max_age_days", 14))))
+                except Exception:
+                    max_age_days = 14
+                run_fstrim = bool(req.get("run_fstrim", True))
+                return self._send_json(200, _clean_storage(mode, cats, keep_set, max_age_days, run_fstrim))
             if parsed.path != "/exec":
                 return self._send_json(404, {"error": "not_found"})
             req = self._read_json()
             script = req.get("script", "")
             log_name = req.get("log_name") or "methings_exec.log"
             safe_log = os.path.basename(log_name)
+            if safe_log.startswith("methings_chat_") and safe_log.endswith(".log"):
+                _prune_chat_logs(keep=20)
             log_path = os.path.join(os.path.expanduser("~"), ".methings", safe_log)
             env = os.environ.copy()
             home = os.path.expanduser("~")
@@ -2129,8 +2155,509 @@ class RunnerHandler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send_json(500, {"ok": False, "error": str(e)})
 
+# --- Storage & I/O Health Monitor ---
+IO_LOCK = threading.Lock()
+IO_HISTORY = {}  # pid -> list of (ts, write_bytes, comm, cmdline)
+IO_STATE = {
+    "available": False,
+    "last_sample_ms": 0,
+    "total_5m_bytes": 0,
+    "top_writers": [],
+    "burst_alert": False,
+    "burst_threshold_bytes": 200 * 1024 * 1024,
+}
+LOG_MAX_BYTES = 4 * 1024 * 1024
+LOG_TAIL_KEEP_BYTES = 256 * 1024
+
+def _truncate_log_keep_tail(path, max_bytes=LOG_MAX_BYTES, keep_bytes=LOG_TAIL_KEEP_BYTES):
+    try:
+        if not os.path.isfile(path):
+            return 0
+        sz = os.path.getsize(path)
+        if sz <= max_bytes:
+            return 0
+        with open(path, "r+b") as f:
+            f.seek(max(0, sz - keep_bytes))
+            tail = f.read(keep_bytes)
+            f.seek(0)
+            f.write(tail)
+            f.truncate()
+        return max(0, sz - len(tail))
+    except Exception:
+        return 0
+
+def _prune_chat_logs(keep=20):
+    freed = 0
+    try:
+        mdir = os.path.join(os.path.expanduser("~"), ".methings")
+        if not os.path.isdir(mdir):
+            return 0
+        logs = []
+        for fn in os.listdir(mdir):
+            if fn.startswith("methings_chat_") and fn.endswith(".log"):
+                fp = os.path.join(mdir, fn)
+                try:
+                    st = os.stat(fp)
+                    logs.append((st.st_mtime, st.st_size, fp))
+                except Exception:
+                    pass
+        logs.sort(reverse=True)
+        for _, sz, fp in logs[keep:]:
+            try:
+                os.remove(fp)
+                freed += sz
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return freed
+
+def _run_auto_log_hygiene():
+    home = os.path.expanduser("~")
+    _prune_chat_logs(keep=20)
+    _truncate_log_keep_tail(os.path.join(home, ".methings", "runner.log"))
+    _truncate_log_keep_tail("/tmp/methings_runner.log")
+    apps_root = _apps_root()
+    if os.path.isdir(apps_root):
+        try:
+            for d in os.listdir(apps_root):
+                lp = os.path.join(apps_root, d, ".app.log")
+                if os.path.isfile(lp):
+                    _truncate_log_keep_tail(lp)
+        except Exception:
+            pass
+
+def _sample_proc_io():
+    now = time.time()
+    my_uid = os.getuid()
+    seen = set()
+    readable = 0
+    try:
+        entries = os.listdir("/proc")
+    except Exception:
+        return
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        pdir = f"/proc/{pid}"
+        try:
+            st = os.stat(pdir)
+            if st.st_uid != my_uid:
+                continue
+            with open(f"{pdir}/io", "r", encoding="utf-8", errors="ignore") as f:
+                io_txt = f.read()
+            readable += 1
+            wb = 0
+            wchar = 0
+            for line in io_txt.splitlines():
+                if line.startswith("write_bytes:"):
+                    wb = int(line.split(":", 1)[1].strip())
+                elif line.startswith("wchar:"):
+                    wchar = int(line.split(":", 1)[1].strip())
+            metric = wb if wb > 0 else wchar
+            try:
+                comm = open(f"{pdir}/comm", "r", encoding="utf-8", errors="ignore").read().strip()
+            except Exception:
+                comm = f"pid-{pid}"
+            try:
+                cmd = open(f"{pdir}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()[:160]
+            except Exception:
+                cmd = comm
+            seen.add(pid)
+            with IO_LOCK:
+                hist = IO_HISTORY.setdefault(pid, [])
+                hist.append((now, metric, comm, cmd))
+                cutoff = now - 310.0
+                while len(hist) > 2 and hist[0][0] < cutoff:
+                    hist.pop(0)
+        except Exception:
+            continue
+    with IO_LOCK:
+        for dead in [p for p in list(IO_HISTORY.keys()) if p not in seen]:
+            del IO_HISTORY[dead]
+        writers = []
+        total_5m = 0
+        burst = False
+        thresh = IO_STATE["burst_threshold_bytes"]
+        for pid, hist in IO_HISTORY.items():
+            if not hist:
+                continue
+            first_ts, first_b, _, _ = hist[0]
+            last_ts, last_b, comm, cmd = hist[-1]
+            delta = max(0, last_b - first_b)
+            total_5m += delta
+            if delta >= thresh:
+                burst = True
+            app_id = ""
+            m_app = re.search(r"/apps/([A-Za-z0-9_.-]+)", cmd)
+            if m_app:
+                app_id = m_app.group(1)
+            if delta > 0 or last_b >= 4 * 1024 * 1024:
+                writers.append({
+                    "pid": pid,
+                    "name": comm,
+                    "cmd": cmd,
+                    "app_id": app_id,
+                    "write_5m_bytes": delta,
+                    "total_write_bytes": last_b,
+                })
+        writers.sort(key=lambda x: (x["write_5m_bytes"], x["total_write_bytes"]), reverse=True)
+        if total_5m >= thresh * 2:
+            burst = True
+        IO_STATE["available"] = readable > 0
+        IO_STATE["last_sample_ms"] = int(now * 1000)
+        IO_STATE["total_5m_bytes"] = total_5m
+        IO_STATE["top_writers"] = writers[:6]
+        IO_STATE["burst_alert"] = burst
+
+def _start_io_monitor():
+    def _loop():
+        ticks = 0
+        while True:
+            try:
+                _sample_proc_io()
+                if ticks % 20 == 0:
+                    _run_auto_log_hygiene()
+            except Exception:
+                pass
+            ticks += 1
+            time.sleep(30)
+    threading.Thread(target=_loop, daemon=True).start()
+
+def _dir_size_bounded(root, max_files=25000, older_than_sec=0, allowed_exts=None):
+    total = 0
+    count = 0
+    truncated = False
+    if not os.path.exists(root):
+        return 0, 0, False
+    now = time.time()
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if count >= max_files:
+                        truncated = True
+                        return total, count, truncated
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            if older_than_sec > 0 and (now - st.st_mtime) < older_than_sec:
+                                continue
+                            if allowed_exts is not None:
+                                low = entry.name.lower()
+                                if not any(low.endswith(ext) for ext in allowed_exts):
+                                    continue
+                            total += st.st_size
+                            count += 1
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return total, count, truncated
+
+def _cli_log_dirs(home):
+    return [
+        os.path.join(home, ".claude", "projects"),
+        os.path.join(home, ".claude", "debug"),
+        os.path.join(home, ".claude", "file-history"),
+        os.path.join(home, ".claude", "todos"),
+        os.path.join(home, ".codex", "sessions"),
+        os.path.join(home, ".codex", "log"),
+        os.path.join(home, ".gemini", "tmp"),
+    ]
+
+CLI_LOG_SAFE_EXTS = (".jsonl", ".log", ".txt", ".out", ".err", ".tmp", ".cache")
+
+def _collect_storage_health(keep_sessions, max_age_days=14):
+    home = os.path.expanduser("~")
+    fs_info = {"total_bytes": 0, "free_bytes": 0, "used_bytes": 0, "used_pct": 0.0}
+    try:
+        stv = os.statvfs(home)
+        total_b = stv.f_frsize * stv.f_blocks
+        free_b = stv.f_frsize * stv.f_bavail
+        used_b = max(0, total_b - free_b)
+        pct = round((used_b / total_b) * 100.0, 1) if total_b > 0 else 0.0
+        fs_info = {"total_bytes": total_b, "free_bytes": free_b, "used_bytes": used_b, "used_pct": pct}
+    except Exception:
+        pass
+
+    now = time.time()
+    # 1) Safe: runner & turn logs + stale /tmp/methings_*
+    runner_log_bytes = 0
+    runner_log_count = 0
+    mdir = os.path.join(home, ".methings")
+    if os.path.isdir(mdir):
+        chat_logs = []
+        for fn in os.listdir(mdir):
+            fp = os.path.join(mdir, fn)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                st = os.stat(fp)
+            except Exception:
+                continue
+            if fn.startswith("methings_chat_") and fn.endswith(".log"):
+                chat_logs.append((st.st_mtime, st.st_size))
+            elif fn.endswith(".log") and st.st_size > LOG_TAIL_KEEP_BYTES:
+                runner_log_bytes += (st.st_size - LOG_TAIL_KEEP_BYTES)
+                runner_log_count += 1
+        chat_logs.sort(reverse=True)
+        for _, sz in chat_logs[5:]:
+            runner_log_bytes += sz
+            runner_log_count += 1
+    try:
+        for fn in os.listdir("/tmp"):
+            if fn.startswith("methings_") or fn.startswith("fv_"):
+                fp = os.path.join("/tmp", fn)
+                try:
+                    st = os.stat(fp)
+                    if os.path.isfile(fp) and (now - st.st_mtime) > 3600:
+                        runner_log_bytes += st.st_size
+                        runner_log_count += 1
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    # 2) Safe: oversized ~/apps/*/.app.log
+    app_log_bytes = 0
+    app_log_count = 0
+    apps_root = _apps_root()
+    if os.path.isdir(apps_root):
+        try:
+            for d in os.listdir(apps_root):
+                lp = os.path.join(apps_root, d, ".app.log")
+                if os.path.isfile(lp):
+                    sz = os.path.getsize(lp)
+                    if sz > LOG_TAIL_KEEP_BYTES:
+                        app_log_bytes += (sz - LOG_TAIL_KEEP_BYTES)
+                        app_log_count += 1
+        except Exception:
+            pass
+
+    # 3) Safe: package caches (pip, uv, npm, gradle, apt)
+    pkg_cache_dirs = [
+        os.path.join(home, ".cache", "pip"),
+        os.path.join(home, ".cache", "uv"),
+        os.path.join(home, ".npm", "_cacache"),
+        os.path.join(home, ".gradle", "caches"),
+        "/var/cache/apt/archives",
+    ]
+    pkg_bytes = 0
+    pkg_count = 0
+    for d in pkg_cache_dirs:
+        if os.path.isdir(d) and os.access(d, os.W_OK):
+            b, c, _ = _dir_size_bounded(d, max_files=20000)
+            pkg_bytes += b
+            pkg_count += c
+
+    # 4) Deep: old CLI session/debug traces (> max_age_days)
+    age_sec = max_age_days * 86400
+    cli_bytes = 0
+    cli_count = 0
+    for d in _cli_log_dirs(home):
+        if os.path.isdir(d):
+            b, c, _ = _dir_size_bounded(d, max_files=20000, older_than_sec=age_sec, allowed_exts=CLI_LOG_SAFE_EXTS)
+            cli_bytes += b
+            cli_count += c
+
+    # 5) Deep: orphaned ~/sessions/<sid> directories (only when Android passes keep_sessions)
+    orphan_bytes = 0
+    orphan_count = 0
+    sess_root = os.path.join(home, "sessions")
+    if keep_sessions and os.path.isdir(sess_root):
+        try:
+            for name in os.listdir(sess_root):
+                full = os.path.join(sess_root, name)
+                if os.path.isdir(full) and name not in keep_sessions:
+                    b, _, _ = _dir_size_bounded(full, max_files=8000)
+                    orphan_bytes += b
+                    orphan_count += 1
+        except Exception:
+            pass
+
+    # Protected informational sizes
+    apps_sz, _, _ = _dir_size_bounded(apps_root, max_files=15000)
+    ws_sz, _, _ = _dir_size_bounded(os.path.join(home, "workspace"), max_files=15000)
+
+    categories = [
+        {"id": "linux_runner_logs", "tier": "safe", "bytes": runner_log_bytes, "count": runner_log_count},
+        {"id": "linux_app_logs", "tier": "safe", "bytes": app_log_bytes, "count": app_log_count},
+        {"id": "linux_pkg_caches", "tier": "safe", "bytes": pkg_bytes, "count": pkg_count},
+        {"id": "linux_cli_logs", "tier": "deep", "bytes": cli_bytes, "count": cli_count, "max_age_days": max_age_days},
+        {"id": "linux_orphan_sessions", "tier": "deep", "bytes": orphan_bytes, "count": orphan_count},
+    ]
+
+    with IO_LOCK:
+        io_copy = {
+            "available": IO_STATE["available"],
+            "last_sample_ms": IO_STATE["last_sample_ms"],
+            "total_5m_bytes": IO_STATE["total_5m_bytes"],
+            "top_writers": list(IO_STATE["top_writers"]),
+            "burst_alert": IO_STATE["burst_alert"],
+            "burst_threshold_bytes": IO_STATE["burst_threshold_bytes"],
+        }
+
+    return {
+        "ok": True,
+        "fs": fs_info,
+        "io_monitor": io_copy,
+        "categories": categories,
+        "protected": {
+            "apps_bytes": apps_sz,
+            "workspace_bytes": ws_sz,
+        },
+    }
+
+def _clean_dir_contents(root, older_than_sec=0, allowed_exts=None):
+    freed = 0
+    removed = 0
+    if not os.path.isdir(root):
+        return 0, 0
+    now = time.time()
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
+        for fn in filenames:
+            fp = os.path.join(dirpath, fn)
+            try:
+                if os.path.islink(fp):
+                    continue
+                st = os.stat(fp)
+                if older_than_sec > 0 and (now - st.st_mtime) < older_than_sec:
+                    continue
+                if allowed_exts is not None:
+                    low = fn.lower()
+                    if not any(low.endswith(ext) for ext in allowed_exts):
+                        continue
+                os.remove(fp)
+                freed += st.st_size
+                removed += 1
+            except Exception:
+                pass
+        if dirpath != root:
+            try:
+                if not os.listdir(dirpath):
+                    os.rmdir(dirpath)
+            except Exception:
+                pass
+    return freed, removed
+
+def _clean_storage(mode, categories, keep_sessions, max_age_days=14, run_fstrim=True):
+    home = os.path.expanduser("~")
+    if mode == "safe":
+        selected = {"linux_runner_logs", "linux_app_logs", "linux_pkg_caches"}
+    else:
+        allowed = {"linux_runner_logs", "linux_app_logs", "linux_pkg_caches", "linux_cli_logs", "linux_orphan_sessions"}
+        selected = {str(c).strip() for c in categories if str(c).strip() in allowed}
+
+    results = []
+    total_freed = 0
+    now = time.time()
+
+    if "linux_runner_logs" in selected:
+        freed = _prune_chat_logs(keep=5)
+        mdir = os.path.join(home, ".methings")
+        if os.path.isdir(mdir):
+            for fn in os.listdir(mdir):
+                if fn.endswith(".log") and not fn.startswith("methings_chat_"):
+                    freed += _truncate_log_keep_tail(os.path.join(mdir, fn), max_bytes=LOG_TAIL_KEEP_BYTES, keep_bytes=LOG_TAIL_KEEP_BYTES)
+        freed += _truncate_log_keep_tail("/tmp/methings_runner.log", max_bytes=LOG_TAIL_KEEP_BYTES, keep_bytes=LOG_TAIL_KEEP_BYTES)
+        try:
+            for fn in os.listdir("/tmp"):
+                if fn.startswith("methings_") or fn.startswith("fv_"):
+                    fp = os.path.join("/tmp", fn)
+                    try:
+                        st = os.stat(fp)
+                        if os.path.isfile(fp) and (now - st.st_mtime) > 3600:
+                            os.remove(fp)
+                            freed += st.st_size
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        total_freed += freed
+        results.append({"id": "linux_runner_logs", "freed_bytes": freed})
+
+    if "linux_app_logs" in selected:
+        freed = 0
+        apps_root = _apps_root()
+        if os.path.isdir(apps_root):
+            for d in os.listdir(apps_root):
+                lp = os.path.join(apps_root, d, ".app.log")
+                if os.path.isfile(lp):
+                    freed += _truncate_log_keep_tail(lp, max_bytes=LOG_TAIL_KEEP_BYTES, keep_bytes=LOG_TAIL_KEEP_BYTES)
+        total_freed += freed
+        results.append({"id": "linux_app_logs", "freed_bytes": freed})
+
+    if "linux_pkg_caches" in selected:
+        freed = 0
+        for d in [
+            os.path.join(home, ".cache", "pip"),
+            os.path.join(home, ".cache", "uv"),
+            os.path.join(home, ".npm", "_cacache"),
+            os.path.join(home, ".gradle", "caches"),
+        ]:
+            if os.path.isdir(d) and os.access(d, os.W_OK):
+                f_b, _ = _clean_dir_contents(d)
+                freed += f_b
+        apt_dir = "/var/cache/apt/archives"
+        if os.path.isdir(apt_dir) and os.access(apt_dir, os.W_OK):
+            f_b, _ = _clean_dir_contents(apt_dir, allowed_exts=(".deb",))
+            freed += f_b
+        total_freed += freed
+        results.append({"id": "linux_pkg_caches", "freed_bytes": freed})
+
+    if "linux_cli_logs" in selected:
+        freed = 0
+        age_sec = max(1, max_age_days) * 86400
+        for d in _cli_log_dirs(home):
+            if os.path.isdir(d):
+                f_b, _ = _clean_dir_contents(d, older_than_sec=age_sec, allowed_exts=CLI_LOG_SAFE_EXTS)
+                freed += f_b
+        total_freed += freed
+        results.append({"id": "linux_cli_logs", "freed_bytes": freed})
+
+    if "linux_orphan_sessions" in selected and keep_sessions:
+        freed = 0
+        sess_root = os.path.join(home, "sessions")
+        if os.path.isdir(sess_root):
+            for name in os.listdir(sess_root):
+                full = os.path.join(sess_root, name)
+                if os.path.isdir(full) and name not in keep_sessions:
+                    b, _, _ = _dir_size_bounded(full, max_files=8000)
+                    try:
+                        shutil.rmtree(full)
+                        freed += b
+                    except Exception:
+                        pass
+        total_freed += freed
+        results.append({"id": "linux_orphan_sessions", "freed_bytes": freed})
+
+    fstrim_ok = False
+    if run_fstrim and total_freed > 0:
+        try:
+            r = subprocess.run(["fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            fstrim_ok = (r.returncode == 0)
+        except Exception:
+            fstrim_ok = False
+
+    return {
+        "ok": True,
+        "mode": mode,
+        "freed_bytes": total_freed,
+        "results": results,
+        "fstrim_ok": fstrim_ok,
+    }
+
 if __name__ == "__main__":
     install_me_cli()
+    _start_io_monitor()
     if os.environ.get("METHINGS_DISABLE_PROXIES", "0") != "1":
         threading.Thread(target=start_local_proxy, daemon=True).start()
         threading.Thread(target=start_rfc2217_proxy, daemon=True).start()

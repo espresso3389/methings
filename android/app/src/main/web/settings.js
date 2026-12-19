@@ -243,6 +243,12 @@
   var remoteOtaCheckInfo = null;
   var remoteAdbTestOut = '';
   let remoteSettingsFetchInFlight = false;
+  var storageHealthInfo = null;
+  var storageHealthLoading = false;
+  var storageHealthAutoLoaded = false;
+  var storageCleanBusy = false;
+  var storageCleanNotice = '';
+  var storageCleanErr = '';
 
   async function loadRemoteDeviceSettings(force = false) {
     const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
@@ -608,7 +614,7 @@
     const up = uiPrefsState;
     const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
     const pmSig = { standby: !!pm.standby_enabled, lan: pm.lan_direct_enabled !== false, lanPort: pm.lan_port || 0, lanDisc: pm.lan_discovered_count || 0, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', h: pm.local_handle || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, sh: storageHealthInfo?.checked_at_ms || 0, shl: storageHealthLoading, shb: storageCleanBusy, shn: storageCleanNotice, she: storageCleanErr, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (
       ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail'].includes(document.activeElement.id) ||
@@ -627,6 +633,7 @@
       cards.github,
       cards.aicore,
       cards.permissions,
+      cards.storage,
       cards.ota,
     ].join('\n');
     bindSettingsContainer(wrap, st);
@@ -1577,6 +1584,116 @@
       `;
     })();
 
+    const fmtStorageBytes = (b) => {
+      const n = Number(b || 0);
+      if (n >= 1073741824) return `${(n / 1073741824).toFixed(1)} GB`;
+      if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+      if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+      return `${Math.max(0, Math.round(n))} B`;
+    };
+
+    const storageCardHtml = (() => {
+      const sh = storageHealthInfo;
+      const stKey = !sh ? 'loading' : (sh.status || 'healthy');
+      const pillCls = stKey === 'critical' ? 'danger' : (stKey === 'warning' ? 'warn' : (stKey === 'healthy' ? 'ok' : 'info'));
+      const pillTxt = stKey === 'critical'
+        ? tr('storage_status_critical')
+        : stKey === 'warning'
+        ? tr('storage_status_warning')
+        : stKey === 'healthy'
+        ? tr('storage_status_healthy')
+        : tr('storage_loading');
+
+      const renderDiskMeter = (label, fsObj, offlineMsg = '') => {
+        if (!fsObj || !fsObj.total_bytes) {
+          return offlineMsg ? `<div class="storage-meter"><div class="storage-meter-head"><span class="storage-meter-label">${esc(label)}</span><span class="storage-meter-meta">${esc(offlineMsg)}</span></div></div>` : '';
+        }
+        const pct = Math.max(0, Math.min(100, Number(fsObj.used_pct || 0)));
+        const barStyle = pct >= 95 ? 'background:var(--red)' : (pct >= 90 ? 'background:var(--amber)' : 'background:var(--cyan)');
+        return `
+          <div class="storage-meter">
+            <div class="storage-meter-head">
+              <span class="storage-meter-label">${esc(label)}</span>
+              <span class="storage-meter-meta">${esc(tr('storage_free_of', { free: fmtStorageBytes(fsObj.free_bytes), total: fmtStorageBytes(fsObj.total_bytes), pct: pct.toFixed(1) }))}</span>
+            </div>
+            <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${pct}%;${barStyle}"></div></div>
+          </div>
+        `;
+      };
+
+      const alerts = Array.isArray(sh?.alerts) ? sh.alerts : [];
+      const alertsHtml = alerts.map((a) => `
+        <div class="storage-alert ${a.level === 'critical' ? 'critical' : ''}">${esc(a.detail || a.code || '')}</div>
+      `).join('');
+
+      const io = sh?.io_monitor || {};
+      const writers = Array.isArray(io.top_writers) ? io.top_writers : [];
+      const ioHtml = sh ? `
+        <div class="storage-io-box">
+          <div class="storage-io-head">
+            <span>${esc(tr('storage_io_title'))}</span>
+            ${io.burst_alert
+              ? `<span class="pill danger" style="font-size:10px">${esc(tr('storage_io_burst'))}</span>`
+              : `<span style="font-family:var(--font-mono);font-size:11px">${esc(io.total_5m_bytes > 0 ? tr('storage_io_total', { amt: fmtStorageBytes(io.total_5m_bytes) }) : tr('storage_io_none'))}</span>`}
+          </div>
+          ${writers.slice(0, 4).map((w) => `
+            <div class="storage-io-row">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.app_id ? `${w.name} (${w.app_id})` : (w.name || `pid ${w.pid}`))}</span>
+              <span style="${w.write_5m_bytes >= 52428800 ? 'color:var(--amber);font-weight:700' : 'color:var(--ink-muted)'}">${esc(fmtStorageBytes(w.write_5m_bytes))} / 5m</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+
+      const cats = Array.isArray(sh?.categories) ? sh.categories : [];
+      const safeBytes = Number(sh?.reclaimable_safe_bytes || 0);
+      const deepBytes = Number(sh?.reclaimable_deep_bytes || 0);
+      const catsHtml = cats.map((c) => {
+        const lbl = tr(`storage_cat_${c.id}`);
+        const tierCls = c.tier === 'safe' ? 'safe' : 'deep';
+        return `
+          <label class="storage-cat-row">
+            <input type="checkbox" data-storage-cat="${esc(c.id)}" ${c.bytes <= 0 ? 'disabled' : ''}>
+            <span class="storage-cat-tier ${tierCls}">${esc(c.tier || 'safe')}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lbl)}</span>
+            <span class="storage-cat-size">${esc(fmtStorageBytes(c.bytes))}</span>
+          </label>
+        `;
+      }).join('');
+
+      return `
+        <div class="card" id="storageHealthCard">
+          <div class="card-header">
+            <div>
+              <div class="section-label">Storage &amp; Flash Guard</div>
+              <div class="card-title">${esc(tr('storage_card_title'))}</div>
+            </div>
+            <div class="card-head-right">
+              <span class="pill ${pillCls}">${esc(pillTxt)}</span>
+              <button type="button" class="refresh-circle-btn ${storageHealthLoading ? 'spinning' : ''}" id="btnStorageRefresh" title="${esc(tr('refresh'))}" aria-label="${esc(tr('refresh'))}" ${storageHealthLoading || storageCleanBusy ? 'disabled' : ''}>${refreshSvg}</button>
+            </div>
+          </div>
+          ${alertsHtml}
+          ${sh ? `
+            ${renderDiskMeter(tr('storage_android_disk'), sh.android)}
+            ${renderDiskMeter(tr('storage_linux_disk'), sh.linux?.available ? sh.linux : null, tr('storage_linux_offline'))}
+            ${ioHtml}
+            ${storageCleanNotice ? `<div class="muted" style="color:var(--green);font-size:12px;margin-bottom:8px">${esc(storageCleanNotice)}</div>` : ''}
+            ${storageCleanErr ? `<div class="ota-err-box" style="margin-bottom:8px">${esc(storageCleanErr)}</div>` : ''}
+            <div class="btn-row" style="margin-bottom:8px">
+              <button type="button" class="btn cyan grow" id="btnStorageSafeClean" ${storageCleanBusy || safeBytes <= 0 ? 'disabled' : ''}>${esc(storageCleanBusy ? tr('storage_cleaning') : tr('storage_safe_btn', { size: fmtStorageBytes(safeBytes) }))}</button>
+            </div>
+            <details style="margin-bottom:8px">
+              <summary class="muted" style="cursor:pointer;font-size:12px">${esc(tr('storage_deep_summary', { size: fmtStorageBytes(deepBytes) }))}</summary>
+              <div class="storage-cat-list">${catsHtml}</div>
+              <button type="button" class="btn outline full" id="btnStorageDeepClean" ${storageCleanBusy ? 'disabled' : ''}>${esc(storageCleanBusy ? tr('storage_cleaning') : tr('storage_deep_btn'))}</button>
+            </details>
+            <div class="muted" style="font-size:11px;line-height:1.45">${esc(tr('storage_protected_note'))}</div>
+          ` : `<p class="muted" style="font-size:12px;margin:0">${esc(tr('storage_loading'))}</p>`}
+        </div>
+      `;
+    })();
+
     return {
       appearance: langCardHtml,
       remote: remoteCardHtml,
@@ -1586,6 +1703,7 @@
       github: githubCardHtml,
       aicore: aiCoreCardHtml,
       permissions: permsCardHtml,
+      storage: storageCardHtml,
       ota: otaCardHtml,
     };
   }
@@ -1661,6 +1779,67 @@
       appUpdateAutoChecked = true;
       runAppUpdateCheck(false);
     }
+
+    // Bind Storage & I/O Health actions
+    const runStorageInspect = async () => {
+      if (storageHealthLoading) return;
+      storageHealthLoading = true;
+      storageCleanErr = '';
+      if (uiState) renderSettings(uiState, true);
+      try {
+        const res = await api('/ui/storage/health');
+        if (res && res.ok) storageHealthInfo = res;
+      } catch (e) {
+        storageCleanErr = e?.message || 'Storage inspect failed';
+      } finally {
+        storageHealthLoading = false;
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
+      }
+    };
+    if (!storageHealthAutoLoaded && q('storageHealthCard')) {
+      storageHealthAutoLoaded = true;
+      runStorageInspect();
+    }
+    if (q('btnStorageRefresh')) q('btnStorageRefresh').onclick = () => runStorageInspect();
+    const runStorageClean = async (mode, categories = []) => {
+      if (storageCleanBusy) return;
+      storageCleanBusy = true;
+      storageCleanNotice = '';
+      storageCleanErr = '';
+      if (uiState) renderSettings(uiState, true);
+      try {
+        const res = await checkedApi('/ui/storage/clean', { mode, categories, max_age_days: 14, run_fstrim: true });
+        if (res.health && res.health.ok) storageHealthInfo = res.health;
+        const freedBytes = Number(res.freed_bytes || 0);
+        const fmtSz = freedBytes >= 1073741824
+          ? `${(freedBytes / 1073741824).toFixed(1)} GB`
+          : freedBytes >= 1048576
+          ? `${(freedBytes / 1048576).toFixed(1)} MB`
+          : `${Math.round(freedBytes / 1024)} KB`;
+        storageCleanNotice = res.fstrim_ok ? tr('storage_cleaned_trim', { size: fmtSz }) : tr('storage_cleaned_msg', { size: fmtSz });
+      } catch (e) {
+        storageCleanErr = failureText(e);
+      } finally {
+        storageCleanBusy = false;
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
+      }
+    };
+    if (q('btnStorageSafeClean')) q('btnStorageSafeClean').onclick = () => runStorageClean('safe', []);
+    if (q('btnStorageDeepClean')) q('btnStorageDeepClean').onclick = () => {
+      const picked = [];
+      wrap.querySelectorAll('[data-storage-cat]').forEach((cb) => {
+        if (cb.checked) picked.push(cb.dataset.storageCat);
+      });
+      if (!picked.length) {
+        storageCleanErr = tr('storage_deep_none');
+        lastSettingsSig = '';
+        if (uiState) renderSettings(uiState, true);
+        return;
+      }
+      runStorageClean('selected', picked);
+    };
     if (q('btnAppUpdCheck')) q('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
     if (q('btnAppUpdReset')) q('btnAppUpdReset').onclick = async () => {
       q('btnAppUpdReset').disabled = true;

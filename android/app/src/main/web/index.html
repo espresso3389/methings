@@ -1188,6 +1188,101 @@
       text-transform: uppercase;
       flex-shrink: 0;
     }
+    .storage-meter {
+      margin-bottom: 10px;
+    }
+    .storage-meter-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+    .storage-meter-label { font-weight: 600; color: var(--ink); }
+    .storage-meter-meta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); }
+    .storage-alert {
+      padding: 8px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      line-height: 1.45;
+      margin-bottom: 8px;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      background: rgba(245, 158, 11, 0.1);
+      color: var(--ink);
+    }
+    .storage-alert.critical {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: rgba(239, 68, 68, 0.12);
+    }
+    .storage-io-box {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .storage-io-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .storage-io-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink);
+    }
+    .storage-cat-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin: 8px 0;
+    }
+    .storage-cat-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .storage-cat-row input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+      accent-color: var(--cyan);
+    }
+    .storage-cat-tier {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .storage-cat-tier.safe { color: var(--green); }
+    .storage-cat-tier.deep { color: var(--amber); }
+    .storage-cat-size {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      flex-shrink: 0;
+    }
     .card-popover-menu {
       position: fixed;
       z-index: 1050;

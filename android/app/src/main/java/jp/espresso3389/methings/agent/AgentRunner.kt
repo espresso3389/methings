@@ -90,6 +90,8 @@ internal class SessionRunState(
     val toolTimes: CliToolTimes = CliToolTimes(),
     @Volatile var job: Job? = null,
     @Volatile var isCliRun: Boolean = false,
+    var bgStreamPending: StringBuilder? = null,
+    var bgStreamLastFlushMs: Long = 0L,
 )
 
 class AgentRunner private constructor(
@@ -144,6 +146,9 @@ class AgentRunner private constructor(
 
     @Volatile
     var maxConcurrentSessions: Int = MAX_CONCURRENT_SESSIONS
+
+    @Volatile
+    internal var bgStreamFlushIntervalMs: Long = 1_500L
 
     private val _sessions = MutableStateFlow<List<ChatSessionSummary>>(emptyList())
     val sessions: StateFlow<List<ChatSessionSummary>> = _sessions.asStateFlow()
@@ -213,6 +218,7 @@ class AgentRunner private constructor(
     }
 
     private fun finishRun(run: SessionRunState) {
+        flushBackgroundStream(run, force = true)
         if (activeRuns[run.sessionId] === run) {
             activeRuns.remove(run.sessionId)
         }
@@ -407,6 +413,7 @@ class AgentRunner private constructor(
         if (_activeSessionId.value.isNotBlank()) {
             persistActiveSession()
         }
+        activeRuns[id]?.let { flushBackgroundStream(it, force = true) }
         val loaded = sessionStore.loadSession(id) ?: return false
         applySession(loaded)
         refreshSessionList()
@@ -479,6 +486,8 @@ class AgentRunner private constructor(
     fun exportSessionJson(id: String = _activeSessionId.value): String? {
         if (id == _activeSessionId.value) {
             persistActiveSession()
+        } else {
+            activeRuns[id]?.let { flushBackgroundStream(it, force = true) }
         }
         return sessionStore.exportSessionJson(id)
     }
@@ -1767,7 +1776,7 @@ class AgentRunner private constructor(
                                 run.toolTimes.start(stepId)
                             }
                             if (state == "DONE" && !skipGeneric) {
-                                run.streamEntryId = null
+                                closeStreamEntry(run)
                                 val summary = su.optString("summary", "")
                                     .ifEmpty { su.optString("output", "") }
                                     .take(280)
@@ -1847,7 +1856,7 @@ class AgentRunner private constructor(
                             "text" -> {
                                 val txt = block.optString("text", "").trim()
                                 if (txt.isNotEmpty()) {
-                                    run.streamEntryId = null
+                                    closeStreamEntry(run)
                                     appendEntryForSession(
                                         run.sessionId,
                                         ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = txt),
@@ -1862,7 +1871,7 @@ class AgentRunner private constructor(
                                 val tName = block.optString("name", "tool")
                                 val tInput = block.opt("input")?.toString().orEmpty().take(260)
                                 updateRunStatus(run, "$cliName: $tName")
-                                run.streamEntryId = null
+                                closeStreamEntry(run)
                                 val entry = ChatEntry(
                                     role = ChatRole.TOOL,
                                     title = "🔧 $tName",
@@ -1896,7 +1905,7 @@ class AgentRunner private constructor(
                         "agent_message" -> {
                             val txt = item.optString("text", "").trim()
                             if (txt.isNotEmpty()) {
-                                run.streamEntryId = null
+                                closeStreamEntry(run)
                                 appendEntryForSession(
                                     run.sessionId,
                                     ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = txt),
@@ -1915,7 +1924,7 @@ class AgentRunner private constructor(
                                 .ifEmpty { item.opt("result")?.toString().orEmpty() }
                                 .ifEmpty { item.opt("arguments")?.toString().orEmpty() }
                                 .take(280)
-                            run.streamEntryId = null
+                            closeStreamEntry(run)
                             appendEntryForSession(
                                 run.sessionId,
                                 ChatEntry(
@@ -1997,7 +2006,7 @@ class AgentRunner private constructor(
                 else -> activeRuns[_activeSessionId.value]
             }
             if (targetRun == null) return
-            targetRun.streamEntryId = null
+            closeStreamEntry(targetRun)
             updateRunStatus(targetRun, "MCP: $toolName")
             val preview = result.text.trim().take(360)
             var slamX: Double? = null
@@ -2271,6 +2280,62 @@ class AgentRunner private constructor(
         return resolvedSessionId
     }
 
+    private fun closeStreamEntry(run: SessionRunState) {
+        flushBackgroundStream(run, force = true)
+        run.streamEntryId = null
+    }
+
+    internal fun flushBackgroundStream(run: SessionRunState, force: Boolean = true) {
+        synchronized(this) {
+            val pending = run.bgStreamPending
+            if (pending == null || pending.isEmpty()) return
+            val now = System.currentTimeMillis()
+            if (!force && (now - run.bgStreamLastFlushMs) < bgStreamFlushIntervalMs) return
+            val chunk = pending.toString()
+            pending.setLength(0)
+            run.bgStreamPending = null
+            run.bgStreamLastFlushMs = now
+
+            val currentId = run.streamEntryId
+            if (run.sessionId == _activeSessionId.value) {
+                val list = _chatEntries.value
+                if (currentId != null) {
+                    val idx = list.indexOfLast { it.id == currentId }
+                    if (idx >= 0) {
+                        val updated = list.toMutableList()
+                        val old = updated[idx]
+                        updated[idx] = old.copy(text = old.text + chunk)
+                        _chatEntries.value = updated
+                        persistActiveSession()
+                        return
+                    }
+                }
+                val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = chunk)
+                run.streamEntryId = fresh.id
+                _chatEntries.value = list + fresh
+                persistActiveSession()
+                return
+            }
+
+            val existing = sessionStore.loadSession(run.sessionId) ?: return
+            val entries = existing.entries.toMutableList()
+            if (currentId != null) {
+                val idx = entries.indexOfLast { it.id == currentId }
+                if (idx >= 0) {
+                    val old = entries[idx]
+                    entries[idx] = old.copy(text = old.text + chunk)
+                    sessionStore.saveSession(existing.copy(entries = entries, updatedAtMs = now))
+                    return
+                }
+            }
+            val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = chunk)
+            run.streamEntryId = fresh.id
+            entries.add(fresh)
+            sessionStore.saveSession(existing.copy(entries = trimImagesInEntries(entries, maxImages = 8), updatedAtMs = now))
+            refreshSessionList()
+        }
+    }
+
     private fun appendStreamingAssistantDeltaForSession(run: SessionRunState, delta: String) {
         if (voiceStreamSessionId == run.sessionId) {
             voiceDelta(delta)
@@ -2295,24 +2360,13 @@ class AgentRunner private constructor(
             _chatEntries.value = list + fresh
             return
         }
-        val existing = sessionStore.loadSession(run.sessionId) ?: return
-        val entries = existing.entries.toMutableList()
-        if (currentId != null) {
-            val idx = entries.indexOfLast { it.id == currentId }
-            if (idx >= 0) {
-                val old = entries[idx]
-                entries[idx] = old.copy(text = old.text + delta)
-                run.emittedAssistant = true
-                sessionStore.saveSession(existing.copy(entries = entries, updatedAtMs = System.currentTimeMillis()))
-                return
-            }
-        }
-        val fresh = ChatEntry(role = ChatRole.ASSISTANT, sender = run.senderLabel, text = delta)
-        run.streamEntryId = fresh.id
+        // Buffer background session streaming deltas in memory and flush at most every
+        // bgStreamFlushIntervalMs (or immediately when creating the first entry / on completion)
+        // to avoid write amplification on smartphone UFS flash storage.
+        val buf = run.bgStreamPending ?: StringBuilder().also { run.bgStreamPending = it }
+        buf.append(delta)
         run.emittedAssistant = true
-        entries.add(fresh)
-        sessionStore.saveSession(existing.copy(entries = trimImagesInEntries(entries, maxImages = 8), updatedAtMs = System.currentTimeMillis()))
-        refreshSessionList()
+        flushBackgroundStream(run, force = (run.streamEntryId == null))
     }
 
     private fun appendEntryForSession(
@@ -2321,6 +2375,7 @@ class AgentRunner private constructor(
         persist: Boolean = true,
         run: SessionRunState? = null,
     ) {
+        (run ?: activeRuns[sessionId])?.let { flushBackgroundStream(it, force = true) }
         if (entry.role == ChatRole.ASSISTANT && voiceStream != null && voiceStreamSessionId == sessionId) {
             val partial = run?.claudePartial == true
             if (!partial) voiceDelta(entry.text)
@@ -2414,6 +2469,8 @@ class AgentRunner private constructor(
         if (id.isBlank()) return null
         if (id == _activeSessionId.value) {
             persistActiveSession()
+        } else {
+            activeRuns[id]?.let { flushBackgroundStream(it, force = true) }
         }
         return sessionStore.loadSession(id)
     }

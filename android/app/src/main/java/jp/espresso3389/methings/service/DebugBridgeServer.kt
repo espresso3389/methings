@@ -1959,6 +1959,32 @@ class DebugBridgeServer(
                     }
                 }
 
+                method == "GET" && path == "/ui/storage/health" -> {
+                    val maxAge = query["max_age_days"]?.toIntOrNull()?.coerceIn(1, 365) ?: 14
+                    200 to app.storageHealthManager.inspect(maxAgeDays = maxAge).toString()
+                }
+
+                method == "POST" && path == "/ui/storage/clean" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val mode = req.optString("mode", "safe").trim().lowercase()
+                    val cats = mutableListOf<String>()
+                    val arr = req.optJSONArray("categories")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val s = arr.optString(i, "").trim()
+                            if (s.isNotEmpty()) cats.add(s)
+                        }
+                    }
+                    val maxAge = req.optInt("max_age_days", 14).coerceIn(1, 365)
+                    val runFstrim = req.optBoolean("run_fstrim", true)
+                    200 to app.storageHealthManager.clean(
+                        mode = mode,
+                        categories = cats,
+                        maxAgeDays = maxAge,
+                        runFstrim = runFstrim,
+                    ).toString()
+                }
+
                 method == "POST" && path == "/ui/apps/show" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val safeId = sanitizeAppId(req.optString("id", ""))
@@ -3351,7 +3377,7 @@ class DebugBridgeServer(
                 }
 
                 "show_settings_card" -> {
-                    val validCards = setOf("appearance", "remote", "peers", "adb", "cli", "github", "aicore", "permissions", "ota")
+                    val validCards = setOf("appearance", "remote", "peers", "adb", "cli", "github", "aicore", "permissions", "ota", "storage")
                     val card = args.optString("card", "").trim().lowercase()
                     if (card !in validCards) {
                         return JSONObject().put("ok", false).put("error", "Unknown card '$card'. Valid: ${validCards.joinToString(",")}")
@@ -3454,6 +3480,31 @@ class DebugBridgeServer(
                         put("count", notes.size)
                         put("notifications", arr)
                     }
+                }
+
+                "storage_health" -> {
+                    val maxAge = args.optInt("max_age_days", 14).coerceIn(1, 365)
+                    app.storageHealthManager.inspect(maxAgeDays = maxAge)
+                }
+
+                "storage_clean" -> {
+                    val mode = args.optString("mode", "safe").trim().lowercase()
+                    val cats = mutableListOf<String>()
+                    val arr = args.optJSONArray("categories")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val s = arr.optString(i, "").trim()
+                            if (s.isNotEmpty()) cats.add(s)
+                        }
+                    }
+                    val maxAge = args.optInt("max_age_days", 14).coerceIn(1, 365)
+                    val runFstrim = args.optBoolean("run_fstrim", true)
+                    app.storageHealthManager.clean(
+                        mode = mode,
+                        categories = cats,
+                        maxAgeDays = maxAge,
+                        runFstrim = runFstrim,
+                    )
                 }
 
                 "ui_app_create" -> {

@@ -3625,3 +3625,121 @@ test('cross-device session handoff modal supports push/pull with artifacts and r
   assert.equal(handoffCalls[1].body.target_peer_id, '__local__');
   assert.equal(handoffCalls[1].body.session_id, 'f1');
 });
+
+test('Settings Storage & I/O Health card displays disk meters, write burst alert, and triggers safe & selective cleanup', async t => {
+  const calls = [];
+  let healthSnapshot = {
+    ok: true,
+    checked_at_ms: 1700000001000,
+    status: 'critical',
+    alerts: [
+      { code: 'io_write_burst', level: 'critical', detail: 'High Linux disk write rate detected (260 MB in last 5 min)' },
+    ],
+    android: { total_bytes: 128 * 1024 ** 3, free_bytes: 42 * 1024 ** 3, used_bytes: 86 * 1024 ** 3, used_pct: 67.2 },
+    linux: { available: true, total_bytes: 32 * 1024 ** 3, free_bytes: 8 * 1024 ** 3, used_bytes: 24 * 1024 ** 3, used_pct: 75.0 },
+    io_monitor: {
+      available: true,
+      total_5m_bytes: 260 * 1024 ** 2,
+      burst_alert: true,
+      top_writers: [
+        { pid: 412, name: 'python3', app_id: 'cam_dash', write_5m_bytes: 260 * 1024 ** 2, total_write_bytes: 512 * 1024 ** 2 },
+      ],
+    },
+    categories: [
+      { id: 'android_ota_apks', tier: 'safe', scope: 'android', bytes: 95 * 1024 ** 2, count: 1 },
+      { id: 'linux_pkg_caches', tier: 'safe', scope: 'linux', bytes: 180 * 1024 ** 2, count: 40 },
+      { id: 'linux_cli_logs', tier: 'deep', scope: 'linux', bytes: 320 * 1024 ** 2, count: 15 },
+    ],
+    reclaimable_safe_bytes: 275 * 1024 ** 2,
+    reclaimable_deep_bytes: 320 * 1024 ** 2,
+  };
+
+  const state = {
+    status: { active_session_id: 's1', active_session_title: 'Chat', running: false, device_name: 'Pixel 11 Pro', app_version: '2.0.0-alpha280' },
+    permissions: {},
+    peers: { local_device_name: 'Pixel 11 Pro', local_handle: 'pixel11pro', peers: [] },
+    termux: { selected_cli: 'claude', authenticated_clis: ['claude'], selected_models: {}, base_ubuntu_ready: true, linux_ready: true, stage: 'READY', model_refresh: {} },
+  };
+
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = () => 1;
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts) => {
+        let body = null;
+        if (opts && typeof opts.body === 'string') {
+          try { body = JSON.parse(opts.body); } catch (_) { body = opts.body; }
+        }
+        calls.push({ url, method: opts?.method || 'GET', body });
+        if (url === '/ui/state') return { ok: true, json: async () => structuredClone(state) };
+        if (url === '/sessions') return { ok: true, json: async () => ({ sessions: [{ id: 's1', title: 'Chat', active: true, updated_at_ms: Date.now() }] }) };
+        if (url.startsWith('/entries?')) return { ok: true, json: async () => ({ session_id: 's1', entries: [] }) };
+        if (url === '/ui/storage/health') return { ok: true, json: async () => structuredClone(healthSnapshot) };
+        if (url === '/ui/storage/clean' && opts?.method === 'POST') {
+          healthSnapshot = {
+            ...healthSnapshot,
+            checked_at_ms: healthSnapshot.checked_at_ms + 1000,
+            status: 'healthy',
+            alerts: [],
+            io_monitor: { ...healthSnapshot.io_monitor, burst_alert: false },
+            reclaimable_safe_bytes: body.mode === 'safe' ? 0 : healthSnapshot.reclaimable_safe_bytes,
+            reclaimable_deep_bytes: body.mode === 'selected' ? 0 : healthSnapshot.reclaimable_deep_bytes,
+          };
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              mode: body.mode,
+              freed_bytes: body.mode === 'safe' ? 275 * 1024 ** 2 : 320 * 1024 ** 2,
+              fstrim_ok: true,
+              health: structuredClone(healthSnapshot),
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  await tick();
+
+  const doc = dom.window.document;
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  await tick();
+  await tick();
+  await tick();
+
+  const card = doc.getElementById('storageHealthCard');
+  assert.ok(card, 'Settings must render Storage & I/O Health card');
+  assert.match(card.textContent, /High Linux disk write rate detected/);
+  assert.match(card.textContent, /python3 \(cam_dash\)/);
+  assert.match(card.textContent, /275\.0 MB/);
+
+  // 1) Click 1-tap Safe Clean
+  doc.getElementById('btnStorageSafeClean').click();
+  await tick();
+  await tick();
+  await tick();
+
+  const safeCall = calls.find((c) => c.url === '/ui/storage/clean' && c.body?.mode === 'safe');
+  assert.ok(safeCall, 'Safe Clean must POST /ui/storage/clean with mode=safe');
+  assert.match(doc.getElementById('storageHealthCard').textContent, /275\.0 MB|fstrim/);
+
+  // 2) Select deep CLI logs category and click Clean Selected
+  const deepCb = doc.querySelector('[data-storage-cat="linux_cli_logs"]');
+  assert.ok(deepCb, 'Deep cleanup category checkbox must be rendered');
+  deepCb.checked = true;
+  doc.getElementById('btnStorageDeepClean').click();
+  await tick();
+  await tick();
+  await tick();
+
+  const deepCall = calls.find((c) => c.url === '/ui/storage/clean' && c.body?.mode === 'selected');
+  assert.ok(deepCall, 'Selective cleanup must POST /ui/storage/clean with mode=selected');
+  assert.deepEqual(deepCall.body.categories, ['linux_cli_logs']);
+});

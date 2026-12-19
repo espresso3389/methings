@@ -13,6 +13,7 @@ import jp.espresso3389.methings.device.OgpPreviewFetcher
 import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
+import jp.espresso3389.methings.device.StorageHealthManager
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
@@ -54,6 +55,8 @@ class MethingsApp : Application() {
     lateinit var githubIssueWatcher: GitHubIssueWatcher
         private set
     lateinit var ogpPreviewFetcher: OgpPreviewFetcher
+        private set
+    lateinit var storageHealthManager: StorageHealthManager
         private set
 
     override fun onCreate() {
@@ -125,5 +128,62 @@ class MethingsApp : Application() {
             watcher.startPeriodicPolling()
         }
         ogpPreviewFetcher = OgpPreviewFetcher()
+        storageHealthManager = StorageHealthManager(
+            context = this,
+            activeSessionIdsProvider = {
+                sessionStore.listSummaries().map { it.id }.toSet() + setOf(agentRunner.activeSessionId.value).filter { it.isNotBlank() }
+            },
+            linuxHealthFetcher = { keepSessions, maxAgeDays ->
+                val qs = buildList {
+                    if (keepSessions.isNotEmpty()) {
+                        add("keep_sessions=${java.net.URLEncoder.encode(keepSessions.joinToString(","), "UTF-8")}")
+                    }
+                    add("max_age_days=$maxAgeDays")
+                }.joinToString("&")
+                val (code, body) = termuxBootstrap.avfTermRequest("GET", "/health/storage?$qs", null)
+                if (code in 200..299) runCatching { org.json.JSONObject(body) }.getOrNull() else null
+            },
+            linuxCleanExecutor = { mode, categories, keepSessions, maxAgeDays, runFstrim ->
+                val payload = org.json.JSONObject().apply {
+                    put("mode", mode)
+                    put("categories", org.json.JSONArray(categories))
+                    put("keep_sessions", org.json.JSONArray(keepSessions.toList()))
+                    put("max_age_days", maxAgeDays)
+                    put("run_fstrim", runFstrim)
+                }.toString()
+                val (code, body) = termuxBootstrap.avfTermRequest("POST", "/health/storage/clean", payload)
+                if (code in 200..299) runCatching { org.json.JSONObject(body) }.getOrNull() else null
+            },
+        ).also { shm ->
+            val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "methings-storage-health").apply { isDaemon = true }
+            }
+            var lastAlertNotifMs = 0L
+            exec.scheduleWithFixedDelay(
+                {
+                    runCatching {
+                        if (lastAlertNotifMs == 0L) {
+                            shm.runStartupHygiene()
+                        }
+                        val rep = shm.inspect()
+                        val st = rep.optString("status", "healthy")
+                        val now = System.currentTimeMillis()
+                        if (st == "critical" && (now - lastAlertNotifMs) >= 3_600_000L) {
+                            lastAlertNotifMs = now
+                            val firstDetail = rep.optJSONArray("alerts")?.optJSONObject(0)?.optString("detail", "")
+                                .orEmpty().ifBlank { "Storage or disk write activity needs attention." }
+                            toolRegistry.deviceControlController.notifyUser(
+                                title = "me.things Storage Health Alert",
+                                body = firstDetail,
+                                silent = true,
+                            )
+                        }
+                    }
+                },
+                10L,
+                900L,
+                java.util.concurrent.TimeUnit.SECONDS,
+            )
+        }
     }
 }

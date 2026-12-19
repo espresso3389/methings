@@ -114,6 +114,7 @@
       hasSettingsCards ? uiState.app_update : null,
       hasSettingsCards ? uiState.ui_prefs : null,
       hasSettingsCards ? appUpdateInfo : null,
+      hasSettingsCards ? (typeof storageHealthInfo !== 'undefined' ? storageHealthInfo?.checked_at_ms : null) : null,
       hasSettingsCards ? adbTestOutput : null,
       hasSettingsCards ? aiCoreTestOutput : null,
       actionBadgeErrors,

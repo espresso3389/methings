@@ -600,6 +600,23 @@ class ToolRegistry(
                 "number" to prop("integer", "Optional issue number filter."),
             ),
         ),
+        tool(
+            "storage_health",
+            "Inspect Android and Linux (AVF/Termux) free disk space, categorized caches/logs (safe vs selective deep cleanup), protected data sizes, and 5-minute Linux process disk write rates (/proc/<pid>/io) to detect runaway logging or flash wear.",
+            obj(
+                "max_age_days" to prop("integer", "Age threshold in days for deep cleanup categories such as old CLI logs and old shared files (default 14)."),
+            ),
+        ),
+        tool(
+            "storage_clean",
+            "Reclaim storage safely without deleting protected user data (active sessions, ~/apps source code, credentials, Brain memory, ~/workspace). Use mode='safe' for zero-risk caches and tail-truncating oversized logs, or mode='selected' with explicit allowlisted category IDs.",
+            obj(
+                "mode" to prop("string", "'safe' (default: safe caches + log rotation only) or 'selected' (clean specific allowlisted category IDs)."),
+                "categories" to prop("array", "When mode='selected', list of category IDs from storage_health (e.g. 'android_ota_apks', 'android_temp_caches', 'android_shared_files_old', 'linux_runner_logs', 'linux_app_logs', 'linux_pkg_caches', 'linux_cli_logs', 'linux_orphan_sessions')."),
+                "max_age_days" to prop("integer", "Age threshold in days for deep cleanup categories (default 14)."),
+                "run_fstrim" to prop("boolean", "Attempt best-effort fstrim after freeing Linux space (default true)."),
+            ),
+        ),
         // --- Interactive Fullscreen HTML Apps (Robot Face, Dashboards, Demos) ---
         tool(
             "ui_app_create",
@@ -1760,6 +1777,7 @@ class ToolRegistry(
                 "session_list", "session_read", "session_create", "session_rename", "session_delete",
                 "cli_status", "cli_manage", "app_update_check", "chat_send_file", "show_settings_card",
                 "github_issue_footer", "github_issue_track", "github_issue_untrack", "github_issue_list", "github_issue_check",
+                "storage_health", "storage_clean",
                 "ui_app_create", "ui_app_show", "ui_app_hide", "ui_app_list", "ui_app_delete",
                 "app_pkg_save", "app_pkg_list", "app_pkg_control" -> {
                     val handler = appActionHandler

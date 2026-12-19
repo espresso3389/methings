@@ -308,6 +308,7 @@ class PeerMeshController internal constructor(
             "notify_", "status", "device_info", "screen_capture", "slam_state",
             "slam_map", "ar_slam_state", "file_read", "file_list", "attachment_",
             "memory_list", "memory_get", "peer_list", "peer_status", "session_read",
+            "storage_health",
         )
 
         private val BLOCKED_PEER_PATHS = listOf(
@@ -453,6 +454,7 @@ class PeerMeshController internal constructor(
                             t.isNotEmpty() && SAFE_TOOL_PREFIXES.any { t.startsWith(it) }
                         }
                         path == "/ui/slam_map.json" && method.equals("GET", ignoreCase = true) -> true
+                        path == "/ui/storage/health" && method.equals("GET", ignoreCase = true) -> true
                         path == "/mcp" -> false
                         else -> isRemoteChatPath || path == "/tools"
                     }
