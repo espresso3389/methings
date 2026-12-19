@@ -728,6 +728,21 @@ class DebugBridgeServer(
                     HttpResp(200, "text/x-shellscript; charset=utf-8", script.toByteArray(StandardCharsets.UTF_8))
                 }
 
+                method == "GET" && path.startsWith("/termux/script/") -> {
+                    if (peerId.isNotEmpty()) {
+                        return jsonResp(403, JSONObject().put("error", "forbidden").toString())
+                    }
+                    val id = path.removePrefix("/termux/script/")
+                    val script = app.termuxBootstrap.getStagedTermuxScript(id)
+                        ?: return jsonResp(404, JSONObject().put("error", "script_not_found").toString())
+                    HttpResp(
+                        200,
+                        "text/x-shellscript; charset=utf-8",
+                        script.toByteArray(StandardCharsets.UTF_8),
+                        mapOf("Cache-Control" to "no-store"),
+                    )
+                }
+
                 method == "GET" && path == "/ui/remote_qr.svg" -> {
                     val targetUrl = when (query["target"]) {
                         "relay" -> app.remoteRelayController.getStatusJson(accessToken).optString("url", "")

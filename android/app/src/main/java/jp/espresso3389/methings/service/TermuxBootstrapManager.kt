@@ -30,6 +30,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -163,6 +164,8 @@ class TermuxBootstrapManager(private val context: Context) {
         const val CHAT_EVENT_URL = "http://127.0.0.1:33390/termux/chat_event"
         const val FAST_VISION_URL = "http://127.0.0.1:33390/termux/fast_vision_result"
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
+        const val TERMUX_SCRIPT_BASE_URL = "http://127.0.0.1:33390/termux/script"
+        internal const val TERMUX_INLINE_SCRIPT_MAX_BYTES = 16_384
         private const val CURRENT_ME_CLI_VERSION = 4
         private const val WORKSPACE_GUIDE_VERSION = "v2-robot-27"
         private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-27 -->
@@ -302,6 +305,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         .build()
 
     private val _status = MutableStateFlow(loadPersistedStatus())
+    private val stagedScripts = TermuxScriptStagingStore()
+
+    fun getStagedTermuxScript(id: String): String? = stagedScripts.get(id)
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
     @Volatile private var lastCliJobProgressMs: Long = 0L
     @Volatile private var avfProxyMigrationTriggered = false
@@ -4203,11 +4209,12 @@ EOF
             return runAvfBash(innerScript, label, logName)
         }
         val safeLog = logName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val wakeLine = if (useWakeLock) "termux-wake-lock 2>/dev/null || true\n" else ""
-        val script = """
-            exec > "${'$'}HOME/$safeLog" 2>&1
-            ${wakeLine}proot-distro login ubuntu -- bash -lc '${innerScript.replace("'", "'\"'\"'")}'
-        """.trimIndent()
+        val script = buildTermuxProotBashCommand(
+            innerScript = innerScript,
+            safeLog = safeLog,
+            useWakeLock = useWakeLock,
+            stageScript = { stagedScripts.stage(it) },
+        )
         return runTermuxBash(script, label, background = background)
     }
 
@@ -4274,11 +4281,15 @@ EOF
         if (!_status.value.termuxInstalled) {
             return Result.failure(IllegalStateException("Termux is not installed"))
         }
+        val effectiveCommand = buildTermuxRunCommandArgument(
+            bashCommand = bashCommand,
+            stageScript = { stagedScripts.stage(it) },
+        )
         return try {
             val intent = Intent(ACTION_RUN_COMMAND).apply {
                 setClassName(TERMUX_PACKAGE, TERMUX_SERVICE)
                 putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", bashCommand))
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", effectiveCommand))
                 putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
                 putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
                 putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
@@ -4316,4 +4327,113 @@ EOF
             Result.failure(e)
         }
     }
+}
+
+internal class TermuxScriptStagingStore(
+    private val ttlMs: Long = 180_000L,
+    private val maxEntries: Int = 64,
+    private val nowProvider: () -> Long = { System.currentTimeMillis() },
+) {
+    private data class Entry(val script: String, val expiresAtMs: Long)
+
+    private val entries = ConcurrentHashMap<String, Entry>()
+    private val random = SecureRandom()
+    private val idPattern = Regex("^[0-9a-f]{32}$")
+
+    fun stage(script: String): String {
+        val now = nowProvider()
+        prune(now)
+        val id = nextId()
+        entries[id] = Entry(script = script, expiresAtMs = now + ttlMs)
+        if (entries.size > maxEntries) {
+            val overflow = entries.size - maxEntries
+            entries.entries
+                .sortedBy { it.value.expiresAtMs }
+                .take(overflow)
+                .forEach { entries.remove(it.key) }
+        }
+        return id
+    }
+
+    fun get(id: String): String? {
+        if (!idPattern.matches(id)) return null
+        val now = nowProvider()
+        val entry = entries[id] ?: return null
+        if (entry.expiresAtMs <= now) {
+            entries.remove(id)
+            return null
+        }
+        return entry.script
+    }
+
+    private fun prune(now: Long) {
+        entries.entries.removeIf { it.value.expiresAtMs <= now }
+    }
+
+    private fun nextId(): String {
+        val bytes = ByteArray(16)
+        random.nextBytes(bytes)
+        val hex = CharArray(32)
+        val digits = "0123456789abcdef"
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xff
+            hex[i * 2] = digits[v ushr 4]
+            hex[i * 2 + 1] = digits[v and 0x0f]
+        }
+        return String(hex)
+    }
+}
+
+internal fun buildTermuxProotBashCommand(
+    innerScript: String,
+    safeLog: String,
+    useWakeLock: Boolean,
+    stageScript: (String) -> String,
+    maxInlineBytes: Int = TermuxBootstrapManager.TERMUX_INLINE_SCRIPT_MAX_BYTES,
+    scriptBaseUrl: String = TermuxBootstrapManager.TERMUX_SCRIPT_BASE_URL,
+): String {
+    val wakeLine = if (useWakeLock) "termux-wake-lock 2>/dev/null || true\n" else ""
+    val inlineScript = buildString {
+        append("exec > \"\$HOME/$safeLog\" 2>&1\n")
+        append(wakeLine)
+        append("proot-distro login ubuntu -- bash -lc '")
+        append(innerScript.replace("'", "'\"'\"'"))
+        append("'")
+    }
+    if (inlineScript.toByteArray(Charsets.UTF_8).size <= maxInlineBytes) {
+        return inlineScript
+    }
+    // Keep the RUN_COMMAND argument well below Linux MAX_ARG_STRLEN (128 KiB) to avoid execve E2BIG.
+    val scriptId = stageScript(innerScript)
+    val url = "$scriptBaseUrl/$scriptId"
+    val loader = "SCRIPT_FILE=\$(mktemp /tmp/methings_run_XXXXXX.sh) && " +
+        "trap \"rm -f \\\"\$SCRIPT_FILE\\\"\" EXIT && " +
+        "chmod 600 \"\$SCRIPT_FILE\" && " +
+        "curl -fsSL --retry 15 --retry-delay 1 --retry-all-errors --connect-timeout 3 \"$url\" -o \"\$SCRIPT_FILE\" && " +
+        "bash \"\$SCRIPT_FILE\""
+    return buildString {
+        append("exec > \"\$HOME/$safeLog\" 2>&1\n")
+        append(wakeLine)
+        append("proot-distro login ubuntu -- bash -lc '")
+        append(loader)
+        append("'")
+    }
+}
+
+internal fun buildTermuxRunCommandArgument(
+    bashCommand: String,
+    stageScript: (String) -> String,
+    maxInlineBytes: Int = TermuxBootstrapManager.TERMUX_INLINE_SCRIPT_MAX_BYTES,
+    scriptBaseUrl: String = TermuxBootstrapManager.TERMUX_SCRIPT_BASE_URL,
+): String {
+    if (bashCommand.toByteArray(Charsets.UTF_8).size <= maxInlineBytes) {
+        return bashCommand
+    }
+    val scriptId = stageScript(bashCommand)
+    val url = "$scriptBaseUrl/$scriptId"
+    return "SCRIPT_FILE=\$(mktemp \"\${TMPDIR:-/data/data/com.termux/files/usr/tmp}/methings_termux_XXXXXX.sh\") && " +
+        "trap \"rm -f \\\"\$SCRIPT_FILE\\\"\" EXIT && " +
+        "chmod 600 \"\$SCRIPT_FILE\" && " +
+        "curl -fsSL --retry 15 --retry-delay 1 --retry-all-errors --connect-timeout 3 \"$url\" -o \"\$SCRIPT_FILE\" && " +
+        "bash \"\$SCRIPT_FILE\""
 }

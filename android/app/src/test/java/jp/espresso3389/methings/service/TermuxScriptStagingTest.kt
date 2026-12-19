@@ -1,0 +1,100 @@
+package jp.espresso3389.methings.service
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TermuxScriptStagingTest {
+
+    @Test
+    fun stagingStoreStoresRetrievesAndExpiresScripts() {
+        var now = 1_000L
+        val store = TermuxScriptStagingStore(
+            ttlMs = 60_000L,
+            maxEntries = 2,
+            nowProvider = { now },
+        )
+
+        val id1 = store.stage("echo one")
+        assertTrue(Regex("^[0-9a-f]{32}$").matches(id1))
+        assertEquals("echo one", store.get(id1))
+        assertNull(store.get("../etc/passwd"))
+        assertNull(store.get("not-a-valid-hex-id"))
+
+        now += 10_000L
+        val id2 = store.stage("echo two")
+        now += 10_000L
+        val id3 = store.stage("echo three")
+
+        // Oldest entry (id1) is evicted when exceeding maxEntries=2
+        assertNull(store.get(id1))
+        assertEquals("echo two", store.get(id2))
+        assertEquals("echo three", store.get(id3))
+
+        // After TTL expires, remaining entries are purged on read
+        now += 60_000L
+        assertNull(store.get(id2))
+        assertNull(store.get(id3))
+    }
+
+    @Test
+    fun prootCommandKeepsSmallScriptsInline() {
+        var stagedCount = 0
+        val cmd = buildTermuxProotBashCommand(
+            innerScript = "echo 'hello world'",
+            safeLog = "methings_test.log",
+            useWakeLock = false,
+            stageScript = {
+                stagedCount++
+                "0123456789abcdef0123456789abcdef"
+            },
+        )
+
+        assertEquals(0, stagedCount)
+        assertTrue(cmd.contains("exec > \"\$HOME/methings_test.log\" 2>&1"))
+        assertFalse(cmd.contains("termux-wake-lock"))
+        assertTrue(cmd.contains("proot-distro login ubuntu -- bash -lc 'echo '\"'\"'hello world'\"'\"''"))
+    }
+
+    @Test
+    fun prootCommandStagesLargeScriptsWellBelowMaxArgStrlen() {
+        val store = TermuxScriptStagingStore()
+        val largeScript = "#!/usr/bin/env bash\n" + "echo 'payload'\n".repeat(12_000)
+        assertTrue(largeScript.toByteArray(Charsets.UTF_8).size > 131_072)
+
+        val cmd = buildTermuxProotBashCommand(
+            innerScript = largeScript,
+            safeLog = "methings_termux_runner.log",
+            useWakeLock = true,
+            stageScript = { store.stage(it) },
+        )
+
+        val cmdBytes = cmd.toByteArray(Charsets.UTF_8).size
+        assertTrue("Expected compact loader command, got $cmdBytes bytes", cmdBytes < 1024)
+        assertTrue(cmd.contains("termux-wake-lock 2>/dev/null || true"))
+        assertTrue(cmd.contains("http://127.0.0.1:33390/termux/script/"))
+
+        val match = Regex("http://127\\.0\\.0\\.1:33390/termux/script/([0-9a-f]{32})").find(cmd)
+        assertNotNull(match)
+        val id = match!!.groupValues[1]
+        assertEquals(largeScript, store.get(id))
+    }
+
+    @Test
+    fun runCommandArgumentStagesOversizedRawBashCommand() {
+        val store = TermuxScriptStagingStore()
+        val small = "echo ok"
+        assertEquals(small, buildTermuxRunCommandArgument(small, stageScript = { store.stage(it) }))
+
+        val oversized = "A".repeat(150_000)
+        val stagedCmd = buildTermuxRunCommandArgument(oversized, stageScript = { store.stage(it) })
+        assertTrue(stagedCmd.toByteArray(Charsets.UTF_8).size < 1024)
+
+        val match = Regex("http://127\\.0\\.0\\.1:33390/termux/script/([0-9a-f]{32})").find(stagedCmd)
+        assertNotNull(match)
+        assertEquals(oversized, store.get(match!!.groupValues[1]))
+    }
+}
