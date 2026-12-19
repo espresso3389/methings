@@ -1,5 +1,6 @@
 package jp.espresso3389.methings.service
 
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,10 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import jp.espresso3389.methings.device.AppFocusBrowserHelper
+import jp.espresso3389.methings.device.LocalAdbController
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.ConcurrentHashMap
@@ -305,6 +310,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
 
     fun getActiveAvfProxyPort(): Int = activeAvfProxyPort
     @Volatile var onAvfReconnected: (() -> Unit)? = null
+    @Volatile var localAdbController: LocalAdbController? = null
+    private val wakeCoordinator = OnDemandWakeCoordinator()
 
     private var lastOpenedUrl: String = ""
     private var lastOpenedAtMs: Long = 0L
@@ -528,14 +535,141 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     private fun activeRunnerBase(): String =
         if (_status.value.backend == LinuxBackend.TERMUX) TERMUX_RUNNER_BASE else AVF_RUNNER_BASE
 
-    fun ensureTermuxRunnerStarted(waitForReady: Boolean = false): Boolean {
+    private fun isTermuxRunnerHealthy(): Boolean {
+        val (hc0, hb0) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
+        val j0 = if (hc0 == 200) runCatching { JSONObject(hb0) }.getOrNull() else null
+        return j0 != null &&
+            j0.optBoolean("fs_proxy_support", false) &&
+            j0.optBoolean("app_pkg_support", false) &&
+            j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION
+    }
+
+    fun isLinuxBackendQuickHealthy(): Boolean {
+        val st = _status.value
+        return when (st.backend) {
+            LinuxBackend.LINUX_TERMINAL -> probeLinuxTerminal(isKeepAlive = false)
+            LinuxBackend.TERMUX -> isTermuxRunnerHealthy()
+        }
+    }
+
+    fun canAttemptOnDemandWake(): Boolean {
+        val st = _status.value
+        return when (st.backend) {
+            LinuxBackend.LINUX_TERMINAL -> isLinuxTerminalAvailable()
+            LinuxBackend.TERMUX -> st.termuxInstalled && st.runCommandGranted && st.externalAppsReady
+        }
+    }
+
+    /**
+     * On-demand wake for a sleeping/frozen Linux backend (Android Linux Terminal AVF or Termux).
+     * Never called by idle keepalive polls — only when a user request, event trigger, peer chat,
+     * tool call, or app launch actually needs Linux.
+     *
+     * Strategy:
+     * 1. Fast path: already healthy -> return immediately.
+     * 2. Termux silent wake via RUN_COMMAND (zero UI flash if Termux is not frozen).
+     * 3. Foreground launch via Wireless ADB (if available) or BAL-exempt Intent (offline / no Wi-Fi),
+     *    poll /health until ready, then immediately return to me.things.
+     */
+    fun ensureLinuxBackendAwake(reason: String = "on_demand"): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        if (!canAttemptOnDemandWake()) return false
+        val st = _status.value
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val wasInteractive = runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
+        val isLocked = runCatching { km?.isKeyguardLocked ?: false }.getOrDefault(false)
+
+        if (st.backend == LinuxBackend.LINUX_TERMINAL) {
+            val woke = wakeCoordinator.wakeIfNeeded(
+                maxWaitMs = 25_000L,
+                isHealthy = { probeLinuxTerminal(isKeepAlive = false) },
+                trySilentWake = null,
+                launchForeground = {
+                    _status.value = _status.value.copy(
+                        statusText = "Linux Terminal を起動して復帰待機中...",
+                        errorText = null,
+                    )
+                    runBlocking {
+                        AppFocusBrowserHelper.launchPackageToForeground(
+                            context = context,
+                            packageName = LINUX_TERMINAL_PACKAGE,
+                            localAdbController = localAdbController,
+                            wakeScreen = !wasInteractive,
+                        ).ok
+                    }
+                },
+                returnToMeThings = {
+                    runBlocking {
+                        AppFocusBrowserHelper.bringAppToForeground(
+                            context = context,
+                            localAdbController = localAdbController,
+                            reason = "Linux Terminal 復帰完了",
+                            notifyFallback = false,
+                        )
+                    }
+                },
+            )
+            if (woke) {
+                Thread {
+                    runCatching { syncRealCliStates(force = false) }
+                    runCatching { onAvfReconnected?.invoke() }
+                }.start()
+            } else if (isLocked) {
+                val msg = "端末がロックされているため Linux Terminal を自動起動できませんでした。ロック解除後に再試行してください。"
+                _status.value = _status.value.copy(errorText = msg, statusText = msg)
+            }
+            return woke
+        }
+
+        // Termux backend: try silent background RUN_COMMAND first; only switch foreground if frozen
+        val woke = wakeCoordinator.wakeIfNeeded(
+            maxWaitMs = 12_000L,
+            isHealthy = { isTermuxRunnerHealthy() },
+            trySilentWake = { ensureTermuxRunnerStarted(waitForReady = true, maxAttempts = 20) },
+            launchForeground = {
+                _status.value = _status.value.copy(
+                    statusText = "Termux を起動して復帰待機中...",
+                    errorText = null,
+                )
+                runBlocking {
+                    AppFocusBrowserHelper.launchPackageToForeground(
+                        context = context,
+                        packageName = TERMUX_PACKAGE,
+                        localAdbController = localAdbController,
+                        wakeScreen = !wasInteractive,
+                    ).ok
+                }
+            },
+            afterForegroundLaunch = {
+                runCatching { Thread.sleep(700L) }
+                termuxRunnerLaunchMs = 0L
+                ensureTermuxRunnerStarted(waitForReady = false)
+            },
+            returnToMeThings = {
+                runBlocking {
+                    AppFocusBrowserHelper.bringAppToForeground(
+                        context = context,
+                        localAdbController = localAdbController,
+                        reason = "Termux 復帰完了",
+                        notifyFallback = false,
+                    )
+                }
+            },
+        )
+        if (!woke && isLocked) {
+            val msg = "端末がロックされているため Termux を自動起動できませんでした。ロック解除後に再試行してください。"
+            _status.value = _status.value.copy(errorText = msg, statusText = msg)
+        }
+        return woke
+    }
+
+    fun ensureTermuxRunnerStarted(waitForReady: Boolean = false, maxAttempts: Int = 32): Boolean {
         val st = _status.value
         if (st.backend != LinuxBackend.TERMUX || !st.termuxInstalled || !st.runCommandGranted || !st.externalAppsReady) {
             return false
         }
-        val (hc0, hb0) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
-        val j0 = if (hc0 == 200) runCatching { JSONObject(hb0) }.getOrNull() else null
-        if (j0 != null && j0.optBoolean("fs_proxy_support", false) && j0.optBoolean("app_pkg_support", false) && j0.optInt("me_cli_version", 0) >= CURRENT_ME_CLI_VERSION) {
+        if (isTermuxRunnerHealthy()) {
             return true
         }
 
@@ -571,7 +705,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             runLinuxBash(inner, _status.value.statusText, logName = "methings_termux_runner.log", background = true, useWakeLock = true)
         }
         if (!waitForReady) return false
-        for (i in 1..32) {
+        for (i in 1..maxAttempts.coerceAtLeast(1)) {
             Thread.sleep(250L)
             val (hc, hb) = rawRunnerRequest(TERMUX_RUNNER_BASE, "GET", "/health", null)
             val j = if (hc == 200) runCatching { JSONObject(hb) }.getOrNull() else null
@@ -585,9 +719,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     fun avfTermRequest(method: String, pathAndQuery: String, jsonBody: String? = null): Pair<Int, String> {
         val base = activeRunnerBase()
         val (code, body) = rawRunnerRequest(base, method, pathAndQuery, jsonBody)
-        if (code == 503 && _status.value.backend == LinuxBackend.TERMUX) {
-            if (ensureTermuxRunnerStarted(waitForReady = true)) {
-                return rawRunnerRequest(TERMUX_RUNNER_BASE, method, pathAndQuery, jsonBody)
+        if (code == 503) {
+            if (ensureLinuxBackendAwake("runner_request")) {
+                return rawRunnerRequest(activeRunnerBase(), method, pathAndQuery, jsonBody)
             }
         }
         if (code == 404 && _status.value.backend == LinuxBackend.LINUX_TERMINAL && (pathAndQuery.startsWith("/pty/open") || pathAndQuery.startsWith("/apps/"))) {
@@ -3849,27 +3983,36 @@ EOF
             put("log_name", logName)
         }.toString()
         val execCall: () -> Result<Unit> = {
-            try {
+            fun tryPostOnce(): Result<Unit> {
                 val req = Request.Builder()
                     .url("$AVF_RUNNER_BASE/exec")
                     .apply { if (tok.isNotEmpty()) header("X-Methings-Token", tok) }
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
-                avfClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        val err = "Linux Terminal runner HTTP ${resp.code}"
-                        _status.value = _status.value.copy(errorText = err, statusText = err)
-                        Result.failure(IllegalStateException(err))
-                    } else {
-                        _status.value = _status.value.copy(linuxTerminalReady = true, statusText = label)
-                        Result.success(Unit)
+                return try {
+                    avfClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            val err = "Linux Terminal runner HTTP ${resp.code}"
+                            Result.failure(IllegalStateException(err))
+                        } else {
+                            _status.value = _status.value.copy(linuxTerminalReady = true, statusText = label)
+                            Result.success(Unit)
+                        }
                     }
+                } catch (e: Exception) {
+                    Result.failure(e)
                 }
-            } catch (e: Exception) {
-                val err = "Linux Terminal (AVF) に接続できません (port $AVF_RUNNER_PORT): ${e.message}"
-                _status.value = _status.value.copy(linuxTerminalReady = false, errorText = err, statusText = err)
-                Result.failure(e)
             }
+            var res = tryPostOnce()
+            if (res.isFailure && ensureLinuxBackendAwake("run_avf_bash")) {
+                res = tryPostOnce()
+            }
+            if (res.isFailure) {
+                val e = res.exceptionOrNull()
+                val err = "Linux Terminal (AVF) に接続できません (port $AVF_RUNNER_PORT): ${e?.message ?: "unreachable"}"
+                _status.value = _status.value.copy(linuxTerminalReady = false, errorText = err, statusText = err)
+            }
+            res
         }
         return if (Looper.myLooper() == Looper.getMainLooper()) {
             Thread { execCall() }.start()

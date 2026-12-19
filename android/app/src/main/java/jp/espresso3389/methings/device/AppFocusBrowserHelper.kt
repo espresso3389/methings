@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
@@ -196,6 +197,98 @@ object AppFocusBrowserHelper {
             opened = cleanUrl,
             mode = "external",
             inTask = false,
+        )
+    }
+
+    fun isActivityForeground(): Boolean = activityResumed && liveActivity() != null
+
+    fun hasBalExemption(context: Context): Boolean {
+        val hasOverlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        val hasA11y = AgentAccessibilityService.instance.value != null
+        return hasOverlay || hasA11y
+    }
+
+    /**
+     * Brings an external helper package (e.g. Android Linux Terminal or Termux) to the foreground
+     * so Android unfreezes it or boots its AVF VM, working BOTH with Wireless ADB and completely
+     * offline via BAL-exempt Activity launch (Overlay / Accessibility / foreground me.things).
+     */
+    suspend fun launchPackageToForeground(
+        context: Context,
+        packageName: String,
+        localAdbController: LocalAdbController? = null,
+        wakeScreen: Boolean = false,
+    ): BringToFrontResult {
+        val balExempt = isActivityForeground() || hasBalExemption(context)
+
+        // Route 1: Wireless ADB (UID 2000 — always BAL-exempt and can wake a sleeping screen)
+        if (localAdbController != null && localAdbController.isEnabled()) {
+            val adbReady = if (localAdbController.isConnected()) {
+                true
+            } else if (localAdbController.isPaired() && localAdbController.isWifiConnected()) {
+                runCatching { localAdbController.retryPairedConnection("on_demand_wake") }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (adbReady) {
+                if (wakeScreen) {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val interactive = runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
+                    if (!interactive) {
+                        runCatching { localAdbController.execShell("input keyevent KEYCODE_WAKEUP", timeoutMs = 4_000L) }
+                    }
+                }
+                val resolveOut = runCatching {
+                    localAdbController.execShell("cmd package resolve-activity --brief $packageName", timeoutMs = 5_000L).stdout
+                }.getOrDefault("")
+                val component = resolveOut.lineSequence()
+                    .map { it.trim() }
+                    .lastOrNull { it.startsWith("$packageName/") }
+                val launchCmd = if (!component.isNullOrBlank()) {
+                    "am start -n $component"
+                } else {
+                    "monkey -p $packageName -c android.intent.category.LAUNCHER 1"
+                }
+                val res = runCatching { localAdbController.execShell(launchCmd, timeoutMs = 8_000L) }.getOrNull()
+                if (res?.ok == true) {
+                    return BringToFrontResult(
+                        ok = true,
+                        method = "adb",
+                        balExempt = true,
+                    )
+                }
+            }
+        }
+
+        // Route 2: Direct Android Intent (works 100% offline with NO Wi-Fi and NO ADB when BAL-exempt)
+        if (balExempt) {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launchIntent != null) {
+                val done = CompletableDeferred<Boolean>()
+                Handler(Looper.getMainLooper()).post {
+                    val started = runCatching {
+                        context.startActivity(launchIntent)
+                        true
+                    }.getOrDefault(false)
+                    done.complete(started)
+                }
+                if (done.await()) {
+                    return BringToFrontResult(
+                        ok = true,
+                        method = "activity_intent",
+                        balExempt = true,
+                    )
+                }
+            }
+        }
+
+        return BringToFrontResult(
+            ok = false,
+            method = "bal_restricted",
+            balExempt = balExempt,
+            message = "Wireless ADB, Overlay, or Accessibility permission is required to wake $packageName automatically.",
         )
     }
 

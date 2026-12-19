@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -843,9 +844,9 @@ class AgentRunner(
         // Primary execution path: External CLI Harness (Antigravity / Claude Code / OpenAI Codex) via Termux + MCP
         val bootstrap = termuxBootstrap
         if (bootstrap != null) {
-            val st = bootstrap.status.value
-            val chosenCli = requestedCli(trimmed, st.selectedCli)
-            if (!st.linuxReady || chosenCli !in st.authenticatedClis) {
+            val initialSt = bootstrap.status.value
+            val chosenCli = requestedCli(trimmed, initialSt.selectedCli)
+            if (!bootstrap.canAttemptOnDemandWake() && (!initialSt.linuxReady || chosenCli !in initialSt.authenticatedClis)) {
                 appendEntry(
                     ChatEntry(
                         role = ChatRole.ERROR,
@@ -856,70 +857,97 @@ class AgentRunner(
                 persistActiveSession()
                 return
             }
-            if (chosenCli != st.selectedCli) {
-                bootstrap.selectActiveCli(chosenCli)
-            }
-            activeSessionCliId = chosenCli.id
-            activeSessionModel = st.selectedModels[chosenCli] ?: ""
-            val runId = UUID.randomUUID().toString().replace("-", "").take(12)
-            val senderTag = when (chosenCli) {
-                CliHarness.ANTIGRAVITY -> "Antigravity"
-                CliHarness.CLAUDE -> "Claude"
-                CliHarness.CODEX -> "Codex"
-            }
-            claudePartial = false
-            toolTimes.clear()
-            activeRunId = runId
-            activeRunCliId = chosenCli.id
-            activeRunStartedAtMs = System.currentTimeMillis()
-            activeStreamEntryId = null
-            activeRunEmittedAssistant = false
-            activeRunSenderLabel = senderTag
             _isRunning.value = true
-            _statusText.value = "${chosenCli.displayName} 実行中..."
-            persistActiveRunSnapshot()
-
-            val existingCliSession = cliSessionIds[chosenCli.id]
-            val meshCtx = toolRegistry.peerMeshController?.formatMeshPromptContext().orEmpty()
-            val includeMeshCtx = meshCtx.isNotEmpty() && (existingCliSession.isNullOrBlank() || llmText.contains("@"))
-            val taggedInput = if (includeMeshCtx) {
-                "$meshCtx\n[From: $normalizedSender]\n$llmText"
-            } else {
-                "[From: $normalizedSender]\n$llmText"
-            }
-            val promptForCli = if (existingCliSession.isNullOrBlank()) {
-                val devPrompt = settingsStore.settings.value.formatDeviceSystemPromptForInjection()
-                val mem = memoryStore.formatForSystemPrompt().trim()
-                listOf(devPrompt, mem, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
-            } else {
-                taggedInput
-            }
-            val res = bootstrap.runCliChatTurn(
-                cli = chosenCli,
-                streamSpeech = voiceInput,
-                runId = runId,
-                prompt = promptForCli,
-                cliSessionId = existingCliSession,
-                attachmentName = attachment?.name,
-                attachmentBase64 = attachment?.imageBase64Jpeg,
-                attachmentText = attachment?.textContent,
-            )
-            if (res.isFailure) {
-                activeRunId = null
-                activeRunCliId = null
-                activeRunStartedAtMs = 0L
-                activeStreamEntryId = null
-                sessionStore.clearActiveRun()
-                _isRunning.value = false
-                _statusText.value = "Idle"
-                appendEntry(
-                    ChatEntry(
-                        role = ChatRole.ERROR,
-                        title = "${chosenCli.displayName} 起動エラー",
-                        text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
+            _statusText.value = if (initialSt.linuxReady) "${chosenCli.displayName} 実行中..." else "Linux 環境を起動中..."
+            activeJob = scope.launch {
+                var st = bootstrap.status.value
+                if (bootstrap.canAttemptOnDemandWake() && (!st.linuxReady || !bootstrap.isLinuxBackendQuickHealthy())) {
+                    _statusText.value = "Linux 環境を起動中..."
+                    bootstrap.ensureLinuxBackendAwake("chat_turn")
+                    st = bootstrap.status.value
+                }
+                if (!st.linuxReady || chosenCli !in st.authenticatedClis) {
+                    _isRunning.value = false
+                    _statusText.value = "Idle"
+                    appendEntry(
+                        ChatEntry(
+                            role = ChatRole.ERROR,
+                            title = chosenCli.displayName,
+                            text = if (!st.linuxReady && !st.errorText.isNullOrBlank()) {
+                                st.errorText
+                            } else {
+                                "Agent unavailable. Sign in or choose another agent."
+                            },
+                        )
                     )
+                    persistActiveSession()
+                    return@launch
+                }
+                if (chosenCli != st.selectedCli) {
+                    bootstrap.selectActiveCli(chosenCli)
+                }
+                activeSessionCliId = chosenCli.id
+                activeSessionModel = st.selectedModels[chosenCli] ?: ""
+                val runId = UUID.randomUUID().toString().replace("-", "").take(12)
+                val senderTag = when (chosenCli) {
+                    CliHarness.ANTIGRAVITY -> "Antigravity"
+                    CliHarness.CLAUDE -> "Claude"
+                    CliHarness.CODEX -> "Codex"
+                }
+                claudePartial = false
+                toolTimes.clear()
+                activeRunId = runId
+                activeRunCliId = chosenCli.id
+                activeRunStartedAtMs = System.currentTimeMillis()
+                activeStreamEntryId = null
+                activeRunEmittedAssistant = false
+                activeRunSenderLabel = senderTag
+                _isRunning.value = true
+                _statusText.value = "${chosenCli.displayName} 実行中..."
+                persistActiveRunSnapshot()
+
+                val existingCliSession = cliSessionIds[chosenCli.id]
+                val meshCtx = toolRegistry.peerMeshController?.formatMeshPromptContext().orEmpty()
+                val includeMeshCtx = meshCtx.isNotEmpty() && (existingCliSession.isNullOrBlank() || llmText.contains("@"))
+                val taggedInput = if (includeMeshCtx) {
+                    "$meshCtx\n[From: $normalizedSender]\n$llmText"
+                } else {
+                    "[From: $normalizedSender]\n$llmText"
+                }
+                val promptForCli = if (existingCliSession.isNullOrBlank()) {
+                    val devPrompt = settingsStore.settings.value.formatDeviceSystemPromptForInjection()
+                    val mem = memoryStore.formatForSystemPrompt().trim()
+                    listOf(devPrompt, mem, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
+                } else {
+                    taggedInput
+                }
+                val res = bootstrap.runCliChatTurn(
+                    cli = chosenCli,
+                    streamSpeech = voiceInput,
+                    runId = runId,
+                    prompt = promptForCli,
+                    cliSessionId = existingCliSession,
+                    attachmentName = attachment?.name,
+                    attachmentBase64 = attachment?.imageBase64Jpeg,
+                    attachmentText = attachment?.textContent,
                 )
-                persistActiveSession()
+                if (res.isFailure) {
+                    activeRunId = null
+                    activeRunCliId = null
+                    activeRunStartedAtMs = 0L
+                    activeStreamEntryId = null
+                    sessionStore.clearActiveRun()
+                    _isRunning.value = false
+                    _statusText.value = "Idle"
+                    appendEntry(
+                        ChatEntry(
+                            role = ChatRole.ERROR,
+                            title = "${chosenCli.displayName} 起動エラー",
+                            text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
+                        )
+                    )
+                    persistActiveSession()
+                }
             }
             return
         }
@@ -1146,7 +1174,13 @@ class AgentRunner(
         ).filter { it.isNotBlank() }.joinToString("\n\n")
 
         val bootstrap = termuxBootstrap
-        val st = bootstrap?.status?.value
+        var st = bootstrap?.status?.value
+        if (bootstrap != null && st != null && bootstrap.canAttemptOnDemandWake() &&
+            (!st.linuxReady || !withContext(Dispatchers.IO) { bootstrap.isLinuxBackendQuickHealthy() })
+        ) {
+            withContext(Dispatchers.IO) { bootstrap.ensureLinuxBackendAwake("peer_chat_turn") }
+            st = bootstrap.status.value
+        }
         if (bootstrap != null && st != null && st.linuxReady && st.selectedCli in st.authenticatedClis) {
             val chosenCli = st.selectedCli
             val runId = "iso_" + UUID.randomUUID().toString().replace("-", "").take(12)

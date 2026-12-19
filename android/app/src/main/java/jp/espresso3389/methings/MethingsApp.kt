@@ -76,7 +76,9 @@ class MethingsApp : Application() {
             settingsStore,
             llmClient,
         )
-        termuxBootstrap = TermuxBootstrapManager(this)
+        termuxBootstrap = TermuxBootstrapManager(this).also {
+            it.localAdbController = toolRegistry.localAdbController
+        }
         remoteRelayController = RemoteRelayController(this)
         peerMeshController = PeerMeshController(
             context = this,
