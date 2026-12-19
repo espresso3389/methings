@@ -6,7 +6,7 @@
 
 - **`methinks` -> `me.things`**: An AI agent that does not stop at *thinking* or generating text, but reaches directly into the user's real-world ***things*** — cameras, sensors, USB-C peripherals, microcontrollers, robots, local Linux tools, and personal apps.
 - **Dot notation (`me.` namespace)**: Everything sits under **`me`** — the user's own personal devices, data, keys, and consent — rather than a centralized cloud service.
-- **`me.me` as its natural sibling**: While `me.things` connects *me* to my physical *things*, **`me.me`** connects *me* to another *me* — linking multiple personal phones into one private, zero-knowledge peer mesh where devices collaborate and hand off work seamlessly.
+- **`me.me` as *meme* (propagating ideas across *me* to *me*)**: Coined from ***meme*** — a cultural gene that replicates, propagates, and adapts from one host to another — layered with *me to me*. Rather than treating devices as isolated silos, `me.me` lets skills, apps, files, memories, and session context propagate organically across the user's own devices over a private, zero-knowledge peer mesh, adapting cleanly to each device's hardware and environment.
 
 ## Design Compass (When Trade-Offs Arise)
 

@@ -9,7 +9,7 @@ Build an Android 14+ app that provides an agentic device environment with:
 - Extensible agent framework
 
 ## Name & Philosophy
-- `me.things` is coined from *methinks* (*thinks* -> *things*): an agent that goes beyond thinking to act directly on the user's real-world *things* under personal sovereignty (`me.`). `me.me` is its counterpart connecting multiple personal devices (*me* to *me*).
+- `me.things` is coined from *methinks* (*thinks* -> *things*): an agent that goes beyond thinking to act directly on the user's real-world *things* under personal sovereignty (`me.`). `me.me` comes from *meme* (ideas, apps, memory, and context propagating and adapting like genes across *me* to *me* devices).
 - See `docs/PHILOSOPHY.md` for the full design compass when weighing UX or architectural trade-offs.
 
 ## Current v2 implementation
