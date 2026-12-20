@@ -5094,7 +5094,7 @@ class DebugBridgeServer(
             if (toLocal) {
                 val rejection = app.agentRunner.sendUserMessage(prompt = handoffPrompt, sender = sourceLabel)
                 if (rejection != null) {
-                    chatError = rejection.message
+                    chatError = rejection
                     false
                 } else {
                     true
