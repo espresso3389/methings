@@ -55,9 +55,14 @@ class AgentForegroundService : Service() {
                     delay(15_000L)
                     while (isActive) {
                         runCatching {
-                            val url = app.settingsStore.settings.value.updateServerUrl
+                            val settings = app.settingsStore.settings.value
+                            val url = settings.updateServerUrl
                             if (url.isNotBlank()) {
-                                app.appUpdater.checkForUpdateIfDue(url)
+                                val checkRes = app.appUpdater.checkForUpdateIfDue(url)?.getOrNull()
+                                    ?: app.appUpdater.getLatestCheckResult()
+                                if (settings.autoUpdateEnabled && checkRes != null && checkRes.hasUpdate) {
+                                    debugBridge?.maybeRunAutoOtaUpdate(checkRes)
+                                }
                             }
                         }
                         runCatching {

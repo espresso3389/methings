@@ -80,6 +80,7 @@ data class AgentSettings(
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val deviceSystemPrompt: String = "",
     val updateServerUrl: String = DEFAULT_UPDATE_SERVER_URL,
+    val autoUpdateEnabled: Boolean = true,
     val autonomousMode: Boolean = true,
 ) {
     fun formatDeviceSystemPromptForInjection(): String {
@@ -142,6 +143,7 @@ class SettingsStore(context: Context) {
             deviceSystemPrompt = prefs.getString("device_system_prompt", "") ?: "",
             updateServerUrl = prefs.getString("update_server_url", AgentSettings.DEFAULT_UPDATE_SERVER_URL)
                 ?.takeIf { it.isNotBlank() } ?: AgentSettings.DEFAULT_UPDATE_SERVER_URL,
+            autoUpdateEnabled = prefs.getBoolean("auto_update_enabled", true),
             autonomousMode = prefs.getBoolean("autonomous_mode", true),
         )
     }
@@ -156,6 +158,7 @@ class SettingsStore(context: Context) {
             .putString("system_prompt", newSettings.systemPrompt)
             .putString("device_system_prompt", newSettings.deviceSystemPrompt)
             .putString("update_server_url", newSettings.updateServerUrl.trim())
+            .putBoolean("auto_update_enabled", newSettings.autoUpdateEnabled)
             .putBoolean("autonomous_mode", newSettings.autonomousMode)
             .apply()
         _settings.value = newSettings

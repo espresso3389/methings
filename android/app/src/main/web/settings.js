@@ -386,6 +386,13 @@
           <div class="progress-bar"><div class="progress-fill" style="width:${Number(ota.percent || 0)}%"></div></div>
         ` : ''}
         ${otaErr ? `<div class="ota-err-box">${esc(otaErr)}</div>` : ''}
+        <div class="peer-self-row" style="margin-top:8px">
+          <div style="min-width:0">
+            <div style="font-size:12px;font-weight:600">${esc(tr('ota_auto_label'))}</div>
+            <div class="muted" style="font-size:11px;margin-top:1px">${esc(ota.auto_update_enabled !== false ? (adb.ready ? tr('ota_auto_on_sub') : tr('ota_auto_need_adb_sub')) : tr('ota_auto_off_sub'))}</div>
+          </div>
+          <button type="button" class="mt-switch ${ota.auto_update_enabled !== false ? 'on' : ''}" id="btnRemoteOtaAutoToggle" role="switch" aria-checked="${ota.auto_update_enabled !== false ? 'true' : 'false'}" aria-label="${esc(tr('ota_auto_label'))}"></button>
+        </div>
       </div>
 
       <!-- Card 2: External CLI Harness & Linux Backend -->
@@ -523,6 +530,12 @@
     $('btnRemoteOtaReset')?.addEventListener('click', async (ev) => {
       ev.currentTarget.disabled = true;
       await api(`${base}/ui/app_update/reset`, { method: 'POST', body: '{}' }).catch(() => {});
+      loadRemoteDeviceSettings(true);
+    });
+    $('btnRemoteOtaAutoToggle')?.addEventListener('click', async (ev) => {
+      const curOn = ota.auto_update_enabled !== false;
+      ev.currentTarget.disabled = true;
+      await api(`${base}/ui/app_update/auto`, { method: 'POST', body: JSON.stringify({ enabled: !curOn }) }).catch(() => {});
       loadRemoteDeviceSettings(true);
     });
     $('btnRemoteTermuxSync')?.addEventListener('click', async (ev) => {
@@ -1410,6 +1423,10 @@
         else if (phase === 'restarting') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_restart'); }
 
         const showActionRow = otaBusy || hasUpd || isUiInstaller || isWaitingBlockers;
+        const autoUpdOn = ota.auto_update_enabled !== false;
+        const autoUpdSub = autoUpdOn
+          ? (adb.ready ? tr('ota_auto_on_sub') : tr('ota_auto_need_adb_sub'))
+          : tr('ota_auto_off_sub');
         return `
           <div class="card">
             <div class="card-header">
@@ -1469,6 +1486,13 @@
               </div>
             ` : ''}
             ${otaBusy ? '' : `
+              <div class="peer-self-row" style="margin:6px 0 8px 0">
+                <div style="min-width:0">
+                  <div style="font-size:12px;font-weight:600">${esc(tr('ota_auto_label'))}</div>
+                  <div class="muted" style="font-size:11px;margin-top:1px">${esc(autoUpdSub)}</div>
+                </div>
+                <button type="button" class="mt-switch ${autoUpdOn ? 'on' : ''}" id="btnAppAutoUpdateToggle" role="switch" aria-checked="${autoUpdOn ? 'true' : 'false'}" aria-label="${esc(tr('ota_auto_label'))}"></button>
+              </div>
               <div class="btn-row" style="flex-wrap:wrap">
                 <button class="icon-btn" id="btnWebsite" title="${esc(tr('website_btn'))}" aria-label="${esc(tr('website_btn'))}">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>
@@ -1842,6 +1866,12 @@
       runStorageClean('selected', picked);
     };
     if (q('btnAppUpdCheck')) q('btnAppUpdCheck').onclick = () => runAppUpdateCheck(true);
+    if (q('btnAppAutoUpdateToggle')) q('btnAppAutoUpdateToggle').onclick = async () => {
+      const curOn = (st.app_update?.auto_update_enabled !== false);
+      q('btnAppAutoUpdateToggle').disabled = true;
+      await api('/ui/app_update/auto', { method: 'POST', body: JSON.stringify({ enabled: !curOn }) }).catch(() => {});
+      refreshViews();
+    };
     if (q('btnAppUpdReset')) q('btnAppUpdReset').onclick = async () => {
       q('btnAppUpdReset').disabled = true;
       await api('/ui/app_update/reset', { method: 'POST' }).catch(() => {});

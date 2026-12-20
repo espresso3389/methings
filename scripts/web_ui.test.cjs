@@ -732,6 +732,53 @@ test('OTA waiting_blockers UI displays active hardware blockers and triggers for
   assert.ok(calls.some((c) => c.url === '/ui/app_update/reset' && c.method === 'POST'));
 });
 
+test('Settings OTA card renders Auto-update toggle ON by default and posts /ui/app_update/auto', async t => {
+  const calls = [];
+  let autoEnabled = true;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.fetch = async (url, opts) => {
+        const method = opts?.method || 'GET';
+        const body = opts?.body ? JSON.parse(opts.body) : null;
+        calls.push({ url, method, body });
+        if (url === '/ui/state') {
+          return {
+            ok: true,
+            json: async () => ({
+              status: { active_session_id: 's1', running: false, app_version: '2.0.0-alpha282', auto_update_enabled: autoEnabled },
+              permissions: {},
+              adb: { ready: true, connected: true, paired: true },
+              app_update: { phase: 'idle', busy: false, auto_update_enabled: autoEnabled },
+              termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+            }),
+          };
+        }
+        if (url === '/ui/app_update/auto') {
+          autoEnabled = !!body?.enabled;
+          return { ok: true, json: async () => ({ ok: true, auto_update_enabled: autoEnabled }) };
+        }
+        if (url === '/ui/app_update/check') return { ok: true, json: async () => ({ ok: true, has_update: false, latest_version: '2.0.0-alpha282' }) };
+        if (url.startsWith('/sessions')) return { ok: true, json: async () => ({ sessions: [{ id: 's1', title: 'Main' }], active_session_id: 's1' }) };
+        if (url.startsWith('/entries')) return { ok: true, json: async () => ({ entries: [] }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  await tick();
+  const doc = dom.window.document;
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  await tick();
+  const toggleBtn = doc.getElementById('btnAppAutoUpdateToggle');
+  assert.ok(toggleBtn, 'Settings OTA card should render Auto-update toggle');
+  assert.equal(toggleBtn.getAttribute('aria-checked'), 'true');
+  toggleBtn.click();
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/ui/app_update/auto' && c.method === 'POST' && c.body?.enabled === false));
+});
+
 test('chat composer accepts dropped binary files and uploads Uint8Array chunks over E2EE relay', async t => {
   const uploads = [];
   const chats = [];

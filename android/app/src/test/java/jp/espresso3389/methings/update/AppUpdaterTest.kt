@@ -52,4 +52,130 @@ class AppUpdaterTest {
         assertEquals("camera_record_video", j.getString("detail"))
         assertFalse(OtaProgressState(phase = "idle").isBusy())
     }
+
+    @Test
+    fun shouldAttemptAutoUpdateEnforcesSettingAdbBlockersAndRetryBackoff() {
+        val now = 10_000_000L
+        assertEquals(
+            true to "",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = false,
+                lastFailedVersionCode = 0,
+                failCount = 0,
+                lastFailAtMs = 0L,
+                nowMs = now,
+            )
+        )
+        assertEquals(
+            false to "disabled",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = false,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = false,
+                lastFailedVersionCode = 0,
+                failCount = 0,
+                lastFailAtMs = 0L,
+                nowMs = now,
+            )
+        )
+        assertEquals(
+            false to "adb_not_ready",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = false,
+                hasBlockers = false,
+                lastFailedVersionCode = 0,
+                failCount = 0,
+                lastFailAtMs = 0L,
+                nowMs = now,
+            )
+        )
+        assertEquals(
+            false to "blockers_active",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = true,
+                lastFailedVersionCode = 0,
+                failCount = 0,
+                lastFailAtMs = 0L,
+                nowMs = now,
+            )
+        )
+        assertEquals(
+            false to "retry_backoff",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = false,
+                lastFailedVersionCode = 300,
+                failCount = 1,
+                lastFailAtMs = now - 30 * 60 * 1000L,
+                nowMs = now,
+            )
+        )
+        assertEquals(
+            true to "",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = false,
+                lastFailedVersionCode = 300,
+                failCount = 1,
+                lastFailAtMs = now - AppUpdater.AUTO_UPDATE_RETRY_BACKOFF_MS,
+                nowMs = now,
+            )
+        )
+        assertEquals(
+            false to "max_retries_reached",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 300,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = false,
+                lastFailedVersionCode = 300,
+                failCount = AppUpdater.MAX_AUTO_UPDATE_RETRIES,
+                lastFailAtMs = now - 24 * 60 * 60 * 1000L,
+                nowMs = now,
+            )
+        )
+        // A newer versionCode should bypass previous version's failure count
+        assertEquals(
+            true to "",
+            AppUpdater.shouldAttemptAutoUpdate(
+                autoUpdateEnabled = true,
+                hasUpdate = true,
+                targetVersionCode = 301,
+                isBusy = false,
+                adbReady = true,
+                hasBlockers = false,
+                lastFailedVersionCode = 300,
+                failCount = AppUpdater.MAX_AUTO_UPDATE_RETRIES,
+                lastFailAtMs = now - 1000L,
+                nowMs = now,
+            )
+        )
+    }
 }

@@ -420,7 +420,8 @@ class PeerMeshController internal constructor(
                     path == "/ui/app_update/check" ||
                         path == "/ui/app_update/install" ||
                         path == "/ui/app_update/force_install" ||
-                        path == "/ui/app_update/reset"
+                        path == "/ui/app_update/reset" ||
+                        path == "/ui/app_update/auto"
                     )
             ) return true
             if (BLOCKED_PEER_PATHS.any { path.startsWith(it) }) return false

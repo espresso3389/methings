@@ -80,7 +80,21 @@ class AppUpdater(private val context: Context) {
     @Volatile
     private var forceInterruptBlockers: Boolean = false
 
+    @Volatile
+    private var lastAutoFailedVersionCode: Int = 0
+
+    @Volatile
+    private var lastAutoFailCount: Int = 0
+
+    @Volatile
+    private var lastAutoFailAtMs: Long = 0L
+
+    @Volatile
+    private var lastAutoSkipReason: String = ""
+
     fun getState(): OtaProgressState = otaState
+
+    fun getLatestCheckResult(): UpdateCheckResult? = latestCheckResult
 
     fun isBusy(): Boolean = otaState.isBusy()
 
@@ -109,19 +123,64 @@ class AppUpdater(private val context: Context) {
         otaState = OtaProgressState()
     }
 
+    fun clearAutoUpdateFailure() {
+        lastAutoFailedVersionCode = 0
+        lastAutoFailCount = 0
+        lastAutoFailAtMs = 0L
+        lastAutoSkipReason = ""
+    }
+
+    fun setLastAutoSkipReason(reason: String) {
+        lastAutoSkipReason = reason
+    }
+
+    fun recordAutoUpdateFailure(versionCode: Int, reason: String, nowMs: Long = System.currentTimeMillis()) {
+        if (lastAutoFailedVersionCode == versionCode) {
+            lastAutoFailCount += 1
+        } else {
+            lastAutoFailedVersionCode = versionCode
+            lastAutoFailCount = 1
+        }
+        lastAutoFailAtMs = nowMs
+        lastAutoSkipReason = reason
+    }
+
+    fun canAttemptAutoUpdate(
+        autoUpdateEnabled: Boolean,
+        check: UpdateCheckResult,
+        adbReady: Boolean,
+        hasBlockers: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Pair<Boolean, String> = shouldAttemptAutoUpdate(
+        autoUpdateEnabled = autoUpdateEnabled,
+        hasUpdate = check.hasUpdate && isNewer(check.manifest.versionCode, BuildConfig.VERSION_CODE),
+        targetVersionCode = check.manifest.versionCode,
+        isBusy = isBusy(),
+        adbReady = adbReady,
+        hasBlockers = hasBlockers,
+        lastFailedVersionCode = lastAutoFailedVersionCode,
+        failCount = lastAutoFailCount,
+        lastFailAtMs = lastAutoFailAtMs,
+        nowMs = nowMs,
+    )
+
     fun resetErrorIfNeeded() {
         if (otaState.phase == "error") {
             otaState = OtaProgressState()
         }
     }
 
-    fun getStatusJson(): JSONObject {
+    fun getStatusJson(autoUpdateEnabled: Boolean = true): JSONObject {
         val s = otaState
         val latest = latestCheckResult
         val hasUpd = latest != null && isNewer(latest.manifest.versionCode, BuildConfig.VERSION_CODE)
         return JSONObject().apply {
             put("phase", s.phase)
             put("busy", isBusy())
+            put("auto_update_enabled", autoUpdateEnabled)
+            put("auto_fail_count", lastAutoFailCount)
+            put("auto_failed_version_code", lastAutoFailedVersionCode)
+            put("auto_skip_reason", lastAutoSkipReason)
             put("target_version", s.targetVersion)
             put("downloaded_bytes", s.downloadedBytes)
             put("total_bytes", s.totalBytes)
@@ -152,6 +211,9 @@ class AppUpdater(private val context: Context) {
     }
 
     companion object {
+        const val MAX_AUTO_UPDATE_RETRIES = 3
+        const val AUTO_UPDATE_RETRY_BACKOFF_MS = 60L * 60L * 1000L
+
         fun parseManifest(jsonText: String): UpdateManifest {
             val obj = JSONObject(jsonText)
             return UpdateManifest(
@@ -167,6 +229,33 @@ class AppUpdater(private val context: Context) {
 
         fun isNewer(remoteVersionCode: Int, currentVersionCode: Int): Boolean =
             remoteVersionCode > currentVersionCode
+
+        fun shouldAttemptAutoUpdate(
+            autoUpdateEnabled: Boolean,
+            hasUpdate: Boolean,
+            targetVersionCode: Int,
+            isBusy: Boolean,
+            adbReady: Boolean,
+            hasBlockers: Boolean,
+            lastFailedVersionCode: Int,
+            failCount: Int,
+            lastFailAtMs: Long,
+            nowMs: Long,
+            maxRetries: Int = MAX_AUTO_UPDATE_RETRIES,
+            baseBackoffMs: Long = AUTO_UPDATE_RETRY_BACKOFF_MS,
+        ): Pair<Boolean, String> {
+            if (!autoUpdateEnabled) return false to "disabled"
+            if (!hasUpdate) return false to "up_to_date"
+            if (isBusy) return false to "busy"
+            if (!adbReady) return false to "adb_not_ready"
+            if (hasBlockers) return false to "blockers_active"
+            if (lastFailedVersionCode == targetVersionCode && failCount > 0) {
+                if (failCount >= maxRetries) return false to "max_retries_reached"
+                val waitMs = baseBackoffMs * failCount.toLong()
+                if (nowMs - lastFailAtMs < waitMs) return false to "retry_backoff"
+            }
+            return true to ""
+        }
     }
 
     private val client = OkHttpClient.Builder()
