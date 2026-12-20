@@ -895,6 +895,7 @@ class DebugBridgeServer(
                         put("resolved_fast_model", s.resolvedFastModel())
                         put("autonomous_mode", s.autonomousMode)
                         put("update_server_url", s.updateServerUrl)
+                        put("auto_update_enabled", s.autoUpdateEnabled)
                         put("system_prompt", s.systemPrompt)
                         put("api_key_set", s.apiKey.isNotBlank())
                     }
@@ -912,6 +913,7 @@ class DebugBridgeServer(
                         autonomousMode = if (req.has("autonomous_mode")) req.getBoolean("autonomous_mode") else cur.autonomousMode,
                         systemPrompt = if (req.has("system_prompt")) req.getString("system_prompt") else cur.systemPrompt,
                         updateServerUrl = if (req.has("update_server_url")) req.getString("update_server_url").trim() else cur.updateServerUrl,
+                        autoUpdateEnabled = if (req.has("auto_update_enabled")) req.getBoolean("auto_update_enabled") else cur.autoUpdateEnabled,
                         apiKey = if (req.has("api_key")) req.getString("api_key").trim() else cur.apiKey,
                     )
                     app.settingsStore.update(updated)
@@ -923,6 +925,7 @@ class DebugBridgeServer(
                         .put("fast_model", updated.fastModel)
                         .put("resolved_fast_model", updated.resolvedFastModel())
                         .put("autonomous_mode", updated.autonomousMode)
+                        .put("auto_update_enabled", updated.autoUpdateEnabled)
                         .toString(2)
                 }
 
@@ -1363,7 +1366,7 @@ class DebugBridgeServer(
                             .put("ok", true)
                             .put("installing", true)
                             .put("already_running", true)
-                            .put("state", app.appUpdater.getStatusJson())
+                            .put("state", currentAppUpdateStatusJson())
                             .toString()
                     } else {
                         app.appUpdater.clearForceInterruptRequested()
@@ -1528,19 +1531,43 @@ class DebugBridgeServer(
                         200 to JSONObject()
                             .put("ok", true)
                             .put("installing", true)
-                            .put("state", app.appUpdater.getStatusJson())
+                            .put("state", currentAppUpdateStatusJson())
                             .toString()
                     }
                 }
 
+                method == "POST" && path == "/ui/app_update/auto" -> {
+                    val req = if (body.isBlank()) JSONObject() else JSONObject(body)
+                    val enabled = req.optBoolean("enabled", true)
+                    val cur = app.settingsStore.settings.value
+                    app.settingsStore.update(cur.copy(autoUpdateEnabled = enabled))
+                    if (enabled) {
+                        app.appUpdater.clearAutoUpdateFailure()
+                        bgScope.launch {
+                            runCatching {
+                                val latest = app.appUpdater.getLatestCheckResult()
+                                if (latest != null && latest.hasUpdate) {
+                                    maybeRunAutoOtaUpdate(latest)
+                                }
+                            }
+                        }
+                    }
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("auto_update_enabled", enabled)
+                        .put("state", currentAppUpdateStatusJson())
+                        .toString()
+                }
+
                 method == "POST" && path == "/ui/app_update/force_install" -> {
                     app.appUpdater.requestForceInterruptBlockers()
-                    200 to JSONObject().put("ok", true).put("state", app.appUpdater.getStatusJson()).toString()
+                    200 to JSONObject().put("ok", true).put("state", currentAppUpdateStatusJson()).toString()
                 }
 
                 method == "POST" && path == "/ui/app_update/reset" -> {
                     app.appUpdater.resetState()
-                    200 to JSONObject().put("ok", true).put("state", app.appUpdater.getStatusJson()).toString()
+                    app.appUpdater.clearAutoUpdateFailure()
+                    200 to JSONObject().put("ok", true).put("state", currentAppUpdateStatusJson()).toString()
                 }
 
                 method == "POST" && path == "/ui/app_update/reopen_installer" -> {
@@ -2296,7 +2323,7 @@ class DebugBridgeServer(
                         put("termux", termuxSafe)
                         put("permissions", perms)
                         put("adb", adbSafe)
-                        put("app_update", app.appUpdater.getStatusJson())
+                        put("app_update", currentAppUpdateStatusJson())
                     }
                     200 to out.toString()
                 }
@@ -2891,6 +2918,7 @@ class DebugBridgeServer(
                 put("app_version", BuildConfig.VERSION_NAME)
                 put("app_version_code", BuildConfig.VERSION_CODE)
                 put("update_server_url", app.settingsStore.settings.value.updateServerUrl)
+                put("auto_update_enabled", app.settingsStore.settings.value.autoUpdateEnabled)
             })
             put("termux", termuxObj)
             put("permissions", perms)
@@ -2903,10 +2931,139 @@ class DebugBridgeServer(
             put("auto_blocker", buildAutoBlockerJson())
             put("battery", buildBatteryJson())
             put("network", buildNetworkJson())
-            put("app_update", app.appUpdater.getStatusJson())
+            put("app_update", currentAppUpdateStatusJson())
             put("ui_prefs", buildUiPrefsJson())
             put("active_app", activeWebApp ?: JSONObject.NULL)
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
+        }
+    }
+
+    private val autoOtaRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun currentAppUpdateStatusJson(): JSONObject =
+        app.appUpdater.getStatusJson(app.settingsStore.settings.value.autoUpdateEnabled)
+
+    internal suspend fun maybeRunAutoOtaUpdate(check: jp.espresso3389.methings.update.UpdateCheckResult): Boolean {
+        val autoEnabled = app.settingsStore.settings.value.autoUpdateEnabled
+        val adbReady = app.toolRegistry.localAdbController.isReady()
+        val blockers = app.toolRegistry.collectUpdateBlockers()
+        val (allowed, skipReason) = app.appUpdater.canAttemptAutoUpdate(
+            autoUpdateEnabled = autoEnabled,
+            check = check,
+            adbReady = adbReady,
+            hasBlockers = blockers.isNotEmpty(),
+        )
+        if (!allowed) {
+            app.appUpdater.setLastAutoSkipReason(skipReason)
+            return false
+        }
+        if (!autoOtaRunning.compareAndSet(false, true)) return false
+        try {
+            if (app.appUpdater.isBusy()) return false
+            val targetVer = check.manifest.versionName
+            app.appUpdater.setState(
+                jp.espresso3389.methings.update.OtaProgressState(
+                    phase = "downloading",
+                    targetVersion = targetVer,
+                    downloadedBytes = 0L,
+                    totalBytes = check.manifest.sizeBytes,
+                    percent = 0,
+                    detail = "auto",
+                )
+            )
+            val apkFile = app.appUpdater.downloadApk(
+                manifest = check.manifest,
+                onByteProgress = { dl, tot, pct ->
+                    app.appUpdater.setState(
+                        jp.espresso3389.methings.update.OtaProgressState(
+                            phase = "downloading",
+                            targetVersion = targetVer,
+                            downloadedBytes = dl,
+                            totalBytes = tot,
+                            percent = pct,
+                            detail = "auto",
+                        )
+                    )
+                },
+                onVerifying = {
+                    app.appUpdater.setState(
+                        jp.espresso3389.methings.update.OtaProgressState(
+                            phase = "verifying",
+                            targetVersion = targetVer,
+                            downloadedBytes = check.manifest.sizeBytes,
+                            totalBytes = check.manifest.sizeBytes,
+                            percent = 100,
+                            detail = "SHA-256",
+                        )
+                    )
+                },
+            ).getOrElse { ex ->
+                app.appUpdater.recordAutoUpdateFailure(
+                    check.manifest.versionCode,
+                    ex.message ?: "download_failed",
+                )
+                app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
+                return false
+            }
+
+            // Re-check setting, blockers, and Wireless ADB right before restarting.
+            if (!app.settingsStore.settings.value.autoUpdateEnabled) {
+                app.appUpdater.setLastAutoSkipReason("disabled")
+                app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
+                return false
+            }
+            if (app.appUpdater.getState().phase == "idle") return false
+            if (app.toolRegistry.collectUpdateBlockers().isNotEmpty()) {
+                app.appUpdater.setLastAutoSkipReason("blockers_active")
+                app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
+                return false
+            }
+            if (!app.toolRegistry.localAdbController.isReady()) {
+                app.appUpdater.setLastAutoSkipReason("adb_not_ready")
+                app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
+                return false
+            }
+
+            app.agentRunner.flushStateForRestart()
+            val installing = jp.espresso3389.methings.update.OtaProgressState(
+                phase = "installing",
+                targetVersion = targetVer,
+                downloadedBytes = check.manifest.sizeBytes,
+                totalBytes = check.manifest.sizeBytes,
+                percent = 82,
+                detail = "pm install -r",
+                method = "local_adb",
+            )
+            app.appUpdater.setState(installing)
+            val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(
+                apkFile,
+                observeFailure = isSamsungAutoBlockerPresent(),
+            )
+            if (app.appUpdater.getState() !== installing) return false
+            if (r.isSuccess) {
+                app.appUpdater.clearAutoUpdateFailure()
+                app.appUpdater.setState(
+                    jp.espresso3389.methings.update.OtaProgressState(
+                        phase = "restarting",
+                        targetVersion = targetVer,
+                        downloadedBytes = check.manifest.sizeBytes,
+                        totalBytes = check.manifest.sizeBytes,
+                        percent = 100,
+                        detail = "am start",
+                        method = "local_adb",
+                    )
+                )
+                return true
+            } else {
+                app.appUpdater.recordAutoUpdateFailure(
+                    check.manifest.versionCode,
+                    r.exceptionOrNull()?.message ?: "adb_install_failed",
+                )
+                app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
+                return false
+            }
+        } finally {
+            autoOtaRunning.set(false)
         }
     }
 
