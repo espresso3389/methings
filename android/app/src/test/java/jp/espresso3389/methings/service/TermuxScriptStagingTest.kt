@@ -1,5 +1,6 @@
 package jp.espresso3389.methings.service
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -96,5 +97,43 @@ class TermuxScriptStagingTest {
         val match = Regex("http://127\\.0\\.0\\.1:33390/termux/script/([0-9a-f]{32})").find(stagedCmd)
         assertNotNull(match)
         assertEquals(oversized, store.get(match!!.groupValues[1]))
+    }
+
+    @Test
+    fun avfRunnerUpgradeScriptStaysTinyAndAtomicWithoutInlineBase64() {
+        val directScript = buildAvfRunnerUpgradeScript(fallbackDownloadUrl = null)
+        assertTrue(directScript.toByteArray(Charsets.UTF_8).size < 1024)
+        assertFalse(directScript.contains("curl"))
+        assertTrue(directScript.contains("runner.py.tmp"))
+        assertTrue(directScript.contains("mv -f"))
+
+        val fallbackUrl = "http://127.0.0.1:33394/termux/script/0123456789abcdef0123456789abcdef"
+        val fallbackScript = buildAvfRunnerUpgradeScript(fallbackDownloadUrl = fallbackUrl)
+        assertTrue(fallbackScript.toByteArray(Charsets.UTF_8).size < 1024)
+        assertTrue(fallbackScript.contains("curl -fsSL"))
+        assertTrue(fallbackScript.contains(fallbackUrl))
+        assertTrue(fallbackScript.contains("mv -f"))
+    }
+
+    @Test
+    fun resolveImportedAppKindHandlesStaleRunnerManifestFallback() {
+        assertEquals("android", resolveImportedAppKind(JSONObject().put("kind", "android")))
+        assertEquals("web", resolveImportedAppKind(JSONObject().put("kind", "web")))
+
+        // Older runner.py omits top-level "kind" and only includes manifest.kind
+        val staleRunnerRes = JSONObject().put(
+            "manifest",
+            JSONObject().put("id", "melody-ear").put("kind", "android"),
+        )
+        assertEquals("android", resolveImportedAppKind(staleRunnerRes))
+
+        // Fallback via manifest.android.package_name
+        val androidMetaOnly = JSONObject().put(
+            "manifest",
+            JSONObject().put("android", JSONObject().put("package_name", "org.methings.melodyear")),
+        )
+        assertEquals("android", resolveImportedAppKind(androidMetaOnly))
+
+        assertEquals("web", resolveImportedAppKind(JSONObject()))
     }
 }

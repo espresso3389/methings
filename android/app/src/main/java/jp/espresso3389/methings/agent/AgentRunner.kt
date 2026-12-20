@@ -2144,6 +2144,68 @@ class AgentRunner private constructor(
         }
     }
 
+    /**
+     * Records an app package received from a paired me.me peer on the active chat timeline
+     * so the receiving user immediately sees that an app arrived even in direct-install mode
+     * or while the active session is busy.
+     */
+    fun appendPeerReceivedApp(
+        senderTag: String,
+        appId: String,
+        title: String,
+        kind: String,
+        dir: String,
+        port: Int = 0,
+        hasApk: Boolean = false,
+        packageName: String = "",
+        handoffBusy: Boolean = false,
+    ) {
+        val cleanSender = senderTag.trim().ifEmpty { "@peer" }
+        val displayTitle = title.trim().ifEmpty { appId }
+        val cleanKind = kind.trim().lowercase().ifEmpty { "web" }
+        val summary = buildString {
+            append("📦 **")
+            append(displayTitle)
+            append("** (`")
+            append(appId)
+            append("`) を ")
+            append(cleanSender)
+            append(" から受信し、`")
+            append(dir.ifBlank { "~/apps/$appId" })
+            append("` に展開しました。")
+            if (cleanKind == "android") {
+                if (packageName.isNotBlank()) append("\n- パッケージ: `$packageName`")
+                if (hasApk) {
+                    append("\n- ビルド済み APK あり（アプリ一覧からインストール・起動できます）")
+                } else {
+                    append("\n- ソースパッケージのみ転送済み（端末でビルド・インストールが必要です）")
+                }
+            } else if (port > 0) {
+                append("\n- 割り当てポート: `:$port` (`/proxy/$port`)")
+            }
+            if (handoffBusy) {
+                append("\n- ※ アクティブセッションが実行中だったため、エージェントへの自動引き継ぎは保留されました。")
+            }
+        }
+        synchronized(this) {
+            history.add(
+                ConversationMessage.Assistant(
+                    "[$cleanSender transferred app package `$appId` (title=$displayTitle, kind=$cleanKind, dir=$dir, port=$port, has_apk=$hasApk)]",
+                    emptyList(),
+                )
+            )
+            appendEntry(
+                ChatEntry(
+                    role = ChatRole.ASSISTANT,
+                    sender = cleanSender,
+                    text = summary,
+                )
+            )
+            persistActiveSession()
+            notifyMentionWaiters()
+        }
+    }
+
     fun resolveSessionIdForCaller(runId: String?, sessionId: String?): String = synchronized(this) {
         val cleanRunId = runId?.trim().orEmpty()
         val cleanSessionId = sessionId?.trim().orEmpty()

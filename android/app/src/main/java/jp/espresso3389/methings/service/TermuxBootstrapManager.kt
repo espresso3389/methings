@@ -313,7 +313,8 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
     val status: StateFlow<TermuxStatus> = _status.asStateFlow()
     @Volatile private var lastCliJobProgressMs: Long = 0L
     @Volatile private var avfProxyMigrationTriggered = false
-    @Volatile private var avfRunnerAutoUpgradeTriggered = false
+    @Volatile private var avfRunnerUpgradeInFlight = false
+    @Volatile private var avfRunnerLastUpgradeAttemptMs: Long = 0L
     @Volatile private var activeAvfProxyPort: Int = AVF_PROXY_PORT
     @Volatile private var avfConsecutiveFailures = 0
 
@@ -482,7 +483,6 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                         }
                     }.start()
                 } else if (
-                    !avfRunnerAutoUpgradeTriggered &&
                     j != null &&
                     (!j.optBoolean("pty_support", false) ||
                         j.optInt("rfc2217_proxy_port", 0) <= 0 ||
@@ -493,13 +493,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
                         !j.optBoolean("android_pkg_support", false) ||
                         !j.optBoolean("storage_health_support", false))
                 ) {
-                    avfRunnerAutoUpgradeTriggered = true
-                    Thread {
-                        runCatching {
-                            Thread.sleep(2_000L)
-                            upgradeAvfRunnerForPty()
-                        }
-                    }.start()
+                    scheduleAvfRunnerUpgradeIfNeeded(delayMs = 2_000L)
                 }
                 true
             }
@@ -697,7 +691,9 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
             // Termux RunCommandService (background = true) keeps this proot session alive in the background.
             val inner = """
                 mkdir -p "${'$'}HOME/.methings"
-                printf '%s' '$pyB64' | base64 -d > "${'$'}HOME/.methings/runner.py"
+                base64 -d <<'__METHINGS_RUNNER_B64__' > "${'$'}HOME/.methings/runner.py.tmp" && mv -f "${'$'}HOME/.methings/runner.py.tmp" "${'$'}HOME/.methings/runner.py"
+$pyB64
+__METHINGS_RUNNER_B64__
                 chmod 700 "${'$'}HOME/.methings/runner.py"
                 if ! command -v python3 >/dev/null 2>&1; then
                   DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
@@ -782,29 +778,46 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
         }
         // NEVER restart runner.py synchronously inside an in-flight MCP tool call (it would drop the MCP proxy socket!).
         // Schedule a delayed background upgrade instead.
-        if (!avfRunnerAutoUpgradeTriggered) {
-            avfRunnerAutoUpgradeTriggered = true
-            Thread {
-                runCatching {
-                    Thread.sleep(3_000L)
-                    upgradeAvfRunnerForPty()
-                }
-            }.start()
-        }
+        scheduleAvfRunnerUpgradeIfNeeded(delayMs = 3_000L)
         return 33397
+    }
+
+    private fun scheduleAvfRunnerUpgradeIfNeeded(delayMs: Long) {
+        val now = System.currentTimeMillis()
+        if (avfRunnerUpgradeInFlight) return
+        if (now - avfRunnerLastUpgradeAttemptMs < 60_000L) return
+        avfRunnerUpgradeInFlight = true
+        avfRunnerLastUpgradeAttemptMs = now
+        Thread {
+            try {
+                Thread.sleep(delayMs)
+                upgradeAvfRunnerForPty()
+            } catch (_: Exception) {
+            } finally {
+                avfRunnerUpgradeInFlight = false
+            }
+        }.start()
     }
 
     private fun upgradeAvfRunnerForPty(): Boolean {
         return try {
             val pySrc = buildAvfRunnerPythonSource()
             val pyB64 = android.util.Base64.encodeToString(pySrc.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val script = """
-                python3 -c 'import base64,os; p=os.path.expanduser("~/.methings/runner.py"); open(p,"wb").write(base64.b64decode("$pyB64")); os.chmod(p,0o700)'
-                if [ -f /etc/systemd/system/methings-runner.service ] && ! grep -q '^KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null; then
-                  sudo -n sed -i '/^Restart=/i KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null && sudo -n systemctl daemon-reload 2>/dev/null || true
-                fi
-                (sleep 0.3; sudo -n systemctl restart methings-runner 2>/dev/null || (pkill -f '.methings/runner.py' 2>/dev/null; sleep 0.3; set -a; . ~/.methings/runner.env; set +a; nohup python3 ~/.methings/runner.py >/tmp/methings_runner.log 2>&1 &)) </dev/null >/dev/null 2>&1 &
-            """.trimIndent()
+            // IMPORTANT: Never embed pyB64 (~166 KiB+) inside /exec script because older runner.py passes
+            // script as argv[2] to `/bin/bash -lc`, hitting Linux MAX_ARG_STRLEN (128 KiB -> E2BIG).
+            // Stage runner.py via POST /fs/write (HTTP body, no argv limit), falling back to staged HTTP download.
+            val writePayload = JSONObject()
+                .put("path", "~/.methings/runner.py.tmp")
+                .put("data_b64", pyB64)
+                .toString()
+            val (wCode, _) = rawAvfRequest("POST", "/fs/write", writePayload)
+            val fallbackUrl = if (wCode in 200..299) {
+                null
+            } else {
+                val sid = stagedScripts.stage(pySrc)
+                "http://127.0.0.1:${activeAvfProxyPort}/termux/script/$sid"
+            }
+            val script = buildAvfRunnerUpgradeScript(fallbackDownloadUrl = fallbackUrl)
             val payload = JSONObject().put("script", script).put("log_name", "pty_upgrade.log").toString()
             rawAvfRequest("POST", "/exec", payload)
             for (i in 1..16) {
@@ -2147,8 +2160,18 @@ class RunnerHandler(BaseHTTPRequestHandler):
             env["PATH"] = f"{home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             env["METHINGS_BACKEND"] = "linux_terminal"
             fp = open(log_path, "wb")
+            script_bytes = script.encode("utf-8") if isinstance(script, str) else bytes(script)
+            if len(script_bytes) > 65536:
+                import tempfile
+                sf = tempfile.NamedTemporaryFile(prefix="methings_exec_", suffix=".sh", delete=False)
+                sf.write(script_bytes)
+                sf.close()
+                os.chmod(sf.name, 0o700)
+                cmd = ["/bin/bash", "-lc", f'trap "rm -f {sf.name}" EXIT; bash "{sf.name}"']
+            else:
+                cmd = ["/bin/bash", "-lc", script]
             proc = subprocess.Popen(
-                ["/bin/bash", "-lc", script],
+                cmd,
                 stdout=fp,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
@@ -5000,4 +5023,25 @@ internal fun buildTermuxRunCommandArgument(
         "chmod 600 \"\$SCRIPT_FILE\" && " +
         "curl -fsSL --retry 15 --retry-delay 1 --retry-all-errors --connect-timeout 3 \"$url\" -o \"\$SCRIPT_FILE\" && " +
         "bash \"\$SCRIPT_FILE\""
+}
+
+internal fun buildAvfRunnerUpgradeScript(fallbackDownloadUrl: String? = null): String {
+    val fetchStep = if (!fallbackDownloadUrl.isNullOrBlank()) {
+        """curl -fsSL --connect-timeout 5 "$fallbackDownloadUrl" -o "${'$'}HOME/.methings/runner.py.tmp" || exit 1"""
+    } else {
+        ""
+    }
+    return buildString {
+        append("set -e\n")
+        if (fetchStep.isNotEmpty()) {
+            append(fetchStep).append("\n")
+        }
+        append("[ -s \"\${HOME}/.methings/runner.py.tmp\" ] || exit 1\n")
+        append("chmod 700 \"\${HOME}/.methings/runner.py.tmp\"\n")
+        append("mv -f \"\${HOME}/.methings/runner.py.tmp\" \"\${HOME}/.methings/runner.py\"\n")
+        append("if [ -f /etc/systemd/system/methings-runner.service ] && ! grep -q '^KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null; then\n")
+        append("  sudo -n sed -i '/^Restart=/i KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null && sudo -n systemctl daemon-reload 2>/dev/null || true\n")
+        append("fi\n")
+        append("(sleep 0.3; sudo -n systemctl restart methings-runner 2>/dev/null || (pkill -f '.methings/runner.py' 2>/dev/null; sleep 0.3; set -a; . ~/.methings/runner.env; set +a; nohup python3 ~/.methings/runner.py >/tmp/methings_runner.log 2>&1 &)) </dev/null >/dev/null 2>&1 &\n")
+    }
 }

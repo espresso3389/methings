@@ -1948,7 +1948,7 @@ class DebugBridgeServer(
                 }
 
                 method == "POST" && path == "/ui/apps/import" -> {
-                    app.termuxBootstrap.avfTermRequest("POST", "/apps/import_zip", body.ifBlank { "{}" })
+                    handleAppPackageImport(body)
                 }
 
                 method == "DELETE" && path == "/ui/js_lib" -> {
@@ -4817,7 +4817,7 @@ class DebugBridgeServer(
                         (if (r.optBoolean("ok")) 200 else 400) to r.toString()
                     }
                     method == "POST" && epPath == "/ui/apps/import" -> {
-                        app.termuxBootstrap.avfTermRequest("POST", "/apps/import_zip", payloadObj.toString())
+                        handleAppPackageImport(payloadObj.toString())
                     }
                     else -> 400 to JSONObject().put("ok", false).put("error", "unsupported_local_target").toString()
                 }
@@ -4962,6 +4962,8 @@ class DebugBridgeServer(
                     val impBody = JSONObject()
                         .put("id", sanitizeAppId(id))
                         .put("zip_b64", Base64.encodeToString(payload.bytes, Base64.NO_WRAP))
+                        .put("source_label", sourceLabel)
+                        .put("notify", true)
                     callTargetJson("POST", "/ui/apps/import", impBody)
                 }
                 kind == "app" -> {
@@ -5016,6 +5018,8 @@ class DebugBridgeServer(
             val impBody = JSONObject()
                 .put("id", sanitizeAppId(id))
                 .put("zip_b64", Base64.encodeToString(payload.bytes, Base64.NO_WRAP))
+                .put("source_label", sourceLabel)
+                .put("notify", false)
             callTargetJson("POST", "/ui/apps/import", impBody).getOrNull()
         } else null
 
@@ -5061,7 +5065,7 @@ class DebugBridgeServer(
                 val impId = preImported.optString("id", sanitizeAppId(id))
                 val impDir = preImported.optString("dir", "~/apps/$impId")
                 val impPort = preImported.optInt("port", 0)
-                val impKind = preImported.optString("kind", "web")
+                val impKind = resolveImportedAppKind(preImported)
                 append("Imported managed package `$impId` into `$impDir` (`methings.app.json`)")
                 if (impPort > 0) append(" with auto-allocated port `$impPort` (`/proxy/$impPort`)")
                 append(".\n")
@@ -5085,9 +5089,16 @@ class DebugBridgeServer(
             if (note.isNotEmpty()) append("\nUser note: $note")
         }
 
+        var chatError = ""
         val chatDispatched = runCatching {
             if (toLocal) {
-                app.agentRunner.sendUserMessage(prompt = handoffPrompt, sender = sourceLabel) == null
+                val rejection = app.agentRunner.sendUserMessage(prompt = handoffPrompt, sender = sourceLabel)
+                if (rejection != null) {
+                    chatError = rejection
+                    false
+                } else {
+                    true
+                }
             } else {
                 val chatBody = JSONObject().put("prompt", handoffPrompt).put("sender", sourceLabel).toString()
                 val res = app.peerMeshController.proxyHttpToPeer(
@@ -5098,9 +5109,24 @@ class DebugBridgeServer(
                     contentType = "application/json",
                     timeoutSec = 20,
                 ).getOrThrow()
-                res.status in 200..299
+                if (res.status in 200..299) {
+                    true
+                } else {
+                    val errJson = runCatching { JSONObject(res.bodyText) }.getOrNull()
+                    chatError = errJson?.optString("error", "").orEmpty()
+                        .ifBlank { errJson?.optString("message", "").orEmpty() }
+                        .ifBlank { "HTTP ${res.status}" }
+                    false
+                }
             }
-        }.getOrDefault(false)
+        }.getOrElse { e ->
+            chatError = e.message ?: "chat_dispatch_failed"
+            false
+        }
+
+        if (!chatDispatched && preImported != null && toLocal) {
+            notifyLocalAppImported(preImported, sourceLabel, handoffBusy = true)
+        }
 
         return 200 to JSONObject()
             .put("ok", true)
@@ -5110,7 +5136,63 @@ class DebugBridgeServer(
             .put("url", uploadedUrl)
             .put("target", if (toLocal) "local" else targetPeerId)
             .put("chat_dispatched", chatDispatched)
+            .apply { if (chatError.isNotEmpty()) put("chat_error", chatError) }
             .toString()
+    }
+
+    private fun handleAppPackageImport(rawBody: String): Pair<Int, String> {
+        val reqObj = runCatching { if (rawBody.isBlank()) JSONObject() else JSONObject(rawBody) }.getOrNull() ?: JSONObject()
+        val sourceLabel = reqObj.optString("source_label", "").trim()
+        val shouldNotify = if (reqObj.has("notify")) reqObj.optBoolean("notify", false) else sourceLabel.isNotEmpty()
+        val (code, respBody) = app.termuxBootstrap.avfTermRequest("POST", "/apps/import_zip", rawBody.ifBlank { "{}" })
+        if (code !in 200..299) return code to respBody
+        val resObj = runCatching { JSONObject(respBody) }.getOrNull() ?: return code to respBody
+        if (!resObj.optBoolean("ok", false)) return code to respBody
+        val resolvedKind = resolveImportedAppKind(resObj)
+        if (!resObj.has("kind")) {
+            resObj.put("kind", resolvedKind)
+        }
+        if (sourceLabel.isNotEmpty() && shouldNotify) {
+            notifyLocalAppImported(resObj, sourceLabel, handoffBusy = false)
+        }
+        return code to resObj.toString()
+    }
+
+    private fun notifyLocalAppImported(resObj: JSONObject, sourceLabel: String, handoffBusy: Boolean) {
+        val manifest = resObj.optJSONObject("manifest")
+        val appId = resObj.optString("id", "").ifBlank { manifest?.optString("id", "").orEmpty() }.ifBlank { "app" }
+        val title = manifest?.optString("title", "").orEmpty().ifBlank { appId }
+        val kind = resolveImportedAppKind(resObj)
+        val dir = resObj.optString("dir", "~/apps/$appId")
+        val port = resObj.optInt("port", 0)
+        val hasApk = resObj.optBoolean("has_apk", false)
+        val pkgName = resObj.optString("package_name", "")
+            .ifBlank { manifest?.optJSONObject("android")?.optString("package_name", "").orEmpty() }
+        runCatching {
+            app.agentRunner.appendPeerReceivedApp(
+                senderTag = sourceLabel,
+                appId = appId,
+                title = title,
+                kind = kind,
+                dir = dir,
+                port = port,
+                hasApk = hasApk,
+                packageName = pkgName,
+                handoffBusy = handoffBusy,
+            )
+        }
+        runCatching {
+            val notifBody = if (kind == "android") {
+                "$sourceLabel から Android アプリ「$title」を受信しました（$dir）"
+            } else {
+                "$sourceLabel からアプリ「$title」を受信しました（$dir）"
+            }
+            app.toolRegistry.deviceControlController.notifyUser(
+                title = "me.me アプリを受信: $title",
+                body = notifBody,
+                silent = false,
+            )
+        }
     }
 
     private fun handleLinuxFsDownload(query: Map<String, String>): HttpResp {
@@ -5278,4 +5360,17 @@ class DebugBridgeServer(
         }
         return baos.toByteArray()
     }
+}
+
+internal fun resolveImportedAppKind(importResult: JSONObject): String {
+    val topKind = importResult.optString("kind", "").trim().lowercase()
+    if (topKind == "android" || topKind == "web") return topKind
+    val manifest = importResult.optJSONObject("manifest")
+    val manifestKind = manifest?.optString("kind", "")?.trim()?.lowercase().orEmpty()
+    if (manifestKind == "android" || manifestKind == "web") return manifestKind
+    val androidObj = importResult.optJSONObject("android") ?: manifest?.optJSONObject("android")
+    if (androidObj != null && (androidObj.optString("package_name", "").isNotBlank() || androidObj.optString("apk_path", "").isNotBlank())) {
+        return "android"
+    }
+    return "web"
 }
