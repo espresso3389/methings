@@ -1142,7 +1142,15 @@
           const tgtName = selTarget?.name || selectedTargetId;
           const label = item.title || item.name || item.id || item.path;
           const portNote = res?.port > 0 ? ` (:${res.port})` : '';
-          await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label + portNote, target: tgtName }));
+          if (res.mode === 'handoff' && res.chat_dispatched === false) {
+            await uiAlert(tr('xfer_done_handoff_busy', {
+              name: label + portNote,
+              target: tgtName,
+              error: res.chat_error || 'busy',
+            }));
+          } else {
+            await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label + portNote, target: tgtName }));
+          }
           if (selectedTargetId === '__local__') loadJsScripts();
         } catch (e) {
           btn.disabled = false;
