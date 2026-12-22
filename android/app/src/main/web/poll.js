@@ -153,6 +153,7 @@
       syncVoiceUi(st);
       syncTopUpdateUi(st);
       if (typeof syncPeerPairingModals === 'function') syncPeerPairingModals(st);
+      syncPeerUpdate(st);
       syncDrawerInfo(st);
       if (typeof syncRunningSessionIndicators === 'function') syncRunningSessionIndicators(st);
       // Keep sidebar remote peer groups synced whenever paired peer list or presence changes

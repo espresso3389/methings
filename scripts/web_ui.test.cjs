@@ -3812,3 +3812,172 @@ test('Settings Storage & I/O Health card displays disk meters, write burst alert
   assert.ok(deepCall, 'Selective cleanup must POST /ui/storage/clean with mode=selected');
   assert.deepEqual(deepCall.body.categories, ['linux_cli_logs']);
 });
+
+test('me.me transfer offers to update the older device first, and the receiver has to approve it', async t => {
+  const calls = [];
+  let version = { ok: true, relation: 'older', peer_version: '2.0.0-alpha285', local_version: '2.0.0-alpha286', can_update: true };
+  let sendReply = { ok: true };
+  let poll = null;
+  const sendState = { id: 's1', peer_id: 'p_fold', peer_name: 'Fold8', title: 'Desk Clock', phase: 'offering', busy: true, percent: 0, error: '' };
+  const state = {
+    status: { active_session_id: 'c1', running: false, device_name: 'Pixel', app_version: '2.0.0-alpha286' },
+    permissions: {},
+    app_update: { phase: 'idle', busy: false },
+    peer_update: { incoming: null, outgoing: null },
+    termux: { selected_cli: 'agy', authenticated_clis: ['agy'], selected_models: {}, base_ubuntu_ready: true, stage: 'READY', model_refresh: {} },
+    peers: { local_device_name: 'Pixel', local_handle: 'pixel', peers: [{ id: 'p_fold', name: 'Fold8', handle: 'fold8', scope: 'full', online: true }] },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.setInterval = (fn, ms) => { if (ms === 750) poll = fn; return 1; };
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts) => {
+        const u = String(url || '');
+        const body = opts && typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
+        calls.push({ url: u, body });
+        const reply = (j) => ({ ok: true, json: async () => structuredClone(j) });
+        if (u === '/ui/state') return reply(state);
+        if (u.startsWith('/entries?')) return reply({ session_id: 'c1', entries: [] });
+        if (u === '/sessions') return reply({ sessions: [{ id: 'c1', title: 'C1', active: true }] });
+        if (u === '/ui/apps') return reply({ ok: true, apps: [{ id: 'clock', title: 'Desk Clock', url: '/apps/clock', packaged: true, has_backend: true, port: 34002, requirements: { pip: [] }, size_bytes: 4096 }] });
+        if (u === '/ui/peers/version_check') return reply(version);
+        if (u === '/ui/creations/transfer') return reply({ ok: true, mode: body.mode, kind: body.kind });
+        if (u === '/ui/peers/update_send') return reply({ ...sendReply, send: sendState });
+        return reply({ ok: true });
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const $ = (id) => doc.getElementById(id);
+  const settle = async () => { for (let i = 0; i < 4; i++) await tick(); };
+  const count = (url) => calls.filter((c) => c.url === url).length;
+  const isOpen = () => $('modalWrap').classList.contains('open');
+  await settle();
+  assert.ok(poll, 'the page must poll its state');
+  doc.querySelector('[data-open-tool="js_scripts"]').click();
+  await settle();
+  const pressSend = async () => {
+    doc.querySelector('[data-capp-menu="clock"]').click();
+    await settle();
+    doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+    await settle();
+    $('btnConfirmXfer').click();
+    await settle();
+  };
+
+  // Older receiver: nothing is sent until the user picks an option
+  await pressSend();
+  assert.match($('modalBox').textContent, /alpha286[\s\S]*Fold8[\s\S]*alpha285/);
+  assert.equal(count('/ui/creations/transfer'), 0);
+  $('btnPupdUpdate').click();
+  await settle();
+  const held = calls.find((c) => c.url === '/ui/peers/update_send');
+  assert.deepEqual([held.body.peer_id, held.body.id, held.body.kind], ['p_fold', 'clock', 'app']);
+  assert.equal(count('/ui/creations/transfer'), 0, 'the app itself sends after the update');
+
+  // Progress follows the state, and the result is shown when it finishes
+  state.peer_update.outgoing = { ...sendState, phase: 'updating', percent: 40 };
+  poll();
+  await settle();
+  assert.equal($('pupdFill').style.width, '40%');
+  state.peer_update.outgoing = { ...sendState, phase: 'done', busy: false, result: { mode: 'handoff', chat_dispatched: true, session_title: 'Desk Clock (from @pixel)' } };
+  poll();
+  await settle();
+  assert.equal(isOpen(), false);
+  assert.match($('sysDialogWrap').textContent, /Desk Clock \(from @pixel\)/);
+  $('sysDlgOk').click();
+  await settle();
+  poll();
+  await settle();
+  assert.equal($('sysDialogWrap').classList.contains('open'), false, 'the result is shown once');
+
+  // A declined update explains that nothing was sent; stopping cancels the held transfer
+  await pressSend();
+  $('btnPupdUpdate').click();
+  await settle();
+  state.peer_update.outgoing = { ...sendState, phase: 'error', busy: false, error: 'offer_declined' };
+  poll();
+  await settle();
+  assert.match($('sysDialogWrap').textContent, /declined|見送られた/);
+  $('sysDlgOk').click();
+  await settle();
+  state.peer_update.outgoing = null;
+  await pressSend();
+  $('btnPupdUpdate').click();
+  await settle();
+  $('btnPupdStop').click();
+  await settle();
+  assert.equal(calls.find((c) => c.url === '/ui/peers/update_send/cancel').body.id, 's1');
+  assert.equal(isOpen(), false);
+
+  // Sending without updating stays possible, also when the peer is too old to be updated from here
+  version = { ...version, can_update: false };
+  await pressSend();
+  assert.equal($('btnPupdUpdate'), null);
+  $('btnPupdSendNow').click();
+  await settle();
+  assert.equal(count('/ui/creations/transfer'), 1);
+  $('sysDlgOk').click();
+  await settle();
+
+  // Newer peer with an unpublished build: update this device, with explicit confirmation
+  version = { ok: true, relation: 'newer', peer_version: '2.0.0-alpha287', local_version: '2.0.0-alpha286', can_update: true, trust: 'unlisted' };
+  await pressSend();
+  assert.match($('modalBox').textContent, /not published|公開されていない/);
+  $('btnPupdUpdate').click();
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === '/ui/app_update/from_peer').body, { peer_id: 'p_fold', allow_unverified: true });
+  $('qUpdClose').click();
+  await settle();
+
+  // Same version or an unreachable check: sent as before
+  for (const relation of ['same', 'unknown']) {
+    version = { ok: true, relation };
+    const before = count('/ui/creations/transfer');
+    await pressSend();
+    assert.equal(count('/ui/creations/transfer'), before + 1);
+    $('sysDlgOk').click();
+    await settle();
+  }
+
+  // Receiving side: the offer waits for the release check, then for the user
+  const offer = { id: 'o1', peer_name: '<b>Pixel</b>', version_name: '2.0.0-alpha287', size_bytes: 95 * 1048576, trust: 'checking', official_version: '' };
+  state.peer_update.incoming = offer;
+  poll();
+  await settle();
+  assert.equal($('btnPupdAccept').disabled, true);
+  assert.equal($('modalBox').querySelector('b'), null, 'the peer name must be escaped');
+  offer.trust = 'official';
+  poll();
+  await settle();
+  assert.equal($('btnPupdAccept').disabled, false);
+  assert.equal(count('/ui/app_update/peer_offer/accept'), 0);
+  $('btnPupdAccept').click();
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === '/ui/app_update/peer_offer/accept').body, { id: 'o1', allow_unverified: false });
+  state.peer_update.incoming = null;
+  poll();
+  await settle();
+  $('qUpdClose')?.click();
+
+  // A withdrawn offer closes by itself; declining posts the answer
+  state.peer_update.incoming = { ...offer, id: 'o2' };
+  poll();
+  await settle();
+  assert.ok($('pupdOfferTrust') && isOpen());
+  state.peer_update.incoming = null;
+  poll();
+  await settle();
+  assert.equal(isOpen(), false);
+  state.peer_update.incoming = { ...offer, id: 'o3', trust: 'offline' };
+  poll();
+  await settle();
+  $('btnPupdDecline').click();
+  await settle();
+  assert.equal(calls.find((c) => c.url === '/ui/app_update/peer_offer/decline').body.id, 'o3');
+  poll();
+  await settle();
+  assert.equal(isOpen(), false, 'an answered offer must not reappear');
+});

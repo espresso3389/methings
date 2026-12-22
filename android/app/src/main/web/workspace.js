@@ -1036,6 +1036,206 @@
     }
   }
 
+  async function showTransferResult(res, label, target) {
+    const name = label + (res?.port > 0 ? ` (:${res.port})` : '');
+    if (res.mode === 'handoff' && res.chat_dispatched === false) {
+      await uiAlert(tr(res.session_title ? 'xfer_done_handoff_held' : 'xfer_done_handoff_busy', {
+        name,
+        target,
+        error: res.chat_error || 'busy',
+        chat: res.session_title || '',
+      }));
+    } else if (res.mode === 'handoff' && res.session_title) {
+      await uiAlert(tr('xfer_done_handoff_chat', { name, target, chat: res.session_title }));
+    } else {
+      await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name, target }));
+    }
+  }
+
+  function peerBuildTrustText(trust, officialVersion = '') {
+    const key = {
+      checking: 'pupd_trust_checking',
+      official: 'pupd_trust_official',
+      prefer_official: 'pupd_trust_prefer_official',
+      unlisted: 'pupd_trust_unlisted',
+      offline: 'pupd_trust_offline',
+    }[trust];
+    return key ? tr(key, { ver: officialVersion }) : '';
+  }
+  const peerBuildNeedsConfirm = (trust) => trust === 'unlisted' || trust === 'offline';
+
+  // Asks before a transfer between different versions which device to update, if any.
+  function renderVersionMismatch({ ver, target, payload, label, send }) {
+    const older = ver.relation === 'older';
+    const warn = !older && peerBuildNeedsConfirm(ver.trust);
+    const desc = !ver.can_update
+      ? tr(older ? 'pupd_older_manual' : 'pupd_newer_manual', { target: target.name })
+      : tr(older ? 'pupd_older_desc' : 'pupd_newer_desc', { target: target.name });
+    openModal(`
+      <h3>${esc(tr('pupd_mismatch_title'))}</h3>
+      <div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12.5px;margin-bottom:10px">
+        <span>${esc(tr('xfer_this_device'))}</span><span style="font-family:var(--font-mono)">v${esc(ver.local_version)}</span>
+        <span>${esc(target.name)}</span><span style="font-family:var(--font-mono)">v${esc(ver.peer_version)}</span>
+      </div>
+      <p class="muted" style="font-size:12.5px;line-height:1.5;margin:0 0 12px 0">${esc(desc)}</p>
+      ${!older && ver.can_update ? `<p style="font-size:12px;line-height:1.5;margin:0 0 12px 0;color:var(${warn ? '--amber' : '--ink-muted'})">${esc(peerBuildTrustText(ver.trust))}</p>` : ''}
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${ver.can_update ? `<button type="button" class="btn ${warn ? 'amber' : 'emerald'} full" id="btnPupdUpdate">${esc(tr(older ? 'pupd_update_peer_btn' : 'pupd_update_self_btn', { target: target.name }))}</button>` : ''}
+        <button type="button" class="btn outline full" id="btnPupdSendNow">${esc(tr('pupd_send_anyway_btn'))}</button>
+        <button type="button" class="btn outline full" id="btnPupdCancel">${esc(tr('cancel'))}</button>
+      </div>
+    `);
+    const buttons = () => ['btnPupdUpdate', 'btnPupdSendNow'].map((id) => $(id)).filter(Boolean);
+    const run = async (btn, action) => {
+      buttons().forEach((b) => { b.disabled = true; });
+      const text = btn.textContent;
+      btn.textContent = tr('processing');
+      try {
+        await action();
+      } catch (e) {
+        btn.textContent = text;
+        buttons().forEach((b) => { b.disabled = false; });
+        await uiAlert(peerUpdateErrorText(e?.message));
+      }
+    };
+    $('btnPupdCancel').onclick = () => closeModal();
+    $('btnPupdSendNow').onclick = (e) => run(e.currentTarget, send);
+    if ($('btnPupdUpdate')) $('btnPupdUpdate').onclick = (e) => run(e.currentTarget, async () => {
+      if (older) {
+        const res = await checkedApi('/ui/peers/update_send', { ...payload, title: label });
+        trackPeerUpdateSend(res.send);
+      } else {
+        await checkedApi('/ui/app_update/from_peer', { peer_id: target.id, allow_unverified: warn });
+        closeModal();
+        await pollOnce();
+        if (uiState) renderQuickUpdatesModal(uiState);
+      }
+    });
+  }
+
+  function peerUpdateErrorText(code) {
+    const known = {
+      peer_unreachable: 'pupd_err_unreachable',
+      update_in_progress: 'pupd_err_busy',
+      offer_pending: 'pupd_err_busy',
+      offer_declined: 'pupd_err_declined',
+      offer_cancelled: 'pupd_err_cancelled',
+      offer_expired: 'pupd_err_expired',
+      peer_update_failed: 'pupd_err_failed',
+      peer_update_timeout: 'pupd_err_failed',
+    }[code];
+    return known ? tr(known) : (code || tr('request_failed'));
+  }
+
+  // The transfer runs in the app itself, so closing this dialog does not stop it.
+  let trackedPeerSendId = '';
+  function trackPeerUpdateSend(send) {
+    trackedPeerSendId = send.id;
+    openModal(`
+      <h3>${esc(tr('pupd_progress_title', { target: send.peer_name }))}</h3>
+      <div class="muted" style="font-size:12px;font-family:var(--font-mono);margin-bottom:10px">${esc(send.title)}</div>
+      <div id="pupdPhase" style="font-size:13px;line-height:1.5;margin-bottom:8px"></div>
+      <div class="progress-bar" id="pupdBar" style="margin-bottom:10px"><div class="progress-fill" id="pupdFill"></div></div>
+      <p class="muted" style="font-size:11.5px;line-height:1.5;margin:0 0 12px 0">${esc(tr('pupd_progress_hint'))}</p>
+      <div class="btn-row">
+        <button type="button" class="btn outline grow" id="btnPupdStop">${esc(tr('pupd_stop_btn'))}</button>
+        <button type="button" class="btn cyan grow" id="btnPupdHide">${esc(tr('close'))}</button>
+      </div>
+    `, () => { trackedPeerSendId = ''; });
+    $('btnPupdHide').onclick = () => closeModal();
+    $('btnPupdStop').onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      await api('/ui/peers/update_send/cancel', { method: 'POST', body: JSON.stringify({ id: send.id }) }).catch(() => {});
+      closeModal();
+    };
+    renderPeerUpdateSend(send);
+  }
+
+  function renderPeerUpdateSend(send) {
+    if (!$('pupdPhase')) return;
+    const phaseKey = {
+      offering: 'pupd_phase_offering',
+      waiting_approval: 'pupd_phase_waiting',
+      updating: 'pupd_phase_updating',
+      restarting: 'pupd_phase_restarting',
+      sending: 'pupd_phase_sending',
+    }[send.phase];
+    if (phaseKey) $('pupdPhase').textContent = tr(phaseKey, { target: send.peer_name });
+    const measured = send.phase === 'updating';
+    $('pupdBar').classList.toggle('indeterminate', !measured);
+    $('pupdFill').style.width = measured ? `${Number(send.percent || 0)}%` : '';
+    $('btnPupdStop').style.display = send.phase === 'sending' ? 'none' : '';
+  }
+
+  let shownPeerOfferId = '';
+  let shownPeerOfferTrust = '';
+  function renderPeerOffer(offer) {
+    const trust = offer.trust || 'checking';
+    const warn = peerBuildNeedsConfirm(trust);
+    openModal(`
+      <h3>${esc(tr('pupd_offer_title'))}</h3>
+      <p style="font-size:13px;line-height:1.5;margin:0 0 10px 0">${esc(tr('pupd_offer_desc', { name: offer.peer_name }))}</p>
+      <div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12.5px;margin-bottom:10px">
+        <span>${esc(tr('pupd_current_ver'))}</span><span style="font-family:var(--font-mono)">v${esc(uiState?.status?.app_version || '')}</span>
+        <span>${esc(tr('pupd_new_ver'))}</span><span style="font-family:var(--font-mono)">v${esc((trust === 'prefer_official' && offer.official_version) || offer.version_name)}</span>
+        <span>${esc(tr('pupd_size'))}</span><span style="font-family:var(--font-mono)">${Math.round(Number(offer.size_bytes || 0) / 1048576)} MB</span>
+      </div>
+      <p id="pupdOfferTrust" style="font-size:12px;line-height:1.5;margin:0 0 12px 0;color:var(${warn ? '--amber' : '--ink-muted'})">${esc(peerBuildTrustText(trust, offer.official_version))}</p>
+      <p class="muted" style="font-size:11.5px;line-height:1.5;margin:0 0 12px 0">${esc(tr('pupd_offer_restart'))}</p>
+      <div class="btn-row">
+        <button type="button" class="btn outline grow" id="btnPupdDecline">${esc(tr('pupd_decline_btn'))}</button>
+        <button type="button" class="btn ${warn ? 'amber' : 'emerald'} grow" id="btnPupdAccept" ${trust === 'checking' ? 'disabled' : ''}>${esc(tr(warn ? 'pupd_accept_unverified_btn' : 'pupd_accept_btn'))}</button>
+      </div>
+    `);
+    $('btnPupdDecline').onclick = async () => {
+      closeModal();
+      await api('/ui/app_update/peer_offer/decline', { method: 'POST', body: JSON.stringify({ id: offer.id }) }).catch(() => {});
+    };
+    $('btnPupdAccept').onclick = async () => {
+      const ab = uiState?.auto_blocker;
+      if (bridge() && ab?.present && (ab.enabled || ab.blocking_unknown_apps)) {
+        if (await uiConfirm(tr('ab_update_confirm'))) openAutoBlockerUi();
+        return;
+      }
+      $('btnPupdAccept').disabled = true;
+      try {
+        await checkedApi('/ui/app_update/peer_offer/accept', { id: offer.id, allow_unverified: warn });
+        closeModal();
+        await pollOnce();
+        if (uiState) renderQuickUpdatesModal(uiState);
+      } catch (e) {
+        closeModal();
+        await uiAlert(peerUpdateErrorText(e?.message));
+      }
+    };
+  }
+
+  function syncPeerUpdate(st) {
+    const offer = st?.peer_update?.incoming || null;
+    if (offer) {
+      const isNew = shownPeerOfferId !== offer.id;
+      // Closing the dialog is not an answer, but it must not pop up again on every poll.
+      if (isNew || (shownPeerOfferTrust !== offer.trust && $('pupdOfferTrust'))) {
+        shownPeerOfferId = offer.id;
+        shownPeerOfferTrust = offer.trust;
+        renderPeerOffer(offer);
+      }
+    } else if (shownPeerOfferId) {
+      shownPeerOfferId = '';
+      if ($('pupdOfferTrust')) closeModal();
+    }
+
+    const send = st?.peer_update?.outgoing || null;
+    if (!trackedPeerSendId || !send || send.id !== trackedPeerSendId) return;
+    if (send.busy) {
+      renderPeerUpdateSend(send);
+      return;
+    }
+    closeModal();
+    if (send.phase === 'done') showTransferResult(send.result || {}, send.title, send.peer_name);
+    else if (send.phase === 'error') uiAlert(peerUpdateErrorText(send.error));
+  }
+
   function openCreationTransferModal(item) {
     const box = $('modalBox');
     if (!box) return;
@@ -1123,38 +1323,36 @@
       if ($('btnConfirmXfer')) $('btnConfirmXfer').onclick = async () => {
         const btn = $('btnConfirmXfer');
         const note = ($('xferNoteInput')?.value || '').trim();
+        const label = item.title || item.name || item.id || item.path;
+        const target = { id: selectedTargetId, name: selTarget?.name || selectedTargetId };
+        const payload = {
+          peer_id: selectedTargetId,
+          source_peer_id: srcPeer ? srcPeer.id : '',
+          kind: item.kind,
+          id: item.id || '',
+          name: item.name || '',
+          path: item.path || '',
+          title: item.title || item.name || item.id || '',
+          mode: selectedMode,
+          note,
+        };
         btn.disabled = true;
         btn.textContent = tr('xfer_sending');
-        try {
-          const payload = {
-            peer_id: selectedTargetId,
-            source_peer_id: srcPeer ? srcPeer.id : '',
-            kind: item.kind,
-            id: item.id || '',
-            name: item.name || '',
-            path: item.path || '',
-            title: item.title || item.name || item.id || '',
-            mode: selectedMode,
-            note,
-          };
+        const send = async () => {
           const res = await checkedApi('/ui/creations/transfer', payload);
           closeM();
-          const tgtName = selTarget?.name || selectedTargetId;
-          const label = item.title || item.name || item.id || item.path;
-          const portNote = res?.port > 0 ? ` (:${res.port})` : '';
-          if (res.mode === 'handoff' && res.chat_dispatched === false) {
-            await uiAlert(tr(res.session_title ? 'xfer_done_handoff_held' : 'xfer_done_handoff_busy', {
-              name: label + portNote,
-              target: tgtName,
-              error: res.chat_error || 'busy',
-              chat: res.session_title || '',
-            }));
-          } else if (res.mode === 'handoff' && res.session_title) {
-            await uiAlert(tr('xfer_done_handoff_chat', { name: label + portNote, target: tgtName, chat: res.session_title }));
+          await showTransferResult(res, label, target.name);
+          if (target.id === '__local__') loadJsScripts();
+        };
+        try {
+          // A plain file works with any version.
+          const needsCheck = target.id !== '__local__' && !(item.kind === 'file' && selectedMode === 'install');
+          const ver = needsCheck ? await api('/ui/peers/version_check', { method: 'POST', body: JSON.stringify({ id: target.id }) }).catch(() => null) : null;
+          if (ver?.relation === 'older' || ver?.relation === 'newer') {
+            renderVersionMismatch({ ver, target, payload, label, send });
           } else {
-            await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label + portNote, target: tgtName }));
+            await send();
           }
-          if (selectedTargetId === '__local__') loadJsScripts();
         } catch (e) {
           btn.disabled = false;
           btn.innerHTML = `${uiIco('send', 13)}<span>${esc(tr('xfer_send_btn'))}</span>`;

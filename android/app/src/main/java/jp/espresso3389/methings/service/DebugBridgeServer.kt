@@ -14,8 +14,15 @@ import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
 import jp.espresso3389.methings.device.GitHubIssueWatcher
+import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.isAdbDiscoveryFailure
 import jp.espresso3389.methings.notification.AgentNotificationListener
+import jp.espresso3389.methings.update.AppUpdater
+import jp.espresso3389.methings.update.OtaProgressState
+import jp.espresso3389.methings.update.PeerApkInfo
+import jp.espresso3389.methings.update.PeerAppUpdate
+import jp.espresso3389.methings.update.PeerBuildTrust
+import jp.espresso3389.methings.update.UpdateManifest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -838,6 +845,20 @@ class DebugBridgeServer(
                     return HttpResp(200, "text/html; charset=utf-8", f.readBytes(), mapOf("Cache-Control" to "no-store"))
                 }
 
+                method == "GET" && path == PeerMeshController.APK_CHUNK_PATH && peerId.isNotBlank() -> {
+                    val (apk, info) = app.appUpdater.installedApk()
+                        ?: return jsonResp(404, JSONObject().put("ok", false).put("error", "apk_unavailable").toString())
+                    if (query["sha256"] != info.sha256) {
+                        return jsonResp(409, JSONObject().put("ok", false).put("error", "apk_changed").toString())
+                    }
+                    val chunk = PeerAppUpdate.readChunk(
+                        apk,
+                        offset = query["offset"]?.toLongOrNull() ?: -1L,
+                        length = query["length"]?.toIntOrNull() ?: 0,
+                    ) ?: return jsonResp(416, JSONObject().put("ok", false).put("error", "invalid_range").toString())
+                    HttpResp(200, "application/octet-stream", chunk)
+                }
+
                 method == "GET" && path.startsWith("/files/") -> {
                     val safeName = path.removePrefix("/files/")
                     if (safeName.isBlank() || safeName.contains("/") || safeName.contains("..")) {
@@ -1392,141 +1413,8 @@ class DebugBridgeServer(
                                 app.appUpdater.setState(jp.espresso3389.methings.update.OtaProgressState(phase = "idle"))
                                 return@launch
                             }
-                            val targetVer = check.manifest.versionName
-                            app.appUpdater.setState(
-                                jp.espresso3389.methings.update.OtaProgressState(
-                                    phase = "downloading",
-                                    targetVersion = targetVer,
-                                    downloadedBytes = 0L,
-                                    totalBytes = check.manifest.sizeBytes,
-                                    percent = 0,
-                                )
-                            )
-                            val apkFile = app.appUpdater.downloadApk(
-                                manifest = check.manifest,
-                                onByteProgress = { dl, tot, pct ->
-                                    app.appUpdater.setState(
-                                        jp.espresso3389.methings.update.OtaProgressState(
-                                            phase = "downloading",
-                                            targetVersion = targetVer,
-                                            downloadedBytes = dl,
-                                            totalBytes = tot,
-                                            percent = pct,
-                                        )
-                                    )
-                                },
-                                onVerifying = {
-                                    app.appUpdater.setState(
-                                        jp.espresso3389.methings.update.OtaProgressState(
-                                            phase = "verifying",
-                                            targetVersion = targetVer,
-                                            downloadedBytes = check.manifest.sizeBytes,
-                                            totalBytes = check.manifest.sizeBytes,
-                                            percent = 100,
-                                            detail = "SHA-256",
-                                        )
-                                    )
-                                },
-                            ).getOrElse { ex ->
-                                app.appUpdater.setState(
-                                    jp.espresso3389.methings.update.OtaProgressState(
-                                        phase = "error",
-                                        targetVersion = targetVer,
-                                        error = "ダウンロード/検証失敗: ${ex.message}",
-                                    )
-                                )
-                                return@launch
-                            }
-
-                            // Wait for non-resumable hardware blockers (voice chat, video/audio recording,
-                            // firmware flash, USB serial/ECM, ARCore SLAM). External Linux CLI agent turns
-                            // survive the restart via MCP proxy retry + active run persistence and do NOT block!
-                            var blockers = app.toolRegistry.collectUpdateBlockers()
-                            while (blockers.isNotEmpty() && !app.appUpdater.isForceInterruptRequested()) {
-                                if (app.appUpdater.getState().phase == "idle") return@launch
-                                app.appUpdater.setState(
-                                    jp.espresso3389.methings.update.OtaProgressState(
-                                        phase = "waiting_blockers",
-                                        targetVersion = targetVer,
-                                        downloadedBytes = check.manifest.sizeBytes,
-                                        totalBytes = check.manifest.sizeBytes,
-                                        percent = 100,
-                                        detail = blockers.joinToString(", ") { it.label },
-                                        blockers = blockers,
-                                    )
-                                )
-                                kotlinx.coroutines.delay(400L)
-                                if (app.appUpdater.getState().phase == "idle") return@launch
-                                blockers = app.toolRegistry.collectUpdateBlockers()
-                            }
-                            if (blockers.isNotEmpty() && app.appUpdater.isForceInterruptRequested()) {
-                                app.toolRegistry.forceStopInterruptibleUpdateBlockers()
-                                kotlinx.coroutines.delay(250L)
-                            }
-                            app.appUpdater.clearForceInterruptRequested()
-                            if (app.appUpdater.getState().phase == "idle") return@launch
-                            app.agentRunner.flushStateForRestart()
-
-                            if (app.toolRegistry.localAdbController.isReady()) {
-                                app.appUpdater.setState(
-                                    jp.espresso3389.methings.update.OtaProgressState(
-                                        phase = "installing",
-                                        targetVersion = targetVer,
-                                        downloadedBytes = check.manifest.sizeBytes,
-                                        totalBytes = check.manifest.sizeBytes,
-                                        percent = 82,
-                                        detail = "pm install -r",
-                                        method = "local_adb",
-                                    )
-                                )
-                                val installing = app.appUpdater.getState()
-                                val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(
-                                    apkFile, observeFailure = isSamsungAutoBlockerPresent(),
-                                )
-                                if (app.appUpdater.getState() !== installing) return@launch
-                                if (r.isSuccess) {
-                                    app.appUpdater.setState(
-                                        jp.espresso3389.methings.update.OtaProgressState(
-                                            phase = "restarting",
-                                            targetVersion = targetVer,
-                                            downloadedBytes = check.manifest.sizeBytes,
-                                            totalBytes = check.manifest.sizeBytes,
-                                            percent = 100,
-                                            detail = "am start",
-                                            method = "local_adb",
-                                        )
-                                    )
-                                } else {
-                                    app.appUpdater.setState(
-                                        jp.espresso3389.methings.update.OtaProgressState(
-                                            phase = "error",
-                                            targetVersion = targetVer,
-                                            error = r.exceptionOrNull()?.message ?: "ADB 更新失敗",
-                                        )
-                                    )
-                                }
-                            } else if (app.appUpdater.canInstallPackages()) {
-                                app.appUpdater.setLastDownloadedApk(apkFile)
-                                app.appUpdater.setState(
-                                    jp.espresso3389.methings.update.OtaProgressState(
-                                        phase = "installing",
-                                        targetVersion = targetVer,
-                                        downloadedBytes = check.manifest.sizeBytes,
-                                        totalBytes = check.manifest.sizeBytes,
-                                        percent = 90,
-                                        detail = "Android Installer",
-                                        method = "android_installer_ui",
-                                    )
-                                )
-                                app.startActivity(app.appUpdater.createInstallIntent(apkFile))
-                            } else {
-                                app.appUpdater.setState(
-                                    jp.espresso3389.methings.update.OtaProgressState(
-                                        phase = "error",
-                                        targetVersion = targetVer,
-                                        error = "内蔵 Wireless ADB が未接続かつ「不明なアプリのインストール」が未許可です。",
-                                    )
-                                )
+                            runManualAppUpdate(check.manifest.versionName, check.manifest.sizeBytes) { onBytes, onVerifying ->
+                                app.appUpdater.downloadApk(check.manifest, onByteProgress = onBytes, onVerifying = onVerifying)
                             }
                         }
                         200 to JSONObject()
@@ -1641,11 +1529,59 @@ class DebugBridgeServer(
                         put("handle", app.peerMeshController.getLocalHandle())
                         put("model", android.os.Build.MODEL ?: "Android")
                         put("app_version", jp.espresso3389.methings.BuildConfig.VERSION_NAME)
+                        put("app_version_code", BuildConfig.VERSION_CODE)
+                        put("update_offer", true)
+                        put(
+                            "agent_ready",
+                            (tSt.linuxReady && tSt.authenticatedClis.isNotEmpty()) ||
+                                app.settingsStore.settings.value.apiKey.isNotBlank(),
+                        )
                         put("battery_pct", bat.optInt("level", -1).takeIf { it >= 0 } ?: JSONObject.NULL)
                         put("charging", bat.optBoolean("charging", false))
                         put("running", app.agentRunner.isRunning.value)
                         put("active_cli", tSt.selectedCli.id)
                     }.toString()
+                }
+
+                path.startsWith("/peers/app_update/") -> {
+                    if (peerId.isBlank()) {
+                        403 to JSONObject().put("ok", false).put("error", "peer_auth_required").toString()
+                    } else {
+                        handlePeerAppUpdate(method, path, query, body, peerId)
+                    }
+                }
+
+                method == "POST" && path == "/ui/peers/version_check" -> {
+                    handlePeerVersionCheck(JSONObject(body).optString("id", "").trim())
+                }
+
+                method == "POST" && path == "/ui/peers/update_send" -> {
+                    val req = JSONObject(body)
+                    app.peerMeshController.resolvePeer(req.optString("peer_id", "").trim()).fold(
+                        onSuccess = { peer ->
+                            val (code, out) = peerUpdates.startSend(peer.id, peer.name, req.optString("title", "").take(80), req)
+                            code to out.toString()
+                        },
+                        onFailure = { 404 to JSONObject().put("ok", false).put("error", "unknown_peer").toString() },
+                    )
+                }
+
+                method == "POST" && path == "/ui/peers/update_send/cancel" -> {
+                    peerUpdates.cancelSend(JSONObject(body).optString("id", "")).let { (code, out) -> code to out.toString() }
+                }
+
+                method == "POST" && path == "/ui/app_update/peer_offer/accept" -> {
+                    val req = JSONObject(body)
+                    peerUpdates.acceptOffer(req.optString("id", ""), req.optBoolean("allow_unverified", false))
+                        .let { (code, out) -> code to out.toString() }
+                }
+
+                method == "POST" && path == "/ui/app_update/peer_offer/decline" -> {
+                    peerUpdates.declineOffer(JSONObject(body).optString("id", "")).let { (code, out) -> code to out.toString() }
+                }
+
+                method == "POST" && path == "/ui/app_update/from_peer" -> {
+                    handleUpdateFromPeer(JSONObject(body))
                 }
 
                 method == "POST" && path == "/peers/profile" -> {
@@ -2937,9 +2873,161 @@ class DebugBridgeServer(
             put("battery", buildBatteryJson())
             put("network", buildNetworkJson())
             put("app_update", currentAppUpdateStatusJson())
+            put("peer_update", peerUpdates.toStateJson())
             put("ui_prefs", buildUiPrefsJson())
             put("active_app", activeWebApp ?: JSONObject.NULL)
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
+        }
+    }
+
+    /** Downloads, waits for hardware blockers and installs. Every step is reported through [AppUpdater]'s state. */
+    private suspend fun runManualAppUpdate(
+        targetVer: String,
+        sizeBytes: Long,
+        download: suspend (
+            onByteProgress: (downloaded: Long, total: Long, percent: Int) -> Unit,
+            onVerifying: () -> Unit,
+        ) -> Result<File>,
+    ) {
+        app.appUpdater.setState(
+            OtaProgressState(
+                phase = "downloading",
+                targetVersion = targetVer,
+                downloadedBytes = 0L,
+                totalBytes = sizeBytes,
+                percent = 0,
+            )
+        )
+        // A reset turns the phase back to idle. Progress reported after that must not revive the job.
+        val apkFile = download(
+            { dl, tot, pct ->
+                if (app.appUpdater.isBusy()) {
+                    app.appUpdater.setState(
+                        OtaProgressState(
+                            phase = "downloading",
+                            targetVersion = targetVer,
+                            downloadedBytes = dl,
+                            totalBytes = tot,
+                            percent = pct,
+                        )
+                    )
+                }
+            },
+            {
+                if (app.appUpdater.isBusy()) {
+                    app.appUpdater.setState(
+                        OtaProgressState(
+                            phase = "verifying",
+                            targetVersion = targetVer,
+                            downloadedBytes = sizeBytes,
+                            totalBytes = sizeBytes,
+                            percent = 100,
+                            detail = "SHA-256",
+                        )
+                    )
+                }
+            },
+        ).getOrElse { ex ->
+            if (!app.appUpdater.isBusy()) return
+            app.appUpdater.setState(
+                OtaProgressState(
+                    phase = "error",
+                    targetVersion = targetVer,
+                    error = "ダウンロード/検証失敗: ${ex.message}",
+                )
+            )
+            return
+        }
+
+        // Wait for non-resumable hardware blockers (voice chat, video/audio recording,
+        // firmware flash, USB serial/ECM, ARCore SLAM). External Linux CLI agent turns
+        // survive the restart via MCP proxy retry + active run persistence and do NOT block!
+        var blockers = app.toolRegistry.collectUpdateBlockers()
+        while (blockers.isNotEmpty() && !app.appUpdater.isForceInterruptRequested()) {
+            if (app.appUpdater.getState().phase == "idle") return
+            app.appUpdater.setState(
+                OtaProgressState(
+                    phase = "waiting_blockers",
+                    targetVersion = targetVer,
+                    downloadedBytes = sizeBytes,
+                    totalBytes = sizeBytes,
+                    percent = 100,
+                    detail = blockers.joinToString(", ") { it.label },
+                    blockers = blockers,
+                )
+            )
+            kotlinx.coroutines.delay(400L)
+            if (app.appUpdater.getState().phase == "idle") return
+            blockers = app.toolRegistry.collectUpdateBlockers()
+        }
+        if (blockers.isNotEmpty() && app.appUpdater.isForceInterruptRequested()) {
+            app.toolRegistry.forceStopInterruptibleUpdateBlockers()
+            kotlinx.coroutines.delay(250L)
+        }
+        app.appUpdater.clearForceInterruptRequested()
+        if (app.appUpdater.getState().phase == "idle") return
+        app.agentRunner.flushStateForRestart()
+
+        if (app.toolRegistry.localAdbController.isReady()) {
+            app.appUpdater.setState(
+                OtaProgressState(
+                    phase = "installing",
+                    targetVersion = targetVer,
+                    downloadedBytes = sizeBytes,
+                    totalBytes = sizeBytes,
+                    percent = 82,
+                    detail = "pm install -r",
+                    method = "local_adb",
+                )
+            )
+            val installing = app.appUpdater.getState()
+            val r = app.toolRegistry.localAdbController.selfInstallApkAndRelaunch(
+                apkFile, observeFailure = isSamsungAutoBlockerPresent(),
+            )
+            if (app.appUpdater.getState() !== installing) return
+            if (r.isSuccess) {
+                app.appUpdater.setState(
+                    OtaProgressState(
+                        phase = "restarting",
+                        targetVersion = targetVer,
+                        downloadedBytes = sizeBytes,
+                        totalBytes = sizeBytes,
+                        percent = 100,
+                        detail = "am start",
+                        method = "local_adb",
+                    )
+                )
+            } else {
+                app.appUpdater.setState(
+                    OtaProgressState(
+                        phase = "error",
+                        targetVersion = targetVer,
+                        error = r.exceptionOrNull()?.message ?: "ADB 更新失敗",
+                    )
+                )
+            }
+        } else if (app.appUpdater.canInstallPackages()) {
+            app.appUpdater.setLastDownloadedApk(apkFile)
+            app.appUpdater.setState(
+                OtaProgressState(
+                    phase = "installing",
+                    targetVersion = targetVer,
+                    downloadedBytes = sizeBytes,
+                    totalBytes = sizeBytes,
+                    percent = 90,
+                    detail = "Android Installer",
+                    method = "android_installer_ui",
+                )
+            )
+            app.startActivity(app.appUpdater.createInstallIntent(apkFile))
+        } else {
+            app.appUpdater.setState(
+                OtaProgressState(
+                    phase = "error",
+                    targetVersion = targetVer,
+                    error = "内蔵 Wireless ADB が未接続かつ「不明なアプリのインストール」が未許可です。",
+                )
+            )
         }
     }
 
@@ -5157,6 +5245,178 @@ class DebugBridgeServer(
             .toString()
     }
 
+    private val peerUpdates by lazy {
+        PeerUpdateCoordinator(
+            localVersionCode = BuildConfig.VERSION_CODE,
+            scope = bgScope,
+            callPeer = ::callPeerJson,
+            localApk = { app.appUpdater.installedApk()?.second },
+            fetchOfficial = ::fetchOfficialManifest,
+            updateState = { app.appUpdater.getState() },
+            startUpdate = ::startUpdateFromPeer,
+            transfer = ::handleCreationTransfer,
+            onOfferReceived = { offer ->
+                val ja = isUiJapanese()
+                app.toolRegistry.deviceControlController.notifyUser(
+                    title = if (ja) "me.things を v${offer.info.versionName} に更新しますか？" else "Update me.things to v${offer.info.versionName}?",
+                    body = if (ja) {
+                        "${offer.peerName} がアプリを送る前に、この端末の更新を求めています。タップして確認してください。"
+                    } else {
+                        "${offer.peerName} wants to update this device before sending an app. Tap to review."
+                    },
+                    silent = false,
+                    notificationId = PEER_OFFER_NOTIFICATION_ID,
+                )
+            },
+            onOfferClosed = {
+                app.getSystemService(android.app.NotificationManager::class.java)?.cancel(PEER_OFFER_NOTIFICATION_ID)
+            },
+            onSendFinished = { send ->
+                val ja = isUiJapanese()
+                val done = send.phase == "done"
+                app.toolRegistry.deviceControlController.notifyUser(
+                    title = when {
+                        done -> if (ja) "${send.peerName} へ送信しました" else "Sent to ${send.peerName}"
+                        else -> if (ja) "${send.peerName} へ送信できませんでした" else "Could not send to ${send.peerName}"
+                    },
+                    body = if (done) send.title else "${send.title} (${send.error})",
+                    silent = true,
+                )
+            },
+        )
+    }
+
+    private fun isUiJapanese(): Boolean =
+        handoffReplyLanguage(uiPrefs.getString("lang", "auto").orEmpty(), java.util.Locale.getDefault().language) == "Japanese"
+
+    private fun callPeerJson(peerId: String, method: String, path: String, query: String, body: JSONObject?): Pair<Int, JSONObject>? {
+        val res = app.peerMeshController.proxyHttpToPeer(
+            idOrName = peerId,
+            method = method,
+            path = path,
+            query = query,
+            bodyBytes = body?.toString()?.toByteArray(StandardCharsets.UTF_8),
+            contentType = if (body != null) "application/json" else null,
+            timeoutSec = 15,
+        ).getOrNull() ?: return null
+        return res.status to (runCatching { JSONObject(res.bodyText) }.getOrNull() ?: JSONObject())
+    }
+
+    private suspend fun fetchOfficialManifest(): UpdateManifest? {
+        val baseUrl = app.settingsStore.settings.value.updateServerUrl.ifBlank { "https://methings.org" }
+        return app.appUpdater.checkForUpdate(baseUrl).getOrNull()?.manifest
+    }
+
+    private fun handlePeerAppUpdate(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        body: String,
+        peerId: String,
+    ): Pair<Int, String> {
+        val (code, out) = when {
+            method == "GET" && path == "/peers/app_update/info" -> {
+                val info = app.appUpdater.installedApk()?.second
+                if (info != null) 200 to info.toJson().put("ok", true)
+                else 404 to JSONObject().put("ok", false).put("error", "apk_unavailable")
+            }
+            method == "POST" && path == "/peers/app_update/offer" -> {
+                val peerName = app.peerMeshController.resolvePeer(peerId).getOrNull()?.name ?: peerId
+                peerUpdates.receiveOffer(peerId, peerName, JSONObject(body))
+            }
+            method == "GET" && path == "/peers/app_update/offer_status" ->
+                peerUpdates.offerStatus(peerId, query["id"].orEmpty())
+            else -> 404 to JSONObject().put("ok", false).put("error", "not_found")
+        }
+        return code to out.toString()
+    }
+
+    /** Compares versions before a transfer. Never blocks it: an unreachable peer is reported as `unknown`. */
+    private fun handlePeerVersionCheck(id: String): Pair<Int, String> {
+        val ping = app.peerMeshController.pingPeer(id).getOrNull()
+        val peerName = ping?.optString("app_version", "").orEmpty()
+        val order = PeerAppUpdate.comparePeerVersion(
+            peerCode = ping?.optInt("app_version_code", 0) ?: 0,
+            peerName = peerName,
+            localCode = BuildConfig.VERSION_CODE,
+            localName = BuildConfig.VERSION_NAME,
+        )
+        val out = JSONObject()
+            .put("ok", true)
+            .put("relation", when { order == null -> "unknown"; order < 0 -> "older"; order > 0 -> "newer"; else -> "same" })
+            .put("peer_version", peerName)
+            .put("local_version", BuildConfig.VERSION_NAME)
+            .put("can_update", false)
+        if (ping?.optBoolean("update_offer", false) == true) {
+            if (order != null && order < 0) {
+                out.put("can_update", app.appUpdater.installedApk() != null)
+            } else if (order != null && order > 0) {
+                val info = PeerApkInfo.fromJson(callPeerJson(id, "GET", "/peers/app_update/info", "", null)?.second)
+                val official = runBlocking { fetchOfficialManifest() }
+                if (info != null) {
+                    out.put("can_update", true).put("trust", PeerAppUpdate.assessTrust(info, official).id)
+                }
+            }
+        }
+        return 200 to out.toString()
+    }
+
+    private fun handleUpdateFromPeer(req: JSONObject): Pair<Int, String> {
+        fun fail(status: Int, error: String) = status to JSONObject().put("ok", false).put("error", error).toString()
+        val peer = app.peerMeshController.resolvePeer(req.optString("peer_id", "").trim()).getOrElse { return fail(404, "unknown_peer") }
+        if (app.appUpdater.isBusy()) return fail(409, "update_in_progress")
+        val info = PeerApkInfo.fromJson(callPeerJson(peer.id, "GET", "/peers/app_update/info", "", null)?.second)
+            ?: return fail(502, "apk_unavailable")
+        if (!AppUpdater.isNewer(info.versionCode, BuildConfig.VERSION_CODE)) return fail(409, "already_up_to_date")
+        val official = runBlocking { fetchOfficialManifest() }
+        val trust = PeerAppUpdate.assessTrust(info, official)
+        if (trust.needsConfirmation && !req.optBoolean("allow_unverified", false)) return fail(409, "confirmation_required")
+        startUpdateFromPeer(peer.id, info, trust, official)
+        return 200 to JSONObject().put("ok", true).put("installing", true).toString()
+    }
+
+    private fun startUpdateFromPeer(peerId: String, info: PeerApkInfo, trust: PeerBuildTrust, official: UpdateManifest?) {
+        val published = official?.takeIf { trust == PeerBuildTrust.PREFER_OFFICIAL || trust == PeerBuildTrust.OFFICIAL }
+        val targetVer = published?.versionName ?: info.versionName
+        val sizeBytes = published?.sizeBytes ?: info.sizeBytes
+        app.appUpdater.clearForceInterruptRequested()
+        app.appUpdater.setState(OtaProgressState(phase = "downloading", targetVersion = targetVer, totalBytes = sizeBytes))
+        bgScope.launch {
+            runManualAppUpdate(targetVer, sizeBytes) { onBytes, onVerifying ->
+                if (published != null && trust == PeerBuildTrust.PREFER_OFFICIAL) {
+                    return@runManualAppUpdate app.appUpdater.downloadApk(published, onByteProgress = onBytes, onVerifying = onVerifying)
+                }
+                val copied = PeerAppUpdate.download(
+                    info = info,
+                    outFile = app.appUpdater.peerApkFile(),
+                    fetch = { offset, length -> fetchPeerApkChunk(peerId, info, offset, length) },
+                    onByteProgress = onBytes,
+                    onVerifying = onVerifying,
+                    isCancelled = { !app.appUpdater.isBusy() },
+                ).mapCatching { apk -> apk.also { app.appUpdater.verifyPeerApk(it, info) } }
+                if (copied.isFailure && published != null && app.appUpdater.isBusy()) {
+                    // Not on the same LAN, or it dropped out: the published file is identical.
+                    app.appUpdater.downloadApk(published, onByteProgress = onBytes, onVerifying = onVerifying)
+                } else {
+                    copied
+                }
+            }
+        }
+    }
+
+    private fun fetchPeerApkChunk(peerId: String, info: PeerApkInfo, offset: Long, length: Int): ByteArray {
+        val res = app.peerMeshController.proxyHttpToPeer(
+            idOrName = peerId,
+            method = "GET",
+            path = PeerMeshController.APK_CHUNK_PATH,
+            query = "offset=$offset&length=$length&sha256=${info.sha256}",
+            timeoutSec = 30,
+            lanOnly = true,
+        ).getOrThrow()
+        check(res.status == 200) { "The other device refused the APK (HTTP ${res.status})" }
+        return res.bodyBytes
+    }
+
     /** Starts a handed-off app in its own chat and notifies the user on this (receiving) device. */
     private fun handleAppReceiveHandoff(body: String, peerId: String): Pair<Int, String> {
         val req = runCatching { JSONObject(body) }.getOrNull()
@@ -5419,6 +5679,9 @@ class DebugBridgeServer(
         return baos.toByteArray()
     }
 }
+
+/** Below the range that `notifyUser` assigns, so a repeated offer replaces the previous one. */
+private const val PEER_OFFER_NOTIFICATION_ID = 4090
 
 /** True when a peer's app version predates `/ui/apps/receive_handoff` (unknown route or not in its scope list). */
 internal fun isAppHandoffUnsupported(status: Int, error: String): Boolean =

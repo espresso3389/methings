@@ -580,4 +580,42 @@ class PeerMeshControllerTest {
         assertEquals("Cameras: 50MP + 8MP", res.getString("reply"))
         assertEquals("a001t", res.getString("peer_handle"))
     }
+
+    @Test
+    fun peerUpdateRoutesNeverLetAPeerApproveAnUpdate() {
+        fun allowed(scope: String, method: String, path: String) = PeerMeshController.isPeerRequestAllowed(scope, method, path)
+        for (scope in PeerMeshController.VALID_SCOPES) {
+            assertTrue(allowed(scope, "POST", "/peers/app_update/offer"))
+            assertTrue(allowed(scope, "GET", "/peers/app_update/offer_status"))
+            assertFalse(allowed(scope, "POST", PeerMeshController.APK_CHUNK_PATH))
+            for (path in listOf(
+                "/ui/app_update/peer_offer/accept", "/ui/app_update/peer_offer/decline", "/ui/app_update/from_peer",
+                "/ui/peers/version_check", "/ui/peers/update_send", "/ui/peers/update_send/cancel",
+            )) {
+                assertFalse("$scope $path", allowed(scope, "POST", path))
+            }
+        }
+        for (path in listOf("/peers/app_update/info", PeerMeshController.APK_CHUNK_PATH)) {
+            assertTrue(allowed(PeerMeshController.SCOPE_SAFE, "GET", path))
+            assertTrue(allowed(PeerMeshController.SCOPE_FULL, "GET", path))
+            assertFalse(allowed(PeerMeshController.SCOPE_CHAT_ONLY, "GET", path))
+        }
+    }
+
+    @Test
+    fun apkChunksShareOneAuditEntry() {
+        val mesh = PeerMeshController(
+            storeFile = File(temp.root, "peers_audit.json"),
+            localModel = "Pixel",
+            localNameProvider = { "Pixel" },
+            ensureRelaySid = { "sid_device_a_0001" },
+            onStandbyChanged = {},
+            isMeshConnectedProvider = { true },
+            meshErrorProvider = { "" },
+        )
+        mesh.recordAudit("p1", "Fold", "GET", "/peers/ping", 200)
+        repeat(60) { mesh.recordAudit("p1", "Fold", "GET", PeerMeshController.APK_CHUNK_PATH, 200) }
+        mesh.recordAudit("p1", "Fold", "GET", PeerMeshController.APK_CHUNK_PATH, 409)
+        assertEquals(3, mesh.getAuditJson().length())
+    }
 }

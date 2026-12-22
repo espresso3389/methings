@@ -2,6 +2,8 @@ package jp.espresso3389.methings.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -280,6 +282,45 @@ class AppUpdater(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
+
+    /** The installed APK as offered to paired devices, or null when it is split into several files. */
+    fun installedApk(): Pair<File, PeerApkInfo>? {
+        val appInfo = context.applicationInfo
+        if (!appInfo.splitSourceDirs.isNullOrEmpty()) return null
+        val apk = File(appInfo.sourceDir ?: return null)
+        val info = installedApkInfo ?: PeerApkInfo(
+            versionCode = BuildConfig.VERSION_CODE,
+            versionName = BuildConfig.VERSION_NAME,
+            sizeBytes = apk.length(),
+            sha256 = PeerAppUpdate.sha256Of(apk),
+        ).also { installedApkInfo = it }
+        return apk to info
+    }
+
+    @Volatile
+    private var installedApkInfo: PeerApkInfo? = null
+
+    /** Shares the name used by [downloadApk], so that only one APK is ever kept in the cache. */
+    fun peerApkFile(): File = File(File(context.cacheDir, "updates").apply { mkdirs() }, "methings-v2-update.apk")
+
+    /** Rejects anything but a newer build of this app signed with the same certificate. */
+    fun verifyPeerApk(apk: File, info: PeerApkInfo) {
+        val pm = context.packageManager
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val archive = checkNotNull(pm.getPackageArchiveInfo(apk.absolutePath, flags)) { "Invalid APK" }
+        check(archive.packageName == context.packageName) { "The APK is a different app" }
+        check(archive.longVersionCode == info.versionCode.toLong()) { "The APK version does not match the offer" }
+        check(archive.longVersionCode > BuildConfig.VERSION_CODE) { "The APK is not newer" }
+        val offered = signerDigests(archive)
+        check(offered.isNotEmpty() && offered == signerDigests(pm.getPackageInfo(context.packageName, flags))) {
+            "The APK is signed with a different certificate"
+        }
+    }
+
+    private fun signerDigests(pkg: PackageInfo): Set<String> =
+        pkg.signingInfo?.apkContentsSigners.orEmpty().map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
 
     suspend fun checkForUpdate(serverBaseUrl: String): Result<UpdateCheckResult> = withContext(Dispatchers.IO) {
         runCatching {

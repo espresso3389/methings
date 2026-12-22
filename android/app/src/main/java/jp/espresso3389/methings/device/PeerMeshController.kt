@@ -301,6 +301,7 @@ class PeerMeshController internal constructor(
         private const val RESOLVED_TTL_MS = 30L * 1000L
         private const val OUTGOING_TERMINAL_TTL_MS = 12L * 1000L
         private const val CHUNK_BYTES = 384 * 1024
+        const val APK_CHUNK_PATH = "/peers/app_update/apk"
         private val HEX = "0123456789abcdef".toCharArray()
 
         private val SAFE_TOOL_PREFIXES = listOf(
@@ -412,6 +413,11 @@ class PeerMeshController internal constructor(
 
         fun isPeerRequestAllowed(scope: String, method: String, path: String, toolName: String? = null): Boolean {
             if (path == "/peers/ping" || path == "/peers/unpair" || path == "/peers/profile") return true
+            if (path == "/peers/app_update/offer") return method.equals("POST", ignoreCase = true) && scope in VALID_SCOPES
+            if (path == "/peers/app_update/offer_status") return method.equals("GET", ignoreCase = true) && scope in VALID_SCOPES
+            if (path == "/peers/app_update/info" || path == APK_CHUNK_PATH) {
+                return method.equals("GET", ignoreCase = true) && (scope == SCOPE_SAFE || scope == SCOPE_FULL)
+            }
             if (path == "/peer/chat_state") return method.equals("GET", ignoreCase = true)
             if (path == "/peer/invoke") return method.equals("POST", ignoreCase = true) && scope in VALID_SCOPES
             if (path == "/peer/invoke/status") return method.equals("GET", ignoreCase = true) && scope in VALID_SCOPES
@@ -1476,6 +1482,7 @@ class PeerMeshController internal constructor(
         bodyBytes: ByteArray? = null,
         contentType: String? = null,
         timeoutSec: Int = 60,
+        lanOnly: Boolean = false,
     ): PeerRpcResponse {
         val hdrs = JSONObject()
         if (!contentType.isNullOrBlank()) hdrs.put("content-type", contentType)
@@ -1509,11 +1516,14 @@ class PeerMeshController internal constructor(
                     .build()
                 try {
                     return executeE2eePost(lanClient, lanUrl, relaySid, keyBytes, envJson, via = "lan")
-                } catch (_: java.io.IOException) {
+                } catch (e: java.io.IOException) {
+                    // The cooldown that follows would defeat the caller's own retries.
+                    if (lanOnly) throw e
                     onLanEndpointFailed?.invoke(relaySid)
                 }
             }
         }
+        if (lanOnly) throw java.io.IOException("lan_unavailable")
 
         val client = if (timeoutSec <= 90) httpClient else httpClient.newBuilder()
             .readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
@@ -1560,20 +1570,23 @@ class PeerMeshController internal constructor(
         bodyBytes: ByteArray? = null,
         contentType: String? = null,
         timeoutSec: Int = 60,
+        lanOnly: Boolean = false,
     ): PeerRpcResponse {
         val keyBytes = Base64.getUrlDecoder().decode(peer.outgoingKeyB64)
         return try {
-            val res = sendE2eeHttp(peer.relaySid, peer.outgoingKid, keyBytes, method, path, query, bodyBytes, contentType, timeoutSec)
+            val res = sendE2eeHttp(peer.relaySid, peer.outgoingKid, keyBytes, method, path, query, bodyBytes, contentType, timeoutSec, lanOnly)
             updatePeerPresence(peer.id, online = true, via = res.via)
             res
         } catch (e: Exception) {
-            updatePeerPresence(peer.id, online = false)
+            // A failed LAN-only call says nothing about reachability over the relay.
+            if (!lanOnly) updatePeerPresence(peer.id, online = false)
             throw e
         }
     }
 
     /**
      * Transparent E2EE / Same-LAN HTTP proxy to a paired peer (used by local `/peer/<id>/<subpath>`).
+     * With [lanOnly], bulk data never goes through the relay: the call fails when the peer is not on this LAN.
      */
     fun proxyHttpToPeer(
         idOrName: String,
@@ -1583,6 +1596,7 @@ class PeerMeshController internal constructor(
         bodyBytes: ByteArray? = null,
         contentType: String? = null,
         timeoutSec: Int = 30,
+        lanOnly: Boolean = false,
     ): Result<PeerRpcResponse> {
         val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
         val cleanPath = if (path.startsWith("/")) path else "/$path"
@@ -1595,6 +1609,7 @@ class PeerMeshController internal constructor(
                 bodyBytes = bodyBytes,
                 contentType = contentType,
                 timeoutSec = timeoutSec,
+                lanOnly = lanOnly,
             )
         }
     }
@@ -1879,6 +1894,11 @@ class PeerMeshController internal constructor(
 
     fun recordAudit(peerId: String, peerName: String, method: String, path: String, status: Int) {
         synchronized(auditLog) {
+            // One APK copy takes dozens of requests. Keep a single entry so it cannot push out the rest.
+            if (path == APK_CHUNK_PATH) {
+                auditLog.lastOrNull()?.takeIf { it.path == path && it.peerId == peerId && it.status == status }
+                    ?.let { auditLog.removeLast() }
+            }
             auditLog.addLast(PeerAuditEntry(System.currentTimeMillis(), peerId, peerName, method, path, status))
             while (auditLog.size > 50) auditLog.removeFirst()
         }
