@@ -176,4 +176,21 @@ class TermuxScriptStagingTest {
         )
         assertFalse(codex.contains("IS_SANDBOX"))
     }
+
+    @Test
+    fun appHandoffRepliesInTheReceivingDevicesDisplayLanguage() {
+        assertEquals("Japanese", handoffReplyLanguage("ja", "en"))
+        assertEquals("English", handoffReplyLanguage("en", "ja"))
+        assertEquals("Japanese", handoffReplyLanguage("auto", "ja"))
+        assertEquals("English", handoffReplyLanguage("", "fr"))
+    }
+
+    @Test
+    fun appHandoffFallsBackToOpenChatOnlyForPeersWithoutTheRoute() {
+        assertTrue(isAppHandoffUnsupported(404, "not_found"))
+        assertTrue(isAppHandoffUnsupported(403, "peer_scope_denied"))
+        assertFalse(isAppHandoffUnsupported(200, ""))
+        assertFalse(isAppHandoffUnsupported(400, "missing_prompt"))
+        assertFalse(isAppHandoffUnsupported(500, ""))
+    }
 }

@@ -622,7 +622,8 @@ class DebugBridgeServer(
         }
         val urlPath = "/files/$storedName"
         app.toolRegistry.setLatestAttachmentFile(outFile, rawName, mime, urlPath, kind)
-        if (peerIdHeader.isNotEmpty() && !query["source"].equals("composer", ignoreCase = true)) {
+        // Composer uploads and app handoffs surface the file in their own chat message instead.
+        if (peerIdHeader.isNotEmpty() && query["source"]?.lowercase() !in setOf("composer", "app_handoff")) {
             val peer = app.peerMeshController.resolvePeer(peerIdHeader).getOrNull()
             val senderTag = "@${peer?.effectiveHandle ?: peerIdHeader}"
             runCatching {
@@ -1976,6 +1977,10 @@ class DebugBridgeServer(
 
                 method == "POST" && path == "/ui/sessions/receive_handoff" -> {
                     handleSessionReceiveHandoff(body)
+                }
+
+                method == "POST" && path == "/ui/apps/receive_handoff" -> {
+                    handleAppReceiveHandoff(body, peerId)
                 }
 
                 method == "POST" && path == "/ui/sessions/handoff" -> {
@@ -5038,17 +5043,9 @@ class DebugBridgeServer(
                         destFile.writeBytes(payload.bytes)
                         val urlPath = "/files/$storedName"
                         app.toolRegistry.setLatestAttachmentFile(destFile, payload.filename, payload.mime, urlPath, "file")
-                        app.agentRunner.appendPeerReceivedFile(
-                            senderTag = sourceLabel,
-                            file = destFile,
-                            filename = payload.filename,
-                            mime = payload.mime,
-                            urlPath = urlPath,
-                            kind = "file",
-                        )
                         JSONObject().put("ok", true).put("url", urlPath).put("filename", payload.filename)
                     } else {
-                        app.peerMeshController.sendFileToPeer(targetPeerId, tmpFile, payload.filename, payload.mime).getOrThrow()
+                        app.peerMeshController.sendFileToPeer(targetPeerId, tmpFile, payload.filename, payload.mime, source = "app_handoff").getOrThrow()
                     }
                 } finally {
                     tmpFile.delete()
@@ -5089,17 +5086,39 @@ class DebugBridgeServer(
             if (note.isNotEmpty()) append("\nUser note: $note")
         }
 
+        val handoffBody = JSONObject()
+            .put("title", preImported?.optJSONObject("manifest")?.optString("title", "").orEmpty()
+                .ifBlank { req.optString("title", "").trim() }
+                .ifBlank { payload.filename })
+            .put("prompt", handoffPrompt)
+            .put("source_handle", sourceLabel)
         var chatError = ""
+        var handoffSession = JSONObject()
         val chatDispatched = runCatching {
-            if (toLocal) {
-                val rejection = app.agentRunner.sendUserMessage(prompt = handoffPrompt, sender = sourceLabel)
-                if (rejection != null) {
-                    chatError = rejection
-                    false
-                } else {
-                    true
-                }
+            val received = if (toLocal) {
+                JSONObject(handleAppReceiveHandoff(handoffBody.toString(), peerId = "").second)
             } else {
+                val res = app.peerMeshController.proxyHttpToPeer(
+                    idOrName = targetPeerId,
+                    method = "POST",
+                    path = "/ui/apps/receive_handoff",
+                    bodyBytes = handoffBody.toString().toByteArray(StandardCharsets.UTF_8),
+                    contentType = "application/json",
+                    timeoutSec = 20,
+                ).getOrThrow()
+                val json = runCatching { JSONObject(res.bodyText) }.getOrNull() ?: JSONObject()
+                if (isAppHandoffUnsupported(res.status, json.optString("error", ""))) {
+                    null
+                } else {
+                    json
+                }
+            }
+            if (received != null) {
+                handoffSession = received
+                chatError = received.optString("chat_error", "").ifBlank { received.optString("error", "") }
+                received.optBoolean("chat_dispatched", false)
+            } else {
+                // Peers running an older app version only accept handoffs in their open chat.
                 val chatBody = JSONObject().put("prompt", handoffPrompt).put("sender", sourceLabel).toString()
                 val res = app.peerMeshController.proxyHttpToPeer(
                     idOrName = targetPeerId,
@@ -5124,10 +5143,6 @@ class DebugBridgeServer(
             false
         }
 
-        if (!chatDispatched && preImported != null && toLocal) {
-            notifyLocalAppImported(preImported, sourceLabel, handoffBusy = true)
-        }
-
         return 200 to JSONObject()
             .put("ok", true)
             .put("mode", "handoff")
@@ -5136,8 +5151,52 @@ class DebugBridgeServer(
             .put("url", uploadedUrl)
             .put("target", if (toLocal) "local" else targetPeerId)
             .put("chat_dispatched", chatDispatched)
+            .put("session_id", handoffSession.optString("session_id", ""))
+            .put("session_title", handoffSession.optString("session_title", ""))
             .apply { if (chatError.isNotEmpty()) put("chat_error", chatError) }
             .toString()
+    }
+
+    /** Starts a handed-off app in its own chat and notifies the user on this (receiving) device. */
+    private fun handleAppReceiveHandoff(body: String, peerId: String): Pair<Int, String> {
+        val req = runCatching { JSONObject(body) }.getOrNull()
+            ?: return 400 to JSONObject().put("ok", false).put("error", "invalid_json").toString()
+        val prompt = req.optString("prompt", "").trim()
+        if (prompt.isEmpty()) {
+            return 400 to JSONObject().put("ok", false).put("error", "missing_prompt").toString()
+        }
+        // Prefer the authenticated peer identity over the label claimed in the request body.
+        val sourceHandle = if (peerId.isNotEmpty()) {
+            app.peerMeshController.resolvePeer(peerId).getOrNull()?.effectiveHandle ?: peerId
+        } else {
+            req.optString("source_handle", "").trim().removePrefix("@")
+        }
+        val appTitle = req.optString("title", "").trim().take(80).ifBlank { "App" }
+        // The handoff prompt is English and a new chat has no other hint of the user's language.
+        val replyLanguage = handoffReplyLanguage(
+            uiPrefs.getString("lang", "auto").orEmpty(),
+            java.util.Locale.getDefault().language,
+        )
+        val result = app.agentRunner.receiveAppHandoff(sourceHandle, appTitle, "$prompt\n\nReply in $replyLanguage.")
+        runCatching {
+            app.toolRegistry.deviceControlController.notifyUser(
+                title = "me.me アプリを受信: $appTitle",
+                body = if (result.rejection == null) {
+                    "@$sourceHandle から引き継ぎました。専用チャットでエージェントが作業を始めています。"
+                } else {
+                    "@$sourceHandle から受信しましたが、エージェントを起動できませんでした（${result.rejection}）。タップして専用チャットから再開できます。"
+                },
+                silent = false,
+                openSessionId = result.sessionId,
+            )
+        }
+        return 200 to JSONObject().apply {
+            put("ok", true)
+            put("session_id", result.sessionId)
+            put("session_title", result.title)
+            put("chat_dispatched", result.rejection == null)
+            if (result.rejection != null) put("chat_error", result.rejection)
+        }.toString()
     }
 
     private fun handleAppPackageImport(rawBody: String): Pair<Int, String> {
@@ -5153,12 +5212,12 @@ class DebugBridgeServer(
             resObj.put("kind", resolvedKind)
         }
         if (sourceLabel.isNotEmpty() && shouldNotify) {
-            notifyLocalAppImported(resObj, sourceLabel, handoffBusy = false)
+            notifyLocalAppImported(resObj, sourceLabel)
         }
         return code to resObj.toString()
     }
 
-    private fun notifyLocalAppImported(resObj: JSONObject, sourceLabel: String, handoffBusy: Boolean) {
+    private fun notifyLocalAppImported(resObj: JSONObject, sourceLabel: String) {
         val manifest = resObj.optJSONObject("manifest")
         val appId = resObj.optString("id", "").ifBlank { manifest?.optString("id", "").orEmpty() }.ifBlank { "app" }
         val title = manifest?.optString("title", "").orEmpty().ifBlank { appId }
@@ -5178,7 +5237,6 @@ class DebugBridgeServer(
                 port = port,
                 hasApk = hasApk,
                 packageName = pkgName,
-                handoffBusy = handoffBusy,
             )
         }
         runCatching {
@@ -5360,6 +5418,16 @@ class DebugBridgeServer(
         }
         return baos.toByteArray()
     }
+}
+
+/** True when a peer's app version predates `/ui/apps/receive_handoff` (unknown route or not in its scope list). */
+internal fun isAppHandoffUnsupported(status: Int, error: String): Boolean =
+    status == 404 || (status == 403 && error == "peer_scope_denied")
+
+/** Resolves the UI language preference (`auto`, `en` or `ja`) the same way the web UI does. */
+internal fun handoffReplyLanguage(uiLang: String, systemLanguage: String): String {
+    val lang = uiLang.trim().lowercase().takeIf { it == "en" || it == "ja" } ?: systemLanguage.lowercase()
+    return if (lang == "ja") "Japanese" else "English"
 }
 
 internal fun resolveImportedAppKind(importResult: JSONObject): String {

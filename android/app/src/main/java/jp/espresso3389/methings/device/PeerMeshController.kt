@@ -439,6 +439,7 @@ class PeerMeshController internal constructor(
                     path == "/sessions/search" ||
                     path == "/ui/sessions/handoff_preview" ||
                     path == "/ui/sessions/receive_handoff" ||
+                    (path == "/ui/apps/receive_handoff" && method.equals("POST", ignoreCase = true)) ||
                     path == "/ui/cli/select" ||
                     path == "/ui/cli/refresh_models" ||
                     path == "/ui/upload" ||
@@ -1830,6 +1831,7 @@ class PeerMeshController internal constructor(
         file: File,
         filename: String = file.name,
         mime: String = "application/octet-stream",
+        source: String = "peer_file_send",
     ): Result<JSONObject> {
         val peer = resolvePeer(idOrName).getOrElse { return Result.failure(it) }
         if (!file.exists() || !file.isFile) {
@@ -1851,7 +1853,7 @@ class PeerMeshController internal constructor(
                     val start = i * CHUNK_BYTES
                     val end = minOf(bytes.size, start + CHUNK_BYTES)
                     val slice = bytes.copyOfRange(start, end)
-                    val q = "filename=$encName&mime=$encMime&source=peer_file_send&upload_id=$uploadId&chunk_index=$i&total_chunks=$totalChunks"
+                    val q = "filename=$encName&mime=$encMime&source=$source&upload_id=$uploadId&chunk_index=$i&total_chunks=$totalChunks"
                     val res = callPeerRaw(peer, "POST", "/ui/upload", q, slice, mime, timeoutSec = 45)
                     val j = JSONObject(res.bodyText)
                     if (res.status !in 200..299 || !j.optBoolean("ok", false)) {
@@ -1860,7 +1862,7 @@ class PeerMeshController internal constructor(
                     lastJson = j
                 }
             } else {
-                val q = "filename=$encName&mime=$encMime&source=peer_file_send"
+                val q = "filename=$encName&mime=$encMime&source=$source"
                 val res = callPeerRaw(peer, "POST", "/ui/upload", q, bytes, mime, timeoutSec = 45)
                 val j = JSONObject(res.bodyText)
                 if (res.status !in 200..299 || !j.optBoolean("ok", false)) {

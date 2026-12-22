@@ -187,12 +187,20 @@ class DeviceControlController(private val context: Context) {
             .put("method", "media_key_event")
     }
 
-    fun notifyUser(title: String, body: String, silent: Boolean = true, notificationId: Int? = null): JSONObject {
+    /** [openSessionId], when set, is the chat session opened by tapping the notification. */
+    fun notifyUser(
+        title: String,
+        body: String,
+        silent: Boolean = true,
+        notificationId: Int? = null,
+        openSessionId: String = "",
+    ): JSONObject {
         ensureNotificationChannels()
         val channelId = if (silent) CHANNEL_SILENT else CHANNEL_ALERT
         val id = notificationId ?: nextNotifId.getAndIncrement()
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (openSessionId.isNotBlank()) putExtra(MainActivity.EXTRA_OPEN_SESSION_ID, openSessionId)
         }
         val pi = PendingIntent.getActivity(
             context,

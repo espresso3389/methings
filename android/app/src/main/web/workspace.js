@@ -1143,11 +1143,14 @@
           const label = item.title || item.name || item.id || item.path;
           const portNote = res?.port > 0 ? ` (:${res.port})` : '';
           if (res.mode === 'handoff' && res.chat_dispatched === false) {
-            await uiAlert(tr('xfer_done_handoff_busy', {
+            await uiAlert(tr(res.session_title ? 'xfer_done_handoff_held' : 'xfer_done_handoff_busy', {
               name: label + portNote,
               target: tgtName,
               error: res.chat_error || 'busy',
+              chat: res.session_title || '',
             }));
+          } else if (res.mode === 'handoff' && res.session_title) {
+            await uiAlert(tr('xfer_done_handoff_chat', { name: label + portNote, target: tgtName, chat: res.session_title }));
           } else {
             await uiAlert(tr(res.mode === 'install' ? 'xfer_done_install' : 'xfer_done_handoff', { name: label + portNote, target: tgtName }));
           }

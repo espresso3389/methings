@@ -230,6 +230,10 @@ class PeerMeshControllerTest {
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "DELETE", "/ui/brain/memory"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_FULL, "POST", "/ui/brain/memory/clear"))
 
+        for (scope in listOf(PeerMeshController.SCOPE_CHAT_ONLY, PeerMeshController.SCOPE_SAFE, PeerMeshController.SCOPE_FULL)) {
+            assertTrue(PeerMeshController.isPeerRequestAllowed(scope, "POST", "/ui/apps/receive_handoff"))
+        }
+        assertFalse(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/ui/apps/import"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "camera_capture"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "sensor_read"))
         assertTrue(PeerMeshController.isPeerRequestAllowed(PeerMeshController.SCOPE_SAFE, "POST", "/tool", "session_read"))

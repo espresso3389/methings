@@ -173,4 +173,52 @@ class SessionHandoffTest {
         assertEquals(created.handoffContext, reloaded?.handoffContext)
         assertNotNull(store.loadSession(origId))
     }
+
+    @Test
+    fun appHandoffRunsInItsOwnChatAndLeavesTheOpenChatAlone() {
+        val (store, runner) = createRunner()
+        val openId = runner.activeSessionId.value
+
+        val first = runner.receiveAppHandoff("@pixel11pro", "Wi-Fi CSI Motion Radar", "Start wifi_csi_radar")
+
+        assertNull(first.rejection)
+        assertEquals("Wi-Fi CSI Motion Radar (from @pixel11pro)", first.title)
+        assertNotEquals(openId, first.sessionId)
+        assertEquals(openId, runner.activeSessionId.value)
+        assertTrue(runner.chatEntries.value.isEmpty())
+        val entry = store.loadSession(first.sessionId)!!.entries.first()
+        assertEquals(ChatRole.USER, entry.role)
+        assertEquals("@pixel11pro", entry.sender)
+        assertEquals("Start wifi_csi_radar", entry.text)
+
+        val second = runner.receiveAppHandoff("pixel11pro", "x".repeat(200), "Again")
+        assertNotEquals(first.sessionId, second.sessionId)
+        assertTrue(second.title.length <= 64 && second.title.endsWith(" (from @pixel11pro)"))
+        awaitIdle(runner)
+    }
+
+    @Test
+    fun appHandoffIsHeldInItsOwnChatWhenNoAgentSlotIsFree() {
+        val (store, runner) = createRunner()
+        val openId = runner.activeSessionId.value
+        runner.maxConcurrentSessions = 1
+        runner.registerExternalCliRun(openId, "r1", "claude", "Claude")
+
+        val held = runner.receiveAppHandoff("pixel11pro", "Radar", "Start wifi_csi_radar")
+
+        assertEquals("max_concurrent_sessions", held.rejection)
+        assertFalse(runner.isSessionRunning(held.sessionId))
+        assertEquals(openId, runner.activeSessionId.value)
+        val saved = store.loadSession(held.sessionId)!!
+        assertEquals("Start wifi_csi_radar", saved.handoffContext)
+        assertEquals(1, saved.entries.size)
+        assertTrue(saved.entries.first().text.contains("Start wifi_csi_radar"))
+        runner.stopAll(stopSlam = false, silent = true)
+    }
+
+    private fun awaitIdle(runner: AgentRunner) {
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (runner.anyRunning.value && System.currentTimeMillis() < deadline) Thread.sleep(20L)
+        assertFalse(runner.anyRunning.value)
+    }
 }

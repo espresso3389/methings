@@ -2158,7 +2158,6 @@ class AgentRunner private constructor(
         port: Int = 0,
         hasApk: Boolean = false,
         packageName: String = "",
-        handoffBusy: Boolean = false,
     ) {
         val cleanSender = senderTag.trim().ifEmpty { "@peer" }
         val displayTitle = title.trim().ifEmpty { appId }
@@ -2183,9 +2182,6 @@ class AgentRunner private constructor(
             } else if (port > 0) {
                 append("\n- 割り当てポート: `:$port` (`/proxy/$port`)")
             }
-            if (handoffBusy) {
-                append("\n- ※ アクティブセッションが実行中だったため、エージェントへの自動引き継ぎは保留されました。")
-            }
         }
         synchronized(this) {
             history.add(
@@ -2204,6 +2200,67 @@ class AgentRunner private constructor(
             persistActiveSession()
             notifyMentionWaiters()
         }
+    }
+
+    data class AppHandoffResult(
+        val sessionId: String,
+        val title: String,
+        /** Null when the agent turn started; otherwise why it is on hold. */
+        val rejection: String?,
+    )
+
+    /**
+     * Receives an app handed off by a paired device in its own new chat, without switching away from
+     * the chat the user currently has open.
+     *
+     * If the agent cannot start now, the request is kept as the session's handoff context, so the
+     * user's next message in that chat resumes it.
+     */
+    @Synchronized
+    fun receiveAppHandoff(sourceHandle: String, appTitle: String, prompt: String): AppHandoffResult {
+        val sender = "@" + sourceHandle.trim().removePrefix("@").ifBlank { "peer" }
+        val suffix = " (from $sender)"
+        val title = appTitle.trim().replace('\n', ' ').ifBlank { "App" }
+            .take((64 - suffix.length).coerceAtLeast(16)) + suffix
+        val curSt = termuxBootstrap?.status?.value
+        val curCli = curSt?.selectedCli
+        val session = ChatSessionData(
+            title = title,
+            lastCliId = curCli?.id,
+            lastModel = curCli?.let { curSt.selectedModels[it] ?: "" },
+        )
+        val rejection = when {
+            termuxBootstrap != null && curSt != null &&
+                (curCli !in curSt.authenticatedClis || (!curSt.linuxReady && !termuxBootstrap.canAttemptOnDemandWake())) ->
+                "agent_unavailable"
+            toolRegistry?.voice?.chatActive == true -> "session_busy"
+            activeRuns.size >= maxConcurrentSessions -> "max_concurrent_sessions"
+            else -> null
+        }
+        if (rejection != null) {
+            val held = ChatEntry(
+                role = ChatRole.ASSISTANT,
+                sender = sender,
+                text = "$prompt\n\n※ エージェントを起動できなかったため、まだ作業を始めていません（$rejection）。" +
+                    "このチャットで「続けて」と送ると再開します。",
+            )
+            sessionStore.saveSession(session.copy(entries = listOf(held), handoffContext = prompt))
+            refreshSessionList()
+            return AppHandoffResult(session.id, title, rejection)
+        }
+        sessionStore.saveSession(session)
+        dispatchUserMessageInternal(
+            targetSessionId = session.id,
+            trimmed = prompt,
+            attachment = null,
+            maxSteps = 60,
+            normalizedSender = sender,
+            shouldTriggerCli = true,
+            snap = null,
+            wasInterrupt = false,
+        )
+        refreshSessionList()
+        return AppHandoffResult(session.id, title, null)
     }
 
     fun resolveSessionIdForCaller(runId: String?, sessionId: String?): String = synchronized(this) {

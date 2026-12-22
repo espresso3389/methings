@@ -2734,6 +2734,7 @@ test('image file_card renders inline preview and supports touch pinch-zoom, pan,
 });
 
 test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consistent 2-action + overflow menu UX, Android Share, and me.me file/package transfer', async t => {
+  let transferExtra = {};
   const calls = [];
   const sharedCalls = [];
   const apps = [
@@ -2837,7 +2838,7 @@ test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consi
           return { ok: true, json: async () => ({ ok: true, triggers: [{ id: 't1', name: 'Low Batt', event: 'battery_low', action_type: 'notify', action_payload: 'Charge me', enabled: true, fire_count: 2 }] }) };
         }
         if (u === '/ui/creations/transfer') {
-          return { ok: true, json: async () => ({ ok: true, mode: body.mode, kind: body.kind, target: body.peer_id }) };
+          return { ok: true, json: async () => ({ ok: true, mode: body.mode, kind: body.kind, target: body.peer_id, ...transferExtra }) };
         }
         return { ok: true, json: async () => ({ ok: true }) };
       };
@@ -2888,7 +2889,7 @@ test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consi
   await tick();
   const xferFile = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.kind === 'file');
   assert.ok(xferFile && xferFile.body.path === '/files/kit.tar.gz' && xferFile.body.mode === 'install', 'file transfer must post kind=file to /ui/creations/transfer');
-  doc.getElementById('sysDialogOk')?.click();
+  doc.getElementById('sysDlgOk').click();
   await tick();
 
   // Image card ⋯ menu includes Expand + Send to Peer
@@ -2954,8 +2955,27 @@ test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consi
   await tick();
   const xfer1 = calls.find((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'insta360_link');
   assert.ok(xfer1 && xfer1.body.peer_id === 'p_9a' && xfer1.body.mode === 'handoff');
-  doc.getElementById('sysDialogOk')?.click();
+  doc.getElementById('sysDlgOk').click();
   await tick();
+
+  // Handoff results name the dedicated chat on the receiving device, both when started and when held
+  for (const [extra, expected] of [
+    [{ chat_dispatched: true, session_title: 'Link (from @pixel)' }, /new chat, "Link \(from @pixel\)"|新しいチャット「Link \(from @pixel\)」/],
+    [{ chat_dispatched: false, chat_error: 'max_concurrent_sessions', session_title: 'Link (from @pixel)' }, /max_concurrent_sessions[\s\S]*Link \(from @pixel\)/],
+  ]) {
+    transferExtra = extra;
+    doc.querySelector('[data-capp-menu="insta360_link"]').click();
+    await tick();
+    doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+    await tick();
+    doc.getElementById('btnConfirmXfer').click();
+    await tick();
+    await tick();
+    assert.match(doc.getElementById('sysDialogWrap').textContent, expected);
+    doc.getElementById('sysDlgOk').click();
+    await tick();
+  }
+  transferExtra = {};
 
   // Zero-dep package defaults to Direct Install on Full peer
   doc.querySelector('[data-capp-menu="clock"]').click();
@@ -2967,7 +2987,7 @@ test('Unified artifact cards (app, image, archive, Apps & Scripts hub) use consi
   await tick();
   await tick();
   assert.ok(calls.some((c) => c.url === '/ui/creations/transfer' && c.body?.id === 'clock' && c.body?.mode === 'install'));
-  doc.getElementById('sysDialogOk')?.click();
+  doc.getElementById('sysDlgOk').click();
   await tick();
 
   // JS and Triggers sub-tabs also render 2-button + ⋯ cards
