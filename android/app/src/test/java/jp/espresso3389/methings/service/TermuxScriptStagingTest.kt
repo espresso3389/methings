@@ -136,4 +136,44 @@ class TermuxScriptStagingTest {
 
         assertEquals("web", resolveImportedAppKind(JSONObject()))
     }
+
+    @Test
+    fun claudeChatCommandExportsSandboxWhenRunningAsRoot() {
+        val fresh = buildCliChatCommand(
+            cli = CliHarness.CLAUDE,
+            safeSessId = "",
+            safeModel = "claude-sonnet-4-6",
+            streamSpeech = true,
+            scopedMcpUrl = "http://127.0.0.1:33390/mcp?run=r1&session=s1",
+            claudeMcpConfigPath = "/tmp/methings_mcp_r1.json",
+        )
+        assertTrue(fresh.contains("export IS_SANDBOX=1"))
+        assertTrue(fresh.contains("id -u"))
+        assertTrue(fresh.contains("--permission-mode bypassPermissions"))
+        assertTrue(fresh.contains("--include-partial-messages"))
+        assertTrue(fresh.contains("--model 'claude-sonnet-4-6'"))
+        assertFalse(fresh.contains("--resume"))
+
+        val resumed = buildCliChatCommand(
+            cli = CliHarness.CLAUDE,
+            safeSessId = "sess_123",
+            safeModel = "",
+            streamSpeech = false,
+            scopedMcpUrl = "http://127.0.0.1:33390/mcp?run=r2&session=s1",
+            claudeMcpConfigPath = "/tmp/methings_mcp_r2.json",
+        )
+        assertTrue(resumed.contains("export IS_SANDBOX=1"))
+        assertTrue(resumed.contains("--resume 'sess_123'"))
+        assertTrue(resumed.contains("--permission-mode bypassPermissions"))
+
+        val codex = buildCliChatCommand(
+            cli = CliHarness.CODEX,
+            safeSessId = "",
+            safeModel = "",
+            streamSpeech = false,
+            scopedMcpUrl = "http://127.0.0.1:33390/mcp?run=r3&session=s1",
+            claudeMcpConfigPath = "/tmp/methings_mcp_r3.json",
+        )
+        assertFalse(codex.contains("IS_SANDBOX"))
+    }
 }

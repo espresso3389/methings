@@ -3118,27 +3118,16 @@ PY
             ?.replace(Regex("[^A-Za-z0-9._:/-]"), "")
             ?.take(80)
             .orEmpty()
-        val modelFlag = if (safeModel.isNotEmpty()) "--model '$safeModel' " else ""
-        val partial = if (streamSpeech) "--include-partial-messages " else ""
         val scopedMcpUrl = "$MCP_URL?run=$safeRunId&session=$safeSessionId"
         val claudeMcpConfigPath = "/tmp/methings_mcp_${safeRunId}.json"
-        val cliCmd = when (cli) {
-            CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
-                "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
-            } else {
-                "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
-            }
-            CliHarness.CLAUDE -> if (safeSessId.isNotEmpty()) {
-                "claude ${partial}${modelFlag}--mcp-config '$claudeMcpConfigPath' -p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
-            } else {
-                "claude ${partial}${modelFlag}--mcp-config '$claudeMcpConfigPath' -p \"${'$'}PROMPT\" --output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
-            }
-            CliHarness.CODEX -> if (safeSessId.isNotEmpty()) {
-                "codex exec resume ${modelFlag}-c 'mcp_servers.methings.url=\"$scopedMcpUrl\"' --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
-            } else {
-                "codex exec ${modelFlag}-c 'mcp_servers.methings.url=\"$scopedMcpUrl\"' --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
-            }
-        }
+        val cliCmd = buildCliChatCommand(
+            cli = cli,
+            safeSessId = safeSessId,
+            safeModel = safeModel,
+            streamSpeech = streamSpeech,
+            scopedMcpUrl = scopedMcpUrl,
+            claudeMcpConfigPath = claudeMcpConfigPath,
+        )
         val eventEndpoint = "$CHAT_EVENT_URL?run_id=$safeRunId&cli=${cli.id}"
         val effectiveMcpUrl = if (_status.value.backend == LinuxBackend.LINUX_TERMINAL && activeAvfProxyPort != AVF_HOST_PORT) {
             "http://127.0.0.1:$activeAvfProxyPort/mcp"
@@ -5043,5 +5032,36 @@ internal fun buildAvfRunnerUpgradeScript(fallbackDownloadUrl: String? = null): S
         append("  sudo -n sed -i '/^Restart=/i KillMode=process' /etc/systemd/system/methings-runner.service 2>/dev/null && sudo -n systemctl daemon-reload 2>/dev/null || true\n")
         append("fi\n")
         append("(sleep 0.3; sudo -n systemctl restart methings-runner 2>/dev/null || (pkill -f '.methings/runner.py' 2>/dev/null; sleep 0.3; set -a; . ~/.methings/runner.env; set +a; nohup python3 ~/.methings/runner.py >/tmp/methings_runner.log 2>&1 &)) </dev/null >/dev/null 2>&1 &\n")
+    }
+}
+
+internal fun buildCliChatCommand(
+    cli: CliHarness,
+    safeSessId: String,
+    safeModel: String,
+    streamSpeech: Boolean,
+    scopedMcpUrl: String,
+    claudeMcpConfigPath: String,
+): String {
+    val modelFlag = if (safeModel.isNotEmpty()) "--model '$safeModel' " else ""
+    val partial = if (streamSpeech) "--include-partial-messages " else ""
+    return when (cli) {
+        CliHarness.ANTIGRAVITY -> if (safeSessId.isNotEmpty()) {
+            "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --resume '$safeSessId' --output-format stream-json --dangerously-skip-permissions </dev/null"
+        } else {
+            "\"${'$'}HOME/.local/bin/agy\" ${modelFlag}-p \"${'$'}PROMPT\" --output-format stream-json --dangerously-skip-permissions </dev/null"
+        }
+        CliHarness.CLAUDE -> {
+            // Termux proot-distro Ubuntu runs as simulated uid=0 inside Android's unprivileged app sandbox.
+            // Claude Code rejects bypassPermissions under uid=0 unless IS_SANDBOX=1 is exported.
+            val sandboxSetup = "if [ \"${'$'}(id -u 2>/dev/null || echo 1)\" = \"0\" ]; then export IS_SANDBOX=1; fi; "
+            val resumeFlag = if (safeSessId.isNotEmpty()) "--resume '$safeSessId' " else ""
+            "${sandboxSetup}claude ${partial}${modelFlag}--mcp-config '$claudeMcpConfigPath' -p \"${'$'}PROMPT\" ${resumeFlag}--output-format stream-json --verbose --permission-mode bypassPermissions </dev/null"
+        }
+        CliHarness.CODEX -> if (safeSessId.isNotEmpty()) {
+            "codex exec resume ${modelFlag}-c 'mcp_servers.methings.url=\"$scopedMcpUrl\"' --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json '$safeSessId' \"${'$'}PROMPT\" </dev/null"
+        } else {
+            "codex exec ${modelFlag}-c 'mcp_servers.methings.url=\"$scopedMcpUrl\"' --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json \"${'$'}PROMPT\" </dev/null"
+        }
     }
 }
