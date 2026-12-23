@@ -97,6 +97,9 @@ class MethingsApp : Application() {
         }
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
         toolRegistry.voice.runner = agentRunner
+        kotlin.concurrent.thread(name = "session-image-migration", priority = Thread.MIN_PRIORITY) {
+            sessionStore.externalizeInlineImages()
+        }
         appUpdater = AppUpdater(this)
         triggerEngine = TriggerEngine(
             context = this,

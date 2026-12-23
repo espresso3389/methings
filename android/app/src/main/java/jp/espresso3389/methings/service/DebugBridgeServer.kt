@@ -999,28 +999,7 @@ class DebugBridgeServer(
                 }
 
                 method == "GET" && path == "/entries" -> {
-                    val lastN = query["last"]?.toIntOrNull() ?: 20
-                    val (sessionId, entries) = synchronized(app.agentRunner) {
-                        app.agentRunner.activeSessionId.value to app.agentRunner.chatEntries.value.takeLast(lastN.coerceIn(1, 200))
-                    }
-                    val arr = JSONArray()
-                    for (e in entries) {
-                        arr.put(JSONObject().apply {
-                            put("id", e.id)
-                            put("role", e.role.name)
-                            putChatTime(e)
-                            if (e.sender != null) put("sender", e.sender)
-                            if (e.title != null) put("title", e.title)
-                            put("text", e.text)
-                            put("has_image", e.imageBase64Jpeg != null)
-                            if (e.imageBase64Jpeg != null) put("image_url", "/entry/image?id=${e.id}")
-                            if (e.slamX != null) put("slam_x", e.slamX)
-                            if (e.slamY != null) put("slam_y", e.slamY)
-                            if (e.slamYawDeg != null) put("slam_yaw", e.slamYawDeg)
-                            if (e.slamKeyframeId != null) put("slam_keyframe_id", e.slamKeyframeId)
-                        })
-                    }
-                    200 to JSONObject().put("session_id", sessionId).put("count", arr.length()).put("entries", arr).toString(2)
+                    200 to buildEntriesJson(query["last"]?.toIntOrNull() ?: 20).toString(2)
                 }
 
                 method == "POST" && path == "/chat" -> {
@@ -1172,13 +1151,13 @@ class DebugBridgeServer(
 
                 method == "POST" && (path == "/new_session" || path == "/sessions/new") -> {
                     if (!app.agentRunner.newSession()) return conflict()
-                    200 to JSONObject().put("ok", true).put("session_id", app.agentRunner.activeSessionId.value).toString()
+                    200 to openedSessionJson(body).toString()
                 }
 
                 method == "POST" && path == "/sessions/switch" -> {
                     val id = JSONObject(body).getString("id")
                     if (!app.agentRunner.switchSession(id)) return conflict()
-                    200 to JSONObject().put("ok", true).put("session_id", app.agentRunner.activeSessionId.value).toString()
+                    200 to openedSessionJson(body).toString()
                 }
 
                 method == "DELETE" && path == "/sessions" -> {
@@ -2829,6 +2808,7 @@ class DebugBridgeServer(
             put("pending_auth_url", t.pendingAuthUrl ?: JSONObject.NULL)
             put("pending_device_code", t.pendingDeviceCode ?: JSONObject.NULL)
             put("auth_code_submitted", t.authCodeSubmitted)
+            put("updating_queue", JSONArray(t.updatingQueue.map { it.id }))
             put("job_progress", t.jobProgress)
             put("running_job_label", t.runningJobLabel ?: JSONObject.NULL)
             put("status_text", t.statusText)
@@ -4321,6 +4301,58 @@ class DebugBridgeServer(
         }
     }
 
+    private fun buildEntriesJson(lastN: Int): JSONObject {
+        val (sessionId, entries) = synchronized(app.agentRunner) {
+            app.agentRunner.activeSessionId.value to app.agentRunner.chatEntries.value.takeLast(lastN.coerceIn(1, 200))
+        }
+        val arr = JSONArray()
+        for (e in entries) {
+            arr.put(JSONObject().apply {
+                put("id", e.id)
+                put("role", e.role.name)
+                putChatTime(e)
+                if (e.sender != null) put("sender", e.sender)
+                if (e.title != null) put("title", e.title)
+                put("text", e.text)
+                put("has_image", e.imageBase64Jpeg != null)
+                if (e.imageBase64Jpeg != null) put("image_url", "/entry/image?id=${e.id}")
+                if (e.slamX != null) put("slam_x", e.slamX)
+                if (e.slamY != null) put("slam_y", e.slamY)
+                if (e.slamYawDeg != null) put("slam_yaw", e.slamYawDeg)
+                if (e.slamKeyframeId != null) put("slam_keyframe_id", e.slamKeyframeId)
+            })
+        }
+        return JSONObject().put("session_id", sessionId).put("count", arr.length()).put("entries", arr)
+    }
+
+    /**
+     * Response of the calls that open another chat. With `entries_last` in the request it also carries what is
+     * needed to draw that chat, which saves the client two more round trips over the relay.
+     */
+    private fun openedSessionJson(body: String): JSONObject {
+        val lastN = runCatching { JSONObject(body).optInt("entries_last", 0) }.getOrDefault(0)
+        val runner = app.agentRunner
+        return synchronized(runner) {
+            val out = if (lastN > 0) buildEntriesJson(lastN) else JSONObject().put("session_id", runner.activeSessionId.value)
+            out.put("ok", true)
+            if (lastN > 0) {
+                out.put("title", runner.activeSessionTitle.value)
+                    .put("running", runner.isRunning.value)
+                    .put("entries_rev", entriesRev())
+                val agent = app.termuxBootstrap.status.value
+                out.put("selected_cli", agent.selectedCli.id)
+                    .put("selected_model", agent.selectedModels[agent.selectedCli].orEmpty())
+            }
+            out
+        }
+    }
+
+    private fun entriesRev(): String {
+        val entries = app.agentRunner.chatEntries.value
+        val last = entries.lastOrNull()
+        return "${app.agentRunner.activeSessionId.value}:${entries.size}:${last?.id ?: ""}:${last?.text?.length ?: 0}:${last?.durationMs ?: 0}"
+    }
+
     private fun buildStatusJson(): JSONObject {
         val settings = app.settingsStore.settings.value
         return JSONObject().apply {
@@ -4341,11 +4373,10 @@ class DebugBridgeServer(
             put("active_session_id", app.agentRunner.activeSessionId.value)
             put("active_session_title", app.agentRunner.activeSessionTitle.value)
             val curEntries = app.agentRunner.chatEntries.value
-            val lastEntry = curEntries.lastOrNull()
             put("entries_count", curEntries.size)
             put(
                 "entries_rev",
-                "${app.agentRunner.activeSessionId.value}:${curEntries.size}:${lastEntry?.id ?: ""}:${lastEntry?.text?.length ?: 0}:${lastEntry?.durationMs ?: 0}"
+                entriesRev()
             )
             put("provider", settings.provider.id)
             put("model", settings.model)

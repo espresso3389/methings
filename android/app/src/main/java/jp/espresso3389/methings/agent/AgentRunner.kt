@@ -322,7 +322,39 @@ class AgentRunner private constructor(
         _activeSessionTitle.value = session.title
         _chatEntries.value = session.entries
         sessionStore.setLastActiveSessionId(session.id)
+        persistedActive = activeSnapshot()
         syncActiveSessionFlows()
+    }
+
+    /** What the active session file contains. Lists are compared by element identity, which is cheap and errs on saving. */
+    private class ActiveSnapshot(
+        val id: String,
+        val title: String,
+        val entries: List<ChatEntry>,
+        val messages: List<ConversationMessage>,
+        val cliSessionIds: Map<String, String>,
+        val cliId: String?,
+        val model: String?,
+        val handoffContext: String?,
+    ) {
+        fun sameAs(other: ActiveSnapshot) = id == other.id && title == other.title &&
+            entries === other.entries &&
+            messages.size == other.messages.size && messages.indices.all { messages[it] === other.messages[it] } &&
+            cliSessionIds == other.cliSessionIds && cliId == other.cliId && model == other.model &&
+            handoffContext == other.handoffContext
+    }
+
+    private var persistedActive: ActiveSnapshot? = null
+
+    private fun activeSnapshot() = ActiveSnapshot(
+        _activeSessionId.value, _activeSessionTitle.value, _chatEntries.value, history.toList(),
+        cliSessionIds.toMap(), activeSessionCliId, activeSessionModel, activeSessionHandoffContext,
+    )
+
+    /** Leaving a chat must not rewrite it, nor move it to the top of the list, when nothing in it changed. */
+    private fun persistActiveSessionIfChanged() {
+        val saved = persistedActive
+        if (saved == null || !saved.sameAs(activeSnapshot())) persistActiveSession()
     }
 
     @Synchronized
@@ -359,6 +391,7 @@ class AgentRunner private constructor(
             handoffContext = activeSessionHandoffContext,
         )
         sessionStore.saveSession(data)
+        persistedActive = activeSnapshot()
         if (activeRuns.values.any { it.isCliRun }) {
             persistActiveRunsSnapshot()
         }
@@ -393,7 +426,7 @@ class AgentRunner private constructor(
     @Synchronized
     fun newSession(): Boolean {
         if (_activeSessionId.value.isNotBlank()) {
-            persistActiveSession()
+            persistActiveSessionIfChanged()
         }
         val curSt = termuxBootstrap?.status?.value
         val curCli = curSt?.selectedCli
@@ -411,7 +444,7 @@ class AgentRunner private constructor(
     fun switchSession(id: String): Boolean {
         if (id == _activeSessionId.value) return true
         if (_activeSessionId.value.isNotBlank()) {
-            persistActiveSession()
+            persistActiveSessionIfChanged()
         }
         activeRuns[id]?.let { flushBackgroundStream(it, force = true) }
         val loaded = sessionStore.loadSession(id) ?: return false
@@ -458,7 +491,7 @@ class AgentRunner private constructor(
         val summaries = sessionStore.listSummaries()
         for (sum in summaries) {
             if (results.length() >= limit) break
-            val sess = sessionStore.loadSession(sum.id) ?: continue
+            val sess = sessionStore.peekSession(sum.id) ?: continue
             for (e in sess.entries.asReversed()) {
                 if (results.length() >= limit) break
                 val txt = e.text
@@ -495,7 +528,7 @@ class AgentRunner private constructor(
     @Synchronized
     fun importSessionJson(jsonText: String): Result<ChatSessionData> = runCatching {
         if (_activeSessionId.value.isNotBlank()) {
-            persistActiveSession()
+            persistActiveSessionIfChanged()
         }
         val imported = sessionStore.importSessionJson(jsonText)
         applySession(imported)
@@ -2704,7 +2737,7 @@ class AgentRunner private constructor(
         val trimmedInit = initialPrompt.trim()
         val created = synchronized(this) {
             if (_activeSessionId.value.isNotBlank()) {
-                persistActiveSession()
+                persistActiveSessionIfChanged()
             }
             val curSt = termuxBootstrap?.status?.value
             val curCli = curSt?.selectedCli

@@ -13,6 +13,112 @@
   let activeSessionMeta = null;
   let cachedLocalSessions = [];
 
+  /* Opening a chat. The screen changes on tap: a chat seen before is drawn from memory, others get a placeholder
+     until the device answers. chatEpoch lets polls that started for the previous chat be recognized and dropped. */
+  var openingChat = null; // null | { peerId, sessionId }
+  var chatEpoch = 0;
+  const OPEN_CHAT_ENTRIES = 120;
+  const recentChatEntries = new Map();
+  let openChatQueue = Promise.resolve();
+
+  function chatKey(peerId, sessionId) {
+    return peerId ? `peer:${peerId}:${sessionId}` : sessionId;
+  }
+
+  function rememberChatEntries(key, entries) {
+    recentChatEntries.delete(key);
+    recentChatEntries.set(key, entries);
+    if (recentChatEntries.size > 12) recentChatEntries.delete(recentChatEntries.keys().next().value);
+  }
+
+  function setChatLoading(on) {
+    $('chatLoadingBar')?.classList.toggle('visible', on);
+    $('chatList')?.setAttribute('aria-busy', on ? 'true' : 'false');
+  }
+
+  function showChatSkeleton() {
+    $('chatList').innerHTML = `
+      <div class="chat-skeleton" role="status" aria-label="${esc(tr('chat_opening'))}">
+        <span class="sk me"></span><span class="sk"></span><span class="sk short"></span><span class="sk me short"></span><span class="sk"></span>
+      </div>`;
+  }
+
+  function stopOpeningChat() {
+    chatEpoch++;
+    openingChat = null;
+    setChatLoading(false);
+  }
+
+  /** Opens a chat on this device or on a peer. An empty sessionId creates a new one. Quick successive taps end on the last one. */
+  function openChat(path, sessionId, peerId = '') {
+    const opening = { peerId, sessionId };
+    chatEpoch++;
+    openingChat = opening;
+    lastEntriesSig = null;
+    setChatLoading(true);
+    if (sessionId) {
+      $('thinkingBar').classList.remove('visible');
+      $('btnStop').classList.remove('visible');
+      const known = recentChatEntries.get(chatKey(peerId, sessionId));
+      if (known) {
+        renderChatEntries(known, { opened: true });
+      } else {
+        // Local chats usually answer sooner than this, so the placeholder does not flash.
+        setTimeout(() => { if (openingChat === opening) showChatSkeleton(); }, 120);
+      }
+    }
+    const run = openChatQueue.then(async () => {
+      if (openingChat !== opening) return;
+      let res;
+      try {
+        res = await checkedApi((peerId ? peerApiPrefix(peerId) : '') + path,
+          { ...(sessionId ? { id: sessionId } : {}), entries_last: OPEN_CHAT_ENTRIES });
+      } catch (err) {
+        if (openingChat !== opening) return;
+        stopOpeningChat();
+        lastEntriesSig = null;
+        throw err;
+      }
+      if (openingChat !== opening) return;
+      await showOpenedChat(res, sessionId, peerId);
+    });
+    openChatQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function showOpenedChat(res, wantedId, peerId) {
+    const sid = res.session_id || wantedId;
+    const agent = res.selected_cli ? { selected_cli: res.selected_cli } : null;
+    if (!Array.isArray(res.entries)) {
+      // A peer with an older version only confirms the switch.
+      chatEpoch++;
+      openingChat = null;
+      if (peerId && activeRemotePeer && sid) activeRemotePeer.sessionId = sid;
+      lastEntriesSig = null;
+      try { await pollOnce(); } finally { if (!openingChat) setChatLoading(false); }
+      return;
+    }
+    stopOpeningChat();
+    if (peerId) {
+      activeRemotePeer.sessionId = sid;
+      lastRemoteEntriesRev = res.entries_rev || null;
+      switchDraft(chatKey(peerId, sid));
+    } else if (uiState) {
+      uiState.status = { ...uiState.status, active_session_id: sid, active_session_title: res.title || '', running: !!res.running, status_text: '' };
+      if (agent) {
+        uiState.termux = { ...uiState.termux, ...agent,
+          selected_models: { ...uiState.termux?.selected_models, [res.selected_cli]: res.selected_model || '' } };
+      }
+      lastFetchedEntriesRev = res.entries_rev || null;
+      lastCachedLocalEntries = res.entries;
+      lastCachedLocalSessionId = sid;
+      switchDraft(sid);
+    }
+    syncActiveChatTitle({ ...(activeSessionMeta?.id === sid ? activeSessionMeta : {}), id: sid, title: res.title });
+    renderChatEntries(res.entries, { opened: true });
+    pollOnce();
+  }
+
   function peerApiPrefix(peerId) {
     const id = peerId || activeRemotePeer?.id || '';
     return id ? `/peer/${encodeURIComponent(id)}` : '';
@@ -142,22 +248,25 @@
     if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
       renderSidebarFromCache();
     }
+    const entered = activeRemotePeer;
     try {
-      if (opts.createNew) {
-        const created = await checkedApi(`/peer/${encodeURIComponent(peer.id)}/sessions/new`, {});
-        if (created?.session_id) activeRemotePeer.sessionId = created.session_id;
-      } else if (sessionId && (!targetSess || !targetSess.active || prevPeerId !== peer.id)) {
-        await checkedApi(`/peer/${encodeURIComponent(peer.id)}/sessions/switch`, { id: sessionId });
+      if (opts.createNew) await openChat('/sessions/new', '', peer.id);
+      else if (sessionId) await openChat('/sessions/switch', sessionId, peer.id);
+      else {
+        setChatLoading(true);
+        try { await pollOnce(); } finally { if (!openingChat) setChatLoading(false); }
       }
-      await fetchPeerSessions(peer.id, true);
-      await pollOnce();
+      fetchPeerSessions(peer.id, true);
     } catch (err) {
-      $('chatNotice').textContent = tr('peer_unreachable_err', { name: activeRemotePeer.name });
+      if (activeRemotePeer !== entered) return;
+      if (!recentChatEntries.has(chatKey(peer.id, sessionId))) $('chatList').innerHTML = '';
+      $('chatNotice').textContent = tr('peer_unreachable_err', { name: entered.name });
     }
   }
 
   function exitRemotePeerChat(opts = {}) {
     if (!activeRemotePeer) return;
+    stopOpeningChat();
     activeRemotePeer = null;
     remotePeerState = null;
     lastEntriesSig = null;
@@ -175,6 +284,9 @@
       switchDraft(uiState.status.active_session_id);
     }
     refreshActiveSessionMeta();
+    if (!opts.skipPoll && activeTab === 'agent' && lastCachedLocalEntries && lastCachedLocalSessionId === uiState?.status?.active_session_id) {
+      renderChatEntries(lastCachedLocalEntries, { opened: true });
+    }
     if (activeTab === 'brain' && typeof loadBrain === 'function') loadBrain(true);
     else if (activeTab === 'settings' && uiState && typeof renderSettings === 'function') renderSettings(uiState, true);
     if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) {
@@ -370,6 +482,36 @@
     if (time >= start) return 'yesterday';
     start.setDate(start.getDate() - 6);
     return time >= start ? 'week' : 'earlier';
+  }
+
+  async function openLocalChat(sessionId, title = '') {
+    const wasRemote = !!activeRemotePeer;
+    if (wasRemote) exitRemotePeerChat({ skipPoll: true });
+    if (activeTab !== 'agent') switchTab('agent');
+    closeDrawerIfOverlay();
+    const previousId = uiState?.status?.active_session_id || '';
+    if (sessionId && sessionId === previousId && !openingChat && !wasRemote) return true;
+    if (sessionId) {
+      const known = (cachedLocalSessions || []).find((s) => s.id === sessionId);
+      syncActiveChatTitle(known || { id: sessionId, title });
+      switchDraft(sessionId);
+      cachedLocalSessions = (cachedLocalSessions || []).map((s) => ({ ...s, active: s.id === sessionId }));
+      if (isDrawerVisible() && !$('sessionSearchInput')?.value?.trim()) renderSidebarFromCache();
+    }
+    try {
+      await openChat(sessionId ? '/sessions/switch' : '/sessions/new', sessionId);
+      return true;
+    } catch (err) {
+      if (!activeRemotePeer && previousId) {
+        switchDraft(previousId);
+        if (recentChatEntries.has(previousId)) renderChatEntries(recentChatEntries.get(previousId), { opened: true });
+      }
+      if (isDrawerVisible()) renderDrawerSessions($('sessionSearchInput')?.value || '');
+      else refreshActiveSessionMeta();
+      pollOnce();
+      await uiAlert(failureText(err));
+      return false;
+    }
   }
 
   async function changeSession(path, body, method, opts = {}) {
@@ -773,7 +915,7 @@
   function bindLocalSessionActions(list, localSessions) {
     list.querySelectorAll('[data-session]').forEach((b) => {
       const s = localSessions[Number(b.dataset.session)];
-      b.onclick = () => changeSession('/sessions/switch', { id: s.id });
+      b.onclick = () => openLocalChat(s.id, s.title);
       attachLongPress(b, () => sessionMenu(s, null));
     });
     list.querySelectorAll('[data-handoff-local]').forEach((b) => {
@@ -914,7 +1056,7 @@
         const gid = b.dataset.devNew;
         if (gid === 'local') {
           collapsedDeviceGroups.local = false;
-          changeSession('/sessions/new');
+          openLocalChat('');
           return;
         }
         const p = peers.find((x) => x.id === gid);
@@ -990,7 +1132,7 @@
           </div>
         `).join('');
         list.querySelectorAll('.search-hit').forEach((el) => {
-          el.onclick = () => changeSession('/sessions/switch', { id: el.dataset.sid });
+          el.onclick = () => openLocalChat(el.dataset.sid, el.querySelector('strong')?.textContent || '');
         });
       } catch (err) {
         if (request !== drawerRequest) return;
@@ -1475,7 +1617,7 @@
     });
   } catch (_) {}
   for (const id of ['btnDrawerNew', 'btnNewChat']) {
-    $(id)?.addEventListener('click', () => changeSession('/sessions/new'));
+    $(id)?.addEventListener('click', () => openLocalChat(''));
   }
   $('btnClearChat')?.addEventListener('click', () => {
     openModal(`

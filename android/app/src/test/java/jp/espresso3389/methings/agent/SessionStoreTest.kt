@@ -89,6 +89,67 @@ class SessionStoreTest {
         assertEquals("opus", store.listSummaries().single().lastModel)
     }
 
+    private fun bigImage(seed: Char) = seed.toString().repeat(20_000)
+
+    private fun imageChat(id: String, a: String, b: String) = ChatSessionData(
+        id = id,
+        entries = listOf(
+            ChatEntry(id = 1, role = ChatRole.USER, text = "look", imageBase64Jpeg = a),
+            ChatEntry(id = 2, role = ChatRole.TOOL, text = "tiny", imageBase64Jpeg = "AAAA"),
+        ),
+        messages = listOf(
+            ConversationMessage.User("look", a),
+            ConversationMessage.ToolResults(listOf(ToolResult("t", "camera", "ok", b))),
+        ),
+    )
+
+    @Test
+    fun largeImagesLiveOutsideTheSessionFileAndExportsStaySelfContained() {
+        val store = SessionStore(temp.root, { null }, {})
+        val chat = imageChat("pics", bigImage('A'), bigImage('B'))
+        store.saveSession(chat)
+        val images = temp.root.resolve("images/pics")
+        assertTrue(temp.root.resolve("pics.json").length() < 5_000)
+        assertEquals("the same picture is stored once", 2, images.list()!!.size)
+        assertEquals(chat, SessionStore(temp.root, { null }, {}).loadSession("pics"))
+
+        val exported = SessionStore(temp.root, { null }, {}).exportSessionJson("pics")!!
+        assertEquals(chat.entries, SessionStore.deserializeSession(exported).entries)
+
+        store.saveSession(chat.copy(messages = emptyList()))
+        assertEquals("unused pictures are removed", 1, images.list()!!.size)
+        store.deleteSession("pics")
+        assertTrue(!images.exists())
+    }
+
+    @Test
+    fun inlineImagesFromOlderVersionsAreMovedOutWithoutTouchingTheChat() {
+        val chat = imageChat("old", bigImage('C'), bigImage('D')).copy(updatedAtMs = 1234)
+        val file = temp.root.resolve("old.json").apply { writeText(SessionStore.serializeSession(chat)) }
+        assertTrue(file.length() > 40_000)
+        val store = SessionStore(temp.root, { null }, {})
+        assertEquals(chat, store.loadSession("old"))
+        store.externalizeInlineImages()
+        assertTrue(file.length() < 5_000)
+        assertEquals(chat, SessionStore(temp.root, { null }, {}).loadSession("old"))
+    }
+
+    @Test
+    fun unwritableImageFolderKeepsThePictureInline() {
+        temp.root.resolve("images").writeText("not a folder")
+        val chat = imageChat("inline", bigImage('E'), bigImage('F'))
+        SessionStore(temp.root, { null }, {}).saveSession(chat)
+        assertEquals(chat, SessionStore(temp.root, { null }, {}).loadSession("inline"))
+    }
+
+    @Test
+    fun forgedImageReferenceCannotLeaveTheImageFolder() {
+        temp.root.resolve("secret.txt").writeText("secret")
+        temp.root.resolve("evil.json").writeText(
+            """{"id":"evil","entries":[{"role":"USER","text":"x","imageRef":"../../secret.txt"}]}""")
+        assertEquals(null, SessionStore(temp.root, { null }, {}).loadSession("evil")!!.entries.single().imageBase64Jpeg)
+    }
+
     @Test
     fun explicitAddressWinsWithoutFallingBackToAnotherProvider() {
         assertEquals(CliHarness.CODEX, requestedCli("Hi @Codex", CliHarness.CLAUDE))

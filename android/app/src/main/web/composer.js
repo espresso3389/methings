@@ -217,6 +217,7 @@
     } catch (_) { $('chatNotice').textContent = tr('save_failed'); }
   }
   function forgetSession(id) {
+    recentChatEntries.delete(id);
     writeDraft(id, '');
   }
   function switchDraft(id) {
@@ -904,6 +905,11 @@
   }
 
   async function sendPrompt(overrideText, opts = {}) {
+    if (openingChat) {
+      const target = draftId;
+      await openChatQueue;
+      if (openingChat || draftId !== target) return;
+    }
     const rp = typeof activeRemotePeer !== 'undefined' ? activeRemotePeer : null;
     if (sending || (!rp && !draftId)) return;
     const base = rp ? `/peer/${encodeURIComponent(rp.id)}` : '';

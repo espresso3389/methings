@@ -92,13 +92,14 @@
     }
   }
 
-  function renderChatEntries(entries) {
+  function renderChatEntries(entries, { opened = false } = {}) {
     const isRemoteChat = !!activeRemotePeer;
     const peerKey = isRemoteChat ? `peer:${activeRemotePeer.id}` : 'local';
-    const sid = isRemoteChat
+    const sid = openingChat ? openingChat.sessionId : isRemoteChat
       ? (remotePeerState?.active_session_id || activeRemotePeer.sessionId || '')
       : (uiState?.status?.active_session_id || '');
-    const curRunning = isRemoteChat ? !!remotePeerState?.running : !!uiState?.status?.running;
+    if (sid) rememberChatEntries(chatKey(activeRemotePeer?.id || '', sid), entries);
+    const curRunning = openingChat ? false : isRemoteChat ? !!remotePeerState?.running : !!uiState?.status?.running;
     const ready = isRemoteChat ? (remotePeerState ? !!remotePeerState.agent_ready : true) : isAgentReady(uiState);
     const hasActionBadges = entries.some((e) => !!parseActionBadge(e));
     const hasSettingsCards = entries.some((e) => !!parseSettingsCard(e));
@@ -123,13 +124,13 @@
     if (sig === lastEntriesSig) return;
     const isInitialLoad = lastEntriesSig === null;
     lastEntriesSig = sig;
-    streamAutoSpeech(entries, isInitialLoad);
+    streamAutoSpeech(entries, isInitialLoad || opened);
 
     const list = $('chatList');
     const lastUser = entries.findLast(e => e.role === 'USER');
     const retryable = lastUser && lastUser.text && !lastUser.has_image &&
       (!lastUser.sender || lastUser.sender === '@user') && !lastUser.text.includes('[[MEDIA_ATTACHMENT:');
-    const nearBottom = (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
+    const nearBottom = isInitialLoad && opened || (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
 
     if (!entries.length) {
       if (!ready) {

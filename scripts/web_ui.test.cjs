@@ -3981,3 +3981,181 @@ test('me.me transfer offers to update the older device first, and the receiver h
   await settle();
   assert.equal(isOpen(), false, 'an answered offer must not reappear');
 });
+
+test('opening a chat reacts on tap, reuses chats seen before, ignores stale polls and ends on the last tap', async t => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
+  const entries = {
+    a: [{ id: 1, role: 'USER', text: 'Text of alpha' }],
+    b: [{ id: 2, role: 'USER', text: 'Text of beta' }],
+    c: [{ id: 3, role: 'USER', text: 'Text of gamma' }],
+  };
+  const titles = { a: 'Alpha', b: 'Beta', c: 'Gamma' };
+  const state = {
+    status: { active_session_id: 'a', running: false, app_version: '2.0.0-alpha287' }, permissions: {},
+    termux: { selected_cli: 'claude', authenticated_clis: ['claude', 'codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+  };
+  const switches = [];
+  const sent = [];
+  let poll = null;
+  let holdState = null;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'en');
+      w.setInterval = (fn, ms) => { if (ms === 750) poll = fn; return 1; };
+      w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts = {}) => {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        const reply = (o) => ({ ok: true, json: async () => structuredClone(o) });
+        const active = state.status.active_session_id;
+        if (url === '/ui/state') {
+          const snapshot = structuredClone(state);
+          if (holdState) await holdState;
+          return reply(snapshot);
+        }
+        if (url.startsWith('/entries?')) return reply({ session_id: active, entries: entries[active] });
+        if (url === '/sessions') return reply({ sessions: Object.keys(titles).map((id) => ({ id, title: titles[id], updated_at_ms: Date.now(), active: id === active })) });
+        if (url === '/sessions/switch') {
+          return new Promise((resolve) => switches.push({ body, ok: () => {
+            state.status.active_session_id = body.id;
+            if (body.id === 'b') state.termux.selected_cli = 'codex';
+            resolve(reply({ ok: true, session_id: body.id, title: titles[body.id], running: false, selected_cli: state.termux.selected_cli, selected_model: '', entries_rev: body.id, entries: entries[body.id] }));
+          }, fail: () => resolve(reply({ ok: false, error: 'session_busy' })) }));
+        }
+        if (url === '/chat') sent.push(body);
+        return reply({ ok: true });
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const $ = (id) => doc.getElementById(id);
+  const tap = (id) => doc.querySelector(`[data-session-id="${id}"] [data-session]`).click();
+  const loading = () => $('chatLoadingBar').classList.contains('visible');
+  await settle();
+  assert.match($('chatList').textContent, /alpha/);
+
+  // A poll that left before the tap comes back during and after the switch
+  let releaseState;
+  holdState = new Promise((r) => { releaseState = r; });
+  const stalePoll = poll();
+  holdState = null;
+  tap('b');
+  assert.equal($('chatTitleText').textContent, 'Beta', 'the title changes on tap');
+  assert.ok(loading());
+  assert.ok(doc.querySelector('[data-session-id="b"]').classList.contains('active'));
+  await sleep(150);
+  assert.ok(doc.querySelector('.chat-skeleton'), 'an unseen chat shows a placeholder while it loads');
+  await poll();
+  assert.equal($('chatTitleText').textContent, 'Beta');
+  // A message typed meanwhile goes to the opened chat with that chat's agent
+  $('chatInput').value = 'for beta';
+  $('btnSend').click();
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.equal(switches[0].body.entries_last, 120);
+  switches[0].ok();
+  await settle();
+  assert.match($('chatList').textContent, /beta/);
+  assert.equal(loading(), false);
+  assert.deepEqual([sent[0].prompt, sent[0].session_id, sent[0].selected_cli], ['for beta', 'b', 'codex']);
+  releaseState();
+  await stalePoll;
+  await settle();
+  assert.match($('chatList').textContent, /beta/, 'the late poll must not bring the previous chat back');
+  assert.equal($('chatTitleText').textContent, 'Beta');
+
+  // Alpha was open before, so it is drawn before the device answers. Beta is queued and then skipped.
+  tap('a');
+  await settle();
+  assert.match($('chatList').textContent, /alpha/);
+  assert.ok(loading());
+  tap('b');
+  tap('c');
+  await settle();
+  assert.equal(switches.length, 2);
+  switches[1].ok();
+  await settle();
+  assert.equal(switches.length, 3, 'only the last tap is sent');
+  assert.equal(switches[2].body.id, 'c');
+  switches[2].ok();
+  await settle();
+  assert.match($('chatList').textContent, /gamma/);
+  assert.equal(state.status.active_session_id, 'c');
+
+  // A refused switch returns to the chat that is still open
+  tap('b');
+  await settle();
+  switches[3].fail();
+  await settle();
+  assert.equal(loading(), false);
+  assert.match($('chatList').textContent, /gamma/);
+  assert.ok($('sysDialogWrap').classList.contains('open'));
+  $('sysDlgOk').click();
+  await settle();
+  assert.equal($('chatTitleText').textContent, 'Gamma');
+});
+
+test('updates dialog lists every update once, shows progress in the UI language and keeps open notes', async t => {
+  const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
+  const calls = [];
+  let poll = null;
+  const state = {
+    status: { active_session_id: 'a', running: false, app_version: '2.0.0-alpha286' }, permissions: {},
+    app_update: { phase: 'idle', busy: false, has_update: true, latest_version: '2.0.0-alpha287', notes: 'Faster <b>chats</b>' },
+    termux: {
+      selected_cli: 'claude', authenticated_clis: ['claude'], installed_clis: ['claude', 'codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {},
+      cli_updates: { agy: { current: '1', latest: '1', has_update: false }, claude: { current: '2.1.355', latest: '2.1.356', has_update: true }, codex: { current: '0.179.0', latest: '0.180.0', has_update: true } },
+      updating_queue: [], job_progress: 0,
+    },
+  };
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'en');
+      w.setInterval = (fn, ms) => { if (ms === 750) poll = fn; return 1; };
+      w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+      w.fetch = async (url, opts = {}) => {
+        calls.push({ url, body: opts.body ? JSON.parse(opts.body) : null });
+        if (url === '/ui/state') return { json: async () => structuredClone(state) };
+        if (url.startsWith('/entries?')) return { json: async () => ({ session_id: 'a', entries: [] }) };
+        if (url === '/sessions') return { json: async () => ({ sessions: [{ id: 'a', title: 'A', active: true }] }) };
+        return { json: async () => ({ ok: true }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const box = doc.getElementById('modalBox');
+  const rows = () => [...box.querySelectorAll('.upd-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim());
+  await settle();
+  doc.getElementById('btnTopUpdate').click();
+  assert.equal(rows().length, 3);
+  assert.match(rows()[0], /me\.things alpha286\s?→\s?alpha287 Update/);
+  assert.equal(box.querySelector('.upd-notes b'), null, 'release notes are plain text');
+  box.querySelector('.upd-notes').open = true;
+  await poll();
+  assert.equal(box.querySelector('.upd-notes').open, true, 'an unchanged poll must not redraw the dialog');
+
+  doc.getElementById('qUpdAllClis').click();
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === '/ui/cli/update').body, { all: true });
+  Object.assign(state.termux, { installing_cli: 'claude', updating_queue: ['claude', 'codex'], job_progress: 25, running_job_label: '最新バージョンを確認中...' });
+  await poll();
+  const text = rows().join('\n');
+  assert.match(text, /Claude Code Checking latest release/);
+  assert.match(text, /Codex .*Waiting/);
+  assert.doesNotMatch(text, /確認中/);
+  assert.equal(doc.getElementById('qUpdAllClis'), null);
+  doc.getElementById('qUpdCancelCli').click();
+  await settle();
+  assert.ok(calls.some((c) => c.url === '/ui/cli/cancel_job'));
+
+  state.app_update = { phase: 'idle', busy: false, has_update: false };
+  Object.assign(state.termux, { installing_cli: null, updating_queue: [], cli_updates: {} });
+  await poll();
+  assert.match(box.textContent, /up to date/);
+  doc.getElementById('qUpdClose').click();
+  assert.equal(doc.getElementById('modalWrap').classList.contains('open'), false);
+});

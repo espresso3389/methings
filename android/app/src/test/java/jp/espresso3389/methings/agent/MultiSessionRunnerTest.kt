@@ -26,6 +26,27 @@ class MultiSessionRunnerTest {
     }
 
     @Test
+    fun lookingAtAnotherChatDoesNotRewriteOrReorderChats() {
+        var activeId: String? = null
+        val store = SessionStore(temp.root, { activeId }, { activeId = it })
+        store.saveSession(ChatSessionData(id = "newer", title = "Newer", updatedAtMs = 2000, lastCliId = "claude", lastModel = ""))
+        store.saveSession(ChatSessionData(id = "older", title = "Older", updatedAtMs = 1000))
+        val runner = AgentRunner(store)
+        assertEquals("newer", runner.activeSessionId.value)
+        val before = temp.root.resolve("newer.json").readText()
+
+        assertTrue(runner.switchSession("older"))
+        assertTrue(runner.switchSession("newer"))
+        assertEquals(listOf("newer" to 2000L, "older" to 1000L), store.listSummaries().map { it.id to it.updatedAtMs })
+        assertEquals(before, temp.root.resolve("newer.json").readText())
+
+        assertTrue(runner.renameSession("newer", "Renamed"))
+        assertTrue(runner.switchSession("older"))
+        assertEquals("Renamed", store.loadSession("newer")!!.title)
+        assertTrue(store.listSummaries().first { it.id == "newer" }.updatedAtMs > 2000)
+    }
+
+    @Test
     fun switchCreateDeleteAndSelectCliWorkWhileOtherSessionsAreRunning() {
         val (_, runner) = createRunner()
         val sidA = runner.activeSessionId.value

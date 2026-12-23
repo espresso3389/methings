@@ -315,12 +315,10 @@
     const ota = data.app_update || {};
     const curVer = data.app_version || '';
     const otaBusy = !!ota.busy;
-    const otaWaiting = ota.phase === 'waiting_blockers';
     const otaHasUpd = !!(otaInfo?.has_update || ota.has_update);
     const otaLatestVer = otaInfo?.latest_version || ota.target_version || ota.latest_version || '';
     const otaNotes = otaInfo?.notes || ota.notes || '';
     const otaErr = (ota.phase === 'error' && ota.error) ? ota.error : (otaInfo && otaInfo.ok === false ? (otaInfo.error || '') : '');
-    const blockers = Array.isArray(ota.blockers) ? ota.blockers : [];
 
     const authed = new Set(Array.isArray(t.authenticated_clis) ? t.authenticated_clis : []);
     const installed = new Set(Array.isArray(t.installed_clis) ? t.installed_clis : []);
@@ -347,52 +345,23 @@
       <!-- Card 1: Remote App OTA Update -->
       <div class="card">
         <div class="card-header">
-          <div>
-            <div class="section-label">APP OTA UPDATE</div>
-            <div class="card-title">${esc(tr('ota_card_title'))}</div>
-          </div>
-          <div style="display:inline-flex;align-items:center;gap:6px">
-            <span class="pill ${otaWaiting ? 'warn' : (otaBusy ? 'info' : (otaHasUpd ? 'warn' : 'ok'))}">
-              ${esc(otaWaiting ? tr('ota_pill_waiting') : otaBusy ? tr('ota_pill_dl', { pct: Number(ota.percent || 0) }) : (otaHasUpd ? tr('ota_pill_avail') : tr('ota_pill_latest')))}
-            </span>
-            <button type="button" class="refresh-circle-btn" id="btnRemoteOtaCheck" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}" ${otaBusy ? 'disabled' : ''}>${refreshSvg}</button>
-          </div>
+          <div class="card-title">${esc(tr('ota_card_title'))}</div>
+          <button type="button" class="refresh-circle-btn" id="btnRemoteOtaCheck" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}" ${otaBusy ? 'disabled' : ''}>${refreshSvg}</button>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px">
-          <div>
-            <div class="muted" style="font-size:11px">${esc(tr('ota_cap_cur_only'))}</div>
-            <div style="font-family:var(--font-mono);font-weight:700;font-size:13px;color:var(--green)">v${esc(curVer)}${otaHasUpd && otaLatestVer ? ` <span style="color:var(--amber)">→ v${esc(otaLatestVer)}</span>` : ''}</div>
-          </div>
-          ${otaHasUpd && !otaBusy
-            ? `<button type="button" class="btn emerald" id="btnRemoteOtaInstall" style="padding:6px 12px;font-size:12px" ${!adb.ready ? 'disabled' : ''}>${esc(tr('ota_btn_update_adb', { ver: 'v' + otaLatestVer }))}</button>`
-            : (!otaBusy ? `<span style="font-size:12px;color:var(--green);font-weight:600">${esc(tr('ota_latest_mark'))}</span>` : '')}
+        <div class="upd-list">
+          ${appUpdateRowHtml(ota, {
+            current: curVer,
+            latest: otaLatestVer,
+            hasUpdate: otaHasUpd,
+            notes: otaNotes,
+            error: otaErr,
+            ids: { install: 'btnRemoteOtaInstall', cancel: 'btnRemoteOtaReset', force: 'btnRemoteOtaForce' },
+            installAttrs: adb.ready ? '' : 'disabled',
+            idleHtml: `<span class="upd-state ok">${esc(tr('ota_latest_mark'))}</span>`,
+          })}
+          ${autoUpdateRowHtml(ota.auto_update_enabled !== false, adb.ready, 'btnRemoteOtaAutoToggle')}
         </div>
-        ${otaNotes && otaHasUpd && !otaBusy ? `<div class="muted" style="font-size:11.5px;line-height:1.45;margin-bottom:8px">${esc(otaNotes)}</div>` : ''}
-        ${!adb.ready && otaHasUpd ? `<div class="muted" style="font-size:11.5px;color:var(--amber);margin-bottom:8px">${esc(tr('remote_settings_ota_need_adb', { name: rp.name }))}</div>` : ''}
-        ${otaWaiting ? `
-          <div style="padding:9px 11px;border-radius:9px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);margin-bottom:8px">
-            <div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:4px">${esc(tr('ota_msg_waiting_blockers'))}</div>
-            ${blockers.map((b) => `<div style="font-size:11.5px">• <strong>${esc(b.label || b.id || '')}</strong>${b.detail ? ` <span class="muted">(${esc(b.detail)})</span>` : ''}</div>`).join('')}
-            <div class="btn-row" style="margin-top:8px">
-              <button type="button" class="btn outline" id="btnRemoteOtaReset" style="font-size:11.5px;padding:5px 10px">${esc(tr('ota_btn_reset'))}</button>
-              <button type="button" class="btn amber grow" id="btnRemoteOtaForce" style="font-size:11.5px;padding:5px 10px">${esc(tr('ota_force_interrupt_btn'))}</button>
-            </div>
-          </div>
-        ` : otaBusy ? `
-          <div style="margin-bottom:6px;display:flex;justify-content:space-between;font-size:11.5px">
-            <span style="color:var(--cyan)">${esc(ota.detail || ota.phase || tr('processing'))}</span>
-            <strong>${Number(ota.percent || 0)}%</strong>
-          </div>
-          <div class="progress-bar"><div class="progress-fill" style="width:${Number(ota.percent || 0)}%"></div></div>
-        ` : ''}
-        ${otaErr ? `<div class="ota-err-box">${esc(otaErr)}</div>` : ''}
-        <div class="peer-self-row" style="margin-top:8px">
-          <div style="min-width:0">
-            <div style="font-size:12px;font-weight:600">${esc(tr('ota_auto_label'))}</div>
-            <div class="muted" style="font-size:11px;margin-top:1px">${esc(ota.auto_update_enabled !== false ? (adb.ready ? tr('ota_auto_on_sub') : tr('ota_auto_need_adb_sub')) : tr('ota_auto_off_sub'))}</div>
-          </div>
-          <button type="button" class="mt-switch ${ota.auto_update_enabled !== false ? 'on' : ''}" id="btnRemoteOtaAutoToggle" role="switch" aria-checked="${ota.auto_update_enabled !== false ? 'true' : 'false'}" aria-label="${esc(tr('ota_auto_label'))}"></button>
-        </div>
+        ${!adb.ready && otaHasUpd ? `<p class="muted" style="font-size:12px;color:var(--amber);margin:10px 0 0 0">${esc(tr('remote_settings_ota_need_adb', { name: rp.name }))}</p>` : ''}
       </div>
 
       <!-- Card 2: External CLI Harness & Linux Backend -->
@@ -414,7 +383,7 @@
         ${anyCliBusy ? `
           <div style="margin-bottom:10px;padding:8px 10px;border-radius:9px;background:var(--surface);border:1px solid var(--border)">
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:5px">
-              <span style="color:var(--cyan)">${esc(t.running_job_label || tr('processing'))}</span>
+              <span style="color:var(--cyan)">${esc(t.installing_cli ? cliJobText(t) : tr('processing'))}</span>
               <button type="button" class="btn outline" id="btnRemoteCliCancel" style="padding:2px 8px;font-size:11px">${esc(tr('cancel'))}</button>
             </div>
             <div class="progress-bar ${Number(t.job_progress || 0) <= 0 ? 'indeterminate' : ''}"><div class="progress-fill" style="width:${Number(t.job_progress || 0)}%"></div></div>
@@ -435,8 +404,7 @@
                   <div class="cli-info">
                     <div class="cli-name-row">
                       <span class="cli-name">${esc(c.name)}</span>
-                      ${ver ? `<span class="cli-ver">v${esc(ver)}</span>` : ''}
-                      ${hasUpd ? `<span class="pill warn" style="font-size:10px">→ v${esc(upd.latest)}</span>` : ''}
+                      ${ver ? `<span class="cli-ver">${versionChangeHtml(ver, hasUpd ? upd.latest : '')}</span>` : ''}
                     </div>
                     <div class="cli-sub">
                       ${isAuth ? '✓ Signed in' : (isInst ? 'Installed (not signed in)' : 'Not installed')}
@@ -669,7 +637,6 @@
     const anyBusy = !!(t.installing_cli || t.checking_cli);
     const updates = Object.entries(t.cli_updates || {}).filter(([, u]) => u.has_update);
     const refreshSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>';
-    const upgradeSvg = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/></svg>';
 
     const isAvf = t.backend === 'linux_terminal';
     const hasAvf = !!(t.linux_terminal_installed || isAvf);
@@ -740,19 +707,9 @@
           <div style="font-size:12px;color:var(--red);line-height:1.45;word-break:break-word">⚠ ${esc(t.error_text)}</div>
         </div>
       ` : '';
-      const updateBanner = updates.length >= 2 ? `
-        <div class="cli-item" style="border-color:rgba(245,158,11,0.5);background:var(--amber-soft)">
-          <div class="card-header">
-            <strong style="color:var(--amber);font-size:13px">${esc(tr('cli_updates_avail', { n: updates.length }))}</strong>
-            <button class="btn amber" style="padding:5px 10px;font-size:12px" id="tUpdAll" ${anyBusy ? 'disabled' : ''}>${upgradeSvg} ${esc(tr('update_all'))}</button>
-          </div>
-        </div>
-      ` : '';
-
       harnessHtml = `
         ${avfBanner}
         ${errBanner}
-        ${updateBanner}
         ${CLIS.map((c) => {
           const isInst = inst.has(c.id);
           const isAuth = auth.has(c.id);
@@ -764,7 +721,7 @@
           const hlth = t.health_results?.[c.id];
           let sub = '';
           let subColor = 'var(--ink-secondary)';
-          if (isInstNow) { sub = t.running_job_label || tr('processing'); subColor = 'var(--cyan)'; }
+          if (isInstNow) { sub = cliJobText(t); subColor = 'var(--cyan)'; }
           else if (isAuthNow) {
             sub = t.auth_code_submitted
               ? tr('auth_verifying_title')
@@ -773,7 +730,6 @@
           }
           else if (isChkNow) { sub = tr('checking_mcp'); subColor = 'var(--cyan)'; }
           else if (hlth) { sub = hlth.message; subColor = hlth.ok ? 'var(--green)' : 'var(--amber)'; }
-          else if (upd?.has_update) { sub = tr('update_avail_sub', { cur: upd.current, lat: upd.latest }); subColor = 'var(--amber)'; }
           else if (isAuth) { sub = tr('mcp_ok'); subColor = 'var(--green)'; }
           else if (isInst) { sub = tr('signin_required'); subColor = 'var(--amber)'; }
           else { sub = tr('not_installed'); }
@@ -785,12 +741,12 @@
                 <div class="cli-info">
                   <div class="cli-name-row">
                     <span class="cli-name">${c.name}</span>
-                    ${isInst && ver ? `<span class="cli-ver">v${esc(ver)}</span>` : ''}
+                    ${isInst && ver ? `<span class="cli-ver">${versionChangeHtml(ver, upd?.has_update ? upd.latest : '')}</span>` : ''}
                   </div>
                   <div class="cli-sub" style="color:${subColor}">${esc(sub)}</div>
                 </div>
                 ${isInstNow
-                  ? `<strong style="color:var(--green);font-size:13px">${t.job_progress}%</strong>`
+                  ? `<button class="upd-text-btn" id="tCancelJob">${esc(tr('cancel'))}</button>`
                   : !isInst
                   ? `<button class="btn cyan" style="padding:6px 12px;font-size:12px" data-inst="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('install_btn'))}</button>`
                   : `<span class="pill ${isAuth ? 'ok' : 'warn'}">${isAuth ? esc(tr('ready_pill')) : esc(tr('not_signed_in_pill'))}</span>`}
@@ -799,9 +755,9 @@
                 <div class="btn-row">
                   ${!isAuth
                     ? `<button class="btn cyan grow" data-signin="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('sign_in'))}</button>`
-                    : `<button class="btn emerald grow" data-health="${c.id}" ${anyBusy ? 'disabled' : ''}>${isChkNow ? esc(tr('checking')) : esc(tr('test_conn'))}</button>`}
+                    : `<button class="btn outline grow" data-health="${c.id}" ${anyBusy ? 'disabled' : ''}>${isChkNow ? esc(tr('checking')) : esc(tr('test_conn'))}</button>`}
                   ${upd?.has_update ? `
-                    <button class="btn amber" style="padding:7px 11px;font-size:12px;white-space:nowrap" data-upd-ask="${c.id}" ${anyBusy ? 'disabled' : ''}>${upgradeSvg} ${esc(upd.latest ? tr('cli_update_ver_btn', { ver: upd.latest }) : tr('update_btn'))}</button>
+                    <button class="btn cyan" data-upd-ask="${c.id}" ${anyBusy ? 'disabled' : ''}>${esc(tr('update_btn'))}</button>
                   ` : ''}
                   ${isAuth ? `
                     <button class="icon-btn" data-signin="${c.id}" title="${esc(tr('re_signin_title'))}" ${anyBusy ? 'disabled' : ''}>
@@ -813,8 +769,7 @@
                 </div>
               ` : ''}
               ${isInstNow ? `
-                <div class="progress-bar"><div class="progress-fill" style="width:${t.job_progress}%"></div></div>
-                <button class="btn outline full" style="margin-top:6px;font-size:12px;padding:6px 10px" id="tCancelJob">${esc(tr('cancel'))}</button>
+                <div class="progress-bar" style="height:4px"><div class="progress-fill" style="width:${t.job_progress}%;background:var(--cyan)"></div></div>
               ` : ''}
               ${isAuthNow ? (
                 t.auth_code_submitted ? `
@@ -1159,7 +1114,7 @@
             <div class="card-title">${esc(tr('cli_card_title'))}</div>
           </div>
           <div class="card-head-right">
-            ${updates.length ? `<span class="pill warn">${esc(tr('ota_pill_avail'))} (${updates.length})</span>` : ''}
+            ${updates.length >= 2 && !anyBusy ? `<button type="button" class="btn outline upd-btn" id="tUpdAll">${esc(tr('update_all'))} (${updates.length})</button>` : ''}
             ${t.stage === 'READY' ? `<button type="button" class="refresh-circle-btn ${t.checking_updates ? 'spinning' : ''}" id="tCheckUpd" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}" ${anyBusy || t.checking_updates ? 'disabled' : ''}>${refreshSvg}</button>` : ''}
           </div>
         </div>
@@ -1317,190 +1272,48 @@
     `;
 
     const otaCardHtml = (() => {
-        const curVer = st.status.app_version || '2.0';
-        const phase = ota.phase || 'idle';
-        const otaBusy = !!ota.busy;
-        const isWaitingBlockers = phase === 'waiting_blockers';
-        const blockers = Array.isArray(ota.blockers) ? ota.blockers : [];
-        const hasUpd = !!(appUpdateInfo && appUpdateInfo.ok && appUpdateInfo.has_update);
-        const targetVer = (ota.target_version || (appUpdateInfo && appUpdateInfo.latest_version) || '').trim();
-        const shortTarget = targetVer.replace(/^2\.0\.0-/, '') || targetVer;
-        const showDiff = (hasUpd || otaBusy) && !!targetVer && targetVer !== curVer;
-        const sizeBytes = ota.total_bytes || (appUpdateInfo && appUpdateInfo.size_bytes) || 0;
-        const sizeMb = sizeBytes > 0 ? `${(sizeBytes / 1048576).toFixed(1)} MB` : '';
-        const dlMb = ota.downloaded_bytes > 0 ? `${(ota.downloaded_bytes / 1048576).toFixed(1)}` : '0.0';
-        const totMb = sizeBytes > 0 ? `${(sizeBytes / 1048576).toFixed(1)} MB` : '';
-        const pct = Math.max(0, Math.min(100, Number(ota.percent || 0)));
-
-        let pillText = `v${curVer}`;
-        let pillCls = 'info';
-        if (phase === 'checking') { pillText = tr('ota_pill_checking'); pillCls = 'info'; }
-        else if (phase === 'downloading') { pillText = tr('ota_pill_dl', { pct }); pillCls = 'info'; }
-        else if (phase === 'verifying') { pillText = tr('ota_pill_verify'); pillCls = 'info'; }
-        else if (isWaitingBlockers) { pillText = tr('ota_pill_waiting'); pillCls = 'warn'; }
-        else if (phase === 'installing') { pillText = tr('ota_pill_install'); pillCls = 'warn'; }
-        else if (phase === 'restarting') { pillText = tr('ota_pill_restart'); pillCls = 'ok'; }
-        else if (phase === 'error') { pillText = tr('ota_pill_err'); pillCls = 'warn'; }
-        else if (hasUpd) { pillText = tr('ota_pill_avail'); pillCls = 'info'; }
-        else if (appUpdateInfo && appUpdateInfo.ok) { pillText = tr('ota_pill_latest'); pillCls = 'ok'; }
-
-        let progHtml = '';
-        if (otaBusy) {
-          const s1Cls = phase === 'checking' || phase === 'downloading' ? 'active' : 'done';
-          const s2Cls = phase === 'verifying' ? 'active' : (isWaitingBlockers || phase === 'installing' || phase === 'restarting' ? 'done' : '');
-          const s3Cls = (isWaitingBlockers || phase === 'installing') ? 'active amber' : (phase === 'restarting' ? 'done' : '');
-          const s4Cls = phase === 'restarting' ? 'active' : '';
-          const s1Txt = s1Cls === 'done' ? tr('ota_step1_done') : (s1Cls === 'active' ? tr('ota_step1_act') : tr('ota_step1_idle'));
-          const s2Txt = s2Cls === 'done' ? tr('ota_step2_done') : (s2Cls === 'active' ? tr('ota_step2_act') : tr('ota_step2_idle'));
-          const s3Txt = s3Cls === 'done' ? tr('ota_step3_done') : (s3Cls.startsWith('active') ? tr('ota_step3_act') : tr('ota_step3_idle'));
-          const s4Txt = s4Cls === 'active' ? tr('ota_step4_act') : tr('ota_step4_idle');
-          let metaTxt = tr('ota_msg_checking');
-          let metaNum = ota.detail || '';
-          let barPct = 10;
-          let barStyle = '';
-          if (phase === 'downloading') {
-            metaTxt = tr('ota_msg_dl');
-            metaNum = totMb ? `${dlMb} / ${totMb} (${pct}%)` : `${pct}%`;
-            barPct = Math.max(4, pct);
-          } else if (phase === 'verifying') {
-            metaTxt = tr('ota_msg_verify');
-            metaNum = 'SHA-256';
-            barPct = 100;
-          } else if (isWaitingBlockers) {
-            metaTxt = tr('ota_msg_waiting_blockers');
-            metaNum = blockers.length ? `${blockers.length}` : '';
-            barPct = 100;
-            barStyle = 'background:linear-gradient(90deg,#d97706,#fbbf24)';
-          } else if (phase === 'installing') {
-            metaTxt = ota.method === 'local_adb' ? tr('ota_msg_install_adb') : tr('ota_msg_install_ui');
-            metaNum = ota.detail || 'pm install -r';
-            barPct = 82;
-            barStyle = 'background:linear-gradient(90deg,#d97706,#fbbf24)';
-          } else if (phase === 'restarting') {
-            metaTxt = tr('ota_msg_restart');
-            metaNum = '100%';
-            barPct = 100;
-            barStyle = 'background:linear-gradient(90deg,#059669,#34d399)';
-          }
-          const blockersListHtml = isWaitingBlockers ? `
-            <div class="ota-blockers-box" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);display:flex;flex-direction:column;gap:4px">
-              ${blockers.map((b) => `<div style="font-size:12px;color:var(--ink)">• <strong>${esc(b.label || b.id || '')}</strong>${b.detail ? ` <span class="muted" style="font-size:11px">(${esc(b.detail)})</span>` : ''}</div>`).join('')}
-              <div class="muted" style="font-size:11px;line-height:1.4;margin-top:2px">${esc(tr('ota_waiting_hint'))}</div>
-            </div>
-          ` : '';
-          progHtml = `
-            <div class="ota-prog-box">
-              <div class="ota-steps">
-                <div class="ota-step ${s1Cls}">${esc(s1Txt)}</div>
-                <div class="ota-step ${s2Cls}">${esc(s2Txt)}</div>
-                <div class="ota-step ${s3Cls}">${esc(s3Txt)}</div>
-                <div class="ota-step ${s4Cls}">${esc(s4Txt)}</div>
-              </div>
-              <div class="ota-meta">
-                <span class="ota-meta-text">${esc(metaTxt)}</span>
-                <span class="ota-meta-num" style="${(isWaitingBlockers || phase === 'installing') ? 'color:var(--amber)' : (phase === 'restarting' ? 'color:var(--green)' : '')}">${esc(metaNum)}</span>
-              </div>
-              <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${barPct}%;${barStyle}"></div></div>
-              ${blockersListHtml}
-            </div>
-          `;
-        }
-
-        const errMsg = phase === 'error' && ota.error
+        const info = appUpdateInfo && appUpdateInfo.ok ? appUpdateInfo : null;
+        const hasUpd = !!(info ? info.has_update : ota.has_update);
+        const isUiInstaller = ota.phase === 'installing' && ota.method === 'android_installer_ui';
+        const error = ota.phase === 'error' && ota.error
           ? ota.error
           : (appUpdateInfo && appUpdateInfo.ok === false ? (appUpdateInfo.error || 'Update check failed') : '');
-
-        const isUiInstaller = phase === 'installing' && ota.method === 'android_installer_ui';
-        let installBtnCls = hasUpd ? (adb.ready ? 'cyan' : 'emerald') : 'outline';
-        let installBtnTxt = hasUpd
-          ? (adb.ready ? tr('ota_btn_update_adb', { ver: shortTarget }) : tr('ota_btn_update_ui', { ver: shortTarget }))
-          : (appUpdateInfo && appUpdateInfo.ok ? tr('upd_up_to_date_btn') : (adb.ready ? tr('app_ota_shizuku_btn') : tr('app_ota_install_btn')));
-        if (isUiInstaller) { installBtnCls = 'cyan'; installBtnTxt = tr('ota_btn_reopen_installer'); }
-        else if (phase === 'checking') { installBtnCls = 'outline'; installBtnTxt = tr('checking'); }
-        else if (phase === 'downloading') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_dl', { pct }); }
-        else if (phase === 'verifying') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_verify'); }
-        else if (phase === 'installing') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_install'); }
-        else if (phase === 'restarting') { installBtnCls = 'outline'; installBtnTxt = tr('ota_btn_restart'); }
-
-        const showActionRow = otaBusy || hasUpd || isUiInstaller || isWaitingBlockers;
-        const autoUpdOn = ota.auto_update_enabled !== false;
-        const autoUpdSub = autoUpdOn
-          ? (adb.ready ? tr('ota_auto_on_sub') : tr('ota_auto_need_adb_sub'))
-          : tr('ota_auto_off_sub');
+        const needsDevice = isRemote && !adb.ready;
         return `
           <div class="card">
             <div class="card-header">
-              <div>
-                <div class="section-label">App OTA Update</div>
-                <div class="card-title">${esc(tr('ota_card_title'))}</div>
-              </div>
-              <div class="card-head-right">
-                <span class="pill ${pillCls}">${esc(pillText)}</span>
-                ${otaBusy ? '' : `<button type="button" class="refresh-circle-btn" id="btnAppUpdCheck" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}">${refreshSvg}</button>`}
-              </div>
+              <div class="card-title">${esc(tr('ota_card_title'))}</div>
+              ${ota.busy ? '' : `<button type="button" class="refresh-circle-btn" id="btnAppUpdCheck" title="${esc(tr('check_updates'))}" aria-label="${esc(tr('check_updates'))}">${refreshSvg}</button>`}
             </div>
-            <div class="ota-ver-card ${showDiff ? 'has-upd' : ''}">
-              ${showDiff ? `
-                <div class="ota-ver-row">
-                  <div class="ota-ver-box">
-                    <span class="ota-ver-cap">${esc(tr('ota_cap_cur'))}</span>
-                    <span class="ota-ver-cur">v${esc(curVer)}</span>
-                  </div>
-                  <span class="ota-ver-arrow">→</span>
-                  <div class="ota-ver-box">
-                    <span class="ota-ver-cap">${esc(tr('ota_cap_new'))}</span>
-                    <span class="ota-ver-new">v${esc(targetVer)}</span>
-                  </div>
-                </div>
-                ${!otaBusy && appUpdateInfo && (appUpdateInfo.notes || sizeMb) ? `
-                  <div class="ota-ver-notes">
-                    <div class="ota-ver-notes-head">
-                      <span>${esc(tr('ota_notes_label'))}</span>
-                      ${sizeMb ? `<span class="ota-ver-size">${esc(sizeMb)}</span>` : ''}
-                    </div>
-                    ${appUpdateInfo.notes ? esc(appUpdateInfo.notes) : esc(adb.ready ? tr('app_ota_shizuku') : tr('app_ota_manual'))}
-                  </div>
-                ` : ''}
-              ` : `
-                <div class="ota-ver-row">
-                  <div class="ota-ver-box">
-                    <span class="ota-ver-cap">${esc(tr('ota_cap_cur_only'))}</span>
-                    <span class="ota-ver-new ok">v${esc(curVer)}</span>
-                  </div>
-                </div>
-              `}
+            <div class="upd-list">
+              ${appUpdateRowHtml(ota, {
+                current: st.status.app_version || '2.0',
+                latest: info?.latest_version || ota.latest_version || '',
+                hasUpdate: hasUpd,
+                notes: info?.notes || ota.notes || '',
+                sizeBytes: Number(info?.size_bytes || 0),
+                error,
+                ids: { install: 'btnAppUpdInstall', cancel: 'btnAppUpdReset', force: 'btnAppUpdForceInterrupt' },
+                installAttrs: needsDevice ? `disabled title="${esc(devOnlyLbl)}"` : '',
+                installLabel: needsDevice ? devOnlyLbl : '',
+                idleHtml: info || ota.last_checked_ms ? `<span class="upd-state ok">${esc(tr('ota_latest_mark'))}</span>` : '',
+              })}
+              ${ota.busy ? '' : autoUpdateRowHtml(ota.auto_update_enabled !== false, adb.ready, 'btnAppAutoUpdateToggle')}
             </div>
-            ${progHtml}
+            <div id="appUpdStatus" class="ota-err-box" style="display:none;margin:10px 0 0 0"></div>
+            ${needsDevice && hasUpd ? `<p class="muted" style="font-size:12px;color:var(--amber);margin:10px 0 0 0">${esc(remoteOtaNote)}</p>` : ''}
+            ${isUiInstaller ? `<button class="btn cyan full" style="margin-top:10px" id="btnAppUpdReopen" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(tr('ota_btn_reopen_installer'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>` : ''}
             ${ab.enabled || ab.blocking_unknown_apps || blockedInstall(ota) || isUiInstaller || (hasUpd && !adb.ready && ab.read_error)
-              ? autoBlockerControl(ab, 'update', 'btnUpdateAutoBlocker', isRemote ? devOnlyLbl : '') : ''}
-            ${isRemote && !adb.ready && hasUpd ? `<p class="muted" style="font-size:11.5px;color:var(--amber);margin:0 0 8px 0">${esc(remoteOtaNote)}</p>` : ''}
-            ${errMsg ? `<div id="appUpdStatus" class="ota-err-box">${esc(errMsg)}</div>` : `<div id="appUpdStatus" style="display:none"></div>`}
-            ${showActionRow ? `
-              <div class="btn-row" style="margin-bottom:${otaBusy ? '0' : '8px'}">
-                ${otaBusy ? `<button class="btn outline grow" id="btnAppUpdReset">${esc(tr('ota_btn_reset'))}</button>` : ''}
-                ${isWaitingBlockers
-                  ? `<button class="btn amber grow" id="btnAppUpdForceInterrupt">${esc(tr('ota_force_interrupt_btn'))}</button>`
-                  : isUiInstaller
-                  ? `<button class="btn cyan grow" id="btnAppUpdReopen" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : ''}>${esc(installBtnTxt)}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>`
-                  : `<button class="btn ${installBtnCls} grow" id="btnAppUpdInstall" ${(!hasUpd || otaBusy || (isRemote && !adb.ready)) ? 'disabled' : ''}>${hasUpd && !otaBusy ? `${upgradeSvg} ` : ''}${esc(installBtnTxt)}${(isRemote && !adb.ready && hasUpd) ? ` (${esc(devOnlyLbl)})` : ''}</button>`}
-              </div>
-            ` : ''}
-            ${otaBusy ? '' : `
-              <div class="peer-self-row" style="margin:6px 0 8px 0">
-                <div style="min-width:0">
-                  <div style="font-size:12px;font-weight:600">${esc(tr('ota_auto_label'))}</div>
-                  <div class="muted" style="font-size:11px;margin-top:1px">${esc(autoUpdSub)}</div>
-                </div>
-                <button type="button" class="mt-switch ${autoUpdOn ? 'on' : ''}" id="btnAppAutoUpdateToggle" role="switch" aria-checked="${autoUpdOn ? 'true' : 'false'}" aria-label="${esc(tr('ota_auto_label'))}"></button>
-              </div>
-              <div class="btn-row" style="flex-wrap:wrap">
+              ? `<div style="margin-top:10px">${autoBlockerControl(ab, 'update', 'btnUpdateAutoBlocker', isRemote ? devOnlyLbl : '')}</div>` : ''}
+            ${ota.busy ? '' : `
+              <div class="upd-links">
                 <button class="icon-btn" id="btnWebsite" title="${esc(tr('website_btn'))}" aria-label="${esc(tr('website_btn'))}">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>
                 </button>
                 <button class="icon-btn" id="btnGitHub" title="GitHub" aria-label="GitHub">
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.05c-3.06.66-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.61-1.22-1.61-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.57 1.2 3.2.92.1-.71.38-1.2.7-1.48-2.44-.28-5.01-1.22-5.01-5.44 0-1.2.43-2.18 1.13-2.95-.11-.28-.49-1.4.11-2.91 0 0 .92-.3 3.03 1.13a10.5 10.5 0 0 1 5.51 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.51.22 2.63.11 2.91.71.77 1.13 1.75 1.13 2.95 0 4.23-2.57 5.16-5.02 5.43.4.35.75 1.02.75 2.06v3.01c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg>
                 </button>
-                <button class="btn outline" ${isRemote ? `disabled title="${esc(devOnlyLbl)}"` : 'data-bridge="openInstallPermission"'}>${esc(tr('unknown_apps_btn'))}${isRemote ? ` (${esc(devOnlyLbl)})` : ''}</button>
+                ${adb.ready || isRemote ? '' : `<button class="btn outline" style="padding:7px 12px;font-size:12px" data-bridge="openInstallPermission">${esc(tr('unknown_apps_btn'))}</button>`}
               </div>
             `}
           </div>
@@ -1785,13 +1598,13 @@
         const res = await api('/ui/app_update/check', { method: 'POST' });
         appUpdateInfo = res;
         if (!res.ok) {
-          if (box) box.textContent = tr('upd_check_err', { err: res.error || 'unknown' });
+          if (box) { box.textContent = tr('upd_check_err', { err: res.error || 'unknown' }); box.style.display = ''; }
         } else {
           lastSettingsSig = ''; lastEntriesSig = null;
           if (uiState) renderSettings(uiState, true);
         }
       } catch (e) {
-        if (box) box.textContent = tr('upd_check_fail', { err: e.message });
+        if (box) { box.textContent = tr('upd_check_fail', { err: e.message }); box.style.display = ''; }
       } finally {
         const curBtn = q('btnAppUpdCheck');
         if (showSpinner && curBtn) {

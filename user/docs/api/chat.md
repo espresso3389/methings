@@ -4,7 +4,7 @@ Use `POST /chat` with a JSON `prompt`. Optional `session_id` and `selected_cli` 
 
 HTTP 409 returns `ok: false` and an error code. On `agent_unavailable`, ask the user to sign in or choose another agent. On `session_changed`, recheck the destination before sending. On `session_busy`, wait for the turn to finish. Do not automatically interrupt, change providers or replay a potentially completed action.
 
-`GET /sessions` returns optional `cli` and `model` fields alongside the summary. An empty model means the CLI default. `GET /entries` returns the corresponding `session_id`. Chat creation, switching, clearing and active-session deletion can return `session_busy`. Use `POST /sessions/switch` with an `id` only when the intended chat is known.
+`GET /sessions` returns optional `cli` and `model` fields alongside the summary. An empty model means the CLI default. `GET /entries` returns the corresponding `session_id`. Chat creation, switching, clearing and active-session deletion can return `session_busy`. Use `POST /sessions/switch` with an `id` only when the intended chat is known. Creating and switching return `session_id`. With `entries_last` (1-200) in the request they also return `title`, `running`, `selected_cli`, `selected_model`, `entries_rev` and the latest `entries`, in the format of `GET /entries`.
 
 ## Entry timing
 

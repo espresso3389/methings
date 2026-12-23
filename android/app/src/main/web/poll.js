@@ -75,6 +75,8 @@
   async function pollOnce() {
     const sequence = ++pollSequence;
     const remote = isE2eeRemote();
+    const epoch = chatEpoch;
+    const chatChanged = () => !!openingChat || epoch !== chatEpoch;
     try {
       let st, ent;
       const isViewingPeer = !!(typeof activeRemotePeer !== 'undefined' && activeRemotePeer);
@@ -86,7 +88,6 @@
           const haveCached = !!(lastCachedLocalEntries && lastCachedLocalSessionId === curSid);
           const needEntries = activeTab === 'agent' && (!rev || rev !== lastFetchedEntriesRev || !haveCached);
           ent = needEntries ? await api('/entries?last=120') : null;
-          if (ent && rev) lastFetchedEntriesRev = rev;
         }
       } else {
         [st, ent] = await Promise.all([
@@ -95,7 +96,7 @@
         ]);
       }
       pollConsecutiveErrors = 0;
-      if (sequence < appliedPoll || !st.status) return;
+      if (sequence < appliedPoll || !st.status || chatChanged()) return;
       appliedPoll = sequence;
       if (st.adb?.ready && !uiState?.adb?.ready) {
         adbTestOutput = '';
@@ -313,7 +314,7 @@
         const pBase = `/peer/${encodeURIComponent(rp.id)}`;
         try {
           const rState = await api(`${pBase}/peer/chat_state`);
-          if (activeRemotePeer?.id !== rp.id) return;
+          if (activeRemotePeer?.id !== rp.id || chatChanged()) return;
           if (rState && rState.ok) {
             remotePeerState = rState;
             observeModels?.(rState);
@@ -350,7 +351,7 @@
               const needRemoteEnt = !rRev || rRev !== lastRemoteEntriesRev || lastEntriesSig === null;
               if (needRemoteEnt) {
                 const rEnt = await api(`${pBase}/entries?last=120`);
-                if (activeRemotePeer?.id !== rp.id) return;
+                if (activeRemotePeer?.id !== rp.id || chatChanged()) return;
                 if (rEnt && Array.isArray(rEnt.entries)) {
                   if (rRev) lastRemoteEntriesRev = rRev;
                   renderChatEntries(rEnt.entries);
@@ -373,11 +374,12 @@
             }
           }
         } catch (_) {
-          if (activeRemotePeer?.id === rp.id && activeTab === 'agent') {
+          if (activeRemotePeer?.id === rp.id && !chatChanged() && activeTab === 'agent') {
             $('chatNotice').textContent = tr('peer_unreachable_err', { name: rp.name });
           }
         }
       } else if (ent && (!ent.session_id || ent.session_id === st.status.active_session_id)) {
+        lastFetchedEntriesRev = st.status.entries_rev || null;
         lastCachedLocalEntries = ent.entries || [];
         lastCachedLocalSessionId = st.status.active_session_id || '';
         renderChatEntries(lastCachedLocalEntries);

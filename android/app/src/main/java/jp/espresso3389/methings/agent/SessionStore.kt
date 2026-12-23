@@ -41,6 +41,9 @@ data class ChatSessionData(
 
 /**
  * Multi-session JSON persistence + export/import serializer under filesDir/sessions/.
+ *
+ * Large images live next to the JSON in images/<session>/ so that opening a chat or appending one entry
+ * does not have to parse and rewrite megabytes of base64. Exports stay self-contained.
  */
 class SessionStore internal constructor(
     private val dir: File,
@@ -58,7 +61,24 @@ class SessionStore internal constructor(
         private const val ACTIVE_RUN_FILE = "active_run.state"
         const val ACTIVE_RUN_TTL_MS = 15L * 60L * 1000L
 
-        fun serializeSession(session: ChatSessionData): String {
+        private const val MIN_EXTERNAL_IMAGE_CHARS = 8 * 1024
+        private val IMAGE_REF = Regex("[0-9a-f]{64}\\.b64")
+        private const val CACHE_MAX_CHARS = 24L * 1024 * 1024
+
+        private fun JSONObject.putImage(image: String?, externalize: ((String) -> String?)?) {
+            if (image == null) return
+            val ref = if (image.length >= MIN_EXTERNAL_IMAGE_CHARS) externalize?.invoke(image) else null
+            if (ref != null) put("imageRef", ref) else put("imageBase64Jpeg", image)
+        }
+
+        private fun JSONObject.readImage(resolve: ((String) -> String?)?): String? {
+            val ref = optString("imageRef")
+            if (ref.isNotEmpty()) return resolve?.invoke(ref)
+            return optString("imageBase64Jpeg").takeIf { it.isNotEmpty() }
+        }
+
+        /** [externalize] stores an image elsewhere and returns its reference, or null to keep it inline. */
+        fun serializeSession(session: ChatSessionData, externalize: ((String) -> String?)? = null): String {
             val root = JSONObject().apply {
                 put("schema", "methings.session.v1")
                 put("id", session.id)
@@ -82,7 +102,7 @@ class SessionStore internal constructor(
                             if (e.sender != null) put("sender", e.sender)
                             if (e.title != null) put("title", e.title)
                             put("text", e.text)
-                            if (e.imageBase64Jpeg != null) put("imageBase64Jpeg", e.imageBase64Jpeg)
+                            putImage(e.imageBase64Jpeg, externalize)
                             if (e.attachmentName != null) put("attachmentName", e.attachmentName)
                             if (e.slamX != null) put("slamX", e.slamX)
                             if (e.slamY != null) put("slamY", e.slamY)
@@ -97,7 +117,7 @@ class SessionStore internal constructor(
                             is ConversationMessage.User -> put(JSONObject().apply {
                                 put("type", "user")
                                 put("text", m.text)
-                                if (m.imageBase64Jpeg != null) put("imageBase64Jpeg", m.imageBase64Jpeg)
+                                putImage(m.imageBase64Jpeg, externalize)
                             })
                             is ConversationMessage.Assistant -> put(JSONObject().apply {
                                 put("type", "assistant")
@@ -121,7 +141,7 @@ class SessionStore internal constructor(
                                             put("toolCallId", r.toolCallId)
                                             put("toolName", r.toolName)
                                             put("text", r.text)
-                                            if (r.imageBase64Jpeg != null) put("imageBase64Jpeg", r.imageBase64Jpeg)
+                                            putImage(r.imageBase64Jpeg, externalize)
                                             put("isError", r.isError)
                                         })
                                     }
@@ -134,7 +154,11 @@ class SessionStore internal constructor(
             return root.toString(2)
         }
 
-        fun deserializeSession(jsonText: String, forceNewId: Boolean = false): ChatSessionData {
+        fun deserializeSession(
+            jsonText: String,
+            forceNewId: Boolean = false,
+            resolveImage: ((String) -> String?)? = null,
+        ): ChatSessionData {
             val root = JSONObject(jsonText)
             val id = if (forceNewId) UUID.randomUUID().toString().take(8)
             else root.optString("id").ifBlank { UUID.randomUUID().toString().take(8) }
@@ -156,7 +180,7 @@ class SessionStore internal constructor(
                             sender = o.optString("sender").takeIf { it.isNotEmpty() },
                             title = o.optString("title").takeIf { it.isNotEmpty() },
                             text = o.optString("text", ""),
-                            imageBase64Jpeg = o.optString("imageBase64Jpeg").takeIf { it.isNotEmpty() },
+                            imageBase64Jpeg = o.readImage(resolveImage),
                             attachmentName = o.optString("attachmentName").takeIf { it.isNotEmpty() },
                             slamX = if (o.has("slamX")) o.optDouble("slamX") else null,
                             slamY = if (o.has("slamY")) o.optDouble("slamY") else null,
@@ -176,7 +200,7 @@ class SessionStore internal constructor(
                         "user" -> messages.add(
                             ConversationMessage.User(
                                 text = o.optString("text", ""),
-                                imageBase64Jpeg = o.optString("imageBase64Jpeg").takeIf { it.isNotEmpty() },
+                                imageBase64Jpeg = o.readImage(resolveImage),
                             )
                         )
                         "assistant" -> {
@@ -208,7 +232,7 @@ class SessionStore internal constructor(
                                             toolCallId = r.optString("toolCallId"),
                                             toolName = r.optString("toolName"),
                                             text = r.optString("text", ""),
-                                            imageBase64Jpeg = r.optString("imageBase64Jpeg").takeIf { it.isNotEmpty() },
+                                            imageBase64Jpeg = r.readImage(resolveImage),
                                             isError = r.optBoolean("isError", false),
                                         )
                                     )
@@ -274,40 +298,135 @@ class SessionStore internal constructor(
         }
     }
 
-    fun loadSession(id: String): ChatSessionData? {
+    // Recently used sessions, least recent first. Everything written goes through saveSession(), so this never goes stale.
+    private val cache = LinkedHashMap<String, ChatSessionData>(8, 0.75f, true)
+    private val imageRefs = java.util.WeakHashMap<String, String>()
+
+    @Synchronized
+    fun loadSession(id: String): ChatSessionData? =
+        cache[id] ?: readSession(id)?.also { remember(it) }
+
+    /** Reads a session without displacing the recently opened ones, e.g. while searching all of them. */
+    @Synchronized
+    fun peekSession(id: String): ChatSessionData? = cache[id] ?: readSession(id)
+
+    private fun readSession(id: String): ChatSessionData? {
         val f = fileFor(id)
         if (!f.exists()) return null
-        return runCatching { deserializeSession(f.readText(), forceNewId = false) }.getOrNull()
+        val images = imageDirFor(id)
+        return runCatching {
+            deserializeSession(f.readText(), forceNewId = false) { ref -> readImageFile(images, ref) }
+        }.getOrNull()
     }
+
+    private fun remember(session: ChatSessionData) {
+        cache[session.id] = session
+        var total = cache.values.sumOf { it.weightChars() }
+        val oldest = cache.entries.iterator()
+        while (total > CACHE_MAX_CHARS && oldest.hasNext()) {
+            total -= oldest.next().value.weightChars()
+            oldest.remove()
+        }
+    }
+
+    private fun ChatSessionData.weightChars(): Long =
+        entries.sumOf { it.text.length.toLong() + (it.imageBase64Jpeg?.length ?: 0) } +
+            messages.sumOf { m ->
+                when (m) {
+                    is ConversationMessage.User -> m.text.length.toLong() + (m.imageBase64Jpeg?.length ?: 0)
+                    is ConversationMessage.Assistant -> m.text.length.toLong()
+                    is ConversationMessage.ToolResults ->
+                        m.results.sumOf { it.text.length.toLong() + (it.imageBase64Jpeg?.length ?: 0) }
+                }
+            }
 
     @Synchronized
     fun saveSession(session: ChatSessionData) {
-        val f = fileFor(session.id)
-        val tmp = File(dir, "${f.name}.tmp")
+        val images = imageDirFor(session.id)
+        val used = mutableSetOf<String>()
+        // A failed image write falls back to the inline form, so the picture is never lost.
+        val json = serializeSession(session) { image ->
+            runCatching { writeImageFile(images, image) }.getOrNull()?.also { used += it }
+        }
+        writeAtomically(fileFor(session.id), json)
+        images.listFiles()?.forEach { if (it.name !in used) it.delete() }
+        summaries[session.id] = ChatSessionSummary(session.id, session.title, session.updatedAtMs,
+            session.entries.size, session.lastCliId, session.lastModel)
+        remember(session)
+    }
+
+    private fun writeAtomically(target: File, text: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
         try {
             tmp.outputStream().use {
-                it.write(serializeSession(session).toByteArray())
+                it.write(text.toByteArray())
                 it.fd.sync()
             }
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             tmp.delete()
         }
-        summaries[session.id] = ChatSessionSummary(session.id, session.title, session.updatedAtMs,
-            session.entries.size, session.lastCliId, session.lastModel)
+    }
+
+    private fun writeImageFile(images: File, image: String): String {
+        val ref = imageRefs.getOrPut(image) {
+            java.security.MessageDigest.getInstance("SHA-256").digest(image.toByteArray())
+                .joinToString("") { "%02x".format(it) } + ".b64"
+        }
+        val file = File(images, ref)
+        if (file.length() != image.length.toLong()) {
+            images.mkdirs()
+            writeAtomically(file, image)
+        }
+        return ref
+    }
+
+    private fun readImageFile(images: File, ref: String): String? {
+        if (!IMAGE_REF.matches(ref)) return null
+        return runCatching { File(images, ref).readText() }.getOrNull()?.also { imageRefs[it] = ref }
+    }
+
+    /** Moves images out of session files written by older versions. Slow for big chats, so call it off the main thread. */
+    fun externalizeInlineImages() {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.length() > MIN_EXTERNAL_IMAGE_CHARS }
+        for (f in files.orEmpty()) {
+            runCatching {
+                synchronized(this) {
+                    val text = f.readText()
+                    if ("\"imageBase64Jpeg\"" in text) {
+                        val session = deserializeSession(text) { ref -> readImageFile(imageDirFor(f.nameWithoutExtension), ref) }
+                        val cached = cache.containsKey(session.id)
+                        if (fileFor(session.id) == f && session.hasExternalizableImage()) {
+                            saveSession(session)
+                            if (!cached) cache.remove(session.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ChatSessionData.hasExternalizableImage(): Boolean {
+        fun big(image: String?) = image != null && image.length >= MIN_EXTERNAL_IMAGE_CHARS
+        return entries.any { big(it.imageBase64Jpeg) } || messages.any { m ->
+            when (m) {
+                is ConversationMessage.User -> big(m.imageBase64Jpeg)
+                is ConversationMessage.Assistant -> false
+                is ConversationMessage.ToolResults -> m.results.any { big(it.imageBase64Jpeg) }
+            }
+        }
     }
 
     @Synchronized
     fun deleteSession(id: String) {
         val file = fileFor(id)
         check(!file.exists() || file.delete()) { "Could not delete session" }
+        imageDirFor(id).deleteRecursively()
         summaries.remove(id)
+        cache.remove(id)
     }
 
-    fun exportSessionJson(id: String): String? {
-        val f = fileFor(id)
-        return if (f.exists()) f.readText() else null
-    }
+    fun exportSessionJson(id: String): String? = peekSession(id)?.let { serializeSession(it) }
 
     fun importSessionJson(jsonText: String): ChatSessionData {
         val imported = deserializeSession(jsonText, forceNewId = true)
@@ -419,8 +538,9 @@ class SessionStore internal constructor(
         runCatching { activeRunFile.delete() }
     }
 
-    private fun fileFor(id: String): File {
-        val safe = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        return File(dir, "$safe.json")
-    }
+    private fun safeName(id: String) = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+
+    private fun fileFor(id: String) = File(dir, "${safeName(id)}.json")
+
+    private fun imageDirFor(id: String) = File(File(dir, "images"), safeName(id))
 }
