@@ -188,6 +188,8 @@
         ? await uiConfirm(tr('android_app_needs_build_confirm', { title, dir }))
         : true;
       if (ok && typeof sendPrompt === 'function') {
+        // The build has to run on the device that holds the source.
+        if (fallback.peer !== undefined) await focusDevice(fallback.peer);
         await sendPrompt(tr('android_app_build_prompt', { id: appId, title, dir }));
       }
       return true;
@@ -215,7 +217,7 @@
         body: JSON.stringify({ id: appId, fullscreen: true, host: claimHost }),
       });
       if (r && (r.needs_build || r.launched_android || r.installing_android || (r.ok === false && r.kind === 'android'))) {
-        await handleAppShowResponse(r, { id: appId, title: appTitle || appId });
+        await handleAppShowResponse(r, { id: appId, title: appTitle || appId, peer });
         return true;
       }
       shownApp = r?.active_app || null;
@@ -284,7 +286,7 @@
       method: 'POST',
       body: JSON.stringify({ id: appId, fullscreen: true, host }),
     });
-    await handleAppShowResponse(r, fallbackMeta || { id: appId });
+    await handleAppShowResponse(r, { ...(fallbackMeta || { id: appId }), peer: null });
     return r;
   }
 

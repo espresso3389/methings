@@ -4159,3 +4159,114 @@ test('updates dialog lists every update once, shows progress in the UI language 
   doc.getElementById('qUpdClose').click();
   assert.equal(doc.getElementById('modalWrap').classList.contains('open'), false);
 });
+
+test('Apps page lists the apps of all paired devices with search, device filter and offline copies', async t => {
+  const calls = [];
+  let foldAwake = false;
+  const state = {
+    status: { active_session_id: 'c1', device_name: 'Pixel 11 Pro' }, permissions: {},
+    peers: { local_handle: 'pixel', peers: [
+      { id: 'd_fold', name: 'Fold8', handle: 'fold8', scope: 'full', online: true },
+      { id: 'd_safe', name: 'Tablet', handle: 'tablet', scope: 'full', online: true },
+      { id: 'd_off', name: 'A142', handle: 'a142', scope: 'full', online: false },
+    ] },
+    termux: { selected_cli: 'claude', authenticated_clis: ['claude'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+  };
+  const localApps = [{ id: 'clock', title: 'Desk Clock', kind: 'web', updated_at_ms: 100, size_bytes: 2048 }];
+  let poll;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously',
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'en');
+      w.localStorage.setItem('methings_apps_cache_v1', JSON.stringify({
+        d_off: { at: 1700000000000, apps: [{ id: 'plants', title: 'Plant Diary', kind: 'web', packaged: true, updated_at_ms: 50 }] },
+      }));
+      Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+      w.setInterval = (fn, ms) => { if (ms === 750) poll = fn; return 1; };
+      w.matchMedia = (q) => ({ matches: String(q).includes('min-width'), addEventListener() {} });
+      w.fetch = async (url, opts = {}) => {
+        const u = String(url);
+        calls.push({ url: u, method: opts.method || 'GET', body: typeof opts.body === 'string' ? JSON.parse(opts.body) : null });
+        const reply = (j) => ({ ok: true, json: async () => structuredClone(j) });
+        if (u === '/ui/state') return reply(state);
+        if (u.endsWith('/sessions')) return reply({ sessions: [{ id: 'c1', title: 'C1', active: true, updated_at_ms: 1 }] });
+        if (u.includes('/entries?')) return reply({ session_id: 'c1', entries: [] });
+        if (u === '/ui/apps') return reply({ ok: true, packages_ok: true, apps: localApps });
+        if (u.startsWith('/peer/d_fold/ui/apps') && (opts.method || 'GET') === 'GET') {
+          if (!u.includes('wake=0')) foldAwake = true;
+          const apps = [{ id: 'clock', title: 'Desk Clock', kind: 'web', updated_at_ms: 90, size_bytes: 2048 }];
+          if (foldAwake) apps.push({ id: 'cam', title: 'Pet Cam', kind: 'web', packaged: true, has_backend: true, backend_running: true, updated_at_ms: 300 });
+          return reply({ ok: true, packages_ok: foldAwake, apps });
+        }
+        if (u.startsWith('/peer/d_off/ui/apps')) return reply({ ok: true, packages_ok: true, apps: [{ id: 'radio', title: 'Radio', kind: 'web', updated_at_ms: 60 }] });
+        if (u.startsWith('/peer/d_safe/ui/apps')) return reply({ ok: false, error: 'peer_scope_denied' });
+        if (u.startsWith('/peer/d_fold/apps/')) return { ok: true, text: async () => '<html><head></head><body>cam</body></html>' };
+        return reply({ ok: true });
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
+  const cards = () => [...doc.querySelectorAll('[data-capp-row]')].map((c) => `${c.dataset.cappDev}/${c.dataset.capp}`);
+  const list = doc.getElementById('wsJsScriptsList');
+  await settle();
+  doc.getElementById('btnDrawerApps').click();
+  await settle();
+
+  // One list for all devices: copies stay together and remembered apps of offline devices are included
+  assert.deepEqual(cards(), ['local/clock', 'd_fold/clock', 'd_off/plants']);
+  assert.equal(doc.getElementById('ctCntApps').textContent, '3');
+  assert.match(doc.querySelector('[data-capp-dev="d_fold"]').textContent, /Fold8/);
+  assert.equal(doc.querySelector('[data-capp-dev="d_off"] [data-capp-run]').disabled, true);
+  assert.match(list.textContent, /A142 cannot be reached/);
+  assert.ok(doc.querySelector('[data-apps-dev="d_fold"] .dev-dot.warn'), 'an incomplete list is flagged on its device');
+  assert.match(list.textContent, /Tablet does not share its app list/);
+
+  // Listing never wakes a peer; the user can do so per device
+  assert.ok(calls.filter((c) => /^\/peer\/.*\/ui\/apps/.test(c.url)).every((c) => c.url.endsWith('?wake=0')));
+  assert.ok(!calls.some((c) => c.url.startsWith('/peer/d_off/')));
+  doc.querySelector('[data-apps-wake="d_fold"]').click();
+  await settle();
+  assert.equal(cards()[0], 'd_fold/cam');
+  assert.equal(doc.querySelector('[data-apps-wake]'), null);
+
+  // Search and device filter
+  const search = doc.getElementById('appsHubSearch');
+  const type = (v) => { search.value = v; search.dispatchEvent(new dom.window.Event('input')); };
+  type('clock fold');
+  assert.deepEqual(cards(), ['d_fold/clock']);
+  type('nothing like this');
+  assert.deepEqual(cards(), []);
+  type('');
+  doc.querySelector('[data-apps-dev="d_off"]').click();
+  assert.deepEqual(cards(), ['d_off/plants']);
+  doc.querySelector('[data-apps-dev=""]').click();
+
+  // Actions go to the device that owns the app, without leaving the local chat
+  doc.querySelector('[data-capp-dev="d_fold"] [data-capp-menu="cam"]').click();
+  doc.querySelector('.card-popover-menu [data-menu-action="stop"]').click();
+  await settle();
+  assert.ok(calls.some((c) => c.url === '/peer/d_fold/ui/apps/stop' && c.body.id === 'cam'));
+  doc.querySelector('[data-capp-dev="d_fold"] [data-capp-menu="cam"]').click();
+  doc.querySelector('.card-popover-menu [data-menu-action="send_peer"]').click();
+  assert.ok(doc.querySelector('[data-xfer-peer="__local__"]'), 'an app on a peer can be copied to this device');
+  assert.equal(doc.querySelector('[data-xfer-peer="d_fold"]'), null);
+  doc.getElementById('btnCloseXfer').click();
+  doc.querySelector('[data-capp-dev="d_fold"] [data-capp-run="cam"]').click();
+  await settle();
+  assert.ok(calls.some((c) => c.url === '/peer/d_fold/ui/apps/show' && c.body.id === 'cam'));
+  assert.match(doc.getElementById('wsHtmlAppFrame').srcdoc, /\/peer\/d_fold/);
+  assert.ok(!doc.getElementById('mainTopStrip').classList.contains('is-remote'));
+
+  // A device that comes online while the page is open is fetched, and its list is remembered
+  doc.querySelector('[data-wst="js_scripts"]').click();
+  await settle();
+  state.peers.peers[2].online = true;
+  await poll();
+  await settle();
+  assert.ok(cards().includes('d_off/radio') && !cards().includes('d_off/plants'));
+  assert.equal(doc.querySelector('[data-capp-dev="d_off"] [data-capp-run]').disabled, false);
+  const saved = JSON.parse(dom.window.localStorage.getItem('methings_apps_cache_v1'));
+  assert.deepEqual(Object.keys(saved).sort(), ['d_fold', 'd_off']);
+});

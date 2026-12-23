@@ -127,12 +127,12 @@
     const def = TOOL_DEFS[toolId];
     if (!def) return;
     if (toolId === 'screen' && !!bridge() && !(typeof activeRemotePeer !== 'undefined' && activeRemotePeer)) return;
-    const reqScope = (toolId === 'camera' || toolId === 'screen' || toolId === 'map') ? 'safe' : 'full';
+    const reqScope = toolId === 'js_scripts' ? 'any' : (toolId === 'camera' || toolId === 'screen' || toolId === 'map') ? 'safe' : 'full';
     if (typeof isDeviceActionAllowedForActivePeer === 'function' && !isDeviceActionAllowedForActivePeer(reqScope)) return;
     if (def.contentId) mountPageContent(toolId, true);
     const rp = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
     const baseTitle = def.labelKey ? `${def.icon || ''} ${tr(def.labelKey)}`.trim() : def.title;
-    const title = rp ? `${baseTitle} (${rp.name})` : baseTitle;
+    const title = rp && toolId !== 'js_scripts' ? `${baseTitle} (${rp.name})` : baseTitle;
     openWorkspaceTab({ id: def.id, title, toolId: def.id });
   }
 
@@ -811,14 +811,15 @@
     }
   }
 
-  function openLinuxDirInWorkspace(dirPath) {
+  async function openLinuxDirInWorkspace(dirPath, peer) {
+    if (peer !== undefined) await focusDevice(peer);
     wsLinuxCurPath = String(dirPath || '').trim() || '~';
     openToolTab('linux_files');
   }
 
-  async function openAndroidAppSource(appMeta) {
+  async function openAndroidAppSource(appMeta, peer) {
     if (!appMeta || !appMeta.id) return;
-    const base = wsApiBase();
+    const base = peer === undefined ? wsApiBase() : (peer ? peerApiPrefix(peer.id) : '');
     const appDir = String(appMeta.dir || `~/apps/${appMeta.id}`).replace(/\/+$/, '');
     const entryRel = String(appMeta.entry_source || appMeta.android?.entry_source || '').trim();
     if (entryRel) {
@@ -842,7 +843,7 @@
         }
       } catch (_) {}
     }
-    openLinuxDirInWorkspace(appDir);
+    await openLinuxDirInWorkspace(appDir, peer);
   }
 
   function buildAppOverflowMenuItems(a, opts = {}) {
@@ -870,6 +871,7 @@
           title,
           packaged: isPkg,
           has_requirements: isAndroid ? true : hasReqs,
+          sourcePeer: opts.peer,
         }),
       });
     }
@@ -889,7 +891,7 @@
         icon: 'download',
         label: tr('action_save_source'),
         hint: '.mtapp.zip',
-        onClick: () => downloadCreation('app', { id: appId }, `${appId}.mtapp.zip`),
+        onClick: () => downloadCreation('app', { id: appId }, `${appId}.mtapp.zip`, base),
       });
       if (hasApk) {
         if (typeof hasNativeShare === 'function' && hasNativeShare()) {
@@ -906,7 +908,7 @@
           icon: 'download',
           label: tr('action_save_apk'),
           hint: '.apk',
-          onClick: () => downloadCreation('app', { id: appId, format: 'apk' }, `${appId}.apk`),
+          onClick: () => downloadCreation('app', { id: appId, format: 'apk' }, `${appId}.apk`, base),
         });
       }
       items.push({ sep: true });
@@ -915,7 +917,7 @@
         icon: 'folder',
         label: tr('action_open_linux_files'),
         hint: `~/apps/${appId}`,
-        onClick: () => openLinuxDirInWorkspace(a.dir || `~/apps/${appId}`),
+        onClick: () => openLinuxDirInWorkspace(a.dir || `~/apps/${appId}`, opts.peer),
       });
     } else {
       const dlName = isPkg ? `${appId}.mtapp.zip` : `${appId}.html`;
@@ -934,7 +936,7 @@
         icon: 'download',
         label: tr('action_save_device'),
         hint: isPkg ? '.mtapp.zip' : '.html',
-        onClick: () => downloadCreation('app', { id: appId }, dlName),
+        onClick: () => downloadCreation('app', { id: appId }, dlName, base),
       });
       if (a.has_backend) {
         items.push({ sep: true });
@@ -997,16 +999,163 @@
 
   /* Unified Apps & Scripts Hub (Managed App Packages + HTML Apps, QuickJS, Event Triggers) */
   let activeCreationsSubTab = 'apps';
-  let creationsCache = { apps: [], js: [], triggers: [] };
+  let creationsCache = { js: [], triggers: [] };
 
-  function creationExportUrl(kind, params = {}) {
-    const base = wsApiBase();
+  /* Apps of every paired device on one page. Lists are remembered so that apps on offline devices can still be found. */
+  const APPS_CACHE_KEY = 'methings_apps_cache_v1';
+  const APPS_CACHE_FIELDS = ['id', 'title', 'kind', 'version', 'description', 'packaged', 'port', 'has_backend',
+    'updated_at_ms', 'size_bytes', 'package_name', 'dir', 'entry_source', 'has_apk'];
+  let appsByDevice = {}; // { [deviceId]: { apps, loading, error, packagesOk, fetchedAt } }
+  let appsHubQuery = '';
+  let appsHubDevice = ''; // '' = all devices
+  let appsHubOnlineSig = '';
+
+  try {
+    for (const [id, c] of Object.entries(JSON.parse(prefStorage()?.getItem(APPS_CACHE_KEY) || '{}'))) {
+      if (Array.isArray(c?.apps)) appsByDevice[id] = { apps: c.apps, loading: false, error: '', packagesOk: true, fetchedAt: Number(c.at) || 0 };
+    }
+  } catch (_) {}
+
+  function saveAppsCache() {
+    const out = {};
+    for (const d of hubDevices()) {
+      const c = appsByDevice[d.id];
+      // This device is always reachable, and its id is not unique across phones sharing a browser.
+      if (!d.peer || !c?.apps?.length) continue;
+      out[d.id] = { at: c.fetchedAt, apps: c.apps.slice(0, 200).map((a) => Object.fromEntries(APPS_CACHE_FIELDS.filter((k) => a[k] != null).map((k) => [k, a[k]]))) };
+    }
+    try { prefStorage()?.setItem(APPS_CACHE_KEY, JSON.stringify(out)); } catch (_) {}
+  }
+
+  function hubDevices() {
+    const localName = (uiState?.status?.device_name || uiState?.peers?.local_device_name || '').trim() || tr('peer_local_this_device');
+    const peers = Array.isArray(uiState?.peers?.peers) ? uiState.peers.peers : [];
+    return [
+      { id: 'local', name: localName, base: '', peer: null, online: true },
+      ...peers.map((p) => ({
+        id: p.id,
+        name: p.name || p.handle || p.id,
+        base: `/peer/${encodeURIComponent(p.id)}`,
+        peer: p,
+        online: p.online === true,
+      })),
+    ];
+  }
+
+  // The device that imports go to: the selected one, otherwise the one being chatted with.
+  function hubImportDevice(devices = hubDevices()) {
+    return devices.find((d) => d.id === (appsHubDevice || activeRemotePeer?.id || 'local')) || devices[0];
+  }
+
+  function hubVisibleApps(devices) {
+    const words = appsHubQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = [];
+    for (const dev of devices) {
+      if (appsHubDevice && dev.id !== appsHubDevice) continue;
+      const c = appsByDevice[dev.id];
+      for (const app of c?.apps || []) {
+        const text = [app.title, app.id, app.description, app.package_name, dev.name].join(' ').toLowerCase();
+        if (words.every((w) => text.includes(w))) rows.push({ app, dev, stale: !dev.online || !!c.error });
+      }
+    }
+    // Newest first, with copies of one app on several devices kept together.
+    const newest = {};
+    for (const { app } of rows) newest[app.id] = Math.max(newest[app.id] || 0, Number(app.updated_at_ms) || 0);
+    return rows.sort((x, y) => (newest[y.app.id] - newest[x.app.id]) || x.app.id.localeCompare(y.app.id));
+  }
+
+  function renderAppsHubFilter() {
+    const devices = hubDevices();
+    if (appsHubDevice && !devices.some((d) => d.id === appsHubDevice)) appsHubDevice = '';
+    const count = (d) => appsByDevice[d.id]?.apps?.length || 0;
+    const total = devices.reduce((n, d) => n + count(d), 0);
+    $('ctCntApps').textContent = String(total);
+    $('appsHubFilter').hidden = activeCreationsSubTab !== 'apps';
+    const importBtn = $('btnImportAppPkg');
+    importBtn.style.display = activeCreationsSubTab === 'apps' ? '' : 'none';
+    importBtn.title = tr('creations_import_pkg') + (devices.length > 1 ? ` → ${hubImportDevice(devices).name}` : '');
+    const chips = $('appsHubDevices');
+    chips.hidden = devices.length < 2;
+    const incomplete = (d) => !!appsByDevice[d.id]?.error || appsByDevice[d.id]?.packagesOk === false;
+    const chip = (id, name, n, dot) => `<button type="button" class="apps-dev-chip ${appsHubDevice === id ? 'active' : ''}" data-apps-dev="${esc(id)}" aria-pressed="${appsHubDevice === id}">${dot}<span>${esc(name)}</span><span class="ct-cnt">${n}</span></button>`;
+    chips.innerHTML = chip('', tr('apps_all_devices'), total, '')
+      + devices.map((d) => chip(d.id, d.name, count(d), `<span class="dev-dot ${!d.online ? 'offline' : (incomplete(d) ? 'warn' : 'online')}"></span>`)).join('');
+    chips.querySelectorAll('[data-apps-dev]').forEach((b) => {
+      b.onclick = () => { appsHubDevice = b.dataset.appsDev; renderCreationsTab(); };
+    });
+  }
+
+  function hubDeviceNotesHtml(devices) {
+    return devices.map((d) => {
+      if (appsHubDevice && d.id !== appsHubDevice) return '';
+      const c = appsByDevice[d.id];
+      if (!c || c.loading) return d.online ? '' : hubNote(d, tr('apps_note_offline'));
+      const when = c.fetchedAt ? new Date(c.fetchedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
+      if (c.error === 'peer_scope_denied') return hubNote(d, tr('apps_note_scope'));
+      if (!d.online || c.error) return hubNote(d, when ? tr('apps_note_cached', { when }) : tr('apps_note_offline'));
+      if (!c.packagesOk) return hubNote(d, tr('apps_note_linux_asleep'), true);
+      return '';
+    }).join('');
+  }
+
+  function hubNote(d, text, wake = false) {
+    return `<div class="apps-dev-note"><span><b>${esc(d.name)}</b> ${esc(text)}</span>${wake ? `<button type="button" class="btn outline" data-apps-wake="${esc(d.id)}">${esc(tr('apps_wake_btn'))}</button>` : ''}</div>`;
+  }
+
+  function bindHubDeviceNotes(list) {
+    list.querySelectorAll('[data-apps-wake]').forEach((b) => {
+      b.onclick = () => {
+        const d = hubDevices().find((x) => x.id === b.dataset.appsWake);
+        if (d) loadDeviceApps(d, { wake: true });
+      };
+    });
+  }
+
+  async function loadDeviceApps(dev, { wake = !dev.peer } = {}) {
+    const prev = appsByDevice[dev.id] || { apps: [], packagesOk: true, fetchedAt: 0 };
+    const entry = { ...prev, loading: true, error: '' };
+    appsByDevice[dev.id] = entry;
+    if (activeCreationsSubTab === 'apps') renderCreationsTab();
+    let next;
+    try {
+      const res = await api(`${dev.base}/ui/apps${wake ? '' : '?wake=0'}`);
+      if (!Array.isArray(res?.apps)) throw new Error(res?.error || 'invalid_apps');
+      const packagesOk = res.packages_ok !== false;
+      const ids = new Set(res.apps.map((a) => a.id));
+      // While Linux sleeps only standalone apps are listed; keep the packages seen before.
+      const kept = packagesOk ? [] : prev.apps.filter((a) => a.packaged && !ids.has(a.id)).map((a) => ({ ...a, backend_running: false }));
+      next = { apps: [...res.apps, ...kept], error: '', packagesOk, fetchedAt: (kept.length && prev.fetchedAt) || Date.now() };
+    } catch (e) {
+      const error = e?.message || 'unreachable';
+      next = { ...prev, apps: error === 'peer_scope_denied' ? [] : prev.apps, error };
+    }
+    // A newer request for the same device replaced this one.
+    if (appsByDevice[dev.id] !== entry) return;
+    appsByDevice[dev.id] = { ...next, loading: false };
+    if (dev.peer) saveAppsCache();
+    if (activeCreationsSubTab === 'apps') renderCreationsTab();
+  }
+
+  // Called when a paired device appears, disappears or changes its connection.
+  function syncAppsHubDevices() {
+    if (!mapOpen || activeWsTab !== 'js_scripts') return;
+    const online = hubDevices().filter((d) => d.peer && d.online);
+    const sig = online.map((d) => d.id).join();
+    if (sig !== appsHubOnlineSig) {
+      const before = appsHubOnlineSig.split(',');
+      appsHubOnlineSig = sig;
+      online.filter((d) => !before.includes(d.id)).forEach((d) => loadDeviceApps(d));
+    }
+    if (activeCreationsSubTab === 'apps') renderCreationsTab();
+  }
+
+  function creationExportUrl(kind, params = {}, base = wsApiBase()) {
     const qs = new URLSearchParams({ kind, ...params }).toString();
     return `${base}/ui/creations/export?${qs}`;
   }
 
-  async function downloadCreation(kind, params = {}, fallbackName = 'export.bin') {
-    const url = creationExportUrl(kind, params);
+  async function downloadCreation(kind, params = {}, fallbackName = 'export.bin', base = wsApiBase()) {
+    const url = creationExportUrl(kind, params, base);
     const b = bridge();
     if (b && typeof b.saveUrl === 'function') {
       try { b.saveUrl(url, fallbackName, ''); return; } catch (_) {}
@@ -1239,7 +1388,7 @@
   function openCreationTransferModal(item) {
     const box = $('modalBox');
     if (!box) return;
-    const srcPeer = (typeof activeRemotePeer !== 'undefined' && activeRemotePeer) ? activeRemotePeer : null;
+    const srcPeer = item.sourcePeer !== undefined ? item.sourcePeer : activeRemotePeer;
     const peers = (uiState?.peers?.peers || []).filter((p) => !srcPeer || p.id !== srcPeer.id);
     const targets = [];
     if (srcPeer) {
@@ -1342,7 +1491,7 @@
           const res = await checkedApi('/ui/creations/transfer', payload);
           closeM();
           await showTransferResult(res, label, target.name);
-          if (target.id === '__local__') loadJsScripts();
+          if (mapOpen && activeWsTab === 'js_scripts') loadJsScripts();
         };
         try {
           // A plain file works with any version.
@@ -1371,18 +1520,25 @@
     if (!['apps', 'js', 'triggers'].includes(activeCreationsSubTab)) activeCreationsSubTab = 'apps';
     document.querySelectorAll('#creationsSubTabs [data-ctab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.ctab === activeCreationsSubTab);
+      b.disabled = b.dataset.ctab !== 'apps' && !isDeviceActionAllowedForActivePeer('full');
     });
-    if ($('ctCntApps')) $('ctCntApps').textContent = String(creationsCache.apps.length);
+    renderAppsHubFilter();
     if ($('ctCntJs')) $('ctCntJs').textContent = String(creationsCache.js.length);
     if ($('ctCntTriggers')) $('ctCntTriggers').textContent = String(creationsCache.triggers.length);
 
     if (activeCreationsSubTab === 'apps') {
-      const apps = creationsCache.apps;
-      if (!apps.length) {
-        list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('app_empty'))}</p>`;
+      const devices = hubDevices();
+      const rows = hubVisibleApps(devices);
+      const notes = hubDeviceNotesHtml(devices);
+      const multi = devices.length > 1;
+      const loading = devices.some((d) => appsByDevice[d.id]?.loading);
+      if (!rows.length) {
+        const msg = loading ? tr('loading') : (appsHubQuery ? tr('no_results', { q: appsHubQuery }) : tr('app_empty'));
+        list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(msg)}</p>${notes}`;
+        bindHubDeviceNotes(list);
         return;
       }
-      list.innerHTML = apps.map((a) => {
+      list.innerHTML = rows.map(({ app: a, dev, stale }, i) => {
         const isAndroid = a.kind === 'android' || !!(a.android && a.android.package_name);
         const isPkg = !!a.packaged || isAndroid;
         const hasBackend = !!a.has_backend;
@@ -1402,62 +1558,62 @@
             : (isPkg ? `<span class="pill info" style="font-size:10px;flex-shrink:0">pkg</span>` : ''));
         const icoName = isAndroid ? 'apk' : (isPkg ? 'layers' : 'monitor');
         return `
-          <div class="creation-card" data-capp="${esc(a.id)}" data-capp-kind="${esc(isAndroid ? 'android' : 'web')}">
+          <div class="creation-card ${stale ? 'stale' : ''}" data-capp-row="${i}" data-capp-dev="${esc(dev.id)}" data-capp="${esc(a.id)}" data-capp-kind="${esc(isAndroid ? 'android' : 'web')}">
             <div class="creation-card-head">
               <span class="creation-ico-box">${uiIco(icoName, 16)}</span>
               <div class="creation-card-info">
                 <div class="creation-card-title">${esc(a.title || a.id)}</div>
-                <div class="creation-card-meta">${esc(metaLine)}</div>
+                <div class="creation-card-meta">${multi ? `<b class="creation-card-dev">${esc(dev.name)}${dev.online ? '' : ` (${esc(tr('peer_offline'))})`}</b> · ` : ''}${esc(metaLine)}</div>
               </div>
               ${statusPill}
-              <button type="button" class="icon-btn ghost card-more-btn" data-capp-menu="${esc(a.id)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
+              <button type="button" class="icon-btn ghost card-more-btn" data-capp-menu="${esc(a.id)}" ${dev.online ? '' : 'disabled'} title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>
             </div>
             ${a.description ? `<div class="muted" style="font-size:11.5px;line-height:1.4">${esc(a.description)}</div>` : ''}
             <div class="creation-card-actions">
-              <button type="button" class="btn outline" data-capp-src="${esc(a.id)}">${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
-              <button type="button" class="btn cyan ico-run" data-capp-run="${esc(a.id)}">${uiIco('play', 13)}<span>${esc(tr('app_launch'))}</span></button>
+              <button type="button" class="btn outline" data-capp-src="${esc(a.id)}" ${dev.online ? '' : 'disabled'}>${uiIco('code', 13)}<span>${esc(tr('app_view_source'))}</span></button>
+              <button type="button" class="btn cyan ico-run" data-capp-run="${esc(a.id)}" ${dev.online ? '' : 'disabled'}>${uiIco('play', 13)}<span>${esc(tr(isAndroid && dev.peer ? 'apps_open_on_device' : 'app_launch'))}</span></button>
             </div>
           </div>
         `;
-      }).join('');
-      const findApp = (id) => apps.find((x) => x.id === id);
+      }).join('') + notes;
+      bindHubDeviceNotes(list);
+      const rowOf = (el) => rows[Number(el.closest('[data-capp-row]').dataset.cappRow)];
       list.querySelectorAll('[data-capp-run]').forEach((b) => {
         b.onclick = async () => {
-          const a = findApp(b.dataset.cappRun);
-          if (!a) return;
+          const { app: a, dev } = rowOf(b);
           let r = null;
-          if (typeof activeRemotePeer !== 'undefined' && activeRemotePeer && typeof launchRemotePeerHtmlApp === 'function') {
-            await launchRemotePeerHtmlApp(activeRemotePeer, a.id, a.title || a.id);
-          } else if (typeof launchHtmlApp === 'function') {
-            r = await launchHtmlApp(a.id, typeof getAppHostId === 'function' ? getAppHostId() : 'phone', a);
+          if (dev.peer) {
+            const shown = await launchRemotePeerHtmlApp(dev.peer, a.id, a.title || a.id).catch(() => false);
+            if (!shown) await uiAlert(tr('peer_unreachable_err', { name: dev.name }));
+          } else {
+            r = await launchHtmlApp(a.id, getAppHostId(), a);
           }
-          if ((a.has_backend && !a.backend_running) || r?.installing_android) setTimeout(() => loadJsScripts(), 600);
+          if ((a.has_backend && !a.backend_running) || r?.installing_android) setTimeout(() => loadDeviceApps(dev), 600);
         };
       });
       list.querySelectorAll('[data-capp-src]').forEach((b) => {
         b.onclick = () => {
-          const a = findApp(b.dataset.cappSrc);
-          if (!a) return;
+          const { app: a, dev } = rowOf(b);
           const isAndroid = a.kind === 'android' || !!(a.android && a.android.package_name);
           if (isAndroid) {
-            openAndroidAppSource(a);
+            openAndroidAppSource(a, dev.peer);
           } else if (typeof openSharedSource === 'function') {
-            openSharedSource(`${base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
+            openSharedSource(`${dev.base}/apps/${encodeURIComponent(a.id)}`, `${a.id}.html`);
           }
         };
       });
       list.querySelectorAll('[data-capp-menu]').forEach((b) => {
         b.onclick = (ev) => {
           ev.stopPropagation();
-          const a = findApp(b.dataset.cappMenu);
-          if (!a || typeof openCardMenu !== 'function') return;
+          const { app: a, dev } = rowOf(b);
           const items = buildAppOverflowMenuItems(a, {
-            base,
-            onAfterStop: () => loadJsScripts(),
+            base: dev.base,
+            peer: dev.peer,
+            onAfterStop: () => loadDeviceApps(dev),
             onDelete: async () => {
-              if (!(await confirmDelete(a.id))) return;
-              await api(`${base}/ui/apps?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' });
-              loadJsScripts();
+              if (!(await confirmDelete(multi ? `${a.title || a.id} (${dev.name})` : a.id))) return;
+              await api(`${dev.base}/ui/apps?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' });
+              loadDeviceApps(dev);
             },
           });
           openCardMenu(b, items);
@@ -1621,16 +1777,21 @@
     });
   });
 
-  async function loadJsScripts() {
-    const list = $('wsJsScriptsList');
-    if (!list) return;
+  async function loadJsScripts({ includeOffline = false } = {}) {
     const refBtn = $('btnRefreshJsScripts');
-    if (refBtn) refBtn.classList.add('spinning');
+    refBtn.classList.add('spinning');
     const base = wsApiBase();
-    list.innerHTML = `<p class="muted">${esc(tr('loading'))}</p>`;
-    try {
-      const [appsRes, jsRes, trgRes] = await Promise.all([
-        api(`${base}/ui/apps`).catch(() => ({ apps: [] })),
+    const devices = hubDevices();
+    appsHubOnlineSig = devices.filter((d) => d.peer && d.online).map((d) => d.id).join();
+    // Scripts and triggers belong to the device being chatted with, unlike the apps.
+    const loadScripts = async () => {
+      if (!isDeviceActionAllowedForActivePeer('full')) {
+        creationsCache = { js: [], triggers: [] };
+        activeCreationsSubTab = 'apps';
+        renderCreationsTab();
+        return;
+      }
+      const [jsRes, trgRes] = await Promise.all([
         api(`${base}/tool`, { method: 'POST', body: JSON.stringify({ name: 'script_lib_list', arguments: {} }) }).catch(() => ({ text: '{}' })),
         api(`${base}/ui/triggers`).catch(() => ({ triggers: [] })),
       ]);
@@ -1638,20 +1799,27 @@
       let jsMods = [];
       try { jsMods = JSON.parse(jsRes?.text || '{}').modules || []; } catch (_) {}
       creationsCache = {
-        apps: Array.isArray(appsRes?.apps) ? appsRes.apps : [],
         js: Array.isArray(jsMods) ? jsMods : [],
         triggers: Array.isArray(trgRes?.triggers) ? trgRes.triggers : [],
       };
       renderCreationsTab();
-    } catch (err) {
-      list.innerHTML = `<p class="muted" style="color:var(--red)">${esc(tr('load_error', { msg: err.message }))}</p>`;
+    };
+    try {
+      await Promise.all([
+        loadScripts(),
+        ...devices.filter((d) => d.online || includeOffline).map((d) => loadDeviceApps(d)),
+      ]);
     } finally {
-      if (refBtn) refBtn.classList.remove('spinning');
+      refBtn.classList.remove('spinning');
     }
   }
 
+  $('appsHubSearch').addEventListener('input', (ev) => {
+    appsHubQuery = ev.target.value.trim();
+    renderCreationsTab();
+  });
   $('btnRefreshLinuxFiles')?.addEventListener('click', loadLinuxFiles);
-  $('btnRefreshJsScripts')?.addEventListener('click', loadJsScripts);
+  $('btnRefreshJsScripts')?.addEventListener('click', () => loadJsScripts({ includeOffline: true }));
   $('btnImportAppPkg')?.addEventListener('click', () => $('wsAppImportInput')?.click());
   $('wsAppImportInput')?.addEventListener('change', async (ev) => {
     const f = ev.target.files?.[0];
@@ -1668,8 +1836,7 @@
         rd.onerror = reject;
         rd.readAsDataURL(f);
       });
-      const base = wsApiBase();
-      const r = await api(`${base}/ui/apps/import`, {
+      const r = await api(`${hubImportDevice().base}/ui/apps/import`, {
         method: 'POST',
         body: JSON.stringify({ zip_b64: b64, filename: f.name }),
       });

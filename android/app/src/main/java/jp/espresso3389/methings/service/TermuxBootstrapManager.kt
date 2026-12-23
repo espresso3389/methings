@@ -725,9 +725,15 @@ __METHINGS_RUNNER_B64__
         return false
     }
 
-    fun avfTermRequest(method: String, pathAndQuery: String, jsonBody: String? = null): Pair<Int, String> {
+    fun avfTermRequest(
+        method: String,
+        pathAndQuery: String,
+        jsonBody: String? = null,
+        wake: Boolean = true,
+    ): Pair<Int, String> {
         val base = activeRunnerBase()
         val (code, body) = rawRunnerRequest(base, method, pathAndQuery, jsonBody)
+        if (!wake) return code to body
         if (code == 503) {
             if (ensureLinuxBackendAwake("runner_request")) {
                 return rawRunnerRequest(activeRunnerBase(), method, pathAndQuery, jsonBody)

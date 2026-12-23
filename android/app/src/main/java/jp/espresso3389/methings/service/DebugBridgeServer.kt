@@ -1842,7 +1842,7 @@ class DebugBridgeServer(
                 }
 
                 method == "GET" && path == "/ui/apps" -> {
-                    200 to listWebAppsJson().toString()
+                    200 to listWebAppsJson(wake = query["wake"] != "0").toString()
                 }
 
                 method == "POST" && path == "/ui/apps/start" -> {
@@ -4176,11 +4176,12 @@ class DebugBridgeServer(
         return active
     }
 
-    private fun listWebAppsJson(): JSONObject {
+    // Waking Linux can turn the screen on, so listings across devices pass wake = false.
+    private fun listWebAppsJson(wake: Boolean = true): JSONObject {
         val arr = JSONArray()
         val seenIds = HashSet<String>()
         // 1. Managed App Packages (~/apps/*/methings.app.json)
-        val (pkgCode, pkgBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/list", null)
+        val (pkgCode, pkgBody) = app.termuxBootstrap.avfTermRequest("GET", "/apps/list", null, wake = wake)
         if (pkgCode == 200) {
             runCatching {
                 val pj = JSONObject(pkgBody)
@@ -4221,6 +4222,7 @@ class DebugBridgeServer(
         return JSONObject()
             .put("ok", true)
             .put("count", arr.length())
+            .put("packages_ok", pkgCode == 200)
             .put("active_app", activeWebApp ?: JSONObject.NULL)
             .put("apps", arr)
     }

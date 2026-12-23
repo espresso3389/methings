@@ -294,6 +294,14 @@
     }
     if (!opts.skipPoll) pollOnce();
   }
+
+  // Makes a device (null = this one) the target of the chat and the device tools.
+  async function focusDevice(peer) {
+    if ((activeRemotePeer?.id || '') === (peer?.id || '')) return;
+    if (peer) await enterRemotePeerChat(peer, '', { keepDrawerOpen: true });
+    else exitRemotePeerChat();
+  }
+
   const WIDE_SIDEBAR_MQ = '(min-width: 960px)';
   let sidebarDockedOpen = (() => {
     try {
@@ -360,7 +368,7 @@
   }
 
   function isDeviceActionAllowedForActivePeer(scopeReq) {
-    if (!activeRemotePeer) return true;
+    if (!activeRemotePeer || scopeReq === 'any') return true;
     const sc = activeRemotePeer.scope || 'safe';
     if (sc === 'full') return true;
     if (sc === 'safe') return scopeReq === 'safe';
@@ -1588,6 +1596,7 @@
       if (btn.disabled) return;
       closeDeviceToolsPopover();
       if (activeTab !== 'agent') switchTab('agent');
+      if (btn.dataset.drawerTool === 'js_scripts') activeCreationsSubTab = 'apps';
       openToolTab(btn.dataset.drawerTool);
       closeDrawerIfOverlay();
     });

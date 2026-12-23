@@ -162,6 +162,7 @@
       const peersSig = JSON.stringify(peersList.map((p) => [p.id, p.name, p.handle, p.online, p.via, p.scope, p.lan_available]));
       if (peersSig !== lastDrawerPeersSig) {
         lastDrawerPeersSig = peersSig;
+        syncAppsHubDevices();
         if (activeRemotePeer) {
           const upd = peersList.find((p) => p.id === activeRemotePeer.id);
           if (!upd) {

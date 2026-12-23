@@ -2817,6 +2817,41 @@
       transition: border-color 0.16s ease;
     }
     .creation-card:hover { border-color: var(--border-strong); }
+    .creation-card-dev { color: var(--cyan); font-weight: 600; }
+    .creation-card.stale { opacity: 0.68; }
+    .creations-tab:disabled { opacity: 0.4; cursor: default; }
+    .apps-hub-filter { display: flex; flex-direction: column; gap: 7px; flex-shrink: 0; }
+    .apps-hub-filter[hidden], .apps-dev-chips[hidden] { display: none; }
+    .apps-dev-chips { display: flex; gap: 5px; overflow-x: auto; }
+    .apps-dev-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .apps-dev-chip.active { background: var(--surface); border-color: var(--accent-border); color: var(--ink); }
+    .apps-dev-chip .ct-cnt { font-family: var(--font-mono); font-size: 10px; opacity: 0.75; }
+    .apps-dev-note {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 2px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--ink-muted);
+    }
+    .apps-dev-note .btn { padding: 4px 10px; font-size: 11.5px; flex-shrink: 0; }
     .creation-card-head {
       display: flex;
       align-items: center;
@@ -4333,6 +4368,25 @@
       flex-shrink: 0;
       transition: border-color 120ms ease, background 120ms ease;
     }
+    .drawer-apps-btn {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+    }
+    .drawer-apps-btn:hover, .drawer-apps-btn.active { background: var(--surface-hover); }
+    .drawer-apps-ico { width: 17px; height: 17px; color: var(--ink-muted); flex-shrink: 0; }
+    .drawer-apps-btn.active .drawer-apps-ico { color: var(--accent); }
     .drawer-agent-btn:hover {
       border-color: var(--accent-border);
       background: var(--surface-hover);
@@ -4488,6 +4542,7 @@
     }
     .dev-dot.local { background: var(--cyan); }
     .dev-dot.online { background: var(--green); box-shadow: 0 0 6px rgba(34, 197, 94, 0.55); }
+    .dev-dot.warn { background: var(--amber); }
     .dev-dot.offline { background: var(--ink-muted); opacity: 0.55; }
     .dev-name {
       flex: 1;
@@ -5397,6 +5452,10 @@
                 </span>
                 <svg class="drawer-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
+              <button type="button" class="drawer-apps-btn" id="btnDrawerApps" data-drawer-tool="js_scripts">
+                <svg class="drawer-apps-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                <span data-i18n="drawer_all_apps">All apps</span>
+              </button>
               <div class="drawer-head-row">
                 <div class="drawer-head-title-wrap">
                   <span class="drawer-head-title" data-i18n="sessions_title">Chat History</span>
@@ -5498,7 +5557,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
               <span class="dtp-lbl" data-i18n="drawer_tool_web">Web</span>
             </button>
-            <button type="button" class="dtp-tile" data-drawer-tool="js_scripts" data-scope-req="full" data-i18n-title="drawer_tool_js" title="Apps">
+            <button type="button" class="dtp-tile" data-drawer-tool="js_scripts" data-scope-req="any" data-i18n-title="drawer_tool_js" title="Apps">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
               <span class="dtp-lbl" data-i18n="drawer_tool_js">Apps</span>
             </button>
@@ -5593,6 +5652,13 @@
             <button type="button" class="creations-refresh-btn" id="btnRefreshJsScripts" title="Refresh" aria-label="Refresh">
               <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             </button>
+          </div>
+          <div class="apps-hub-filter" id="appsHubFilter">
+            <div class="drawer-search-box">
+              <svg class="drawer-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input class="drawer-search-input" id="appsHubSearch" data-i18n-placeholder="apps_search_ph" placeholder="Search apps..." />
+            </div>
+            <div class="apps-dev-chips" id="appsHubDevices" hidden></div>
           </div>
           <div class="ws-scroll" id="wsJsScriptsList"></div>
         </div>
