@@ -26,8 +26,12 @@ android {
         applicationId = "jp.espresso3389.methings.v2"
         minSdk = 30
         targetSdk = 35
-        versionCode = 290
-        versionName = "2.0.0-alpha290"
+        // Untagged local builds keep the last pre-automation development install compatible.
+        val buildCode = providers.gradleProperty("methingsVersionCode").orNull
+        val buildName = providers.gradleProperty("methingsVersionName").orNull
+        require((buildCode == null) == (buildName == null)) { "Supply both version properties together" }
+        versionCode = buildCode?.toInt() ?: 290
+        versionName = buildName ?: "0.0.0-dev"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

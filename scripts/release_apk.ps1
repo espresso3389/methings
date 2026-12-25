@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$ApkPath,
     [Parameter(Mandatory, ParameterSetName = 'Sign')][string]$SignedPath,
     [int]$VersionCode,
-    [string]$VersionName
+    [string]$VersionName,
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,10 +33,11 @@ function Test-ReleaseManifest([string]$File) {
         throw 'APK version differs from the publication metadata.'
     }
     Write-Host $info[0]
+    return [pscustomobject]@{ VersionCode = [int]$Matches[1]; VersionName = $Matches[2] }
 }
 
 $apk = (Resolve-Path -LiteralPath $ApkPath).Path
-Test-ReleaseManifest $apk
+$metadata = Test-ReleaseManifest $apk
 if ($SignedPath) {
     $vault = Join-Path $env:LOCALAPPDATA 'me.things/signing'
     $key = Join-Path $vault 'release.p12'
@@ -49,7 +51,7 @@ if ($SignedPath) {
     }
     $apk = (Resolve-Path -LiteralPath $SignedPath).Path
     Add-Content -LiteralPath "$vault/audit.log" -Value "$([DateTime]::UtcNow.ToString('o')) Signed APK SHA256=$((Get-FileHash -LiteralPath $apk).Hash)"
-    Test-ReleaseManifest $apk
+    $metadata = Test-ReleaseManifest $apk
 }
 
 $verification = & $signer verify --print-certs $apk
@@ -59,3 +61,4 @@ if ($certs.Count -ne 1 -or $certs[0] -ne "Signer #1 certificate SHA-256 digest: 
     throw 'APK signer differs from the alpha288 release certificate.'
 }
 Write-Host "Verified release signer SHA-256 $pin"
+if ($PassThru) { $metadata }

@@ -99,8 +99,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw Error('Usage: node scripts/publish_release.mjs --preflight|--publish signed.apk');
   }
   const release = readRelease(file, process.env.RELEASE_NOTES || '');
-  if (process.env.RELEASE_TAG !== 'v' + release.versionName) {
-    throw Error('Release tag must match the signed APK version');
+  if (process.env.RELEASE_TAG !== 'v' + release.versionName ||
+      process.env.RELEASE_CODE !== String(release.versionCode)) {
+    throw Error('Signed APK must match the release tag and expected versionCode');
   }
   await publish(release, { token: process.env.METHINGS_PUBLISH_TOKEN, preflight: mode === '--preflight' });
 }

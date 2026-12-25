@@ -186,6 +186,7 @@ gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=
 ```
 
 Push a new `v<versionName>` tag on the current main commit to publish OTA.
+GitHub Actions sets the Android version at build time. No source edit is needed.
 See [Android signing and OTA](docs/RELEASE.md) for version checks and release notes.
 
 ---

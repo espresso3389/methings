@@ -85,8 +85,9 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist-test/${APK_NAME}"
           SHA256=$(sha256sum "dist-test/${APK_NAME}" | awk '{print $1}')
           SIZE=$(wc -c < "dist-test/${APK_NAME}")
-          VER_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
-          VER_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' android/app/build.gradle.kts | head -n1 | grep -oE '[0-9]+')
+          METADATA=android/app/build/outputs/apk/debug/output-metadata.json
+          VER_NAME=$(jq -er '.elements[0].versionName' "$METADATA")
+          VER_CODE=$(jq -er '.elements[0].versionCode' "$METADATA")
           APK_NAME="$APK_NAME" SHA256="$SHA256" SIZE="$SIZE" VER_NAME="$VER_NAME" VER_CODE="${VER_CODE:-0}" node -e '
             const fs = require("fs");
             fs.writeFileSync("dist-test/build-info.json", JSON.stringify({

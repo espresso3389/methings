@@ -17,6 +17,10 @@ on:
         type: choice
         options: [none, check]
         default: none
+      preview_tag:
+        description: 'Optional version to rehearse with ota=check. Does not create a tag or publish.'
+        type: string
+        required: false
       release_tag:
         description: 'Reserved for release-tag.yml. Leave blank for manual runs.'
         type: string
@@ -32,20 +36,24 @@ jobs:
     timeout-minutes: 35
     outputs:
       artifact: ${{ steps.unsigned.outputs.artifact-id }}
+      code: ${{ steps.version.outputs.code }}
     steps:
       - name: Validate OTA request
-        if: inputs.release_tag || inputs.ota != 'none'
+        if: inputs.release_tag || inputs.preview_tag || inputs.ota != 'none'
         env:
           MODE: ${{ inputs.ota }}
           EXPERIMENT: ${{ inputs.commit }}
           TAG: ${{ inputs.release_tag }}
+          PREVIEW: ${{ inputs.preview_tag }}
+          KEEP: ${{ inputs.keep_apk }}
         run: |
           [[ -z "$EXPERIMENT" ]] || { echo 'OTA requires the main revision.'; exit 1; }
           if [[ -n "$TAG" ]]; then
-            [[ "$MODE" == none && "$GITHUB_ACTOR" == 'github-actions[bot]' ]]
+            [[ "$MODE" == none && -z "$PREVIEW" && "$GITHUB_ACTOR" == 'github-actions[bot]' ]]
             [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
           else
             [[ "$MODE" == check ]]
+            [[ -z "$PREVIEW" || "$KEEP" == false ]]
           fi
       # Legacy gitlinks without .gitmodules break checkout's credential cleanup.
       - name: Fetch the immutable source revision without credentials
@@ -56,14 +64,11 @@ jobs:
           git init -q
           git fetch --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$SOURCE"
           git checkout --detach "$SOURCE"
-      - name: Check tag and source version before building
+      - name: Verify the remote tag points to the dispatched commit
         if: inputs.release_tag
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          bash scripts/release_tag.sh > /dev/null
-          version=$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/ { print $2 }' android/app/build.gradle.kts)
-          [[ "$RELEASE_TAG" == "v$version" ]] || { echo 'Tag and versionName differ.'; exit 1; }
+        run: bash scripts/release_tag.sh > /dev/null
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -72,6 +77,20 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Set Gradle version properties for this build
+        id: version
+        env:
+          SOURCE: ${{ inputs.commit || github.sha }}
+          VERSION_TAG: ${{ inputs.release_tag || inputs.preview_tag }}
+        run: |
+          if [[ "$SOURCE" != "$GITHUB_SHA" ]]; then
+            git fetch --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+            git show "$GITHUB_SHA:scripts/release_version.mjs" > "$RUNNER_TEMP/release_version.mjs"
+            node "$RUNNER_TEMP/release_version.mjs"
+          else
+            node --test scripts/release_version.test.mjs
+            node scripts/release_version.mjs
+          fi
       - name: Build unsigned release and run tests without signing credentials
         run: |
           sed -i 's/\r$//' android/gradlew
@@ -124,10 +143,11 @@ jobs:
           git checkout "$GITHUB_SHA" -- scripts/publish_release.mjs scripts/publish_release.test.mjs cloudflare/update-worker/src/index.js
           OTA_TEST_APK=app-release.apk node --test scripts/publish_release.test.mjs
       - name: Check production version and filename before sharing the APK
-        if: inputs.release_tag
+        if: inputs.release_tag || inputs.preview_tag
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          RELEASE_NOTES: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag || inputs.preview_tag }}
+          RELEASE_NOTES: ${{ inputs.release_tag || inputs.preview_tag }}
+          RELEASE_CODE: ${{ needs.build.outputs.code }}
         run: node scripts/publish_release.mjs --preflight app-release.apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: inputs.keep_apk || inputs.release_tag
@@ -140,7 +160,7 @@ jobs:
           retention-days: ${{ inputs.keep_apk && 7 || 1 }}
 
   ota:
-    needs: sign
+    needs: [build, sign]
     if: github.ref == 'refs/heads/main' && !inputs.commit && (inputs.release_tag || inputs.ota == 'check')
     runs-on: ubuntu-24.04
     environment: ota-publish
@@ -179,5 +199,6 @@ jobs:
         env:
           METHINGS_PUBLISH_TOKEN: ${{ secrets.METHINGS_PUBLISH_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_CODE: ${{ needs.build.outputs.code }}
         run: |
           RELEASE_NOTES="$(cat "$RUNNER_TEMP/release-notes")" node scripts/publish_release.mjs --publish signed/app-release.apk

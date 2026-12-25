@@ -77,13 +77,13 @@ When the user asks to tell a device's agent something, use the app's `POST /chat
 ## Android OTA releases
 Only publish when the user asks for a release. Pushing a new version tag starts production OTA automatically, with no manual approval. Ordinary branch pushes do not publish. See [docs/RELEASE.md](docs/RELEASE.md) for signing, verification and recovery.
 
-1. Fetch `origin/main`, check existing tags and [latest.json](https://methings.org/latest.json), and check for active release runs. In `android/app/build.gradle.kts`, set a higher `versionCode` and an unused `versionName` without the leading `v`.
-2. Run the tests above, commit the release changes and push `main` first. Verify that the intended release commit is the current remote `main` tip.
+1. Fetch `origin/main`, check existing tags and [latest.json](https://methings.org/latest.json), and check for active release runs. Choose a fresh version tag. CI derives `versionName` from the tag without the leading `v`. For `v2.0.0-alphaN`, choose N above the live Android version code. Other series use the live code plus one.
+2. Run the tests above and push any intended changes to `main`. Verify that the release commit is the current remote `main` tip. Tag that commit directly. Do not edit Gradle or create a version bump commit.
 3. Create an annotated tag on that exact commit with `git tag -a -m "<public release notes>" "v<versionName>" <commit-sha>`. Replace the placeholders. The first paragraph becomes the public OTA notes. Push only that tag with `git push origin "refs/tags/v<versionName>"`.
 4. Follow `.github/workflows/release-tag.yml` and the `sign-release.yml` run it starts on `main`. Wait for the Linux build, tests, signing, OTA upload and download verification to finish. The first workflow only dispatches the second.
 5. Verify the live manifest version and SHA-256 against the signed APK and public download. Report the tag, commit, workflow and APK links, and any skipped tests or unverified device paths.
 
-For a rehearsal, run `gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check` without pushing a tag. Leave `release_tag` blank on manual runs. If publication fails, check the live manifest and download before retrying failed jobs. Never move a published tag or overwrite a live version.
+For a rehearsal, run `gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check` without pushing a tag. Optionally add `-f preview_tag=v<versionName>` to test version injection. Leave `release_tag` blank on manual runs. If publication fails, check the live manifest and download before retrying failed jobs. Never move a published tag or overwrite a live version.
 
 ## Repo Notes
 - `third_party/libuvc` may appear as persistent local/untracked workspace noise. Ignore it during normal commit/push unless you are intentionally updating that component.

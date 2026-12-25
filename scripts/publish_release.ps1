@@ -4,7 +4,7 @@
     using 10 MiB chunks (compatible with Cloudflare Workers KV).
 
 .EXAMPLE
-    .\scripts\publish_release.ps1 -Build -Notes "Initial v2 release"
+    .\scripts\publish_release.ps1 -ApkPath .\app-release.apk -Notes "Release notes"
 #>
 param(
     [string]$WorkerUrl = $env:METHINGS_UPDATE_URL,
@@ -18,7 +18,6 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$GradleFile = Join-Path $RepoRoot "android\app\build.gradle.kts"
 $LocalEnvFile = Join-Path $RepoRoot ".local_config\update_publish.env"
 
 # Auto-load .local_config/update_publish.env if present
@@ -37,31 +36,16 @@ if (Test-Path $LocalEnvFile) {
 if (-not $WorkerUrl) { throw "Specify -WorkerUrl or set METHINGS_UPDATE_URL" }
 if (-not $Token) { throw "Specify -Token or set METHINGS_PUBLISH_TOKEN" }
 
-$gradleText = Get-Content -Raw $GradleFile
-if ($VersionCode -le 0) {
-    if ($gradleText -match 'versionCode\s*=\s*(\d+)') {
-        $VersionCode = [int]$Matches[1]
-    } else {
-        throw "Could not parse versionCode from $GradleFile"
-    }
-}
-if (-not $VersionName) {
-    if ($gradleText -match 'versionName\s*=\s*"([^"]+)"') {
-        $VersionName = $Matches[1]
-    } else {
-        throw "Could not parse versionName from $GradleFile"
-    }
-}
-
 $releaseDir = Join-Path $RepoRoot "android/app/build/outputs/apk/release"
 $releaseTool = Join-Path $PSScriptRoot "release_apk.ps1"
 if ($Build -and $ApkPath) { throw "Choose -Build or a pre-signed -ApkPath." }
 if (!$ApkPath) { $ApkPath = Join-Path $releaseDir "app-release.apk" }
 if ($Build) {
+    if (!$VersionName -or $VersionCode -le 0) { throw "Recovery builds need -VersionName and -VersionCode." }
     Write-Host "[1/3] Building release APK..." -ForegroundColor Cyan
     Push-Location (Join-Path $RepoRoot "android")
     try {
-        & .\gradlew.bat :app:assembleRelease --no-daemon
+        & .\gradlew.bat :app:assembleRelease --no-daemon "-PmethingsVersionName=$VersionName" "-PmethingsVersionCode=$VersionCode"
         if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
     } finally {
         Pop-Location
@@ -73,7 +57,10 @@ if (-not (Test-Path $ApkPath)) {
     throw "APK not found at $ApkPath. Run with -Build or specify -ApkPath."
 }
 
-& $releaseTool -ApkPath $ApkPath -VersionCode $VersionCode -VersionName $VersionName
+$metadata = & $releaseTool -ApkPath $ApkPath -VersionCode $VersionCode -VersionName $VersionName -PassThru
+$VersionCode = $metadata.VersionCode
+$VersionName = $metadata.VersionName
+if (!$VersionName -or $VersionName -eq '0.0.0-dev') { throw "Cannot publish a development build." }
 $safeName = "methings-v2-$($VersionName -replace '[^a-zA-Z0-9._-]', '_').apk"
 $ApkPath = (Resolve-Path -LiteralPath $ApkPath).Path
 $allBytes = [System.IO.File]::ReadAllBytes($ApkPath)
@@ -82,6 +69,10 @@ $totalSize = $allBytes.Length
 $chunkSize = 10 * 1024 * 1024 # 10 MiB per KV value
 $chunkCount = [int][Math]::Ceiling($totalSize / [double]$chunkSize)
 $base = $WorkerUrl.TrimEnd('/')
+$live = Invoke-RestMethod -Uri "$base/latest.json" -Method Get
+if (!$live.versionCode -or $VersionCode -le [int]$live.versionCode -or $safeName -eq $live.filename) {
+    throw "Refusing to replace or downgrade the live release."
+}
 $headers = @{ Authorization = "Bearer $Token" }
 
 Write-Host "[2/3] Uploading $safeName ($([Math]::Round($totalSize / 1MB, 2)) MB in $chunkCount chunks)..." -ForegroundColor Cyan

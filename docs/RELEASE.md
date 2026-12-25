@@ -40,18 +40,31 @@ writes to the live service or tests the token against an admin endpoint.
 gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check
 ```
 
-For an authorized public release, commit a higher `versionCode` and a fresh
-`versionName` in `android/app/build.gradle.kts`. Push main first, then push
-a new tag named `v<versionName>` at that main revision. The first paragraph
+To test a candidate version, add `-f preview_tag=v<versionName>` to the check
+command. The workflow verifies the signed APK version and checks filename
+availability without creating a tag, retaining a signed APK or publishing.
+
+For an authorized public release, push any pending changes to main, then push
+a new tag named `v<versionName>` on the current remote main commit. A release
+needs no source changes or version bump commit. The first paragraph
 of an annotated tag becomes the public notes. A lightweight tag uses the
 app name and tag as a fallback. Push one release tag at a time.
 
 ```bash
-git push origin main
-version=$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/ { print $2 }' android/app/build.gradle.kts)
-git tag -a "v$version" -m "Describe the user-visible changes here."
+git fetch origin main
+version="<new version without the leading v>"
+git tag -a -m "Describe the user-visible changes here." "v$version" origin/main
 git push origin "refs/tags/v$version"
 ```
+
+CI passes `methingsVersionName` and `methingsVersionCode` to Gradle for
+this build only. The name is the tag without `v`. Tags in the original
+`v2.0.0-alphaN` series use N as the Android code, which must exceed the live
+code. Other versions, including beta and stable releases, use the live code
+plus one. The publisher compares both fields with the signed APK and
+rechecks the live version before writing. Untagged builds display
+`0.0.0-dev`. Manual signed experiments reuse the live code for in-place
+testing. Offline local builds default to code 290.
 
 The tag workflow starts `sign-release.yml` on main using the GitHub Actions
 bot. Follow the second run through download verification. The tag must match
@@ -111,7 +124,9 @@ $dir = "android/app/build/outputs/apk/release"
 ```
 
 The last command verifies an APK without using a private key. An authorized
-local `publish_release.ps1 -Build` also builds, signs and verifies before upload.
+local `publish_release.ps1 -Build` requires explicit `-VersionName` and
+`-VersionCode` for recovery. With `-ApkPath` the publisher reads the version
+from the verified release APK. Development builds cannot be published.
 
 ## Development builds
 
