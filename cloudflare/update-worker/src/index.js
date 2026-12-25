@@ -1162,7 +1162,7 @@ function renderLandingHtml(manifest, origin) {
       <div class="feat">
         <span class="feat-ico">${featSvg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>')}</span>
         <h3>Linux Terminal (AVF), Termux, <code>me</code> CLI &amp; APK Builds</h3>
-        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex with the built-in <code>me</code> CLI &mdash; build mini Android APKs on-device in seconds (<code>me apk build</code>) or offload full branch builds to GitHub Actions and self-install in-place (<code>me apk actions --install</code>) &mdash; plus QuickJS CV and offline AICore.</p>
+        <p>Run Antigravity CLI, Claude Code, or OpenAI Codex with the built-in <code>me</code> CLI &mdash; build mini Android APKs on-device in seconds (<code>me apk build</code>) or download branch builds from GitHub Actions for a clean test device (<code>me apk actions</code>) &mdash; plus QuickJS CV and offline AICore.</p>
       </div>
     </section>
 

@@ -1,0 +1,97 @@
+name: Sign release APK
+run-name: Sign ${{ inputs.commit || github.sha }} (keep APK = ${{ inputs.keep_apk }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Optional reviewed 40-character commit SHA for an in-place experiment. Default is main.'
+        type: string
+        required: false
+      keep_apk:
+        description: 'Save signed APK as a public repository Actions artifact. Off for signing tests.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      artifact: ${{ steps.unsigned.outputs.artifact-id }}
+    steps:
+      - name: Require an immutable source revision
+        env:
+          SOURCE: ${{ inputs.commit || github.sha }}
+        run: '[[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Build unsigned release and run tests without signing credentials
+        run: |
+          sed -i 's/\r$//' android/gradlew
+          bash scripts/release_apk.sh build
+          sha256sum android/app/build/outputs/apk/release/app-release-unsigned.apk >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: unsigned
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    timeout-minutes: 10
+    steps:
+      # Only use the signing script at the trusted main revision, even for experiments.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/release_apk.sh
+            scripts/release_cert.sha256
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: unsigned
+      - name: Ensure Android signing tools are available
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+      - name: Sign and verify the release certificate
+        env:
+          METHINGS_RELEASE_P12_B64: ${{ secrets.METHINGS_RELEASE_P12_B64 }}
+          METHINGS_RELEASE_PASSWORD: ${{ secrets.METHINGS_RELEASE_PASSWORD }}
+        run: |
+          bash scripts/release_apk.sh sign unsigned/app-release-unsigned.apk app-release.apk
+          unset METHINGS_RELEASE_P12_B64 METHINGS_RELEASE_PASSWORD
+          sha256sum app-release.apk >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: inputs.keep_apk
+        with:
+          name: signed-${{ inputs.commit || github.sha }}-${{ github.run_attempt }}
+          path: app-release.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

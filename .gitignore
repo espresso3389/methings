@@ -36,6 +36,11 @@ app/android/app/src/main/jniLibs/
 
 # Local build config (API keys, client IDs, google-services.json — never committed)
 .local_config/
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.dpapi
 
 # google-services.json is copied from .local_config/ at build time
 app/android/app/google-services.json

@@ -866,7 +866,7 @@ Subcommands:
       Compile, DEX, align & sign a mini Android app in seconds.
   me apk actions [--branch NAME] [--run ID] [--trigger] [--install]
       Watch branch-test-apk.yml on GitHub Actions, download test APK artifact,
-      and optionally install it in-place.""")
+      and optionally install on a clean test device. Branch debug keys cannot update production.""")
         return
     sub = args[0]
     rest = args[1:]

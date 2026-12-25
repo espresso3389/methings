@@ -81,7 +81,7 @@ curl -fsSL https://methings.org/install.sh | bash
 | **Hands-Free Voice & Rich Multimodal Chat** | Talk hands-free from PC browsers or natively on Android (`ja-JP` / `en-US`, up to **4.0×** playback speed, sentence-level streaming TTS, one-tap interrupt). Includes 2-step keyboard `@` mention picker with recent summons, auto-linked URLs (skipping code spans/blocks) with SSRF-safe **OGP link preview cards**, drag-and-drop & clipboard paste attachments (up to 25 MB), format-specific file SVG badges with extension pills, per-chat agent/model memory, live model discovery, rich Markdown previews, and single-host exclusive **AI HTML apps** with mirrored host handoff banner. See [speech tools](user/docs/api/voice.md). |
 | **Arduino, MicroPython, RP2040 & USB Ethernet** | First-class `usb-serial-for-android` (`CP210x`, `CH34x/CH9102`, `FTDI`, native `CDC-ACM`), MicroPython Raw REPL, an isolated **RFC2217 serial bridge** (Termux & Android Linux Terminal AVF) to compile & flash Arduino/ESP32 firmware from the phone, **RP2040 / RP2350 PICOBOOT UF2 flashing** (`usb_rp2_flash_uf2`), plus a rootless **userspace USB Ethernet (CDC-ECM) VpnService bridge** for TinyUSB/RP2040 network devices. |
 | **ARCore 6-DoF SLAM** | Real-time 2D occupancy grid, geo-tagged photo keyframes, correlative scan matching, and deferred SE(2) submap merging. |
-| **Linux Terminal (AVF), Termux, `me` CLI & On-Device/CI APK Builds** | Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu with the auto-installed **`me` CLI** (`~/.local/bin/me`) to chat, send files, invoke Android MCP tools, build standalone mini Android APKs on-device in seconds (`me apk setup/init/build`), or offload full `me.things` branch builds to GitHub Actions and self-install in-place (`me apk actions --install`) — plus ES2023+ QuickJS scripts with Bitmap CV and optional offline **Android AICore (Gemini Nano)** inference. |
+| **Linux Terminal (AVF), Termux, `me` CLI & On-Device/CI APK Builds** | Run Antigravity CLI, Claude Code, or OpenAI Codex in Android Linux Terminal or Termux Ubuntu with the auto-installed **`me` CLI** (`~/.local/bin/me`) to chat, send files, invoke Android MCP tools, build standalone mini Android APKs on-device in seconds (`me apk setup/init/build`), or download isolated branch builds from GitHub Actions (`me apk actions`) — plus ES2023+ QuickJS scripts with Bitmap CV and optional offline **Android AICore (Gemini Nano)** inference. |
 
 ---
 
@@ -127,8 +127,8 @@ me apk setup                                  # One-time ~500 MB ARM64 Mini-SDK
 me apk init /tmp/clock com.methings.clock "Desk Clock"
 me apk build /tmp/clock --install --launch
 
-# Offload full me.things branch builds to GitHub Actions & self-install (Route B)
-me apk actions --branch exp/my-feature --install
+# Download a branch APK for a clean test device (Route B)
+me apk actions --branch exp/my-feature
 
 # Stream & install any local APK from Linux VM via Wireless ADB
 me apk install /tmp/app-debug.apk --launch
@@ -154,7 +154,7 @@ me photo out.jpg                              # Capture device camera photo
 ### Repository Layout
 
 - [`android/`](android/) — Android 14+ application (Kotlin, Jetpack Compose, modular WebView UI in `app/src/main/web/` & Easy Setup Wizard, 150+ MCP tools, multi-session runner & hardware locks, `me.me` PeerMesh + Same-LAN transport + session handoff, Storage & I/O Health Guard, automatic OTA updater, ARCore, QuickJS, Built-in Wireless ADB, E2EE Relay Client, RFC2217 / PICOBOOT / CDC-ECM USB stack, `me_cli.py`, AICore)
-- [`.github/workflows/`](.github/workflows/) — Branch test APK CI (`branch-test-apk.yml`) running Android unit tests, bundled Web UI tests, and signed debug APK artifact packaging with the shared debug keystore
+- [`.github/workflows/`](.github/workflows/) — Branch tests with disposable development keys and [approval-gated APK signing](docs/RELEASE.md)
 - [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker + Durable Objects hosting [`https://methings.org/`](https://methings.org/), Zero-Knowledge E2EE Remote Relay (`/r/<sid>/`), signed GitHub Issue push-wakeup webhook (`/webhook/github`), `me.me` App Links (`/.well-known/assetlinks.json`, `/m/pair`), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
 - [`scripts/`](scripts/) — Cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`), release publisher (`publish_release.ps1`), and bundled Web UI test suite (`web_ui.test.cjs`)
 - [`user/docs/api/`](user/docs/api/) & [`docs/`](docs/) — Agent-facing MCP API references (`auth.md`, `chat.md`, `storage.md`, `usb.md`, `voice.md`), design philosophy ([`PHILOSOPHY.md`](docs/PHILOSOPHY.md)), architecture diagram, and debugging guides

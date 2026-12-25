@@ -53,27 +53,31 @@ if (-not $VersionName) {
     }
 }
 
+$releaseDir = Join-Path $RepoRoot "android/app/build/outputs/apk/release"
+$releaseTool = Join-Path $PSScriptRoot "release_apk.ps1"
+if ($Build -and $ApkPath) { throw "Choose -Build or a pre-signed -ApkPath." }
+if (!$ApkPath) { $ApkPath = Join-Path $releaseDir "app-release.apk" }
 if ($Build) {
-    Write-Host "[1/3] Building debug APK..." -ForegroundColor Cyan
+    Write-Host "[1/3] Building release APK..." -ForegroundColor Cyan
     Push-Location (Join-Path $RepoRoot "android")
     try {
-        & .\gradlew.bat assembleDebug --no-daemon
+        & .\gradlew.bat :app:assembleRelease --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
     } finally {
         Pop-Location
     }
+    & $releaseTool -ApkPath "$releaseDir/app-release-unsigned.apk" -SignedPath $ApkPath -VersionCode $VersionCode -VersionName $VersionName
 }
 
-if (-not $ApkPath) {
-    $ApkPath = Join-Path $RepoRoot "android\app\build\outputs\apk\debug\app-debug.apk"
-}
 if (-not (Test-Path $ApkPath)) {
     throw "APK not found at $ApkPath. Run with -Build or specify -ApkPath."
 }
 
+& $releaseTool -ApkPath $ApkPath -VersionCode $VersionCode -VersionName $VersionName
 $safeName = "methings-v2-$($VersionName -replace '[^a-zA-Z0-9._-]', '_').apk"
-$sha256 = (Get-FileHash -Algorithm SHA256 -Path $ApkPath).Hash.ToLowerInvariant()
+$ApkPath = (Resolve-Path -LiteralPath $ApkPath).Path
 $allBytes = [System.IO.File]::ReadAllBytes($ApkPath)
+$sha256 = (Get-FileHash -Algorithm SHA256 -InputStream ([IO.MemoryStream]::new($allBytes))).Hash.ToLowerInvariant()
 $totalSize = $allBytes.Length
 $chunkSize = 10 * 1024 * 1024 # 10 MiB per KV value
 $chunkCount = [int][Math]::Ceiling($totalSize / [double]$chunkSize)

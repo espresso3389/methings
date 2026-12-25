@@ -51,21 +51,6 @@ jobs:
           gradle-home-cache-cleanup: true
           validate-wrappers: false
 
-      - name: Restore shared debug keystore (matching local PC builds)
-        env:
-          DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
-            chmod 600 "$HOME/.android/debug.keystore"
-            echo "SHARED_KEYSTORE=true" >> "$GITHUB_ENV"
-            echo "Restored shared debug.keystore ($(wc -c < "$HOME/.android/debug.keystore") bytes)."
-          else
-            echo "SHARED_KEYSTORE=false" >> "$GITHUB_ENV"
-            echo "ANDROID_DEBUG_KEYSTORE_B64 not available (e.g. fork PR); Gradle will generate an ephemeral debug keystore."
-          fi
-
       - name: Run Android unit tests and build debug APK
         working-directory: android
         run: |
@@ -112,7 +97,7 @@ jobs:
               filename: process.env.APK_NAME || "",
               sha256: process.env.SHA256 || "",
               sizeBytes: Number(process.env.SIZE || 0),
-              sharedDebugKeystore: process.env.SHARED_KEYSTORE === "true",
+              sharedDebugKeystore: false,
               runId: process.env.GITHUB_RUN_ID || "",
               note: process.env.BUILD_NOTE || ""
             }, null, 2) + "\n");
@@ -139,7 +124,7 @@ jobs:
             echo "- **Version**: \`${{ steps.pkg.outputs.ver_name }}\`"
             echo "- **APK**: \`${{ steps.pkg.outputs.apk_name }}\`"
             echo "- **SHA-256**: \`${{ steps.pkg.outputs.sha256 }}\`"
-            echo "- **Shared debug keystore**: \`${SHARED_KEYSTORE}\`"
+            echo "- **Signing**: disposable debug key. Use a clean test device. Keep the installed production app and its data."
             echo ""
             echo "Download on device / PC:"
             echo '```bash'

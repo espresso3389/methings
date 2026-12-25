@@ -3,6 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The original SDK debug key is now the production signer. Never fall back to it.
+val developmentKey = gradle.gradleUserHomeDir.resolve("methings/debug.keystore")
+val createDevelopmentKey = tasks.register<Exec>("createDevelopmentKey") {
+    val keytool = if (File.separatorChar == '\\') "keytool.exe" else "keytool"
+    executable = File(System.getProperty("java.home"), "bin/$keytool").absolutePath
+    args("-genkeypair", "-keystore", developmentKey, "-storepass", "android",
+        "-alias", "androiddebugkey", "-keypass", "android", "-keyalg", "RSA",
+        "-validity", "10950", "-dname", "CN=me.things Development,O=Android,C=US")
+    outputs.file(developmentKey)
+    onlyIf { !developmentKey.exists() }
+}
+tasks.matching { it.name == "validateSigningDebug" }.configureEach {
+    dependsOn(createDevelopmentKey)
+}
+
 android {
     namespace = "jp.espresso3389.methings"
     compileSdk = 36
@@ -27,8 +42,12 @@ android {
         }
     }
 
+    signingConfigs.getByName("debug") {
+        storeFile = developmentKey
+    }
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
