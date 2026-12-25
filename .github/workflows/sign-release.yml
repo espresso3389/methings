@@ -1,5 +1,5 @@
-name: Sign release APK
-run-name: Sign ${{ inputs.commit || github.sha }} (keep APK = ${{ inputs.keep_apk }})
+name: Sign release APK and optional OTA
+run-name: Sign ${{ inputs.commit || github.sha }} (OTA = ${{ inputs.ota }}, keep APK = ${{ inputs.keep_apk }})
 
 on:
   workflow_dispatch:
@@ -12,6 +12,15 @@ on:
         description: 'Save signed APK as a public repository Actions artifact. Off for signing tests.'
         type: boolean
         default: false
+      ota:
+        description: 'Check simulates publication. Publish updates methings.org from main.'
+        type: choice
+        options: [none, check, publish]
+        default: none
+      notes:
+        description: 'Public release notes. Required for OTA publication.'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -24,6 +33,19 @@ jobs:
     outputs:
       artifact: ${{ steps.unsigned.outputs.artifact-id }}
     steps:
+      - name: Validate OTA request
+        if: inputs.ota != 'none'
+        env:
+          MODE: ${{ inputs.ota }}
+          EXPERIMENT: ${{ inputs.commit }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          [[ "$MODE" == check || "$MODE" == publish ]] || exit 1
+          [[ -z "$EXPERIMENT" ]] || { echo 'OTA requires the main revision.'; exit 1; }
+          if [[ "$MODE" == publish && ! "$NOTES" =~ [^[:space:]] ]]; then
+            echo 'OTA publication requires release notes.'
+            exit 1
+          fi
       # Legacy gitlinks without .gitmodules break checkout's credential cleanup.
       - name: Fetch the immutable source revision without credentials
         env:
@@ -60,6 +82,8 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.signed.outputs.artifact-id }}
     steps:
       # Only use the signing script at the trusted main revision, even for experiments.
       - name: Get the trusted signing script and fingerprint
@@ -85,11 +109,60 @@ jobs:
           bash scripts/release_apk.sh sign unsigned/app-release-unsigned.apk app-release.apk
           unset METHINGS_RELEASE_P12_B64 METHINGS_RELEASE_PASSWORD
           sha256sum app-release.apk >> "$GITHUB_STEP_SUMMARY"
+      - name: Rehearse all OTA requests against the in-memory Worker
+        if: inputs.ota == 'publish' || inputs.ota == 'check'
+        run: |
+          git checkout "$GITHUB_SHA" -- scripts/publish_release.mjs scripts/publish_release.test.mjs cloudflare/update-worker/src/index.js
+          OTA_TEST_APK=app-release.apk node --test scripts/publish_release.test.mjs
+      - name: Check production version and filename before sharing the APK
+        if: inputs.ota == 'publish'
+        env:
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: node scripts/publish_release.mjs --preflight app-release.apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: inputs.keep_apk
+        if: inputs.keep_apk || inputs.ota == 'publish'
+        id: signed
         with:
           name: signed-${{ inputs.commit || github.sha }}-${{ github.run_attempt }}
           path: app-release.apk
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: ${{ inputs.keep_apk && 7 || 1 }}
+
+  ota:
+    needs: sign
+    if: github.ref == 'refs/heads/main' && !inputs.commit && (inputs.ota == 'publish' || inputs.ota == 'check')
+    runs-on: ubuntu-24.04
+    environment: ota-publish
+    timeout-minutes: 15
+    concurrency:
+      group: methings-ota
+      cancel-in-progress: false
+    steps:
+      - name: Check publisher configuration and read live version
+        env:
+          HAS_TOKEN: ${{ secrets.METHINGS_PUBLISH_TOKEN != '' }}
+        run: |
+          [[ "$HAS_TOKEN" == true ]] || { echo 'Missing OTA token.'; exit 1; }
+          curl -fsS --max-time 30 https://methings.org/latest.json | jq -e '.versionCode | numbers'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: inputs.ota == 'publish'
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: signed
+      - name: Get publisher from the dispatched main revision
+        run: |
+          git init -q
+          git fetch --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main
+          [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]] || { echo 'main changed. Dispatch again.'; exit 1; }
+          git checkout "$GITHUB_SHA" -- scripts/publish_release.mjs scripts/release_apk.sh scripts/release_cert.sha256
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+      - name: Publish verified APK and verify the public download
+        if: inputs.ota == 'publish'
+        env:
+          METHINGS_PUBLISH_TOKEN: ${{ secrets.METHINGS_PUBLISH_TOKEN }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: node scripts/publish_release.mjs --publish signed/app-release.apk

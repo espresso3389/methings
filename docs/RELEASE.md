@@ -27,14 +27,43 @@ gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f keep
    the package, debug flag, APK signature and certificate. The unsigned artifact
    expires after one day. Opting in to signed output makes it available through
    Actions in this public repository for seven days. Use `-f keep_apk=true`
-   only when distribution of the artifact is intended. Signing never publishes OTA.
-4. For a separately authorized OTA, increment the version before building.
-   Download the signed artifact and check out the corresponding source revision.
-   Run `./scripts/publish_release.ps1 -ApkPath ./app-release.apk -Notes "..."`
-   with the existing local publisher configuration. Check the live manifest
-   against the APK SHA-256 and version after publication.
+   only when distribution of the artifact is intended. OTA defaults to `none`.
 
-Restrict the environment to the main branch without required reviewers.
+## OTA on GitHub
+
+Run from main without a commit override. In check mode the signed APK goes
+through the Worker routes using in-memory storage. The OTA job checks that
+the publication secret is configured and reads the public version. It never
+writes to the live service or tests the token against an admin endpoint.
+
+```bash
+gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check
+```
+
+For an authorized public release, first commit a higher `versionCode` and
+a fresh `versionName` in `android/app/build.gradle.kts` to main. Supply public
+release notes. The following dispatch publishes automatically after tests.
+
+```bash
+gh workflow run sign-release.yml --repo espresso3389/methings --ref main \
+  -f ota=publish -f notes="Describe the user-visible changes here."
+```
+
+Publication transfers the signed APK through a public Actions artifact retained
+for one day (seven with `keep_apk=true`). A separate Ubuntu job verifies the
+signer, package, debug flag and version. It uploads 10 MiB chunks, checks all
+acknowledgements, commits the manifest, then verifies both `latest.json` and
+the SHA-256 of the downloaded APK. Only one OTA job runs at a time.
+If the job fails after the commit request, inspect the live manifest and
+download before retrying. A committed version cannot be overwritten by this job.
+
+Keep `METHINGS_PUBLISH_TOKEN` in the main-only `ota-publish` environment.
+No publish token is passed to Gradle or the signer. The Windows publisher
+remains available for recovery. Avoid concurrent manual publication.
+
+## Signing credentials
+
+Restrict `release-signing` to the main branch without required reviewers.
 Limit workflow dispatch and main write access to trusted actors. A workflow on
 main can request the environment secrets without human intervention.
 Keep `METHINGS_RELEASE_P12_B64` (base64 PKCS12,
@@ -44,7 +73,7 @@ separately. GitHub Secrets cannot be read back through the settings page.
 
 ## Linux
 
-Both GitHub jobs use Ubuntu 24.04 and Bash. Use JDK 21, Node 22, and Android
+The GitHub jobs use Ubuntu 24.04 and Bash. Use JDK 21, Node 22, and Android
 Build Tools 36.0.0 under `ANDROID_HOME`. Run the build without signing secrets.
 On a trusted signing host, provide `METHINGS_RELEASE_P12` (path to the keystore)
 and `METHINGS_RELEASE_PASSWORD` through a secret manager for the sign command.

@@ -156,7 +156,7 @@ me photo out.jpg                              # Capture device camera photo
 - [`android/`](android/) — Android 14+ application (Kotlin, Jetpack Compose, modular WebView UI in `app/src/main/web/` & Easy Setup Wizard, 150+ MCP tools, multi-session runner & hardware locks, `me.me` PeerMesh + Same-LAN transport + session handoff, Storage & I/O Health Guard, automatic OTA updater, ARCore, QuickJS, Built-in Wireless ADB, E2EE Relay Client, RFC2217 / PICOBOOT / CDC-ECM USB stack, `me_cli.py`, AICore)
 - [`.github/workflows/`](.github/workflows/) — Branch tests with disposable development keys and [agent-triggered release signing](docs/RELEASE.md)
 - [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker + Durable Objects hosting [`https://methings.org/`](https://methings.org/), Zero-Knowledge E2EE Remote Relay (`/r/<sid>/`), signed GitHub Issue push-wakeup webhook (`/webhook/github`), `me.me` App Links (`/.well-known/assetlinks.json`, `/m/pair`), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
-- [`scripts/`](scripts/) — Cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`), release publisher (`publish_release.ps1`), and bundled Web UI test suite (`web_ui.test.cjs`)
+- [`scripts/`](scripts/) — Cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`), OTA publisher (`publish_release.mjs`), Windows recovery publisher (`publish_release.ps1`), and bundled Web UI test suite (`web_ui.test.cjs`)
 - [`user/docs/api/`](user/docs/api/) & [`docs/`](docs/) — Agent-facing MCP API references (`auth.md`, `chat.md`, `storage.md`, `usb.md`, `voice.md`), design philosophy ([`PHILOSOPHY.md`](docs/PHILOSOPHY.md)), architecture diagram, and debugging guides
 
 ---
@@ -179,10 +179,14 @@ cd android
 
 ### Publishing an OTA Release
 
-```powershell
-# Uploads the built debug APK to https://methings.org/ and updates latest.json
-powershell -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -Notes "Release notes"
+Rehearse an OTA release on Linux without changing the live version.
+
+```bash
+gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check
 ```
+
+See [Android signing and OTA](docs/RELEASE.md) for production publication
+with `ota=publish`, release notes and a new version on main.
 
 ---
 
