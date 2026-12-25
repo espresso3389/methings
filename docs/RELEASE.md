@@ -8,27 +8,36 @@ is expected. The release manifest must have debugging disabled.
 
 ## Signing on GitHub
 
-1. Run **Sign release APK** from **main**. Leave the commit blank for the current
-   main revision. An in-place experiment requires the full reviewed commit SHA.
-   Leave **Save signed APK** off to test signing without retaining a signed APK.
-2. Check the workflow revision, source revision, tests and unsigned APK before
-   approving the **release-signing** environment. Treat every experimental
-   signature as a production release decision. The signed app can inherit
-   the user's data and permissions. Never approve a run that changes the signing
-   job or script without reviewing those changes.
+An authorized agent can run the complete signing test from a checkout using
+GitHub CLI. A push alone never triggers this workflow.
+
+```bash
+gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f keep_apk=false
+```
+
+1. Check the workflow and source revision before dispatch. The default source
+   is the current main revision. For an in-place experiment, append
+   `-f commit=<full-40-character-SHA>` for the reviewed source. Keep the workflow
+   ref on main. A signed experimental app can inherit production data and permissions.
+2. Use the run ID from the returned URL with
+   `gh run watch <id> --repo espresso3389/methings --exit-status`.
+   After tests pass, signing starts without a deployment review.
 3. The build job runs Gradle and tests without signing credentials. A fresh job
    uses the signing script from main and Android Build Tools 36.0.0. It checks
    the package, debug flag, APK signature and certificate. The unsigned artifact
    expires after one day. Opting in to signed output makes it available through
-   Actions in this public repository for seven days. Signing never publishes OTA.
+   Actions in this public repository for seven days. Use `-f keep_apk=true`
+   only when distribution of the artifact is intended. Signing never publishes OTA.
 4. For a separately authorized OTA, increment the version before building.
    Download the signed artifact and check out the corresponding source revision.
    Run `./scripts/publish_release.ps1 -ApkPath ./app-release.apk -Notes "..."`
    with the existing local publisher configuration. Check the live manifest
    against the APK SHA-256 and version after publication.
 
-Restrict the environment to the main branch and the owner as required reviewer.
-Disable administrator bypass. Keep `METHINGS_RELEASE_P12_B64` (base64 PKCS12,
+Restrict the environment to the main branch without required reviewers.
+Limit workflow dispatch and main write access to trusted actors. A workflow on
+main can request the environment secrets without human intervention.
+Keep `METHINGS_RELEASE_P12_B64` (base64 PKCS12,
 alias `methings`) and `METHINGS_RELEASE_PASSWORD` in that environment only.
 Keep an independent encrypted offline backup and store the recovery password
 separately. GitHub Secrets cannot be read back through the settings page.
@@ -70,5 +79,5 @@ local `publish_release.ps1 -Build` also builds, signs and verifies before upload
 Debug builds use a separate key under `GRADLE_USER_HOME/methings`. Branch CI
 uses a disposable key. Use a clean test device or emulator. These builds
 cannot update a production installation. Uninstalling would lose private data
-and Android Keystore credentials. Use an approved signed release for an
+and Android Keystore credentials. Use a production-signed release for an
 in-place test and check that a later OTA has a higher version code.
