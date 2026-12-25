@@ -226,7 +226,11 @@ class DebugBridgeServer(
                 serverSocket = ss
                 while (running.get() && serverSocket === ss) {
                     val client = ss.accept()
-                    executor.execute { handleClient(client) }
+                    executor.execute {
+                        guardClientIo(
+                            onError = { android.util.Log.w("DebugBridgeServer", "Client connection ended early: $it") },
+                        ) { handleClient(client) }
+                    }
                 }
             } catch (_: Exception) {
                 // Socket closed on stop or rebind
