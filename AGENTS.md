@@ -60,6 +60,20 @@ Build an Android 14+ app that provides an agentic device environment with:
 - Test permission and tool routing changes. Exercise both the local WebView and remote UI when available. Report skipped tests and unverified device-dependent paths.
 - Only perform hardware, credential, network, or shell operations with the appropriate user consent. Never include sensitive payloads in test fixtures.
 
+## Message a me.things agent over ADB
+When the user asks to tell a device's agent something, use the app's `POST /chat` endpoint. Android's `cmd notification post` and `me notify` only notify the human. Sending a chat can start a real agent turn. For an informational handoff, request acknowledgment only and explicitly exclude further actions.
+
+1. Use `adb devices -l` to select the authorized device. Verify its name with `adb -t <transport_id> shell settings get global device_name`. Use the same transport for every command. Never assume a previous transport ID is still valid.
+2. Run `adb -t <transport_id> forward tcp:0 tcp:33390` and use the returned port at `http://127.0.0.1:<port>`. Keep the bridge local. Always remove just this forward in a `finally` block with `adb -t <transport_id> forward --remove tcp:<port>`.
+3. Read `GET /sessions`. Match the intended conversation by title and ID, using `GET /sessions/search?q=<URL-encoded topic>` if needed. Confirm it is active and idle. Do not silently switch chats, interrupt a run or change providers.
+4. Send UTF-8 JSON to `POST /chat` using the session's `id` and `cli` below. These fields guard against changes to the active chat and provider. Set the HTTP client timeout above `timeout_ms`.
+
+```json
+{"prompt":"<message>","sender":"@pc-codex","session_id":"<id>","selected_cli":"<cli>","trigger_cli":true,"interrupt":false,"wait":true,"timeout_ms":90000}
+```
+
+5. Check `ok`, `completed` and `reply` before reporting acknowledgment. On HTTP 409, recheck the session and agent state. After a timeout or incomplete reply, check the same chat via `GET /entries?last=5` and verify its `session_id` before considering a resend. Log only delivery metadata, never prompts, replies or credentials.
+
 ## Android OTA releases
 Only publish when the user asks for a release. Pushing a new version tag starts production OTA automatically, with no manual approval. Ordinary branch pushes do not publish. See [docs/RELEASE.md](docs/RELEASE.md) for signing, verification and recovery.
 
