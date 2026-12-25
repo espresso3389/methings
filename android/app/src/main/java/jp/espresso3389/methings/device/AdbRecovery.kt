@@ -16,6 +16,14 @@ internal fun isAdbDiscoveryFailure(error: Throwable?): Boolean = when (error) {
     else -> false
 }
 
+/** What to tell the user next to the code field when pairing failed. Android keeps its dialog open after a wrong code. */
+internal fun pairingRetryHint(error: Throwable?): String = when (error) {
+    is IllegalArgumentException -> error.message ?: "Enter the 6-digit code shown on screen."
+    is ConnectException, is SocketTimeoutException ->
+        "The pairing dialog is closed. Open it again and enter the new code."
+    else -> "Pairing failed. Check the code shown on screen and enter it again."
+}
+
 internal suspend fun awaitAdbRecovery(
     canRetry: () -> Boolean,
     connect: suspend () -> Boolean,

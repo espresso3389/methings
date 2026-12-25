@@ -30,7 +30,7 @@ class AdbPairingReplyReceiver : BroadcastReceiver() {
                 if (res.isSuccess) {
                     ctrl.showPairingResultNotification(true, res.getOrNull() ?: "Connected!")
                 } else {
-                    ctrl.showPairingResultNotification(false, res.exceptionOrNull()?.message ?: "Pairing failed")
+                    ctrl.showPairingRetryNotification(host, port ?: 0, res.exceptionOrNull())
                 }
             } finally {
                 pending.finish()

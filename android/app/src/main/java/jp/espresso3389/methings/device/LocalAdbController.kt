@@ -252,7 +252,21 @@ class LocalAdbController(private val context: Context) {
         }
     }
 
-    fun showPairingInputNotification(host: String, port: Int) {
+    /** Offers the code field again. A dialog discovered in the meantime takes precedence over the failed one. */
+    fun showPairingRetryNotification(host: String?, port: Int, error: Throwable?) {
+        val newerPort = discoveredPairingPort.get().takeIf { it > 0 }
+        showPairingInputNotification(
+            host = (if (newerPort != null) discoveredPairingHost else host) ?: "127.0.0.1",
+            port = newerPort ?: port,
+            message = pairingRetryHint(error),
+        )
+    }
+
+    fun showPairingInputNotification(
+        host: String,
+        port: Int,
+        message: String = "Tap \"Enter pairing code\" and type the 6-digit code shown on screen.",
+    ) {
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             ensureNotifChannel(nm)
@@ -276,7 +290,8 @@ class LocalAdbController(private val context: Context) {
             val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentTitle("me.things Wireless ADB Pairing ($port)")
-                .setContentText("Tap \"Enter pairing code\" and type the 6-digit code shown on screen.")
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOngoing(false)
                 .addAction(action)
@@ -354,6 +369,8 @@ class LocalAdbController(private val context: Context) {
                     }
                 } catch (e: Exception) {
                     lastEx = e
+                    // Only an unreachable address is worth trying elsewhere; a wrong code fails everywhere.
+                    if (e !is java.net.ConnectException && e !is java.net.SocketTimeoutException) break
                 }
             }
             if (!ok) {

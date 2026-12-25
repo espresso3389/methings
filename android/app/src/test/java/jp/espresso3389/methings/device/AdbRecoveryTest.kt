@@ -15,6 +15,13 @@ class AdbRecoveryTest {
         assertFalse(isAdbDiscoveryFailure(null))
     }
 
+    @Test fun pairingFailuresExplainHowToRetry() {
+        assertEquals("6-digit pairing code required", pairingRetryHint(IllegalArgumentException("6-digit pairing code required")))
+        assertTrue(pairingRetryHint(java.net.ConnectException("ECONNREFUSED")).contains("Open it again"))
+        assertTrue(pairingRetryHint(java.io.IOException("Could not exchange peer info.")).contains("enter it again"))
+        assertTrue(pairingRetryHint(null).contains("enter it again"))
+    }
+
     @Test fun retriesUntilConnected() = runTest {
         var count = 0
         assertTrue(awaitAdbRecovery({ true }) { ++count == 3 })
