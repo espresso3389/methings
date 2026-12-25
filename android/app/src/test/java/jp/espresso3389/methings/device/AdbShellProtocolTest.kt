@@ -62,6 +62,21 @@ class AdbShellProtocolTest {
         }
     }
 
+    @Test fun neverLeavesPartOfTheMarkerWhereverTheLimitFalls() {
+        val body = "日本_" // Ends like the marker starts, so it must not be trimmed by guesswork.
+        val size = body.toByteArray().size
+        val all = "$body\n${marker}7__\n"
+        for (limit in size..all.toByteArray().size) {
+            for (chunk in listOf(1, 5, 8192)) {
+                val out = AdbShellOutput(marker, limit)
+                val chunks = all.toByteArray().toList().chunked(chunk).map { it.toByteArray() }
+                out.readFrom(NeverClosing(chunks))
+                assertEquals(7, out.exitCode)
+                assertEquals("limit=$limit chunk=$chunk", body, out.text())
+            }
+        }
+    }
+
     @Test fun reportsNoExitCodeWhenTheStreamEndsEarly() {
         val out = AdbShellOutput(marker, 1024)
         out.readFrom(ByteArrayInputStream("partial\n".toByteArray()))
