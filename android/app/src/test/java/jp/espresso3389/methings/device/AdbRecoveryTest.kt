@@ -15,6 +15,28 @@ class AdbRecoveryTest {
         assertFalse(isAdbDiscoveryFailure(null))
     }
 
+    @Test fun pairingFailuresExplainHowToRetry() {
+        assertEquals("6-digit pairing code required", pairingRetryHint(IllegalArgumentException("6-digit pairing code required")))
+        assertTrue(pairingRetryHint(java.net.ConnectException("ECONNREFUSED")).contains("Open it again"))
+        assertTrue(pairingRetryHint(java.io.IOException("Could not exchange peer info.")).contains("enter it again"))
+        assertTrue(pairingRetryHint(null).contains("enter it again"))
+        assertTrue(pairingRetryHint(java.net.NoRouteToHostException("Host unreachable")).contains("Open it again"))
+    }
+
+    @Test fun pairingHintPointsToANewerDialog() {
+        assertTrue(pairingRetryHint(java.net.ConnectException("ECONNREFUSED"), newDialog = true).contains("new pairing dialog is open"))
+        assertTrue(pairingRetryHint(java.io.IOException("Could not exchange peer info."), newDialog = true).contains("new pairing dialog is open"))
+        assertEquals("6-digit pairing code required", pairingRetryHint(IllegalArgumentException("6-digit pairing code required"), newDialog = true))
+    }
+
+    @Test fun onlyUnreachableAddressesAreTriedElsewhere() {
+        assertTrue(isAdbHostUnreachable(java.net.ConnectException("ECONNREFUSED")))
+        assertTrue(isAdbHostUnreachable(java.net.NoRouteToHostException("Address not available")))
+        assertTrue(isAdbHostUnreachable(java.net.SocketTimeoutException()))
+        assertFalse(isAdbHostUnreachable(java.io.IOException("Could not exchange peer info.")))
+        assertFalse(isAdbHostUnreachable(null))
+    }
+
     @Test fun retriesUntilConnected() = runTest {
         var count = 0
         assertTrue(awaitAdbRecovery({ true }) { ++count == 3 })
