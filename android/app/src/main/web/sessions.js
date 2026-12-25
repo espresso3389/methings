@@ -375,7 +375,21 @@
     return false;
   }
 
+  // This controls the phone in the user's hand, even while a remote peer is open.
+  function syncKeepScreenOn() {
+    const row = $('keepScreenOnRow');
+    const sw = $('btnKeepScreenOn');
+    const b = bridge();
+    if (!row || !sw) return;
+    row.hidden = !b?.setKeepScreenOn;
+    if (row.hidden) return;
+    const on = !!b.isKeepScreenOn();
+    sw.classList.toggle('on', on);
+    sw.setAttribute('aria-checked', String(on));
+  }
+
   function syncDeviceToolsPopover() {
+    syncKeepScreenOn();
     const pop = $('deviceToolsPopover');
     const btn = $('btnDeviceTools');
     const isRemote = !!activeRemotePeer;
@@ -1531,6 +1545,12 @@
     syncDeviceToolsPopover();
     const expanded = pop.classList.toggle('expanded');
     if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  });
+  $('keepScreenOnRow')?.addEventListener('click', () => {
+    const b = bridge();
+    if (!b?.setKeepScreenOn) return;
+    b.setKeepScreenOn(!b.isKeepScreenOn());
+    syncKeepScreenOn();
   });
   $('btnDrawerStatusToggle')?.addEventListener('click', (e) => {
     e.stopPropagation();

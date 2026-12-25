@@ -4270,3 +4270,31 @@ test('Apps page lists the apps of all paired devices with search, device filter 
   const saved = JSON.parse(dom.window.localStorage.getItem('methings_apps_cache_v1'));
   assert.deepEqual(Object.keys(saved).sort(), ['d_fold', 'd_off']);
 });
+
+for (const native of [true, false]) test(`keep-screen-on switch ${native ? 'toggles the native setting' : 'is hidden without the Android bridge'}`, async t => {
+  let on = false;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: new VirtualConsole(),
+    beforeParse(w) {
+      w.setInterval = () => 0;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.fetch = async () => ({ json: async () => ({ ok: true }) });
+      if (native) w.MethingsBridge = { isKeepScreenOn: () => on, setKeepScreenOn: (v) => { on = v; } };
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  const get = id => dom.window.document.getElementById(id);
+  get('btnDeviceTools').click();
+  assert.equal(get('keepScreenOnRow').hidden, !native);
+  if (!native) return;
+  const sw = get('btnKeepScreenOn');
+  assert.equal(sw.getAttribute('aria-checked'), 'false');
+  sw.click();
+  assert.equal(on, true);
+  assert.equal(sw.getAttribute('aria-checked'), 'true');
+  assert.ok(get('deviceToolsPopover').classList.contains('expanded'));
+  get('keepScreenOnLabel').click();
+  assert.equal(on, false);
+  assert.equal(sw.classList.contains('on'), false);
+});

@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_SESSION_ID = "methings_open_session_id"
+        private const val PREF_KEEP_SCREEN_ON = "keep_screen_on"
     }
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -74,6 +75,8 @@ class MainActivity : ComponentActivity() {
     private var adbRecovery: Job? = null
     @Volatile private var pendingPairUri: String? = null
     private val immersiveFullscreen = mutableStateOf(false)
+    private val uiPrefs by lazy { getSharedPreferences("methings_ui_prefs", Context.MODE_PRIVATE) }
+    private val keepScreenOn = mutableStateOf(false)
 
     private fun applyImmersiveSystemBars(enabled: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -104,6 +107,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        keepScreenOn.value = uiPrefs.getBoolean(PREF_KEEP_SCREEN_ON, false)
         AppFocusBrowserHelper.onActivityCreated(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#16161A")),
@@ -138,7 +142,7 @@ class MainActivity : ComponentActivity() {
             val anyRunning by app.agentRunner.anyRunning.collectAsState()
             val arState by app.toolRegistry.arCoreSlam.liveState.collectAsState()
             val isImmersive = immersiveFullscreen.value
-            val keepAwake = isRunning || anyRunning || arState.running || isImmersive
+            val keepAwake = isRunning || anyRunning || arState.running || isImmersive || keepScreenOn.value
             val rootView = LocalView.current
             DisposableEffect(rootView, keepAwake) {
                 rootView.keepScreenOn = keepAwake
@@ -405,6 +409,15 @@ class MainActivity : ComponentActivity() {
         fun setImmersiveFullscreen(enabled: Boolean) = runOnUiThread {
             immersiveFullscreen.value = enabled
             applyImmersiveSystemBars(enabled)
+        }
+
+        @JavascriptInterface
+        fun isKeepScreenOn(): Boolean = uiPrefs.getBoolean(PREF_KEEP_SCREEN_ON, false)
+
+        @JavascriptInterface
+        fun setKeepScreenOn(enabled: Boolean) {
+            uiPrefs.edit().putBoolean(PREF_KEEP_SCREEN_ON, enabled).apply()
+            runOnUiThread { keepScreenOn.value = enabled }
         }
 
         @JavascriptInterface
