@@ -24,14 +24,15 @@ jobs:
     outputs:
       artifact: ${{ steps.unsigned.outputs.artifact-id }}
     steps:
-      - name: Require an immutable source revision
+      # Legacy gitlinks without .gitmodules break checkout's credential cleanup.
+      - name: Fetch the immutable source revision without credentials
         env:
           SOURCE: ${{ inputs.commit || github.sha }}
-        run: '[[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]'
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
+        run: |
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          git init -q
+          git fetch --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$SOURCE"
+          git checkout --detach "$SOURCE"
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -61,14 +62,11 @@ jobs:
     timeout-minutes: 10
     steps:
       # Only use the signing script at the trusted main revision, even for experiments.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            scripts/release_apk.sh
-            scripts/release_cert.sha256
+      - name: Get the trusted signing script and fingerprint
+        run: |
+          git init -q
+          git fetch --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout "$GITHUB_SHA" -- scripts/release_apk.sh scripts/release_cert.sha256
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
