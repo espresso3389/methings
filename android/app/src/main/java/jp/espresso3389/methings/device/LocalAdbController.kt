@@ -258,7 +258,7 @@ class LocalAdbController(private val context: Context) {
         showPairingInputNotification(
             host = (if (newerPort != null) discoveredPairingHost else host) ?: "127.0.0.1",
             port = newerPort ?: port,
-            message = pairingRetryHint(error),
+            message = pairingRetryHint(error, newDialog = newerPort != null && port > 0 && newerPort != port),
         )
     }
 
@@ -370,7 +370,7 @@ class LocalAdbController(private val context: Context) {
                 } catch (e: Exception) {
                     lastEx = e
                     // Only an unreachable address is worth trying elsewhere; a wrong code fails everywhere.
-                    if (e !is java.net.ConnectException && e !is java.net.SocketTimeoutException) break
+                    if (!isAdbHostUnreachable(e)) break
                 }
             }
             if (!ok) {
