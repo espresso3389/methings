@@ -60,5 +60,16 @@ Build an Android 14+ app that provides an agentic device environment with:
 - Test permission and tool routing changes. Exercise both the local WebView and remote UI when available. Report skipped tests and unverified device-dependent paths.
 - Only perform hardware, credential, network, or shell operations with the appropriate user consent. Never include sensitive payloads in test fixtures.
 
+## Android OTA releases
+Only publish when the user asks for a release. Pushing a new version tag starts production OTA automatically, with no manual approval. Ordinary branch pushes do not publish. See [docs/RELEASE.md](docs/RELEASE.md) for signing, verification and recovery.
+
+1. Fetch `origin/main`, check existing tags and [latest.json](https://methings.org/latest.json), and check for active release runs. In `android/app/build.gradle.kts`, set a higher `versionCode` and an unused `versionName` without the leading `v`.
+2. Run the tests above, commit the release changes and push `main` first. Verify that the intended release commit is the current remote `main` tip.
+3. Create an annotated tag on that exact commit with `git tag -a -m "<public release notes>" "v<versionName>" <commit-sha>`. Replace the placeholders. The first paragraph becomes the public OTA notes. Push only that tag with `git push origin "refs/tags/v<versionName>"`.
+4. Follow `.github/workflows/release-tag.yml` and the `sign-release.yml` run it starts on `main`. Wait for the Linux build, tests, signing, OTA upload and download verification to finish. The first workflow only dispatches the second.
+5. Verify the live manifest version and SHA-256 against the signed APK and public download. Report the tag, commit, workflow and APK links, and any skipped tests or unverified device paths.
+
+For a rehearsal, run `gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check` without pushing a tag. Leave `release_tag` blank on manual runs. If publication fails, check the live manifest and download before retrying failed jobs. Never move a published tag or overwrite a live version.
+
 ## Repo Notes
 - `third_party/libuvc` may appear as persistent local/untracked workspace noise. Ignore it during normal commit/push unless you are intentionally updating that component.
