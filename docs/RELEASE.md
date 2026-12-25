@@ -9,7 +9,7 @@ is expected. The release manifest must have debugging disabled.
 ## Signing on GitHub
 
 An authorized agent can run the complete signing test from a checkout using
-GitHub CLI. A push alone never triggers this workflow.
+GitHub CLI. Ordinary branch pushes never trigger a release.
 
 ```bash
 gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f keep_apk=false
@@ -40,17 +40,27 @@ writes to the live service or tests the token against an admin endpoint.
 gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check
 ```
 
-For an authorized public release, first commit a higher `versionCode` and
-a fresh `versionName` in `android/app/build.gradle.kts` to main. Supply public
-release notes. The following dispatch publishes automatically after tests.
+For an authorized public release, commit a higher `versionCode` and a fresh
+`versionName` in `android/app/build.gradle.kts`. Push main first, then push
+a new tag named `v<versionName>` at that main revision. The first paragraph
+of an annotated tag becomes the public notes. A lightweight tag uses the
+app name and tag as a fallback. Push one release tag at a time.
 
 ```bash
-gh workflow run sign-release.yml --repo espresso3389/methings --ref main \
-  -f ota=publish -f notes="Describe the user-visible changes here."
+git push origin main
+version=$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/ { print $2 }' android/app/build.gradle.kts)
+git tag -a "v$version" -m "Describe the user-visible changes here."
+git push origin "refs/tags/v$version"
 ```
 
+The tag workflow starts `sign-release.yml` on main using the GitHub Actions
+bot. Follow the second run through download verification. The tag must match
+the dispatched commit and the signed APK version. Manual runs leave
+`release_tag` blank and can only sign or rehearse. To retry a failed release,
+check the live version first and rerun the failed jobs on the original run.
+
 Publication transfers the signed APK through a public Actions artifact retained
-for one day (seven with `keep_apk=true`). A separate Ubuntu job verifies the
+for one day. A separate Ubuntu job verifies the
 signer, package, debug flag and version. It uploads 10 MiB chunks, checks all
 acknowledgements, commits the manifest, then verifies both `latest.json` and
 the SHA-256 of the downloaded APK. Only one OTA job runs at a time.

@@ -185,8 +185,8 @@ Rehearse an OTA release on Linux without changing the live version.
 gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check
 ```
 
-See [Android signing and OTA](docs/RELEASE.md) for production publication
-with `ota=publish`, release notes and a new version on main.
+Push a new `v<versionName>` tag on the current main commit to publish OTA.
+See [Android signing and OTA](docs/RELEASE.md) for version checks and release notes.
 
 ---
 
