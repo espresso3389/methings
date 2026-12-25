@@ -75,7 +75,6 @@ class LocalAdbController(private val context: Context) {
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PAIRED = "paired"
         private const val MAX_OUTPUT_BYTES = 256 * 1024
-        private const val RC_MARKER = "__METHINGS_ADB_RC__"
         const val ACTION_PAIR_REPLY = "jp.espresso3389.methings.v2.ADB_PAIR_REPLY"
         const val EXTRA_PAIR_CODE = "adb_pair_code"
         const val EXTRA_PAIR_HOST = "adb_pair_host"
@@ -494,21 +493,12 @@ class LocalAdbController(private val context: Context) {
                 return@withContext ShellResult(false, -1, "", "", err)
             }
             try {
-                val wrapped = "($cleanCmd) 2>&1; printf '\\n${RC_MARKER}%d__\\n' \$?"
-                val stream = manager.openStream("shell:$wrapped")
-                val baos = ByteArrayOutputStream()
+                val marker = "__METHINGS_ADB_RC_${System.nanoTime()}__"
+                val stream = manager.openStream("shell:${wrapShellCommand(cleanCmd, marker)}")
+                val output = AdbShellOutput(marker, MAX_OUTPUT_BYTES)
                 val readerThread = Thread {
                     try {
-                        stream.openInputStream().use { ins ->
-                            val buf = ByteArray(8192)
-                            while (true) {
-                                val n = ins.read(buf)
-                                if (n <= 0) break
-                                if (baos.size() < MAX_OUTPUT_BYTES) {
-                                    baos.write(buf, 0, n.coerceAtMost(MAX_OUTPUT_BYTES - baos.size()))
-                                }
-                            }
-                        }
+                        stream.openInputStream().use { output.readFrom(it) }
                     } catch (_: Exception) {
                     }
                 }
@@ -521,24 +511,13 @@ class LocalAdbController(private val context: Context) {
                     return@withContext ShellResult(
                         ok = false,
                         exitCode = 124,
-                        stdout = baos.toString(StandardCharsets.UTF_8.name()),
+                        stdout = output.text(),
                         stderr = "",
                         error = "Command timed out after ${clampedTimeout}ms",
                     )
                 }
-                val raw = baos.toString(StandardCharsets.UTF_8.name())
-                val markerIdx = raw.lastIndexOf(RC_MARKER)
-                var exitCode = 0
-                val cleanOut = if (markerIdx >= 0) {
-                    val tail = raw.substring(markerIdx + RC_MARKER.length)
-                    val endIdx = tail.indexOf("__")
-                    if (endIdx > 0) {
-                        exitCode = tail.substring(0, endIdx).trim().toIntOrNull() ?: 0
-                    }
-                    raw.substring(0, markerIdx).trimEnd('\r', '\n')
-                } else {
-                    raw.trimEnd('\r', '\n')
-                }
+                val exitCode = output.exitCode ?: 0
+                val cleanOut = output.text()
                 lastError = null
                 appendAudit("RESULT rc=$exitCode len=${cleanOut.length}")
                 ShellResult(ok = exitCode == 0, exitCode = exitCode, stdout = cleanOut, stderr = "")
