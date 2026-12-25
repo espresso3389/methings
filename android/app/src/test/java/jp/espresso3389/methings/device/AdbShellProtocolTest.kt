@@ -39,7 +39,7 @@ class AdbShellProtocolTest {
         assertEquals("hello", out.text())
     }
 
-    @Test fun ignoresAMarkerThatIsNotTheEnd() {
+    @Test fun ignoresTheMarkerInEchoedCommandText() {
         val out = AdbShellOutput(marker, 1024)
         assertTrue(readWithoutClose(out, "printf '\\n${marker}%d__\\n'\n", "more\n${marker}0__\n"))
         assertEquals(0, out.exitCode)
@@ -51,6 +51,15 @@ class AdbShellProtocolTest {
         out.readFrom(ByteArrayInputStream("0123456789\n${marker}7__\n".toByteArray()))
         assertEquals(7, out.exitCode)
         assertEquals("0123", out.text())
+    }
+
+    @Test fun keepsTheExitCodeWhenABackgroundProcessWritesAfterTheMarker() {
+        for (late in listOf("late\n", "x".repeat(100))) {
+            val out = AdbShellOutput(marker, 1024)
+            assertTrue(readWithoutClose(out, "failed\n${marker}7__\n$late"))
+            assertEquals(7, out.exitCode)
+            assertEquals("failed", out.text())
+        }
     }
 
     @Test fun reportsNoExitCodeWhenTheStreamEndsEarly() {

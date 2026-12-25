@@ -18,10 +18,10 @@ internal fun asciiShellCommand(command: String): String {
 internal fun wrapShellCommand(command: String, marker: String): String =
     "(${asciiShellCommand(command)}) 2>&1; printf '\\n$marker%d__\\n' \$?"
 
-/** Collects shell output up to [maxBytes] and recognizes the trailing exit marker even beyond that limit. */
+/** Collects shell output up to [maxBytes] and recognizes the exit marker even beyond that limit. */
 internal class AdbShellOutput(private val marker: String, private val maxBytes: Int) {
     private val kept = ByteArrayOutputStream()
-    private val trailer = Regex(Regex.escape(marker) + "(\\d+)__\\r?\\n$")
+    private val trailer = Regex(Regex.escape(marker) + "(\\d+)__")
     private var tail = ""
 
     @Volatile var exitCode: Int? = null
@@ -38,8 +38,9 @@ internal class AdbShellOutput(private val marker: String, private val maxBytes: 
             if (n <= 0) return
             val room = maxBytes - kept.size()
             if (room > 0) kept.write(buf, 0, n.coerceAtMost(room))
-            tail = (tail + String(buf, 0, n, Charsets.ISO_8859_1)).takeLast(marker.length + 32)
-            exitCode = trailer.find(tail)?.groupValues?.get(1)?.toIntOrNull()
+            val seen = tail + String(buf, 0, n, Charsets.ISO_8859_1)
+            tail = seen.takeLast(marker.length + 32)
+            exitCode = trailer.find(seen)?.groupValues?.get(1)?.toIntOrNull()
         }
     }
 
