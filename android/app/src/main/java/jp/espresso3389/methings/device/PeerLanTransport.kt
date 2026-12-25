@@ -40,6 +40,7 @@ class PeerLanTransport(
     private val context: Context?,
     private val ensureRelaySid: () -> String,
     private val onE2eeEnvelope: (sid: String, kid: String, ivB64: String, ctB64: String) -> E2eeEnvelopeResult,
+    private val newServerSocket: () -> ServerSocket = { ServerSocket() },
 ) {
     constructor(
         ensureRelaySid: () -> String,
@@ -149,7 +150,7 @@ class PeerLanTransport(
     private fun startServerLocked() {
         if (serverRunning.get() && serverSocket != null && boundPort > 0) return
         try {
-            val ss = ServerSocket().apply {
+            val ss = newServerSocket().apply {
                 reuseAddress = true
                 bind(InetSocketAddress("0.0.0.0", 0))
             }
@@ -161,6 +162,11 @@ class PeerLanTransport(
                     val sock = try {
                         ss.accept()
                     } catch (_: Exception) {
+                        break
+                    }
+                    // A pending accept() can still return a connection after close(). Do not serve it.
+                    if (!serverRunning.get() || serverSocket !== ss) {
+                        runCatching { sock.close() }
                         break
                     }
                     workerExec.execute { handleClientSocket(sock) }

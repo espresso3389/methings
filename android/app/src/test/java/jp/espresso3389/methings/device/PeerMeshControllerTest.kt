@@ -510,6 +510,52 @@ class PeerMeshControllerTest {
     }
 
     @Test
+    fun lanServerDropsAConnectionAcceptedWhileStopping() {
+        // A pending accept() can still return a connection after close(). Keep the listener open to force that.
+        val accepting = java.util.concurrent.CountDownLatch(1)
+        val listener = object : java.net.ServerSocket() {
+            override fun accept(): java.net.Socket {
+                accepting.countDown()
+                return super.accept()
+            }
+            override fun close() = Unit
+            fun reallyClose() = super.close()
+        }
+        val hits = java.util.concurrent.atomic.AtomicInteger()
+        val server = PeerLanTransport(
+            context = null,
+            ensureRelaySid = { "sid_lan_peer_0001" },
+            onE2eeEnvelope = { _, _, _, _ ->
+                hits.incrementAndGet()
+                E2eeEnvelopeResult(ok = true, httpStatus = 200, ivB64 = "iv", ctB64 = "ct")
+            },
+            newServerSocket = { listener },
+        )
+        try {
+            server.syncState(serve = true, discover = false)
+            val port = server.getBoundPort()
+            assertTrue(accepting.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            server.stopAll()
+            val body = """{"kid":"k","iv":"i","ct":"c"}"""
+            val reply = java.net.Socket("127.0.0.1", port).use { s ->
+                s.soTimeout = 5_000
+                try {
+                    s.getOutputStream().write(
+                        "POST /r/sid_lan_peer_0001/e2ee HTTP/1.1\r\nContent-Length: ${body.length}\r\n\r\n$body".toByteArray()
+                    )
+                    s.getInputStream().readBytes().decodeToString()
+                } catch (_: java.net.SocketException) {
+                    "" // The server reset the connection.
+                }
+            }
+            assertEquals("", reply)
+            assertEquals(0, hits.get())
+        } finally {
+            listener.reallyClose()
+        }
+    }
+
+    @Test
     fun invokePeerChatPollsAsyncJobToCompletion() {
         val storeFile = File(temp.root, "async_invoke.json")
         val keyBytes = ByteArray(32) { (it + 19).toByte() }
