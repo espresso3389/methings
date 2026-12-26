@@ -86,9 +86,7 @@ final class Rescue {
     static void waking(Context c) {
         state(c).edit().putBoolean("asleep", false).putLong("woke", System.currentTimeMillis()).commit();
         log(c, "body is waking up");
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            if (!busy && !Guard.tied()) bodyDied(c);
-        }, (WAIT_S + 10) * 1000);
+        Patrol.soon(c, (WAIT_S + 10) * 1000);
     }
 
     static boolean officialInstalled(Context c) {

@@ -3,12 +3,17 @@ package org.methings.bootstrap;
 import android.app.job.*;
 import android.content.*;
 
-/** Last resort when body and bootstrap are both gone: checks every 15 minutes, after boot and after an update. */
+/** Last resort when body and bootstrap are both gone: checks every 15 minutes, after boot, after an update and after a move. */
 public class Patrol extends JobService {
     static void schedule(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js.getPendingJob(1) == null) js.schedule(new JobInfo.Builder(1, new ComponentName(c, Patrol.class))
             .setPeriodic(15 * 60_000).setPersisted(true).build());
+    }
+    /** A timer of our own would not do: Android freezes this process soon after the body has called it. */
+    static void soon(Context c, long ms) {
+        c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(2, new ComponentName(c, Patrol.class))
+            .setMinimumLatency(ms).setOverrideDeadline(ms + 5000).build());
     }
     static void check(Context c, String why) {
         Guard.snapshotIfDue(c);
@@ -16,7 +21,16 @@ public class Patrol extends JobService {
         Rescue.log(c, "no lifeline at " + why);
         Rescue.bodyDied(c);
     }
-    @Override public boolean onStartJob(JobParameters p) { check(getApplicationContext(), "patrol"); return false; }
+    @Override public boolean onStartJob(JobParameters p) {
+        check(getApplicationContext(), p.getJobId() == 2 ? "wake-up check" : "patrol");
+        if (!Rescue.busy()) return false;
+        // The job keeps this process from being frozen in the middle of a rescue.
+        new Thread(() -> {
+            try { while (Rescue.busy()) Thread.sleep(500); } catch (InterruptedException ignored) { }
+            jobFinished(p, false);
+        }, "patrol").start();
+        return true;
+    }
     @Override public boolean onStopJob(JobParameters p) { return false; }
 
     public static class Wake extends BroadcastReceiver {
