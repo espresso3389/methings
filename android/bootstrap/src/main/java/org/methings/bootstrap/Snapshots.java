@@ -50,6 +50,12 @@ final class Snapshots {
         List<Long> times = new ArrayList<>();
         for (File f : l) times.add(time(f));
         for (int i : expired(times)) l.get(i).delete();
+        File inc = new File(c.getFilesDir(), "incoming");
+        File[] stale = inc.listFiles();
+        if (stale != null) {
+            long cutoff = System.currentTimeMillis() - 3600_000L;
+            for (File f : stale) if (f.lastModified() < cutoff) f.delete();
+        }
     }
 
     /** Positions to delete in a list of times that runs from new to old. */

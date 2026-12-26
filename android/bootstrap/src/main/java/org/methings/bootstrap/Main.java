@@ -21,6 +21,7 @@ public class Main extends Activity {
     static volatile boolean resumed;
     private TextView status, log;
     private Button pair, official, file, open;
+    private long shownLog = -1;
     private static volatile int percent = -1;
 
     @Override protected void onCreate(Bundle state) {
@@ -87,8 +88,12 @@ public class Main extends Activity {
         // Development builds may try an isolated body beside the official app.
         file.setEnabled(!busy && (!blocked || BuildConfig.DEBUG));
         open.setEnabled(!busy && body != 0);
-        try { log.setText(new String(Files.readAllBytes(new File(getFilesDir(), "log.txt").toPath()))); }
-        catch (IOException e) { log.setText(""); }
+        long lv = Rescue.logVersion;
+        if (shownLog != lv) {
+            shownLog = lv;
+            try { log.setText(new String(Files.readAllBytes(new File(getFilesDir(), "log.txt").toPath()), java.nio.charset.StandardCharsets.UTF_8)); }
+            catch (IOException e) { log.setText(""); }
+        }
     }
 
     /** Both would use the same port and Linux environment, so only one may be installed until data can be moved. */

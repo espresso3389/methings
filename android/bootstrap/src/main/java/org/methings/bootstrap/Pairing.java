@@ -2,19 +2,34 @@ package org.methings.bootstrap;
 
 import android.app.*;
 import android.content.*;
+import android.os.Handler;
+import android.os.Looper;
 import io.github.muntashirakon.adb.android.AdbMdns;
 
 /** The user opens Android's own pairing dialog and types its code into our notification. */
 public class Pairing extends BroadcastReceiver {
+    private static final long SEARCH_TIMEOUT_MS = 5 * 60_000L;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static AdbMdns mdns;
+    private static Runnable timeout;
 
     static synchronized void begin(Context app) {
-        if (mdns != null) mdns.stop();
+        stop();
         mdns = new AdbMdns(app, AdbMdns.SERVICE_TYPE_TLS_PAIRING, (host, port) -> {
             if (host != null && port > 0) ask(app, host.getHostAddress(), port);
         });
         mdns.start();
+        timeout = () -> {
+            stop();
+            Rescue.log(app, "pairing search timed out");
+        };
+        MAIN.postDelayed(timeout, SEARCH_TIMEOUT_MS);
         Rescue.log(app, "looking for the pairing dialog");
+    }
+
+    static synchronized void stop() {
+        if (timeout != null) { MAIN.removeCallbacks(timeout); timeout = null; }
+        if (mdns != null) { mdns.stop(); mdns = null; }
     }
     private static Notification.Builder note(Context c) {
         c.getSystemService(NotificationManager.class).createNotificationChannel(
@@ -57,7 +72,7 @@ public class Pairing extends BroadcastReceiver {
                     askAgain(app, closed ? R.string.pair_closed : R.string.pair_wrong);
                     return;
                 }
-                synchronized (Pairing.class) { if (mdns != null) { mdns.stop(); mdns = null; } }
+                stop();
                 String msg;
                 try {
                     boolean ready = Adb.ready(app);

@@ -10,7 +10,8 @@ public class Result extends BroadcastReceiver {
             Rescue.log(c, "Android asks the user to confirm");
             Main m = Main.current;
             Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (m != null && ask != null) m.startActivity(ask);
+            if (m != null && Main.resumed && ask != null) m.startActivity(ask);
+            else Rescue.installed(i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1), s, "needs confirmation in foreground");
         } else Rescue.installed(i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1), s, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
     }
 }

@@ -14,10 +14,12 @@ public class Vault extends ContentProvider {
             String who = getCallingPackage();
             Rescue.requireBody(getContext(), who);
             Bundle out = new Bundle();
+            if (method == null) return out;
+            Bundle args = in != null ? in : Bundle.EMPTY;
             Context c = getContext();
-            if (method.equals("heartbeat")) Rescue.heartbeat(c, in.getLong("code"), in.getString("state", ""));
-            else if (method.equals("prove")) out.putByteArray("proof", Keys.prove(in.getByteArray("nonce")));
-            else if (method.equals("commit")) Snapshots.commit(c, arg, in.getByteArray("sha"), in.getLong("code"), in.getString("reason", ""), in.getInt("files"));
+            if (method.equals("heartbeat")) Rescue.heartbeat(c, args.getLong("code"), args.getString("state", ""));
+            else if (method.equals("prove")) out.putByteArray("proof", Keys.prove(args.getByteArray("nonce")));
+            else if (method.equals("commit")) Snapshots.commit(c, arg, args.getByteArray("sha"), args.getLong("code"), args.getString("reason", ""), args.getInt("files"));
             else if (method.equals("restored")) Snapshots.restored(c);
             else if (method.equals("say")) Rescue.log(c, "body: " + arg);
             return out;
@@ -26,8 +28,10 @@ public class Vault extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
         Context c = getContext();
         Rescue.requireBody(c, getCallingPackage());
+        java.util.List<String> segs = u.getPathSegments();
+        if (segs.isEmpty()) throw new FileNotFoundException("nothing to give");
         File f;
-        switch (u.getPathSegments().get(0)) {
+        switch (segs.get(0)) {
             case "deposit": return ParcelFileDescriptor.open(Snapshots.incoming(c, u.getLastPathSegment()),
                 ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE);
             case "restore": f = Snapshots.offered(c); break;

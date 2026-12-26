@@ -56,7 +56,7 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :bootstrap:testDebugUnitTest :bootstrap:assembleDebug --no-daemon
 
       - name: Cache jsdom for Web UI tests
         id: cache-jsdom

@@ -17,6 +17,9 @@ final class Rescue {
     private static volatile CountDownLatch beat = new CountDownLatch(1);
     private static volatile long expected;
     private static volatile boolean busy;
+    private static final int MAX_LOG_BYTES = 64 * 1024;
+    private static final Object LOG_LOCK = new Object();
+    static volatile long logVersion;
     /** Going back to the last working version, which the user should be told. */
     static volatile boolean recovering;
     /** Android asks the user again if a silent update follows the previous one too closely. */
@@ -25,8 +28,29 @@ final class Rescue {
     static void log(Context c, String m) {
         String line = String.format(Locale.US, "%tT %s\n", new Date(), m);
         android.util.Log.i("bootstrap", m);
-        try (FileWriter w = new FileWriter(new File(c.getFilesDir(), "log.txt"), true)) { w.write(line); } catch (IOException ignored) { }
+        synchronized (LOG_LOCK) {
+            File f = new File(c.getFilesDir(), "log.txt");
+            try (OutputStream o = new FileOutputStream(f, true)) {
+                o.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (IOException ignored) { }
+            trimLog(f);
+            logVersion++;
+        }
         Main.redraw();
+    }
+
+    static void trimLog(File f) {
+        if (f.length() <= MAX_LOG_BYTES) return;
+        try {
+            byte[] all = Files.readAllBytes(f.toPath());
+            if (all.length <= MAX_LOG_BYTES) return;
+            int from = all.length - MAX_LOG_BYTES / 2;
+            while (from < all.length && all[from] != '\n') from++;
+            if (from < all.length) from++;
+            File tmp = new File(f.getParentFile(), "log.tmp");
+            try (OutputStream o = new FileOutputStream(tmp)) { o.write(all, from, all.length - from); }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) { }
     }
 
     static long bodyCode(Context c) {
@@ -103,7 +127,13 @@ final class Rescue {
         List<File> tries = new ArrayList<>(Snapshots.all(app));
         if (tries.size() > 3) tries = new ArrayList<>(tries.subList(0, 3));
         if (!fresh || tries.isEmpty()) tries.add(0, null);
+        long before = bodyCode(app);
         boolean ok = tryBody(app, good, tries.get(0));
+        if (!ok && bodyCode(app) == before) {
+            Snapshots.give(app, null, 0);
+            log(app, "RECOVERY FAILED: could not install fallback body (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
+            return;
+        }
         for (int i = 1; !ok && i < tries.size(); i++) {
             log(app, "still down, going back to older data");
             expected = bodyCode(app);
@@ -162,20 +192,25 @@ final class Rescue {
         if (!linked) throw new IOException("this version of me.things does not work with a bootstrap yet");
         int code = (int) Math.max(info.getLongVersionCode(), bodyCode(app) + 1);
         File a = new File(app.getCacheDir(), "patched.apk"), b = new File(app.getCacheDir(), "signed.apk");
-        long t = System.currentTimeMillis();
-        ApkPatch.run(apk, a, info.packageName, BODY, code, app.getString(R.string.body_name));
-        Keys.sign(a, b); a.delete();
-        log(app, "signed on device as version " + code + " in " + (System.currentTimeMillis() - t) + " ms");
-        expected = code; beat = new CountDownLatch(1);
-        Snapshots.give(app, data, code);
         String r;
-        // ADB first: it needs no spacing and shows no dialogs. Otherwise the user may have to confirm.
-        if (Adb.ready(app)) {
-            t = System.currentTimeMillis();
-            r = Adb.install(app, b, code);
+        try {
+            long t = System.currentTimeMillis();
+            ApkPatch.run(apk, a, info.packageName, BODY, code, app.getString(R.string.body_name));
+            Keys.sign(a, b);
+            a.delete();
+            log(app, "signed on device as version " + code + " in " + (System.currentTimeMillis() - t) + " ms");
+            expected = code; beat = new CountDownLatch(1);
+            Snapshots.give(app, data, code);
+            // ADB first: it needs no spacing and shows no dialogs. Otherwise the user may have to confirm.
+            if (Adb.ready(app)) {
+                t = System.currentTimeMillis();
+                r = Adb.install(app, b, code);
+                log(app, "via ADB in " + (System.currentTimeMillis() - t) + " ms");
+            } else r = viaInstaller(app, b);
+        } finally {
+            a.delete();
             b.delete();
-            log(app, "via ADB in " + (System.currentTimeMillis() - t) + " ms");
-        } else r = viaInstaller(app, b);
+        }
         log(app, "install: " + r);
         if (!"OK".equals(r)) return false;
         for (int i = 0; i < 8 && !Main.resumed; i++) Thread.sleep(250);
@@ -204,8 +239,22 @@ final class Rescue {
             try (OutputStream o = s.openWrite("body", 0, b.length())) { Files.copy(b.toPath(), o); s.fsync(o); }
             s.commit(PendingIntent.getBroadcast(app, id, new Intent(app, Result.class),
                 PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT).getIntentSender());
+        } catch (Exception e) {
+            abandon(pi, id);
+            results.remove(id);
+            throw e;
         }
-        b.delete();
-        try { return done.get(150, TimeUnit.SECONDS); } catch (TimeoutException e) { return "timeout"; } finally { results.remove(id); }
+        try {
+            String res = done.get(150, TimeUnit.SECONDS);
+            if (!"OK".equals(res)) abandon(pi, id);
+            return res;
+        } catch (TimeoutException e) {
+            abandon(pi, id);
+            return "timeout";
+        } finally { results.remove(id); }
+    }
+
+    private static void abandon(PackageInstaller pi, int id) {
+        try { pi.abandonSession(id); } catch (SecurityException ignored) { }
     }
 }
