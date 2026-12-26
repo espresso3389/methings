@@ -22,4 +22,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "methings-v2"
-include(":app")
+include(":app", ":bootstrap")
