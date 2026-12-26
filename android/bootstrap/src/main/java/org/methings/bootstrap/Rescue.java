@@ -109,6 +109,7 @@ final class Rescue {
                 expected = bodyCode(app);
                 for (int i = 1; i <= 2 && !ok; i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
+                else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
                 else rollback(app, t0, false);
             } catch (Exception e) { log(app, "ERROR " + e); }
             finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
