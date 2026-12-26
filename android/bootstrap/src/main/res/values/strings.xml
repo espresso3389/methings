@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name" translatable="false">me.things bootstrap</string>
+    <string name="body_name" translatable="false">me.things</string>
+    <string name="status_none">me.things is not installed yet.</string>
+    <string name="status_running">me.things is running.</string>
+    <string name="status_stopped">me.things is installed but not connected.</string>
+    <string name="working">Working on me.things…</string>
+    <string name="recovering">The new version did not start. Going back to the previous version and its data. Nothing to do for you, please wait…</string>
+    <string name="downloading">Downloading… %1$d%%</string>
+    <string name="official_present">The official me.things app is on this phone. Both cannot run at once, and moving its data here is not possible yet, so nothing can be installed.</string>
+    <string name="official_button">Install the official release</string>
+    <string name="official_title" translatable="false">me.things %1$s</string>
+    <string name="official_message">Downloads %1$d MB from methings.org, checks the official signature, then signs it with a key that exists only on this phone.</string>
+    <string name="official_same">This release (%1$d MB) was installed before. Installing it again replaces your own changes to the app. Your data is kept.</string>
+    <string name="install">Install</string>
+    <string name="file_button">Install an APK you built</string>
+    <string name="file_title">Install this APK as your me.things?</string>
+    <string name="file_message">It gets access to all data in me.things. Choose only a build you trust. If it does not start, the previous version comes back.</string>
+    <string name="open_button">Open me.things</string>
+    <string name="pair_button">Open Wireless debugging</string>
+    <string name="pair_guide">Recommended: pair once with Wireless debugging. Updates and repairs then need no confirmation.\n\n1. Open Wireless debugging with the button below\n2. Tap \"Pair device with pairing code\"\n3. Keep the 6-digit code on screen, pull down the notifications, tap \"Enter code\" and type it</string>
+    <string name="pair_needs_notifications">The code is typed into a notification, so please allow notifications.</string>
+    <string name="pair_title">Pair the bootstrap</string>
+    <string name="pair_enter">Pull down the notifications and tap \"Enter code\"</string>
+    <string name="pair_action">Enter code</string>
+    <string name="pair_label">6-digit code</string>
+    <string name="pair_six_digits">The code has 6 digits. Please enter it again</string>
+    <string name="pair_closed">The code screen was closed. Open it again and enter the new code</string>
+    <string name="pair_wrong">That code did not work. Check the code on screen and enter it again</string>
+    <string name="pair_done">Pairing is complete</string>
+    <string name="pair_not_connected">Paired, but not connected yet</string>
+    <string name="channel_pairing">Pairing</string>
+    <string name="channel_rescue">Updates and repairs</string>
+</resources>

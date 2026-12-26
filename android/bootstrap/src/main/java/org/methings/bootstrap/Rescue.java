@@ -1,0 +1,260 @@
+package org.methings.bootstrap;
+
+import android.app.PendingIntent;
+import android.content.*;
+import android.content.pm.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Installs a body, waits for its heartbeat, and otherwise goes back to the last one that worked. */
+final class Rescue {
+    static final String BODY = BuildConfig.BODY;
+    private static final String BODY_SERVICE = "jp.espresso3389.methings.body.BodyService";
+    private static final long WAIT_S = 15;
+    private static final ConcurrentHashMap<Integer, CompletableFuture<String>> results = new ConcurrentHashMap<>();
+    private static volatile CountDownLatch beat = new CountDownLatch(1);
+    private static volatile long expected;
+    private static volatile boolean busy;
+    private static final int MAX_LOG_BYTES = 64 * 1024;
+    private static final Object LOG_LOCK = new Object();
+    static volatile long logVersion;
+    /** Going back to the last working version, which the user should be told. */
+    static volatile boolean recovering;
+    /** Android asks the user again if a silent update follows the previous one too closely. */
+    private static final long QUIET_MS = 40_000;
+
+    static void log(Context c, String m) {
+        String line = String.format(Locale.US, "%tT %s\n", new Date(), m);
+        android.util.Log.i("bootstrap", m);
+        synchronized (LOG_LOCK) {
+            File f = new File(c.getFilesDir(), "log.txt");
+            try (OutputStream o = new FileOutputStream(f, true)) {
+                o.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (IOException ignored) { }
+            trimLog(f);
+            logVersion++;
+        }
+        Main.redraw();
+    }
+
+    static void trimLog(File f) {
+        if (f.length() <= MAX_LOG_BYTES) return;
+        try {
+            byte[] all = Files.readAllBytes(f.toPath());
+            if (all.length <= MAX_LOG_BYTES) return;
+            int from = all.length - MAX_LOG_BYTES / 2;
+            while (from < all.length && all[from] != '\n') from++;
+            if (from < all.length) from++;
+            File tmp = new File(f.getParentFile(), "log.tmp");
+            try (OutputStream o = new FileOutputStream(tmp)) { o.write(all, from, all.length - from); }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) { }
+    }
+
+    static long bodyCode(Context c) {
+        try { return c.getPackageManager().getPackageInfo(BODY, 0).getLongVersionCode(); }
+        catch (PackageManager.NameNotFoundException e) { return 0; }
+    }
+
+    static String bodyName(Context c) {
+        try { return c.getPackageManager().getPackageInfo(BODY, 0).versionName; }
+        catch (PackageManager.NameNotFoundException e) { return null; }
+    }
+
+    private static long lastUpdate(Context c) {
+        try { return c.getPackageManager().getPackageInfo(BODY, 0).lastUpdateTime; }
+        catch (PackageManager.NameNotFoundException e) { return 0; }
+    }
+
+    static void requireBody(Context c, String who) {
+        try {
+            if (BODY.equals(who) && c.getPackageManager()
+                .hasSigningCertificate(who, Keys.certSha256(), PackageManager.CERT_INPUT_SHA256)) return;
+        } catch (Exception e) { throw new SecurityException(e); }
+        throw new SecurityException("not this device's body");
+    }
+
+    /** Lifeline cut. During an update this is expected and handled there. */
+    static void bodyDied(Context app) {
+        log(app, "LIFELINE CUT" + (busy ? " (update in progress)" : ""));
+        synchronized (Rescue.class) { if (busy) return; busy = true; }
+        new Thread(() -> {
+            long t0 = System.currentTimeMillis();
+            boolean ok = false;
+            try {
+                Keep.begin(app);
+                expected = bodyCode(app);
+                for (int i = 1; i <= 2 && !ok; i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
+                if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
+                else rollback(app, t0, false);
+            } catch (Exception e) { log(app, "ERROR " + e); }
+            finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
+            // It may have died again while we were busy and not listening.
+            if (ok && !Guard.tied()) bodyDied(app);
+        }, "revive").start();
+    }
+
+    /** Starts the body with no screen, by binding to its service. */
+    private static boolean revive(Context app) throws InterruptedException {
+        beat = new CountDownLatch(1);
+        CountDownLatch over = new CountDownLatch(1);
+        ServiceConnection c = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, android.os.IBinder b) { }
+            @Override public void onServiceDisconnected(ComponentName n) { over.countDown(); }
+        };
+        boolean bound = app.bindService(new Intent().setClassName(BODY, BODY_SERVICE),
+            c, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT);
+        if (!bound) log(app, "bind refused");
+        // A body that was alive all along sends no new heartbeat, but it does re-tie its lifeline.
+        boolean ok = false;
+        for (int i = 0; bound && !ok && i < WAIT_S * 4; i++) ok = beat.await(250, TimeUnit.MILLISECONDS) || Guard.tied();
+        if (ok) Thread.sleep(1500);  // let the body attach its own lifeline before letting go
+        app.unbindService(c);
+        return ok;
+    }
+
+    /**
+     * With a snapshot taken just before the failed update nothing is lost by restoring it first.
+     * Otherwise the current data may be newer than any snapshot, so try to keep it first.
+     */
+    private static void rollback(Context app, long t0, boolean fresh) throws Exception {
+        File good = new File(app.getFilesDir(), "good.apk");
+        if (!good.exists()) { log(app, "FAILED and there is no fallback body"); return; }
+        recovering = true;
+        log(app, "NO HEARTBEAT, rolling back");
+        List<File> tries = new ArrayList<>(Snapshots.all(app));
+        if (tries.size() > 3) tries = new ArrayList<>(tries.subList(0, 3));
+        if (!fresh || tries.isEmpty()) tries.add(0, null);
+        long before = bodyCode(app);
+        boolean ok = tryBody(app, good, tries.get(0));
+        if (!ok && bodyCode(app) == before) {
+            Snapshots.give(app, null, 0);
+            log(app, "RECOVERY FAILED: could not install fallback body (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
+            return;
+        }
+        for (int i = 1; !ok && i < tries.size(); i++) {
+            log(app, "still down, going back to older data");
+            expected = bodyCode(app);
+            Snapshots.give(app, tries.get(i), expected);
+            ok = revive(app);
+        }
+        log(app, (ok ? "RECOVERED" : "RECOVERY FAILED") + " (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
+    }
+
+    static void heartbeat(Context c, long code, String state) {
+        log(c, "heartbeat from body " + code + " " + state);
+        if (code == expected) beat.countDown();
+    }
+
+    static void installed(int session, int status, String msg) {
+        CompletableFuture<String> f = results.get(session);
+        if (f != null) f.complete(status == 0 ? "OK" : status + " " + msg);
+    }
+
+    interface Source { void fetch(File to) throws Exception; }
+
+    static boolean busy() { return busy; }
+
+    /** Gets an APK from [source], signs it as this device's body and puts it in place. */
+    static void update(Context app, String what, Source source) {
+        synchronized (Rescue.class) { if (busy) return; busy = true; }
+        new Thread(() -> {
+            long t0 = System.currentTimeMillis();
+            File incoming = new File(app.getCacheDir(), "incoming.apk"), good = new File(app.getFilesDir(), "good.apk");
+            try {
+                log(app, "--- " + what);
+                source.fetch(incoming);
+                Keep.begin(app);
+                long before = bodyCode(app);
+                String snap = before == 0 ? "no body yet" : Guard.snapshot("update");
+                boolean fresh = "OK".equals(snap);
+                if (!fresh) log(app, "no snapshot before this update: " + snap);
+                if (tryBody(app, incoming, null)) {
+                    Files.move(incoming.toPath(), good.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    log(app, "HEALTHY, kept as fallback (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
+                } else if (bodyCode(app) == before) {
+                    // Nothing was replaced, so the current body and its data are still good.
+                    expected = before;
+                    log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
+                } else rollback(app, t0, fresh);
+            } catch (Exception e) { log(app, "ERROR " + e); }
+            finally { incoming.delete(); busy = false; recovering = false; Keep.end(); Main.redraw(); }
+        }, "rescue").start();
+    }
+
+    private static boolean tryBody(Context app, File apk, File data) throws Exception {
+        PackageInfo info = app.getPackageManager().getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SERVICES);
+        if (info == null || !info.packageName.startsWith("jp.espresso3389.methings.")) throw new IOException("not a me.things APK");
+        boolean linked = false;
+        if (info.services != null) for (ServiceInfo s : info.services) linked |= BODY_SERVICE.equals(s.name);
+        if (!linked) throw new IOException("this version of me.things does not work with a bootstrap yet");
+        int code = (int) Math.max(info.getLongVersionCode(), bodyCode(app) + 1);
+        File a = new File(app.getCacheDir(), "patched.apk"), b = new File(app.getCacheDir(), "signed.apk");
+        String r;
+        try {
+            long t = System.currentTimeMillis();
+            ApkPatch.run(apk, a, info.packageName, BODY, code, app.getString(R.string.body_name));
+            Keys.sign(a, b);
+            a.delete();
+            log(app, "signed on device as version " + code + " in " + (System.currentTimeMillis() - t) + " ms");
+            expected = code; beat = new CountDownLatch(1);
+            Snapshots.give(app, data, code);
+            // ADB first: it needs no spacing and shows no dialogs. Otherwise the user may have to confirm.
+            if (Adb.ready(app)) {
+                t = System.currentTimeMillis();
+                r = Adb.install(app, b, code);
+                log(app, "via ADB in " + (System.currentTimeMillis() - t) + " ms");
+            } else r = viaInstaller(app, b);
+        } finally {
+            a.delete();
+            b.delete();
+        }
+        log(app, "install: " + r);
+        if (!"OK".equals(r)) return false;
+        for (int i = 0; i < 8 && !Main.resumed; i++) Thread.sleep(250);
+        if (!Main.resumed) { log(app, "starting body in background"); return revive(app); }
+        Main m = Main.current;
+        Intent go = new Intent().setClassName(BODY, "jp.espresso3389.methings.ui.MainActivity")
+            // Own task: a crashing body must not take the bootstrap screen down with it.
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        log(app, "launching body, bootstrap in front: " + Main.resumed + ", screen alive: " + (m != null));
+        if (m != null) m.runOnUiThread(() -> m.startActivity(go));
+        return beat.await(WAIT_S, TimeUnit.SECONDS);
+    }
+
+    private static String viaInstaller(Context app, File b) throws Exception {
+        log(app, "ADB not in use, going through the installer");
+        long wait = lastUpdate(app) + QUIET_MS - System.currentTimeMillis();
+        if (wait > 0) { log(app, "waiting " + wait / 1000 + "s so the update can be silent"); Thread.sleep(wait); }
+        PackageInstaller pi = app.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        p.setAppPackageName(BODY);
+        p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        int id = pi.createSession(p);
+        CompletableFuture<String> done = new CompletableFuture<>();
+        results.put(id, done);
+        try (PackageInstaller.Session s = pi.openSession(id)) {
+            try (OutputStream o = s.openWrite("body", 0, b.length())) { Files.copy(b.toPath(), o); s.fsync(o); }
+            s.commit(PendingIntent.getBroadcast(app, id, new Intent(app, Result.class),
+                PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT).getIntentSender());
+        } catch (Exception e) {
+            abandon(pi, id);
+            results.remove(id);
+            throw e;
+        }
+        try {
+            String res = done.get(150, TimeUnit.SECONDS);
+            if (!"OK".equals(res)) abandon(pi, id);
+            return res;
+        } catch (TimeoutException e) {
+            abandon(pi, id);
+            return "timeout";
+        } finally { results.remove(id); }
+    }
+
+    private static void abandon(PackageInstaller pi, int id) {
+        try { pi.abandonSession(id); } catch (SecurityException ignored) { }
+    }
+}
