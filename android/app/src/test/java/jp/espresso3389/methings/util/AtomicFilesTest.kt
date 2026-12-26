@@ -2,9 +2,7 @@ package jp.espresso3389.methings.util
 
 import java.io.File
 import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicBoolean
 import jp.espresso3389.methings.agent.MemoryStore
-import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,25 +27,16 @@ class AtomicFilesTest {
         assertEquals("old", file.readText())
     }
 
-    /** What a reader sees at any moment is what a crash at that moment would leave behind. */
+    /** A second link to the old file shows whether a save wrote into it, which a crash could leave half done. */
     @Test
-    fun memoryFileIsCompleteAtEveryMomentOfASave() {
+    fun savingMemoryNeverWritesIntoTheExistingFile() {
         val store = MemoryStore(file)
-        store.save("first", "x".repeat(200_000))
-        val done = AtomicBoolean(false)
-        var broken = 0
-        var reads = 0
-        val reader = Thread {
-            while (!done.get()) {
-                reads++
-                if (runCatching { JSONArray(file.readText()).getJSONObject(0) }.isFailure) broken++
-            }
-        }.apply { start() }
-        repeat(100) { store.save("k", "$it") }
-        done.set(true)
-        reader.join()
-        assertTrue(reads > 0)
-        assertEquals(0, broken)
-        assertEquals("99", MemoryStore(file).items.value.first { it.key == "k" }.value)
+        store.save("first", "1")
+        val before = file.readText()
+        val oldFile = File(dir, "old.json")
+        Files.createLink(oldFile.toPath(), file.toPath())
+        store.save("second", "2")
+        assertEquals(before, oldFile.readText())
+        assertEquals(setOf("first", "second"), MemoryStore(file).items.value.map { it.key }.toSet())
     }
 }
