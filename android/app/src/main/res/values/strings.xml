@@ -67,4 +67,5 @@
     <string name="move_err_space">There is not enough free space for a second copy. Nothing was moved.</string>
     <string name="move_err_untrusted">The other app is not signed by whom it should be. Nothing was moved.</string>
     <string name="move_err_other">It did not work: %1$s</string>
+    <string name="move_other_down">The other me.things does not seem to be running. Try to open it first. If it cannot start, you can go back to this one with its older data.</string>
 </resources>

@@ -329,6 +329,9 @@ object Move {
             if (!File(c.dataDir, "restore.new").isDirectory) unpack(c)
             if (askCommit(c, step[1]) != "OK") { giveUp(c); return }
         }
+        // Said again, because the process may have ended before [take] could. Without it the bootstrap would
+        // believe that this app sleeps, and not help if the start fails with the new data.
+        BootstrapLink.waking()
         whole(c).finishPending()
         val number = f.readText().split(' ')[1].toLong()
         val home = SharedFiles(c).dir()
@@ -348,20 +351,34 @@ object Move {
         waitForPort()
     }
 
+    private fun portInUse() = runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", PORT), 200) } }.isSuccess
+
     private fun waitForPort() {
         for (i in 1..20) {
-            val taken = runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", PORT), 200) } }.isSuccess
-            if (!taken) return
+            if (!portInUse()) return
             Thread.sleep(250)
         }
+    }
+
+    /**
+     * Whether the app in use really runs. It may have broken after the data moved, and then says that it is
+     * awake but can never hand anything over. Leaves the bootstrap time to revive it.
+     */
+    internal fun otherRuns(): Boolean {
+        for (i in 1..24) {
+            if (portInUse()) return true
+            Thread.sleep(250)
+        }
+        return false
     }
 
     /** True once after a move into the body. */
     fun justArrived(c: Context): Boolean = arrivedFile(c).delete()
 
-    /** Wakes this app with the data it has. Only when no other one is awake; the user has confirmed it. */
+    /** Wakes this app with the data it has. Only when no other one is running; the user has confirmed it. */
     internal fun wake(c: Context, other: Turn.Other) {
-        check(other !is Turn.Other.Says || !other.turn.awake) { "The other app is awake" }
+        // One that is awake but does not run goes to sleep by itself if it ever starts: its number is lower.
+        check(other !is Turn.Other.Says || !other.turn.awake || (!BootstrapLink.isBody(c) && !portInUse())) { "The other app is awake" }
         giveUp(c)
         val next = Turn.next(Turn.read(turnFile(c)), other)
         Turn.write(turnFile(c), next)

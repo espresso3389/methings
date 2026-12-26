@@ -31,7 +31,7 @@ A move that is cut short before step 4 changes nothing. After it, the next start
 
 Everything a snapshot holds moves along, including API keys, the `me.me` identity and the ADB key, plus the chat files. Triggers stay as they are. Android permissions belong to each app and must be granted again. The giving app keeps its copy, so a move needs room for a second one.
 
-Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The number grows with every change. If two apps ever both believe to be awake, the one with the lower number goes to sleep. An app can be woken with its older data only when the other one is gone, asleep, or (seen from the official app) does not answer.
+Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The number grows with every change. If two apps ever both believe to be awake, the one with the lower number goes to sleep. An app can be woken with its older data only when the other one is gone, asleep, or (seen from the official app) does not answer or does not run. If the other one starts later after all, its number is lower and it goes to sleep.
 
 ## Who trusts whom
 

@@ -73,6 +73,7 @@ class MoveActivity : ComponentActivity() {
     private var percent by mutableIntStateOf(-1)
     private var problem by mutableStateOf<String?>(null)
     private var confirmWake by mutableStateOf(false)
+    private var otherIsDown by mutableStateOf(false)
 
     private val approve = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val token = r.data?.getStringExtra(EXTRA_TOKEN)
@@ -88,7 +89,11 @@ class MoveActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!busy) lifecycleScope.launch { other = withContext(Dispatchers.IO) { Move.ask(applicationContext) } }
+        if (!busy) lifecycleScope.launch {
+            other = withContext(Dispatchers.IO) { Move.ask(applicationContext) }
+            // Only the official app has something to go back to.
+            if (!BootstrapLink.isBody(this@MoveActivity)) otherIsDown = withContext(Dispatchers.IO) { !Move.otherRuns() }
+        }
     }
 
     private fun restart(exit: Boolean = true) {
@@ -146,6 +151,10 @@ class MoveActivity : ComponentActivity() {
                     Body(stringResource(R.string.move_code_note))
                     Button(::ask, Modifier.fillMaxWidth()) { Text(stringResource(if (body) R.string.move_in_button else R.string.move_back_button)) }
                     OutlinedButton({ Move.openOther(this@MoveActivity) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.move_open_other)) }
+                    if (otherIsDown) {
+                        Body(stringResource(R.string.move_other_down))
+                        Wake(o)
+                    }
                 }
                 o == Turn.Other.Silent && body -> Body(stringResource(R.string.move_other_too_old))
                 else -> {
@@ -153,12 +162,17 @@ class MoveActivity : ComponentActivity() {
                     if (o != Turn.Other.Absent) OutlinedButton({ Move.openOther(this@MoveActivity) }, Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.move_open_other))
                     }
-                    if (confirmWake) Text(stringResource(R.string.move_wake_warning), color = MethingsColors.Amber)
-                    OutlinedButton({ if (confirmWake) work { Move.wake(applicationContext, o) } else confirmWake = true }, Modifier.fillMaxWidth()) {
-                        Text(stringResource(if (confirmWake) R.string.move_wake_confirm else R.string.move_wake_button))
-                    }
+                    Wake(o)
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun Wake(o: Turn.Other) {
+        if (confirmWake) Text(stringResource(R.string.move_wake_warning), color = MethingsColors.Amber)
+        OutlinedButton({ if (confirmWake) work { Move.wake(applicationContext, o) } else confirmWake = true }, Modifier.fillMaxWidth()) {
+            Text(stringResource(if (confirmWake) R.string.move_wake_confirm else R.string.move_wake_button))
         }
     }
 }
