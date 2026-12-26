@@ -20,4 +20,12 @@ public class SnapshotsTest {
     @Test public void oldOnesStayWhenThereIsNothingNewer() {
         assertTrue(Snapshots.expired(Arrays.asList(NOON - 100 * DAY, NOON - 200 * DAY)).isEmpty());
     }
+
+    @Test public void afterAMoveOnlyNewerDataIsUsed() {
+        java.util.List<java.io.File> all = java.util.Arrays.asList(new java.io.File("1798303367743-4000-movedin.zip"),
+            new java.io.File("1798300299250-4002-update.zip"));
+        org.junit.Assert.assertEquals(all, Snapshots.since(all, 0));
+        org.junit.Assert.assertEquals(all.subList(0, 1), Snapshots.since(all, 1798300299251L));
+        org.junit.Assert.assertTrue(Snapshots.since(all, 1798303367744L).isEmpty());
+    }
 }

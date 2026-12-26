@@ -53,7 +53,7 @@ The body calls the provider `<bootstrap>.vault`:
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
 | `say` | Adds a line to the bootstrap's log |
 
-After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK, first with the current data and then with up to three older snapshots.
+After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK, first with the current data and then with up to three older snapshots. Snapshots from before the last move are not used, because the other app holds newer data.
 
 Snapshots are made before every update and about once a day. The newest five and one for each of the last seven days are kept. They contain **everything the app stores on the Android side, including keys and tokens**, unencrypted, in the bootstrap's private storage. They are not the backup file described in [BACKUP.md](BACKUP.md) and never leave the device. Chats of the CLI agents and other files in Linux are not included.
 

@@ -21,6 +21,12 @@ final class Snapshots {
         l.sort(Comparator.comparing(File::getName).reversed());
         return l;
     }
+    /** Those made at [from] or later, in the same order. */
+    static List<File> since(List<File> l, long from) {
+        List<File> out = new ArrayList<>(l);
+        out.removeIf(f -> time(f) < from);
+        return out;
+    }
     static File newest(Context c) { List<File> l = all(c); return l.isEmpty() ? null : l.get(0); }
     static boolean due(Context c) { File f = newest(c); return f == null || Math.abs(System.currentTimeMillis() - time(f)) > DUE; }
 

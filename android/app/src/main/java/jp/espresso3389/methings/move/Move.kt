@@ -142,17 +142,28 @@ object Move {
             else -> Turn.mayWake(null, ask(c), body)
         }
         if (awake && mine == null) Turn.write(turnFile(c), Turn(true, 1))
-        // Normally only one is awake. Checked beside the start, which must not wait for another app.
-        if (awake && mine != null && (body || pinned(c))) thread(name = "move-check") {
-            if (!Turn.mayWake(mine, ask(c), body)) {
-                Log.w(TAG, "The other me.things took over later, going to sleep")
-                audit(c, "auto_sleep", mapOf("turn" to mine.number))
-                sleep(c, mine.copy(awake = false))
-                exit(c)
-            }
+        if (!awake || mine == null || !(body || pinned(c))) { asleep = !awake; return awake }
+
+        // Normally only one is awake, so the start does not wait for the other app to say so. Unless this app
+        // died early the last time: then it may do so again before the answer is there, and never go to sleep.
+        val starting = File(dir(c), "starting")
+        if (!starting.createNewFile() && yields(c, mine, body)) { starting.delete(); asleep = true; return false }
+        thread(name = "move-check") {
+            if (yields(c, mine, body)) exit(c)
+            Thread.sleep(10_000)
+            starting.delete()
         }
-        asleep = !awake
-        return awake
+        asleep = false
+        return true
+    }
+
+    /** Puts this app to sleep if the other one took over later. */
+    private fun yields(c: Context, mine: Turn, body: Boolean): Boolean {
+        if (Turn.mayWake(mine, ask(c), body)) return false
+        Log.w(TAG, "The other me.things took over later, going to sleep")
+        audit(c, "auto_sleep", mapOf("turn" to mine.number))
+        sleep(c, mine.copy(awake = false))
+        return true
     }
 
     private fun sleep(c: Context, t: Turn) {
