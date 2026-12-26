@@ -21,6 +21,7 @@ import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
 import jp.espresso3389.methings.usb.MicroPythonClient
 import jp.espresso3389.methings.usb.UsbSerialManager
+import jp.espresso3389.methings.util.SharedFiles
 
 class MethingsApp : Application() {
 
@@ -103,6 +104,7 @@ class MethingsApp : Application() {
         agentRunner = AgentRunner(settingsStore, llmClient, toolRegistry, sessionStore, memoryStore, termuxBootstrap)
         toolRegistry.voice.runner = agentRunner
         kotlin.concurrent.thread(name = "session-image-migration", priority = Thread.MIN_PRIORITY) {
+            SharedFiles(this).leaveCache()
             sessionStore.externalizeInlineImages()
             backup.cleanUp()
         }

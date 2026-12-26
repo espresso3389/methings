@@ -47,7 +47,7 @@ class StorageHealthManagerTest {
         }
 
         // Deep cleanable: shared_files > 14d vs recent shared file
-        val sharedDir = File(cacheDir, "shared_files").apply { mkdirs() }
+        val sharedDir = File(filesDir.parentFile, "no_backup/shared_files").apply { mkdirs() }
         val oldShared = File(sharedDir, "old_pano.jpg").apply {
             writeBytes(ByteArray(8192))
             setLastModified(nowMs - 20L * 86_400_000L)
@@ -61,6 +61,7 @@ class StorageHealthManagerTest {
         val mgr = StorageHealthManager(
             filesDir = filesDir,
             cacheDir = cacheDir,
+            sharedFilesDir = sharedDir,
             fsStatsProvider = { StorageFsStats(totalBytes = 100L * 1024 * 1024 * 1024, freeBytes = 20L * 1024 * 1024 * 1024) },
             activeSessionIdsProvider = { setOf("s1") },
             linuxHealthFetcher = { keep, _ ->

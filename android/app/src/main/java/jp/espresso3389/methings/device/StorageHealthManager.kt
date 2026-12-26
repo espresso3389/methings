@@ -5,6 +5,7 @@ import android.os.StatFs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import jp.espresso3389.methings.util.SharedFiles
 
 data class StorageFsStats(
     val totalBytes: Long,
@@ -30,6 +31,7 @@ data class StorageFsStats(
 class StorageHealthManager(
     private val filesDir: File,
     private val cacheDir: File,
+    private val sharedFilesDir: File,
     private val fsStatsProvider: () -> StorageFsStats,
     private val activeSessionIdsProvider: () -> Set<String> = { emptySet() },
     private val linuxHealthFetcher: ((keepSessions: Set<String>, maxAgeDays: Int) -> JSONObject?)? = null,
@@ -44,6 +46,7 @@ class StorageHealthManager(
     ) : this(
         filesDir = context.filesDir,
         cacheDir = context.cacheDir,
+        sharedFilesDir = SharedFiles(context).dir(),
         fsStatsProvider = { readAndroidStatFs(context.filesDir) },
         activeSessionIdsProvider = activeSessionIdsProvider,
         linuxHealthFetcher = linuxHealthFetcher,
@@ -112,7 +115,7 @@ class StorageHealthManager(
 
         // Android deep category: old shared files (> maxAgeDays)
         val (sharedOldBytes, sharedOldCount) = measureOldFilesInDir(
-            File(cacheDir, "shared_files"),
+            sharedFilesDir,
             now,
             clampedDays.toLong() * 86_400_000L,
         )
@@ -266,7 +269,7 @@ class StorageHealthManager(
             results.put(JSONObject().put("id", "android_temp_caches").put("freed_bytes", freed))
         }
         if ("android_shared_files_old" in selectedAndroid) {
-            val freed = deleteOldFilesInDir(File(cacheDir, "shared_files"), now, clampedDays.toLong() * 86_400_000L)
+            val freed = deleteOldFilesInDir(sharedFilesDir, now, clampedDays.toLong() * 86_400_000L)
             totalFreed += freed
             results.put(JSONObject().put("id", "android_shared_files_old").put("freed_bytes", freed))
         }

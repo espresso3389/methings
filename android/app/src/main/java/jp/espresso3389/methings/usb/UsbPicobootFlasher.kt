@@ -11,6 +11,7 @@ import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import jp.espresso3389.methings.util.SharedFiles
 
 data class PicobootFlashResult(
     val deviceId: Int,
@@ -288,7 +289,6 @@ class UsbPicobootFlasher(
     }
 
     private fun resolveUf2File(rawPath: String): File {
-        val sharedDir = File(context.cacheDir, "shared_files")
         val normalized = rawPath.replace('\\', '/')
         val sharedName = when {
             normalized.startsWith("/files/") -> normalized.removePrefix("/files/")
@@ -296,12 +296,7 @@ class UsbPicobootFlasher(
             else -> null
         }
         if (sharedName != null) {
-            val candidate = File(sharedDir, sharedName).canonicalFile
-            val baseCanonical = sharedDir.canonicalFile
-            require(candidate.path.startsWith(baseCanonical.path + File.separator)) {
-                "Invalid shared_files path: $rawPath"
-            }
-            return candidate
+            return requireNotNull(SharedFiles(context).find(sharedName)) { "No such shared file: $rawPath" }
         }
         return File(rawPath)
     }
