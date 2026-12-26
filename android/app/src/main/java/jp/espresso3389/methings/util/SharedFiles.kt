@@ -1,6 +1,7 @@
 package jp.espresso3389.methings.util
 
 import android.content.Context
+import android.util.Log
 import java.io.File
 import java.nio.file.FileSystemException
 import java.nio.file.Files
@@ -23,7 +24,7 @@ class SharedFiles internal constructor(noBackupDir: File, cacheDir: File) {
 
     /** The file called [name], or null if there is none or [name] leaves the folder. */
     fun find(name: String): File? {
-        if (name.isBlank() || name.contains('/') || name.contains('\\') || name.contains("..")) return null
+        if (name.isBlank() || name.startsWith('.') || name.contains('/') || name.contains('\\') || name.contains("..")) return null
         return listOf(home, old).map { File(it, name) }.firstOrNull { it.isFile }
     }
 
@@ -43,6 +44,8 @@ class SharedFiles internal constructor(noBackupDir: File, cacheDir: File) {
                     // Android counts the cache separately, which can forbid a plain move out of it.
                     copyThenDelete(f, target)
                 }
+            }.onFailure {
+                runCatching { Log.w(TAG, "Failed to move ${f.name} out of cache", it) }
             }
         }
     }
@@ -54,5 +57,9 @@ class SharedFiles internal constructor(noBackupDir: File, cacheDir: File) {
             Files.move(part.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } finally { part.delete() }
         from.delete()
+    }
+
+    private companion object {
+        private const val TAG = "SharedFiles"
     }
 }

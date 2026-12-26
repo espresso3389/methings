@@ -21,6 +21,7 @@ class SharedFilesTest {
         File(old, ".part_x").writeText("half")
         val s = SharedFiles(home, cache)
         assertEquals("reachable before the move", "photo", s.find("a_photo.jpg")!!.readText())
+        assertNull("dotfile in cache is hidden", s.find(".part_x"))
         assertEquals(listOf("a_photo.jpg"), s.list().map { it.name })
 
         s.leaveCache()
@@ -52,8 +53,9 @@ class SharedFilesTest {
         File(File(cache, "shared_files").apply { mkdirs() }, "x").writeText("old")
         s.leaveCache()
         assertEquals("new", s.find("x")!!.readText())
+        File(s.dir(), ".moving_x").writeText("tmp")
         File(home, "secret").writeText("s")
-        for (n in listOf("../secret", "..", "", "a/b", "/etc/hosts", "..\\secret")) assertNull(n, s.find(n))
+        for (n in listOf("../secret", "..", ".", "", ".moving_x", "a/b", "/etc/hosts", "..\\secret")) assertNull(n, s.find(n))
         assertTrue(s.dir().isDirectory); assertFalse(File(home, "shared_files/secret").exists())
     }
 }
