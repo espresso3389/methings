@@ -69,6 +69,12 @@
         </activity>
 
         <activity
+            android:name=".ui.BackupActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".device.PermissionRequestActivity"
             android:exported="false"
             android:excludeFromRecents="true"

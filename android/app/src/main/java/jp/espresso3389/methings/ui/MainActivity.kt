@@ -339,6 +339,11 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun openBackup() = runOnUiThread {
+            startActivity(Intent(this@MainActivity, BackupActivity::class.java))
+        }
+
+        @JavascriptInterface
         fun requestIgnoreBatteryOptimizations() = runOnUiThread {
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                 data = Uri.parse("package:$packageName")

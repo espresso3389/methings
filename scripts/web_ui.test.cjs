@@ -3789,6 +3789,17 @@ test('Settings Storage & I/O Health card displays disk meters, write burst alert
   assert.match(card.textContent, /python3 \(cam_dash\)/);
   assert.match(card.textContent, /275\.0 MB/);
 
+  // Backup runs in a native screen, so it is offered only inside the app.
+  assert.equal(doc.getElementById('btnOpenBackup'), null);
+  let backupOpened = 0;
+  dom.window.MethingsBridge = { openBackup() { backupOpened++; } };
+  doc.getElementById('btnStorageRefresh').click();
+  await tick();
+  await tick();
+  doc.getElementById('btnOpenBackup').click();
+  assert.equal(backupOpened, 1);
+  dom.window.MethingsBridge = undefined;
+
   // 1) Click 1-tap Safe Clean
   doc.getElementById('btnStorageSafeClean').click();
   await tick();

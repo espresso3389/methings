@@ -1528,6 +1528,7 @@
             </details>
             <div class="muted" style="font-size:11px;line-height:1.45">${esc(tr('storage_protected_note'))}</div>
           ` : `<p class="muted" style="font-size:12px;margin:0">${esc(tr('storage_loading'))}</p>`}
+          ${bridge()?.openBackup ? `<button type="button" class="btn outline full" id="btnOpenBackup" style="margin-top:10px">${esc(tr('backup_open_btn'))}</button>` : ''}
         </div>
       `;
     })();
@@ -1639,6 +1640,7 @@
       storageHealthAutoLoaded = true;
       runStorageInspect();
     }
+    if (q('btnOpenBackup')) q('btnOpenBackup').onclick = () => bridge()?.openBackup();
     if (q('btnStorageRefresh')) q('btnStorageRefresh').onclick = () => runStorageInspect();
     const runStorageClean = async (mode, categories = []) => {
       if (storageCleanBusy) return;
