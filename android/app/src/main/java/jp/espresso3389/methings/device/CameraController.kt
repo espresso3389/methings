@@ -32,6 +32,7 @@ import android.util.Size
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import jp.espresso3389.methings.R
+import jp.espresso3389.methings.util.SharedFiles
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -945,7 +946,7 @@ class CameraController(private val context: Context) {
             .minByOrNull { abs(minOf(it.width, it.height) - targetHeight) + abs(maxOf(it.width, it.height) - (targetHeight * 16 / 9)) }
             ?: Size(1280, 720)
 
-        val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+        val dir = SharedFiles(context).dir()
         val filename = "video_${System.currentTimeMillis()}.mp4"
         val outFile = File(dir, filename)
 

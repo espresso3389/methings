@@ -23,6 +23,7 @@ import jp.espresso3389.methings.update.PeerApkInfo
 import jp.espresso3389.methings.update.PeerAppUpdate
 import jp.espresso3389.methings.update.PeerBuildTrust
 import jp.espresso3389.methings.update.UpdateManifest
+import jp.espresso3389.methings.util.SharedFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,6 +75,7 @@ class DebugBridgeServer(
     private val app: MethingsApp,
     private val port: Int = 33390,
 ) {
+    private val sharedFiles = SharedFiles(app)
     private val running = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -571,7 +573,7 @@ class DebugBridgeServer(
         val rawName = (query["filename"] ?: "file.bin").trim()
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .ifBlank { "file.bin" }
-        val dir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+        val dir = sharedFiles.dir()
         val uploadId = (query["upload_id"] ?: "").replace(Regex("[^A-Za-z0-9_-]"), "").take(48)
         val totalChunks = query["total_chunks"]?.toIntOrNull() ?: 1
         val chunkIndex = query["chunk_index"]?.toIntOrNull() ?: 0
@@ -868,8 +870,8 @@ class DebugBridgeServer(
                     if (safeName.isBlank() || safeName.contains("/") || safeName.contains("..")) {
                         return jsonResp(400, JSONObject().put("error", "invalid_filename").toString())
                     }
-                    val f = File(File(app.cacheDir, "shared_files"), safeName)
-                    if (!f.exists()) return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
+                    val f = sharedFiles.find(safeName)
+                        ?: return jsonResp(404, JSONObject().put("error", "file_not_found").toString())
                     serveFileWithRange(f, guessMimeType(safeName), rangeHeader)
                 }
 
@@ -1038,8 +1040,8 @@ class DebugBridgeServer(
                                 val u = meta.optString("url", "")
                                 if (u.startsWith("/files/")) {
                                     val safeName = u.removePrefix("/files/").substringAfterLast('/')
-                                    val f = File(File(app.cacheDir, "shared_files"), safeName)
-                                    if (f.exists() && f.isFile) {
+                                    val f = sharedFiles.find(safeName)
+                                    if (f != null) {
                                         val fn = meta.optString("filename", safeName)
                                         val mt = meta.optString("mime_type", guessMimeType(fn))
                                         val kd = meta.optString("kind", "file")
@@ -3592,7 +3594,7 @@ class DebugBridgeServer(
                     if (bytes.size > 8 * 1024 * 1024) {
                         return JSONObject().put("ok", false).put("error", "file too large (max 8 MB)")
                     }
-                    val dir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                    val dir = sharedFiles.dir()
                     val id = java.util.UUID.randomUUID().toString().take(8)
                     val storedName = "${id}_$rawName"
                     val outFile = File(dir, storedName)
@@ -4657,8 +4659,8 @@ class DebugBridgeServer(
                 if (safeStored.isBlank() || safeStored.contains("/") || safeStored.contains("..")) {
                     throw IllegalArgumentException("Invalid file name")
                 }
-                val f = File(File(app.cacheDir, "shared_files"), safeStored)
-                if (!f.exists() || !f.isFile) throw IllegalArgumentException("File not found: $safeStored")
+                val f = sharedFiles.find(safeStored)
+                    ?: throw IllegalArgumentException("File not found: $safeStored")
                 val outName = name.trim().ifBlank { safeStored }
                 val mime = guessMimeType(outName)
                 ExportPayload(
@@ -5046,7 +5048,7 @@ class DebugBridgeServer(
                         else -> "file"
                     }
                     if (toLocal) {
-                        val sharedDir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                        val sharedDir = sharedFiles.dir()
                         val storedName = "${java.util.UUID.randomUUID().toString().take(8)}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
                         val destFile = File(sharedDir, storedName)
                         destFile.writeBytes(payload.bytes)
@@ -5162,7 +5164,7 @@ class DebugBridgeServer(
                 tmpFile.writeBytes(payload.bytes)
                 try {
                     if (toLocal) {
-                        val sharedDir = File(app.cacheDir, "shared_files").apply { mkdirs() }
+                        val sharedDir = sharedFiles.dir()
                         val storedName = "${java.util.UUID.randomUUID().toString().take(8)}_${payload.filename.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
                         val destFile = File(sharedDir, storedName)
                         destFile.writeBytes(payload.bytes)

@@ -11,6 +11,7 @@ import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import jp.espresso3389.methings.R
+import jp.espresso3389.methings.util.SharedFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -46,7 +47,7 @@ class AudioRecorderController(private val context: Context) {
             throw SecurityException("RECORD_AUDIO permission not granted. Call request_user_action(target=\"microphone\") first.")
         }
         val clampedSec = durationSec.coerceIn(1, 30)
-        val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+        val dir = SharedFiles(context).dir()
         val filename = "mic_${System.currentTimeMillis()}.m4a"
         val outFile = File(dir, filename)
 

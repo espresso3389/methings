@@ -36,6 +36,7 @@ import jp.espresso3389.methings.usb.UsbEcmBridgeController
 import jp.espresso3389.methings.usb.UsbEcmState
 import jp.espresso3389.methings.usb.UsbPicobootFlasher
 import jp.espresso3389.methings.usb.UsbSerialRfc2217Bridge
+import jp.espresso3389.methings.util.SharedFiles
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -3339,21 +3340,21 @@ class ToolRegistry(
                 "attachment_get" -> {
                     val reqUrl = args.optString("url", "").trim()
                     val reqFilename = args.optString("filename", "").trim()
-                    val sharedDir = File(context.cacheDir, "shared_files")
+                    val shared = SharedFiles(context)
                     var targetMedia: MediaAttachment? = null
                     if (reqUrl.startsWith("/files/")) {
                         val safeName = reqUrl.removePrefix("/files/").substringAfterLast('/')
-                        val f = File(sharedDir, safeName)
-                        if (f.exists() && f.isFile) {
+                        val f = shared.find(safeName)
+                        if (f != null) {
                             val dispName = reqFilename.ifBlank { safeName.substringAfter('_', safeName) }
                             val mime = guessAttachmentMime(dispName)
                             val kind = mediaKindFromMime(mime)
                             targetMedia = MediaAttachment(f, dispName, mime, "/files/$safeName", kind)
                         }
-                    } else if (reqFilename.isNotBlank() && sharedDir.isDirectory) {
-                        val hit = sharedDir.listFiles()
-                            ?.filter { it.isFile && (it.name == reqFilename || it.name.endsWith("_$reqFilename")) }
-                            ?.maxByOrNull { it.lastModified() }
+                    } else if (reqFilename.isNotBlank()) {
+                        val hit = shared.list()
+                            .filter { it.name == reqFilename || it.name.endsWith("_$reqFilename") }
+                            .maxByOrNull { it.lastModified() }
                         if (hit != null) {
                             val mime = guessAttachmentMime(reqFilename)
                             val kind = mediaKindFromMime(mime)

@@ -14,6 +14,7 @@ Everything under `files/` and `shared_prefs/`, so new stores are covered without
 | ADB key and state, Linux/CLI state, local access token | not saved; the restoring device keeps its own |
 | `me.me` handle, pairings and relay keys | saved; restored only if the user chooses to take them over |
 | Triggers | restored switched off |
+| Photos, videos, recordings and other files exchanged in chats (`no_backup/shared_files`) | not included; they can be large. They survive "Clear cache" |
 | Files inside Linux (`~/apps`, `~/workspace`, CLI logins and histories) | not included |
 
 A chat restored without its CLI history continues as a new CLI session with a recap of the latest turns.
