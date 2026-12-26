@@ -89,6 +89,11 @@
                 android:value="Autonomous on-device AI agent controlling USB peripherals and Android UI" />
         </service>
 
+        <!-- Used by the bootstrap to start the app it installed. Does nothing in the official app. -->
+        <service
+            android:name=".body.BodyService"
+            android:exported="true" />
+
         <service
             android:name=".usb.UsbEcmVpnService"
             android:exported="false"

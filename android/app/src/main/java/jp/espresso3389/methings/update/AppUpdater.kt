@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import jp.espresso3389.methings.BuildConfig
+import jp.espresso3389.methings.body.BootstrapLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -283,10 +284,10 @@ class AppUpdater(private val context: Context) {
         }
     }
 
-    /** The installed APK as offered to paired devices, or null when it is split into several files. */
+    /** The installed APK as offered to paired devices, or null when it is split into several files or signed for this device only. */
     fun installedApk(): Pair<File, PeerApkInfo>? {
         val appInfo = context.applicationInfo
-        if (!appInfo.splitSourceDirs.isNullOrEmpty()) return null
+        if (!appInfo.splitSourceDirs.isNullOrEmpty() || BootstrapLink.isBody(context)) return null
         val apk = File(appInfo.sourceDir ?: return null)
         val info = installedApkInfo ?: PeerApkInfo(
             versionCode = BuildConfig.VERSION_CODE,
@@ -324,6 +325,8 @@ class AppUpdater(private val context: Context) {
 
     suspend fun checkForUpdate(serverBaseUrl: String): Result<UpdateCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
+            // The official APK would be installed as a second app beside this one.
+            check(!BootstrapLink.isBody(context)) { "This me.things is updated from its bootstrap app" }
             val cleanBase = serverBaseUrl.trim().trimEnd('/')
             require(cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
                 "Update Server URL must start with https:// (or http://)"

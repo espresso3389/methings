@@ -201,4 +201,25 @@ class DataBackupTest {
         assertEquals(before, snapshot(b))
         assertEquals(1, DataBackup(b).open(BackupFile.decrypt(file.inputStream(), pass)).chats)
     }
+
+    @Test
+    fun aSnapshotBringsThisInstallationBackExactly() {
+        val b = device("b")
+        val before = snapshot(b).filterKeys { !it.endsWith("active_run.state") && !it.endsWith("adb_audit.log") }
+        val zip = ByteArrayOutputStream().also { DataBackup(b, wholeDevice = true).pack(it, "Phone", "1.0") }.toByteArray()
+        assertThrows("not a backup file", Exception::class.java) { DataBackup(b).open(zip.inputStream()) }
+        assertThrows("not a snapshot", Exception::class.java) { DataBackup(b, wholeDevice = true).open(packed(b).inputStream()) }
+
+        put(b, "files/memory.json", "[]"); put(b, "files/local_adb/key", "newer"); put(b, "files/new.json", "{}")
+        val changed = snapshot(b)
+        DataBackup(b, wholeDevice = true).run { open(zip.inputStream()); confirm(takeIdentity = true); withdraw() }
+        assertFalse(DataBackup(b).finishPending())
+        assertEquals("withdrawn, nothing changed", changed, snapshot(b))
+
+        DataBackup(b, wholeDevice = true).run { open(zip.inputStream()); confirm(takeIdentity = true) }
+        assertTrue("whoever starts next completes it", DataBackup(b).finishPending())
+        val after = snapshot(b).filterKeys { !it.startsWith("restore.") && !it.endsWith("active_run.state") && !it.endsWith("adb_audit.log") }
+        assertEquals("keys, pairings and triggers included", before, after)
+        assertEquals("newer", text(b, "restore.old/files/local_adb/key"))
+    }
 }
