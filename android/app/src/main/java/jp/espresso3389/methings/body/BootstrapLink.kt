@@ -1,0 +1,188 @@
+package jp.espresso3389.methings.body
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Parcel
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.util.Log
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.DigestOutputStream
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import jp.espresso3389.methings.BuildConfig
+import jp.espresso3389.methings.backup.DataBackup
+
+/**
+ * Ties this app to the bootstrap that signed and installed it, which revives it or rolls it back.
+ * Does nothing in the official app. See docs/BOOTSTRAP.md.
+ */
+object BootstrapLink {
+    private const val TAG = "BootstrapLink"
+    private const val HOME = "http://127.0.0.1:33390/"
+    private const val PROOF_WAIT_S = 5L
+    private const val TIE = 1
+    private const val SNAPSHOT = 2
+
+    /** A bootstrap renames the app when it signs it with the key of this device. */
+    fun isBody(c: Context): Boolean = c.packageName != BuildConfig.APPLICATION_ID
+
+    private val later = Handler(Looper.getMainLooper())
+    private lateinit var app: Context
+
+    /** The package that proved to hold our signing key. Null when there is none. */
+    @Volatile private var boot: String? = null
+
+    private fun uri(vararg path: String): Uri =
+        Uri.parse("content://$boot.vault").buildUpon().apply { path.forEach(::appendPath) }.build()
+    private fun call(method: String, arg: String? = null, extras: Bundle? = null): Bundle? =
+        app.contentResolver.call(uri(), method, arg, extras)
+    private fun say(message: String) { runCatching { call("say", message) } }
+    private fun version(): Long = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
+
+    private fun find(): String? {
+        val pm = app.packageManager
+        val installer = pm.getInstallSourceInfo(app.packageName).installingPackageName ?: return null
+        val signer = pm.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            .signingInfo?.apkContentsSigners?.singleOrNull() ?: return null
+        val key = java.security.cert.CertificateFactory.getInstance("X.509")
+            .generateCertificate(signer.toByteArray().inputStream()).publicKey
+        val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val proof = app.contentResolver
+            .call(Uri.parse("content://$installer.vault"), "prove", null, Bundle().apply { putByteArray("nonce", nonce) })
+            ?.getByteArray("proof") ?: return null
+        return installer.takeIf { BootstrapProof.holds(key, nonce, proof) }
+    }
+
+    /** Finds the bootstrap and takes back the data it offers. Runs before anything reads the data. */
+    fun prepare(c: Context, dataDir: File) {
+        if (!isBody(c)) return
+        app = c.applicationContext ?: c
+        // A bootstrap that hangs must not keep the app from starting.
+        val found = CompletableFuture<String?>()
+        kotlin.concurrent.thread(name = "find-bootstrap") {
+            found.complete(runCatching { find() }.onFailure { Log.w(TAG, "No bootstrap: $it") }.getOrNull())
+        }
+        boot = runCatching { found.get(PROOF_WAIT_S, TimeUnit.SECONDS) }.getOrNull()
+        if (boot == null) { Log.w(TAG, "Running without a bootstrap"); return }
+
+        val offer = runCatching { app.contentResolver.openFileDescriptor(uri("restore"), "r") }.getOrNull() ?: return
+        val data = DataBackup(dataDir, wholeDevice = true)
+        runCatching {
+            ParcelFileDescriptor.AutoCloseInputStream(offer).use { data.open(it) }
+            data.confirm(takeIdentity = true)
+            // Tell the bootstrap before the swap. An offer that stays open would replace newer data next time.
+            try { call("restored") } catch (e: Exception) { data.withdraw(); throw e }
+        }.onFailure { say("Restore failed, data untouched: $it") }
+        data.finishPending()
+    }
+
+    /** Reports this app as healthy once its own server answers, and then keeps the link. */
+    fun start() {
+        if (boot == null) return
+        kotlin.concurrent.thread(name = "bootstrap-link") {
+            val page = waitForPage()
+            if (page == 0) { say("The server does not answer"); return@thread }
+            runCatching {
+                call("heartbeat", null, Bundle().apply {
+                    putLong("code", version()); putString("state", "server ok, page $page bytes")
+                })
+            }.onSuccess { later.post(::tie) }.onFailure { Log.w(TAG, "Heartbeat failed: $it") }
+        }
+    }
+
+    /** Size of the real page. An error page or a stub is much smaller. */
+    private fun waitForPage(): Int {
+        repeat(60) {
+            val size = runCatching {
+                val u = URL(HOME).openConnection() as HttpURLConnection
+                u.connectTimeout = 500; u.readTimeout = 3000
+                try { if (u.responseCode == 200) u.inputStream.use { s -> s.readBytes().size } else 0 } finally { u.disconnect() }
+            }.getOrDefault(0)
+            if (size > 10_000) return size
+            Thread.sleep(250)
+        }
+        return 0
+    }
+
+    /** Hands a copy of all data to the bootstrap. */
+    @Synchronized private fun deposit(reason: String): String = runCatching {
+        val name = UUID.randomUUID().toString()
+        val sha = MessageDigest.getInstance("SHA-256")
+        val zip = File.createTempFile("snapshot", ".zip", app.cacheDir)
+        try {
+            val packed = DataBackup(File(app.applicationInfo.dataDir), wholeDevice = true)
+                .pack(zip.outputStream(), android.os.Build.MODEL.orEmpty(), BuildConfig.VERSION_NAME)
+            val fd = checkNotNull(app.contentResolver.openFileDescriptor(uri("deposit", name), "w"))
+            ParcelFileDescriptor.AutoCloseOutputStream(fd).use { out ->
+                val digest = DigestOutputStream(out, sha)
+                zip.inputStream().use { it.copyTo(digest) }
+                digest.flush()
+                out.fd.sync()
+            }
+            call("commit", name, Bundle().apply {
+                putByteArray("sha", sha.digest()); putLong("code", version())
+                putString("reason", reason); putInt("files", packed.files)
+            })
+            if (packed.damaged.isNotEmpty()) say("Damaged files in this snapshot: ${packed.damaged}")
+            "OK"
+        } finally { zip.delete() }
+    }.getOrElse { "failed: $it" }
+
+    /** Its owner hears at once when this process dies. */
+    private val life = object : Binder() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code != SNAPSHOT) return super.onTransact(code, data, reply, flags)
+            val caller = app.packageManager.getPackagesForUid(getCallingUid()).orEmpty()
+            if (getCallingUid() == Process.myUid() || boot !in caller) throw SecurityException("Bootstrap only")
+            val result = deposit(data.readString().orEmpty())
+            reply?.writeNoException()
+            reply?.writeString(result)
+            return true
+        }
+    }
+
+    private val guard = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeStrongBinder(life)
+                binder.transact(TIE, data, reply, 0)
+                reply.readException()
+            } catch (e: Exception) {
+                Log.w(TAG, "Tie failed: $e")
+            } finally {
+                data.recycle(); reply.recycle()
+            }
+        }
+        override fun onServiceDisconnected(name: ComponentName) = retie()
+        override fun onBindingDied(name: ComponentName) = retie()
+    }
+
+    private fun retie() {
+        later.removeCallbacksAndMessages(null)
+        later.postDelayed({ runCatching { app.unbindService(guard) }; tie() }, 1000)
+    }
+
+    private fun tie() {
+        // The bootstrap's code keeps its Java package whatever the application is called.
+        val intent = Intent().setClassName(boot ?: return, "org.methings.bootstrap.Guard")
+        runCatching { app.bindService(intent, guard, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT) }
+            .onFailure { Log.w(TAG, "Bind failed: $it") }
+    }
+}

@@ -2818,7 +2818,7 @@ class DebugBridgeServer(
             put("status_text", t.statusText)
             put("error_text", t.errorText ?: JSONObject.NULL)
             put("download_progress", t.downloadProgress ?: JSONObject.NULL)
-            put("enable_cmd", TermuxBootstrapManager.ENABLE_EXTERNAL_APPS_CMD)
+            put("enable_cmd", TermuxBootstrapManager.enableExternalAppsCommand(app.packageName))
             put("github", JSONObject().apply {
                 val g = t.github
                 put("installed", g.installed)

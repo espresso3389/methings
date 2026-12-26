@@ -22,8 +22,11 @@ import org.xml.sax.helpers.DefaultHandler
  *
  * A restore is prepared in `restore.new` while the app runs and swapped in by [finishPending] at the next
  * start, before anything has read the old data. The data it replaced stays in `restore.old`.
+ *
+ * With [wholeDevice] it makes and reads snapshots for this very installation instead: they also hold what a
+ * backup file must not contain, and come back exactly as they were.
  */
-class DataBackup(private val data: File) {
+class DataBackup(private val data: File, private val wholeDevice: Boolean = false) {
     data class Info(val createdAtMs: Long, val device: String, val appVersion: String, val chats: Int)
     data class Packed(val files: Int, val damaged: List<String>)
 
@@ -48,6 +51,7 @@ class DataBackup(private val data: File) {
         private const val INFO = "BACKUP.json"
         private const val LIST = "MANIFEST"
         private const val SCHEMA = "methings-backup/v1"
+        private const val SNAPSHOT_SCHEMA = "methings-snapshot/v1"
         private const val KEEP_OLD_MS = 7L * 24 * 3600 * 1000
 
         private fun List<String>.cover(path: String) = any { path == it || path.startsWith("$it/") }
@@ -57,11 +61,12 @@ class DataBackup(private val data: File) {
     private val fresh = File(data, "restore.new")
     private val old = File(data, "restore.old")
     private val step = File(data, "restore.step")
+    private val schema = if (wholeDevice) SNAPSHOT_SCHEMA else SCHEMA
 
     private fun paths(): List<String> = ROOTS.flatMap { r ->
         File(data, r).walkTopDown().filter { it.isFile }.map { it.relativeTo(data).invariantSeparatorsPath }.toList()
     }.map { it.removeSuffix(".bak") }.distinct()
-        .filterNot { it in SKIP || it.endsWith(".tmp") || DEVICE_ONLY.cover(it) }.sorted()
+        .filterNot { it in SKIP || it.endsWith(".tmp") || (!wholeDevice && DEVICE_ONLY.cover(it)) }.sorted()
 
     /** While SharedPreferences is writing x.xml, the valid copy is x.xml.bak. */
     private fun source(path: String): File = File(data, "$path.bak").takeIf { it.exists() } ?: File(data, path)
@@ -88,7 +93,7 @@ class DataBackup(private val data: File) {
             fun add(name: String, b: ByteArray) { z.putNextEntry(ZipEntry(name)); z.write(b); z.closeEntry() }
             val paths = paths()
             val chats = paths.count { it.startsWith("files/sessions/") && it.count { c -> c == '/' } == 2 && it.endsWith(".json") }
-            add(INFO, JSONObject().put("schema", SCHEMA).put("created_at_ms", nowMs).put("device", device)
+            add(INFO, JSONObject().put("schema", schema).put("created_at_ms", nowMs).put("device", device)
                 .put("app_version", appVersion).put("chats", chats).toString().toByteArray())
             for (p in paths) {
                 var bytes: ByteArray? = null
@@ -134,7 +139,7 @@ class DataBackup(private val data: File) {
         val rest = ByteArray(8192)
         while (zip.read(rest) >= 0) { /* Reach the verified end of the encrypted file. */ }
         val i = info ?: throw IOException("Backup has no description")
-        if (i.optString("schema") != SCHEMA) throw BackupFile.NotABackupException()
+        if (i.optString("schema") != schema) throw BackupFile.NotABackupException()
         val want = (list ?: throw IOException("Backup is incomplete")).lines().filter { it.isNotEmpty() }
             .associate { it.substring(65) to it.substring(0, 64) }
         if (want != seen) throw IOException("Backup does not match its list")
@@ -159,6 +164,18 @@ class DataBackup(private val data: File) {
     /** Has the opened backup replace the data at the next start. Triggers come back switched off. */
     fun confirm(takeIdentity: Boolean) {
         check(fresh.isDirectory && !step.exists()) { "No opened backup" }
+        if (!wholeDevice) adapt(takeIdentity)
+        AtomicFiles.writeText(step, "replace")
+    }
+
+    /** Takes back [confirm]. Only before [finishPending]. */
+    fun withdraw() {
+        check(step.readText() == "replace") { "Already replacing" }
+        Files.delete(step.toPath())
+        discard()
+    }
+
+    private fun adapt(takeIdentity: Boolean) {
         for (p in DEVICE_ONLY + (if (takeIdentity) emptyList() else IDENTITY)) {
             File(fresh, p).deleteRecursively()
             val mine = source(p)
@@ -170,7 +187,6 @@ class DataBackup(private val data: File) {
             for (i in 0 until a.length()) a.getJSONObject(i).put("enabled", false)
             triggers.writeText(a.toString())
         }.onFailure { triggers.delete() }
-        AtomicFiles.writeText(step, "replace")
     }
 
     fun canUndo(): Boolean = old.isDirectory && !step.exists()
