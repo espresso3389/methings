@@ -17,6 +17,8 @@ final class Rescue {
     private static volatile CountDownLatch beat = new CountDownLatch(1);
     private static volatile long expected;
     private static volatile boolean busy;
+    /** Going back to the last working version, which the user should be told. */
+    static volatile boolean recovering;
     /** Android asks the user again if a silent update follows the previous one too closely. */
     private static final long QUIET_MS = 40_000;
 
@@ -64,7 +66,7 @@ final class Rescue {
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
                 else rollback(app, t0, false);
             } catch (Exception e) { log(app, "ERROR " + e); }
-            finally { busy = false; Keep.end(); }
+            finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
             // It may have died again while we were busy and not listening.
             if (ok && !Guard.tied()) bodyDied(app);
         }, "revive").start();
@@ -96,6 +98,7 @@ final class Rescue {
     private static void rollback(Context app, long t0, boolean fresh) throws Exception {
         File good = new File(app.getFilesDir(), "good.apk");
         if (!good.exists()) { log(app, "FAILED and there is no fallback body"); return; }
+        recovering = true;
         log(app, "NO HEARTBEAT, rolling back");
         List<File> tries = new ArrayList<>(Snapshots.all(app));
         if (tries.size() > 3) tries = new ArrayList<>(tries.subList(0, 3));
@@ -147,7 +150,7 @@ final class Rescue {
                     log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
                 } else rollback(app, t0, fresh);
             } catch (Exception e) { log(app, "ERROR " + e); }
-            finally { incoming.delete(); busy = false; Keep.end(); Main.redraw(); }
+            finally { incoming.delete(); busy = false; recovering = false; Keep.end(); Main.redraw(); }
         }, "rescue").start();
     }
 

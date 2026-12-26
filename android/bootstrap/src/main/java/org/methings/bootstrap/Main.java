@@ -74,9 +74,12 @@ public class Main extends Activity {
     private void refresh() {
         long body = Rescue.bodyCode(this);
         boolean busy = Rescue.busy(), paired = Adb.paired(this), blocked = officialInstalled();
-        StringBuilder s = new StringBuilder(getString(body == 0 ? R.string.status_none : Guard.tied() ? R.string.status_running : R.string.status_stopped));
-        if (busy) s.append("\n\n").append(percent >= 0 ? getString(R.string.downloading, percent) : getString(R.string.working));
-        if (blocked) s.append("\n\n").append(getString(R.string.official_present));
+        StringBuilder s = new StringBuilder();
+        // While working, "not connected" would only look like an error.
+        if (!busy) s.append(getString(body == 0 ? R.string.status_none : Guard.tied() ? R.string.status_running : R.string.status_stopped));
+        else s.append(percent >= 0 ? getString(R.string.downloading, percent)
+            : getString(Rescue.recovering ? R.string.recovering : R.string.working));
+        if (blocked && !busy) s.append("\n\n").append(getString(R.string.official_present));
         if (!paired) s.append("\n\n").append(getString(R.string.pair_guide));
         status.setText(s);
         pair.setVisibility(paired ? Button.GONE : Button.VISIBLE);

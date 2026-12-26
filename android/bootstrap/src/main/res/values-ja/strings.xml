@@ -3,6 +3,7 @@
     <string name="status_running">me.thingsは動いています。</string>
     <string name="status_stopped">me.thingsは入っていますが、つながっていません。</string>
     <string name="working">me.thingsを準備しています…</string>
+    <string name="recovering">新しい版が起動しなかったので、前の版とデータに戻しています。操作はいりません。そのままお待ちください…</string>
     <string name="downloading">ダウンロードしています… %1$d%%</string>
     <string name="official_present">この端末には公式版のme.thingsが入っています。2つを同時に動かすことはできず、データの引っ越しにもまだ対応していないため、インストールできません。</string>
     <string name="official_button">公式の最新版を入れる</string>
@@ -14,10 +15,10 @@
     <string name="file_message">me.thingsの中のデータをすべて扱えるようになります。信頼できるものだけを選んでください。起動しないときは、前の版に戻します。</string>
     <string name="open_button">me.thingsを開く</string>
     <string name="pair_button">ワイヤレス デバッグの設定を開く</string>
-    <string name="pair_guide">おすすめ: 最初に一度だけワイヤレス デバッグとペア設定すると、更新や修復で確認が出なくなります。\n\n1. 下のボタンで「ワイヤレス デバッグ」を開く\n2.「ペア設定コードによるデバイスのペア設定」を押す\n3. 6桁のコードを表示したまま、届いた通知に入力する</string>
+    <string name="pair_guide">おすすめ: 最初に一度だけワイヤレス デバッグとペア設定すると、更新や修復で確認が出なくなります。\n\n1. 下のボタンで「ワイヤレス デバッグ」を開く\n2.「ペア設定コードによるデバイスのペア設定」を押す\n3. 6桁のコードを表示したまま、画面の上から通知を引き出し、「コードを入力」を押して入力する（コードの画面は閉じない）</string>
     <string name="pair_needs_notifications">コードの入力に通知を使うので、通知を許可してください。</string>
     <string name="pair_title">ブートストラップのペア設定</string>
-    <string name="pair_enter">画面の6桁のコードを入力してください</string>
+    <string name="pair_enter">画面の上から通知を引き出し、「コードを入力」を押してください</string>
     <string name="pair_action">コードを入力</string>
     <string name="pair_label">6桁のコード</string>
     <string name="pair_six_digits">コードは6桁の数字です。もう一度入力してください</string>

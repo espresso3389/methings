@@ -5,6 +5,7 @@
     <string name="status_running">me.things is running.</string>
     <string name="status_stopped">me.things is installed but not connected.</string>
     <string name="working">Working on me.things…</string>
+    <string name="recovering">The new version did not start. Going back to the previous version and its data. Nothing to do for you, please wait…</string>
     <string name="downloading">Downloading… %1$d%%</string>
     <string name="official_present">The official me.things app is on this phone. Both cannot run at once, and moving its data here is not possible yet, so nothing can be installed.</string>
     <string name="official_button">Install the official release</string>
@@ -17,10 +18,10 @@
     <string name="file_message">It gets access to all data in me.things. Choose only a build you trust. If it does not start, the previous version comes back.</string>
     <string name="open_button">Open me.things</string>
     <string name="pair_button">Open Wireless debugging</string>
-    <string name="pair_guide">Recommended: pair once with Wireless debugging. Updates and repairs then need no confirmation.\n\n1. Open Wireless debugging with the button below\n2. Tap \"Pair device with pairing code\"\n3. Keep the 6-digit code on screen and type it into the notification that appears</string>
+    <string name="pair_guide">Recommended: pair once with Wireless debugging. Updates and repairs then need no confirmation.\n\n1. Open Wireless debugging with the button below\n2. Tap \"Pair device with pairing code\"\n3. Keep the 6-digit code on screen, pull down the notifications, tap \"Enter code\" and type it</string>
     <string name="pair_needs_notifications">The code is typed into a notification, so please allow notifications.</string>
     <string name="pair_title">Pair the bootstrap</string>
-    <string name="pair_enter">Enter the 6-digit code shown on screen</string>
+    <string name="pair_enter">Pull down the notifications and tap \"Enter code\"</string>
     <string name="pair_action">Enter code</string>
     <string name="pair_label">6-digit code</string>
     <string name="pair_six_digits">The code has 6 digits. Please enter it again</string>
