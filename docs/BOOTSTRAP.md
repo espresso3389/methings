@@ -15,13 +15,30 @@
 
 A build of your own can be installed too. It is signed with the same key, so it replaces the current body and keeps its data. Only versions that contain `jp.espresso3389.methings.body.BodyService` are accepted.
 
-The official app and the body use the same port and the same Linux home. The bootstrap therefore refuses to install an official version while the official app is installed. A debug bootstrap does not stop you from installing your own APK, so give such a build its own port and Linux home.
+The official app and the body use the same port and the same Linux home, so only one of them may run. While the official app is installed, the bootstrap accepts only versions that know how to sleep (they contain `jp.espresso3389.methings.move.MoveProvider`).
+
+## Beside the official app: one awake, one asleep
+
+A new body starts **asleep** next to an official app: no server, relay, trigger or agent, only a screen that offers to move in. Moving works the same way in both directions and is always started in the app that sleeps:
+
+1. The sleeping app shows a 4-digit number and opens `HandOverActivity` in the other one. The user compares the numbers and agrees. While the agent is working this is refused.
+2. The app in use packs its data and issues a ticket that only the other package can use, for 10 minutes.
+3. The sleeping app fetches the data through `MoveProvider`, checks it, and unpacks it beside its own. Files exchanged in chats are streamed one by one; those it already has are skipped.
+4. It asks the other app to `commit`. That app refuses if a chat, memory or chat file has changed since step 2. Otherwise it writes down that it is asleep, answers, and ends its process.
+5. The sleeping app restarts, swaps the data in before anything reads it, and is now the one in use.
+
+A move that is cut short before step 4 changes nothing. After it, the next start of the receiving app asks again, gets the same answer and completes the move. If there is no answer, it stays asleep. At no point do both act as this device.
+
+Everything a snapshot holds moves along, including API keys, the `me.me` identity and the ADB key, plus the chat files. Triggers stay as they are. Android permissions belong to each app and must be granted again. The giving app keeps its copy, so a move needs room for a second one.
+
+Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The number grows with every change. If two apps ever both believe to be awake, the one with the lower number goes to sleep. An app can be woken with its older data only when the other one is gone, asleep, or (seen from the official app) does not answer.
 
 ## Who trusts whom
 
 - The bootstrap serves only the package `jp.espresso3389.methings.body`, and only if it is signed with the device key.
 - The body looks at the app that installed it. It sends 32 random bytes and accepts that app as its bootstrap only if the answer is signed with the key that signed the body itself. No bootstrap certificate is built in, so anyone can build their own bootstrap.
-- In the official app, whose package name is unchanged, none of this runs.
+- For a move, the body accepts only an app with the official certificate. The official app cannot know the key of this phone, so it remembers the certificate of the body the user first agreed to, and refuses any other.
+- In the official app, whose package name is unchanged, the link to the bootstrap does not run.
 
 ## Link between the two
 
@@ -30,7 +47,8 @@ The body calls the provider `<bootstrap>.vault`:
 | Call | Meaning |
 | --- | --- |
 | `prove` (`nonce`) | Returns `proof`: SHA256withECDSA over `me.things body link v1\n` followed by the nonce |
-| `heartbeat` (`code`, `state`) | The body's own server answers with the real page |
+| `heartbeat` (`code`, `state`, `asleep`) | The body's own server answers with the real page, or the body is asleep and may end at any time |
+| `waking` | A sleeping body is about to start for real, and has to be rescued if that fails |
 | open `deposit/<uuid>`, then `commit` | Hands over a snapshot, which is kept only if its SHA-256 matches |
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
 | `say` | Adds a line to the bootstrap's log |
@@ -45,7 +63,9 @@ Snapshots are made before every update and about once a day. The newest five and
 - The bootstrap does not update itself.
 - The body does not update itself. Its updates go through the bootstrap.
 - `https://methings.org` links do not open the body, because Android checks them against the official package.
-- Data is not moved from the official app. Use a backup file.
+- Only an official release that contains `MoveProvider` can hand over its data. Debug builds with the official package name cannot, because their certificate differs.
+- Going back needs an official app that understands the data of the newer version. Update the sleeping app first if it is older.
+- A sleeping official app does not update itself.
 
 ## Build
 

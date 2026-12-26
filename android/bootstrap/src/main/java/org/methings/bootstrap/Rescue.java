@@ -12,6 +12,7 @@ import java.util.concurrent.*;
 final class Rescue {
     static final String BODY = BuildConfig.BODY;
     private static final String BODY_SERVICE = "jp.espresso3389.methings.body.BodyService";
+    private static final String MOVE_PROVIDER = "jp.espresso3389.methings.move.MoveProvider";
     private static final long WAIT_S = 15;
     private static final ConcurrentHashMap<Integer, CompletableFuture<String>> results = new ConcurrentHashMap<>();
     private static volatile CountDownLatch beat = new CountDownLatch(1);
@@ -76,8 +77,28 @@ final class Rescue {
         throw new SecurityException("not this device's body");
     }
 
+    private static SharedPreferences state(Context c) { return c.getSharedPreferences("body", Context.MODE_PRIVATE); }
+
+    /** The body waits for the user to move in, or gave its data back. It may stop at any time. */
+    static boolean asleep(Context c) { return state(c).getBoolean("asleep", false); }
+
+    /** The body is about to start for real, with data it has just received. */
+    static void waking(Context c) {
+        state(c).edit().putBoolean("asleep", false).commit();
+        log(c, "body is waking up");
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!busy && !Guard.tied()) bodyDied(c);
+        }, (WAIT_S + 10) * 1000);
+    }
+
+    static boolean officialInstalled(Context c) {
+        try { c.getPackageManager().getPackageInfo(BuildConfig.OFFICIAL, 0); return true; }
+        catch (PackageManager.NameNotFoundException e) { return false; }
+    }
+
     /** Lifeline cut. During an update this is expected and handled there. */
     static void bodyDied(Context app) {
+        if (asleep(app)) { log(app, "the sleeping body ended"); return; }
         log(app, "LIFELINE CUT" + (busy ? " (update in progress)" : ""));
         synchronized (Rescue.class) { if (busy) return; busy = true; }
         new Thread(() -> {
@@ -88,11 +109,12 @@ final class Rescue {
                 expected = bodyCode(app);
                 for (int i = 1; i <= 2 && !ok; i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
+                else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
                 else rollback(app, t0, false);
             } catch (Exception e) { log(app, "ERROR " + e); }
             finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
             // It may have died again while we were busy and not listening.
-            if (ok && !Guard.tied()) bodyDied(app);
+            if (ok && !Guard.tied() && !asleep(app)) bodyDied(app);
         }, "revive").start();
     }
 
@@ -143,8 +165,9 @@ final class Rescue {
         log(app, (ok ? "RECOVERED" : "RECOVERY FAILED") + " (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
     }
 
-    static void heartbeat(Context c, long code, String state) {
+    static void heartbeat(Context c, long code, String state, boolean asleep) {
         log(c, "heartbeat from body " + code + " " + state);
+        state(c).edit().putBoolean("asleep", asleep).commit();
         if (code == expected) beat.countDown();
     }
 
@@ -185,11 +208,15 @@ final class Rescue {
     }
 
     private static boolean tryBody(Context app, File apk, File data) throws Exception {
-        PackageInfo info = app.getPackageManager().getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SERVICES);
+        PackageInfo info = app.getPackageManager().getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SERVICES | PackageManager.GET_PROVIDERS);
         if (info == null || !info.packageName.startsWith("jp.espresso3389.methings.")) throw new IOException("not a me.things APK");
         boolean linked = false;
         if (info.services != null) for (ServiceInfo s : info.services) linked |= BODY_SERVICE.equals(s.name);
         if (!linked) throw new IOException("this version of me.things does not work with a bootstrap yet");
+        boolean moves = false;
+        if (info.providers != null) for (ProviderInfo p : info.providers) moves |= MOVE_PROVIDER.equals(p.name);
+        // Both would use the same port and Linux environment. Only a version that can sleep may be put beside it.
+        if (!moves && officialInstalled(app)) throw new IOException("this version of me.things cannot be installed beside the official app yet");
         int code = (int) Math.max(info.getLongVersionCode(), bodyCode(app) + 1);
         File a = new File(app.getCacheDir(), "patched.apk"), b = new File(app.getCacheDir(), "signed.apk");
         String r;

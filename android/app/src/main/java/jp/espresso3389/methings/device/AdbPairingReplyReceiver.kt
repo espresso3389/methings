@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.move.Move
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -15,7 +16,7 @@ import kotlinx.coroutines.launch
  */
 class AdbPairingReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != LocalAdbController.ACTION_PAIR_REPLY) return
+        if (intent.action != LocalAdbController.ACTION_PAIR_REPLY || Move.asleep) return
         val bundle = RemoteInput.getResultsFromIntent(intent) ?: return
         val code = bundle.getCharSequence(LocalAdbController.EXTRA_PAIR_CODE)?.toString()?.trim().orEmpty()
         val host = intent.getStringExtra(LocalAdbController.EXTRA_PAIR_HOST)

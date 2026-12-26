@@ -3,11 +3,12 @@
     <string name="body_name" translatable="false">me.things</string>
     <string name="status_none">me.things is not installed yet.</string>
     <string name="status_running">me.things is running.</string>
+    <string name="status_asleep">me.things is installed and asleep, because the official app is the one in use. Open it to move your data.</string>
     <string name="status_stopped">me.things is installed but not connected.</string>
     <string name="working">Working on me.things…</string>
     <string name="recovering">The new version did not start. Going back to the previous version and its data. Nothing to do for you, please wait…</string>
     <string name="downloading">Downloading… %1$d%%</string>
-    <string name="official_present">The official me.things app is on this phone. Both cannot run at once, and moving its data here is not possible yet, so nothing can be installed.</string>
+    <string name="official_present">The official me.things app is on this phone. What you install here stays asleep beside it until you move your data.</string>
     <string name="official_button">Install the official release</string>
     <string name="official_title" translatable="false">me.things %1$s</string>
     <string name="official_message">Downloads %1$d MB from methings.org, checks the official signature, then signs it with a key that exists only on this phone.</string>

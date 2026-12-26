@@ -1,11 +1,12 @@
 <resources>
     <string name="status_none">me.thingsはまだ入っていません。</string>
     <string name="status_running">me.thingsは動いています。</string>
+    <string name="status_asleep">me.thingsは入っていますが、公式版を使っているため眠っています。開くと、データを引っ越せます。</string>
     <string name="status_stopped">me.thingsは入っていますが、つながっていません。</string>
     <string name="working">me.thingsを準備しています…</string>
     <string name="recovering">新しい版が起動しなかったので、前の版とデータに戻しています。操作はいりません。そのままお待ちください…</string>
     <string name="downloading">ダウンロードしています… %1$d%%</string>
-    <string name="official_present">この端末には公式版のme.thingsが入っています。2つを同時に動かすことはできず、データの引っ越しにもまだ対応していないため、インストールできません。</string>
+    <string name="official_present">この端末には公式版のme.thingsがあります。ここで入れるme.thingsは、データを引っ越すまで隣で眠っています。</string>
     <string name="official_button">公式の最新版を入れる</string>
     <string name="official_message">methings.orgから%1$d MBをダウンロードし、公式の署名を確かめてから、この端末だけにある鍵で署名し直して入れます。</string>
     <string name="official_same">この版（%1$d MB）は前にも入れています。もう一度入れると、アプリに加えた変更は公式の状態に戻ります。データは残ります。</string>

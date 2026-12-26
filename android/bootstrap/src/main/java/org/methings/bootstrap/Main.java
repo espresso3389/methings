@@ -74,19 +74,18 @@ public class Main extends Activity {
 
     private void refresh() {
         long body = Rescue.bodyCode(this);
-        boolean busy = Rescue.busy(), paired = Adb.paired(this), blocked = officialInstalled();
+        boolean busy = Rescue.busy(), paired = Adb.paired(this), beside = Rescue.officialInstalled(this);
         StringBuilder s = new StringBuilder();
         // While working, "not connected" would only look like an error.
-        if (!busy) s.append(getString(body == 0 ? R.string.status_none : Guard.tied() ? R.string.status_running : R.string.status_stopped));
+        if (!busy) s.append(getString(body == 0 ? R.string.status_none : Rescue.asleep(this) ? R.string.status_asleep : Guard.tied() ? R.string.status_running : R.string.status_stopped));
         else s.append(percent >= 0 ? getString(R.string.downloading, percent)
             : getString(Rescue.recovering ? R.string.recovering : R.string.working));
-        if (blocked && !busy) s.append("\n\n").append(getString(R.string.official_present));
+        if (beside && body == 0 && !busy) s.append("\n\n").append(getString(R.string.official_present));
         if (!paired) s.append("\n\n").append(getString(R.string.pair_guide));
         status.setText(s);
         pair.setVisibility(paired ? Button.GONE : Button.VISIBLE);
-        official.setEnabled(!busy && !blocked);
-        // Development builds may try an isolated body beside the official app.
-        file.setEnabled(!busy && (!blocked || BuildConfig.DEBUG));
+        official.setEnabled(!busy);
+        file.setEnabled(!busy);
         open.setEnabled(!busy && body != 0);
         long lv = Rescue.logVersion;
         if (shownLog != lv) {
@@ -94,12 +93,6 @@ public class Main extends Activity {
             try { log.setText(new String(Files.readAllBytes(new File(getFilesDir(), "log.txt").toPath()), java.nio.charset.StandardCharsets.UTF_8)); }
             catch (IOException e) { log.setText(""); }
         }
-    }
-
-    /** Both would use the same port and Linux environment, so only one may be installed until data can be moved. */
-    private boolean officialInstalled() {
-        try { getPackageManager().getPackageInfo(BuildConfig.OFFICIAL, 0); return true; }
-        catch (PackageManager.NameNotFoundException e) { return false; }
     }
 
     private boolean mayInstall() {

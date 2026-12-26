@@ -3,6 +3,7 @@ package jp.espresso3389.methings.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import jp.espresso3389.methings.move.Move
 
 /**
  * Automatically revives AgentForegroundService immediately after an OTA app update
@@ -11,7 +12,7 @@ import android.content.Intent
  */
 class PackageReplacedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED && !Move.asleep) {
             runCatching {
                 AgentForegroundService.start(context.applicationContext)
             }
