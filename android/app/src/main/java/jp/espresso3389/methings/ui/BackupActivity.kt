@@ -39,8 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -62,6 +66,10 @@ import kotlinx.coroutines.withContext
  * the WebView, the local HTTP server or the agent.
  */
 class BackupActivity : ComponentActivity() {
+    /** Making and restoring are kept on separate screens, so it is always clear which one is going on. */
+    private enum class Mode { CHOOSE, MAKE, RESTORE }
+
+    private var mode by mutableStateOf(Mode.CHOOSE)
     private val app get() = application as MethingsApp
     private val backup by lazy { DataBackup(dataDir) }
     private var busy by mutableStateOf<Int?>(null)
@@ -120,7 +128,8 @@ class BackupActivity : ComponentActivity() {
         opened = withContext(Dispatchers.IO) { read(uri, passphrase) { backup.open(it) } }
     }
 
-    private fun cancelRestore() {
+    private fun toStart() {
+        mode = Mode.CHOOSE
         picked = null
         opened = null
         message = null
@@ -143,13 +152,18 @@ class BackupActivity : ComponentActivity() {
     @Composable
     private fun Screen() {
         val working = busy
-        BackHandler(enabled = working != null || picked != null) { if (working == null) cancelRestore() }
+        BackHandler(enabled = working != null || mode != Mode.CHOOSE) { if (working == null) toStart() }
         Column(
             Modifier.fillMaxSize().background(MethingsColors.Bg).safeDrawingPadding()
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.headlineSmall, color = MethingsColors.TextPrimary)
+            val title = when (mode) {
+                Mode.CHOOSE -> R.string.backup_title
+                Mode.MAKE -> R.string.backup_export_title
+                Mode.RESTORE -> R.string.backup_restore_title
+            }
+            Text(stringResource(title), style = MaterialTheme.typography.headlineSmall, color = MethingsColors.TextPrimary)
             if (working != null) {
                 Body(stringResource(working))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -159,22 +173,34 @@ class BackupActivity : ComponentActivity() {
             when {
                 info != null -> Confirm(info, enabled = working == null)
                 picked != null -> AskPassphrase(enabled = working == null)
-                else -> { Export(enabled = working == null); Restore(enabled = working == null) }
+                mode == Mode.MAKE -> Export(enabled = working == null)
+                mode == Mode.RESTORE -> Restore(enabled = working == null)
+                else -> Choose()
             }
         }
+    }
+
+    @Composable
+    private fun Choose() {
+        Heading(stringResource(R.string.backup_export_title))
+        Body(stringResource(R.string.backup_export_summary))
+        Button(onClick = { message = null; mode = Mode.MAKE }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_export_title)) }
+        Heading(stringResource(R.string.backup_restore_title))
+        Body(stringResource(R.string.backup_restore_note))
+        OutlinedButton(onClick = { message = null; mode = Mode.RESTORE }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_restore_title)) }
     }
 
     @Composable
     private fun Export(enabled: Boolean) {
         var pass by remember { mutableStateOf("") }
         var again by remember { mutableStateOf("") }
+        val autofill = LocalAutofillManager.current
         val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-            if (uri != null) { export(uri, pass); pass = ""; again = "" }
+            if (uri != null) { autofill?.commit(); export(uri, pass); pass = ""; again = "" }
         }
-        Heading(stringResource(R.string.backup_export_title))
         Body(stringResource(R.string.backup_export_note))
-        Passphrase(pass, stringResource(R.string.backup_passphrase, BackupFile.MIN_PASSPHRASE), enabled) { pass = it }
-        Passphrase(again, stringResource(R.string.backup_passphrase_again), enabled) { again = it }
+        Passphrase(pass, stringResource(R.string.backup_passphrase, BackupFile.MIN_PASSPHRASE), enabled, new = true) { pass = it }
+        Passphrase(again, stringResource(R.string.backup_passphrase_again), enabled, new = true) { again = it }
         if (again.isNotEmpty() && again != pass) Text(stringResource(R.string.backup_passphrase_mismatch), color = MethingsColors.Amber)
         Text(stringResource(R.string.backup_passphrase_warning), color = MethingsColors.Amber, style = MaterialTheme.typography.bodySmall)
         Button(
@@ -182,6 +208,7 @@ class BackupActivity : ComponentActivity() {
             enabled = enabled && pass.length >= BackupFile.MIN_PASSPHRASE && pass == again,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(stringResource(R.string.backup_export_button)) }
+        OutlinedButton(onClick = ::toStart, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_back)) }
     }
 
     @Composable
@@ -189,9 +216,8 @@ class BackupActivity : ComponentActivity() {
         val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) { message = null; picked = uri }
         }
-        Heading(stringResource(R.string.backup_restore_title))
         Body(stringResource(R.string.backup_restore_note))
-        OutlinedButton(onClick = { choose.launch(arrayOf("*/*")) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = { choose.launch(arrayOf("*/*")) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.backup_choose_button))
         }
         if (remember { backup.canUndo() }) {
@@ -200,25 +226,30 @@ class BackupActivity : ComponentActivity() {
                 Text(stringResource(R.string.backup_undo_button))
             }
         }
+        OutlinedButton(onClick = ::toStart, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_back)) }
     }
 
     @Composable
     private fun AskPassphrase(enabled: Boolean) {
         var pass by remember { mutableStateOf("") }
-        Heading(stringResource(R.string.backup_restore_title))
+        Body(stringResource(R.string.backup_open_note))
         Passphrase(pass, stringResource(R.string.backup_passphrase_enter), enabled) { pass = it }
         Button(onClick = { picked?.let { open(it, pass) } }, enabled = enabled && pass.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.backup_open_button))
         }
-        OutlinedButton(onClick = ::cancelRestore, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_cancel)) }
+        OutlinedButton(onClick = ::toStart, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_cancel)) }
     }
 
     @Composable
     private fun Confirm(info: DataBackup.Info, enabled: Boolean) {
         var takeName by remember { mutableStateOf(false) }
         val date = DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "yMMMdHm"), Date(info.createdAtMs)).toString()
-        Heading(stringResource(R.string.backup_confirm_title))
+        Text(stringResource(R.string.backup_confirm_title), color = MethingsColors.Amber)
+        Heading(stringResource(R.string.backup_confirm_from))
         Body(stringResource(R.string.backup_confirm_info, date, info.device, info.appVersion, info.chats))
+        Heading(stringResource(R.string.backup_confirm_current))
+        Body(stringResource(R.string.backup_confirm_current_note))
+        Heading(stringResource(R.string.backup_confirm_after))
         Body(stringResource(R.string.backup_confirm_note))
         Row(
             Modifier.fillMaxWidth().toggleable(takeName, enabled = enabled, role = Role.Checkbox) { takeName = it },
@@ -231,7 +262,7 @@ class BackupActivity : ComponentActivity() {
         Button(onClick = { restartWith { backup.confirm(takeName) } }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.backup_confirm_button))
         }
-        OutlinedButton(onClick = ::cancelRestore, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_cancel)) }
+        OutlinedButton(onClick = ::toStart, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_cancel)) }
     }
 
     @Composable
@@ -241,7 +272,7 @@ class BackupActivity : ComponentActivity() {
     private fun Body(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MethingsColors.TextSecondary)
 
     @Composable
-    private fun Passphrase(value: String, label: String, enabled: Boolean, onChange: (String) -> Unit) = OutlinedTextField(
+    private fun Passphrase(value: String, label: String, enabled: Boolean, new: Boolean = false, onChange: (String) -> Unit) = OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
@@ -249,6 +280,6 @@ class BackupActivity : ComponentActivity() {
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password },
     )
 }

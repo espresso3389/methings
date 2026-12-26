@@ -1,6 +1,6 @@
 # Backup and restore
 
-Settings → Storage → **Backup and restore** saves the app's data to one encrypted file and puts it back on
+Settings → Storage → **Make or restore a backup** saves the app's data to one encrypted file and puts it back on
 the same or another device. The screen is native: the passphrase never passes through the WebView, the local
 HTTP server or the agent.
 
@@ -32,4 +32,4 @@ The ZIP starts with `BACKUP.json` and ends with `MANIFEST`, the SHA-256 of every
 1. The file is decrypted and checked into `restore.new`. The current data is not touched.
 2. After confirmation the app restarts. `MethingsApp.onCreate` swaps the data before anything reads it.
    Each step can be repeated, so a restore that was cut short is completed at the next start.
-3. The replaced data stays in `restore.old` for 7 days. "Go back to it" uses the same swap.
+3. The replaced data stays in `restore.old` for 7 days. "Undo the last restore" uses the same swap.
