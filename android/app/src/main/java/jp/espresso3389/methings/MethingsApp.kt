@@ -8,6 +8,7 @@ import jp.espresso3389.methings.agent.SessionStore
 import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.backup.DataBackup
+import jp.espresso3389.methings.body.BootstrapLink
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.GitHubIssueWatcher
 import jp.espresso3389.methings.device.OgpPreviewFetcher
@@ -64,6 +65,7 @@ class MethingsApp : Application() {
         super.onCreate()
         val backup = DataBackup(dataDir)
         backup.finishPending() // Before anything below reads the data.
+        BootstrapLink.prepare(this, dataDir)
         settingsStore = SettingsStore(this)
         memoryStore = MemoryStore(this)
         sessionStore = SessionStore(this)
@@ -192,5 +194,6 @@ class MethingsApp : Application() {
                 java.util.concurrent.TimeUnit.SECONDS,
             )
         }
+        BootstrapLink.start()
     }
 }
