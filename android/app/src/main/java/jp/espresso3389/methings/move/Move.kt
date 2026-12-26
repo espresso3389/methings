@@ -287,7 +287,7 @@ object Move {
         for (x in incoming(c).listFiles().orEmpty()) check(x.renameTo(File(home, x.name))) { "Cannot move ${x.name}" }
         File(c.dataDir, "restore.old").deleteRecursively() // The giving app still has everything.
         pin(c)
-        AtomicFiles.writeText(arrivedFile(c), "")
+        if (BootstrapLink.isBody(c)) AtomicFiles.writeText(arrivedFile(c), "") // Has the bootstrap take a snapshot.
         Turn.write(turnFile(c), Turn(true, number))
         f.delete()
         inZip(c).delete()
@@ -303,7 +303,7 @@ object Move {
         }
     }
 
-    /** True once after a move. */
+    /** True once after a move into the body. */
     fun justArrived(c: Context): Boolean = arrivedFile(c).delete()
 
     /** Wakes this app with the data it has. Only when no other one is awake; the user has confirmed it. */
