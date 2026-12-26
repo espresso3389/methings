@@ -12,7 +12,7 @@ public class Patrol extends JobService {
     }
     static void check(Context c, String why) {
         Guard.snapshotIfDue(c);
-        if (Guard.tied() || Rescue.bodyCode(c) == 0) return;
+        if (Guard.tied() || Rescue.bodyCode(c) == 0 || Rescue.asleep(c)) return;
         Rescue.log(c, "no lifeline at " + why);
         Rescue.bodyDied(c);
     }

@@ -11,6 +11,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.move.Move
 import jp.espresso3389.methings.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,11 @@ class AgentForegroundService : Service() {
         super.onCreate()
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
+        if (Move.asleep) { // Android restarted the service after the data had moved away.
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         val app = application as? MethingsApp
         if (app != null) {
             debugBridge = DebugBridgeServer(app).also { server ->
@@ -78,7 +84,7 @@ class AgentForegroundService : Service() {
     override fun onDestroy() {
         periodicScope?.cancel()
         periodicScope = null
-        (application as MethingsApp).toolRegistry.voice.shutdown()
+        if (!Move.asleep) (application as MethingsApp).toolRegistry.voice.shutdown()
         debugBridge?.stop()
         debugBridge = null
         super.onDestroy()
@@ -88,7 +94,7 @@ class AgentForegroundService : Service() {
         if (intent?.action == ACTION_CLOSE_HTML_APP) {
             debugBridge?.hideActiveWebApp()
         }
-        return START_STICKY
+        return if (Move.asleep) START_NOT_STICKY else START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

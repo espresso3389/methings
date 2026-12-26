@@ -29,6 +29,8 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
+        <package android:name="jp.espresso3389.methings.body" />
+        <package android:name="jp.espresso3389.methings.v2" />
     </queries>
 
     <application
@@ -73,6 +75,23 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Moves all data between the official app and the one signed on this phone. See docs/BOOTSTRAP.md. -->
+        <activity
+            android:name=".ui.MoveActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:exported="false"
+            android:launchMode="singleTop" />
+        <activity
+            android:name=".ui.HandOverActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
+        <provider
+            android:name=".move.MoveProvider"
+            android:authorities="${applicationId}.move"
+            android:exported="true" />
 
         <activity
             android:name=".device.PermissionRequestActivity"

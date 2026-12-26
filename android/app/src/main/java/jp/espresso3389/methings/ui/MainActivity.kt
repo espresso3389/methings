@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +57,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.move.Move
 import jp.espresso3389.methings.device.AppFocusBrowserHelper
 import jp.espresso3389.methings.device.awaitAdbRecovery
 import jp.espresso3389.methings.service.AgentForegroundService
@@ -107,6 +109,13 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Move.asleep) {
+            // Links belong to the app that is awake. Attached USB devices must not bring up a screen here.
+            if (intent?.action == Intent.ACTION_VIEW) Move.openOther(this, intent)
+            else if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) startActivity(Intent(this, MoveActivity::class.java))
+            finish() // Android goes straight to onDestroy, so nothing else here runs.
+            return
+        }
         keepScreenOn.value = uiPrefs.getBoolean(PREF_KEEP_SCREEN_ON, false)
         AppFocusBrowserHelper.onActivityCreated(this)
         enableEdgeToEdge(

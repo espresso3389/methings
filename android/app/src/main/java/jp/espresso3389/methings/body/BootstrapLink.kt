@@ -26,6 +26,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.backup.DataBackup
+import jp.espresso3389.methings.move.Move
 
 /**
  * Ties this app to the bootstrap that signed and installed it, which revives it or rolls it back.
@@ -101,8 +102,30 @@ object BootstrapLink {
                 call("heartbeat", null, Bundle().apply {
                     putLong("code", version()); putString("state", "server ok, page $page bytes")
                 })
+                if (Move.justArrived(app)) say("Data moved in, snapshot: ${deposit("moved in")}")
             }.onSuccess { later.post(::tie) }.onFailure { Log.w(TAG, "Heartbeat failed: $it") }
         }
+    }
+
+    /** An app that sleeps is healthy without a server, and must be left alone when its process ends. */
+    fun reportAsleep() {
+        if (boot == null) return
+        kotlin.concurrent.thread(name = "bootstrap-asleep") { sleeping() }
+    }
+
+    /** Must be called before the process ends, or the bootstrap would revive it as a crashed one. */
+    internal fun sleeping() {
+        if (boot == null) return
+        runCatching {
+            call("heartbeat", null, Bundle().apply {
+                putLong("code", version()); putString("state", "asleep"); putBoolean("asleep", true)
+            })
+        }.onFailure { Log.w(TAG, "Heartbeat failed: $it") }
+    }
+
+    /** From now on the bootstrap expects this app to run, and rescues it if the start fails. */
+    internal fun waking() {
+        if (boot != null) runCatching { call("waking") }.onFailure { Log.w(TAG, "Waking not reported: $it") }
     }
 
     /** Size of the real page. An error page or a stub is much smaller. */

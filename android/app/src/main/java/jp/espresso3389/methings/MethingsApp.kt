@@ -16,6 +16,7 @@ import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.device.StorageHealthManager
+import jp.espresso3389.methings.move.Move
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.service.TriggerEngine
 import jp.espresso3389.methings.update.AppUpdater
@@ -67,6 +68,11 @@ class MethingsApp : Application() {
         val backup = DataBackup(dataDir)
         backup.finishPending() // Before anything below reads the data.
         BootstrapLink.prepare(this, dataDir)
+        if (!Move.start(this)) {
+            // Another me.things acts as this device. Nothing below may run; the entry points check Move.asleep.
+            BootstrapLink.reportAsleep()
+            return
+        }
         settingsStore = SettingsStore(this)
         memoryStore = MemoryStore(this)
         sessionStore = SessionStore(this)

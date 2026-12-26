@@ -17,7 +17,8 @@ public class Vault extends ContentProvider {
             if (method == null) return out;
             Bundle args = in != null ? in : Bundle.EMPTY;
             Context c = getContext();
-            if (method.equals("heartbeat")) Rescue.heartbeat(c, args.getLong("code"), args.getString("state", ""));
+            if (method.equals("heartbeat")) Rescue.heartbeat(c, args.getLong("code"), args.getString("state", ""), args.getBoolean("asleep"));
+            else if (method.equals("waking")) Rescue.waking(c.getApplicationContext());
             else if (method.equals("prove")) out.putByteArray("proof", Keys.prove(args.getByteArray("nonce")));
             else if (method.equals("commit")) Snapshots.commit(c, arg, args.getByteArray("sha"), args.getLong("code"), args.getString("reason", ""), args.getInt("files"));
             else if (method.equals("restored")) Snapshots.restored(c);
