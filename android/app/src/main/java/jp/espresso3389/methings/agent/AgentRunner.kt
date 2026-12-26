@@ -90,6 +90,10 @@ internal class SessionRunState(
     val toolTimes: CliToolTimes = CliToolTimes(),
     @Volatile var job: Job? = null,
     @Volatile var isCliRun: Boolean = false,
+    /** CLI session this run asked to resume, if any. */
+    val resumedCliSessionId: String? = null,
+    /** Sends the same turn again as a new CLI session. */
+    var restartFresh: (() -> Unit)? = null,
     var bgStreamPending: StringBuilder? = null,
     var bgStreamLastFlushMs: Long = 0L,
 )
@@ -242,6 +246,8 @@ class AgentRunner private constructor(
         cliId: String,
         senderLabel: String,
         statusText: String = "$senderLabel running...",
+        resumedCliSessionId: String? = null,
+        restartFresh: (() -> Unit)? = null,
     ) {
         synchronized(this) {
             val run = SessionRunState(
@@ -251,6 +257,8 @@ class AgentRunner private constructor(
                 senderLabel = senderLabel,
                 statusText = statusText,
                 isCliRun = true,
+                resumedCliSessionId = resumedCliSessionId,
+                restartFresh = restartFresh,
             )
             registerRun(run)
         }
@@ -1090,112 +1098,115 @@ class AgentRunner private constructor(
                 )
                 return
             }
-            val runId = UUID.randomUUID().toString().replace("-", "").take(12)
             val senderTag = when (chosenCli) {
                 CliHarness.ANTIGRAVITY -> "Antigravity"
                 CliHarness.CLAUDE -> "Claude"
                 CliHarness.CODEX -> "Codex"
             }
-            val existingCliSession = if (targetSessionId == _activeSessionId.value) {
-                cliSessionIds[chosenCli.id]
-            } else {
-                sessionStore.loadSession(targetSessionId)?.cliSessionIds?.get(chosenCli.id)
-            }
-            val cliRun = SessionRunState(
-                sessionId = targetSessionId,
-                runId = runId,
-                cliId = chosenCli.id,
-                senderLabel = senderTag,
-                statusText = if (initialSt.linuxReady) "${chosenCli.displayName} 実行中..." else "Linux 環境を起動中...",
-                isCliRun = true,
-            )
-            registerRun(cliRun)
-            cliRun.job = scope.launch {
-                var st = bootstrap.status.value
-                if (bootstrap.canAttemptOnDemandWake() && (!st.linuxReady || !bootstrap.isLinuxBackendQuickHealthy())) {
-                    synchronized(this@AgentRunner) {
-                        updateRunStatus(cliRun, "Linux 環境を起動中...")
-                    }
-                    bootstrap.ensureLinuxBackendAwake("chat_turn")
-                    st = bootstrap.status.value
-                }
-                if (!st.linuxReady || chosenCli !in st.authenticatedClis) {
-                    synchronized(this@AgentRunner) {
-                        finishRun(cliRun)
-                        appendEntryForSession(
-                            targetSessionId,
-                            ChatEntry(
-                                role = ChatRole.ERROR,
-                                title = chosenCli.displayName,
-                                text = if (!st.linuxReady && !st.errorText.isNullOrBlank()) {
-                                    st.errorText
-                                } else {
-                                    "Agent unavailable. Sign in or choose another agent."
-                                },
-                            ),
-                            persist = true,
-                        )
-                    }
-                    return@launch
-                }
-                synchronized(this@AgentRunner) {
-                    if (activeRuns[targetSessionId] !== cliRun) return@launch
-                    if (targetSessionId == _activeSessionId.value) {
-                        if (chosenCli != st.selectedCli) {
-                            bootstrap.selectActiveCli(chosenCli)
-                        }
-                        activeSessionCliId = chosenCli.id
-                        activeSessionModel = st.selectedModels[chosenCli] ?: ""
-                    }
-                    updateRunStatus(cliRun, "${chosenCli.displayName} 実行中...")
-                    persistActiveRunsSnapshot()
-                }
-
-                val meshCtx = toolRegistry?.peerMeshController?.formatMeshPromptContext().orEmpty()
-                val includeMeshCtx = meshCtx.isNotEmpty() && (existingCliSession.isNullOrBlank() || llmText.contains("@"))
-                val taggedInput = if (includeMeshCtx) {
-                    "$meshCtx\n[From: $normalizedSender]\n$llmText"
-                } else {
-                    "[From: $normalizedSender]\n$llmText"
-                }
-                val promptForCli = if (existingCliSession.isNullOrBlank()) {
-                    val devPrompt = settingsStore?.settings?.value?.formatDeviceSystemPromptForInjection().orEmpty()
-                    val mem = memoryStore?.formatForSystemPrompt().orEmpty().trim()
-                    val handoffCtx = (if (targetSessionId == _activeSessionId.value) {
-                        activeSessionHandoffContext
-                    } else {
-                        sessionStore.loadSession(targetSessionId)?.handoffContext
-                    }).orEmpty().trim()
-                    listOf(devPrompt, mem, handoffCtx, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
-                } else {
-                    taggedInput
-                }
-                val res = bootstrap.runCliChatTurn(
-                    cli = chosenCli,
-                    streamSpeech = voiceInput,
-                    runId = runId,
-                    prompt = promptForCli,
-                    cliSessionId = existingCliSession,
+            val existingCliSession = cliSessionIdForSession(targetSessionId, chosenCli.id)
+            fun startCliRun(existingCliSession: String?, recap: String) {
+                val runId = UUID.randomUUID().toString().replace("-", "").take(12)
+                val cliRun = SessionRunState(
                     sessionId = targetSessionId,
-                    attachmentName = attachment?.name,
-                    attachmentBase64 = attachment?.imageBase64Jpeg,
-                    attachmentText = attachment?.textContent,
+                    runId = runId,
+                    cliId = chosenCli.id,
+                    senderLabel = senderTag,
+                    statusText = if (initialSt.linuxReady) "${chosenCli.displayName} 実行中..." else "Linux 環境を起動中...",
+                    isCliRun = true,
+                    resumedCliSessionId = existingCliSession,
                 )
-                if (res.isFailure) {
+                if (!existingCliSession.isNullOrBlank()) {
+                    cliRun.restartFresh = { startCliRun(null, LostCliSession.recap(entriesForSession(targetSessionId))) }
+                }
+                registerRun(cliRun)
+                cliRun.job = scope.launch {
+                    var st = bootstrap.status.value
+                    if (bootstrap.canAttemptOnDemandWake() && (!st.linuxReady || !bootstrap.isLinuxBackendQuickHealthy())) {
+                        synchronized(this@AgentRunner) {
+                            updateRunStatus(cliRun, "Linux 環境を起動中...")
+                        }
+                        bootstrap.ensureLinuxBackendAwake("chat_turn")
+                        st = bootstrap.status.value
+                    }
+                    if (!st.linuxReady || chosenCli !in st.authenticatedClis) {
+                        synchronized(this@AgentRunner) {
+                            finishRun(cliRun)
+                            appendEntryForSession(
+                                targetSessionId,
+                                ChatEntry(
+                                    role = ChatRole.ERROR,
+                                    title = chosenCli.displayName,
+                                    text = if (!st.linuxReady && !st.errorText.isNullOrBlank()) {
+                                        st.errorText
+                                    } else {
+                                        "Agent unavailable. Sign in or choose another agent."
+                                    },
+                                ),
+                                persist = true,
+                            )
+                        }
+                        return@launch
+                    }
                     synchronized(this@AgentRunner) {
-                        finishRun(cliRun)
-                        appendEntryForSession(
-                            targetSessionId,
-                            ChatEntry(
-                                role = ChatRole.ERROR,
-                                title = "${chosenCli.displayName} 起動エラー",
-                                text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
-                            ),
-                            persist = true,
-                        )
+                        if (activeRuns[targetSessionId] !== cliRun) return@launch
+                        if (targetSessionId == _activeSessionId.value) {
+                            if (chosenCli != st.selectedCli) {
+                                bootstrap.selectActiveCli(chosenCli)
+                            }
+                            activeSessionCliId = chosenCli.id
+                            activeSessionModel = st.selectedModels[chosenCli] ?: ""
+                        }
+                        updateRunStatus(cliRun, "${chosenCli.displayName} 実行中...")
+                        persistActiveRunsSnapshot()
+                    }
+
+                    val meshCtx = toolRegistry?.peerMeshController?.formatMeshPromptContext().orEmpty()
+                    val includeMeshCtx = meshCtx.isNotEmpty() && (existingCliSession.isNullOrBlank() || llmText.contains("@"))
+                    val taggedInput = if (includeMeshCtx) {
+                        "$meshCtx\n[From: $normalizedSender]\n$llmText"
+                    } else {
+                        "[From: $normalizedSender]\n$llmText"
+                    }
+                    val promptForCli = if (existingCliSession.isNullOrBlank()) {
+                        val devPrompt = settingsStore?.settings?.value?.formatDeviceSystemPromptForInjection().orEmpty()
+                        val mem = memoryStore?.formatForSystemPrompt().orEmpty().trim()
+                        val handoffCtx = (if (targetSessionId == _activeSessionId.value) {
+                            activeSessionHandoffContext
+                        } else {
+                            sessionStore.loadSession(targetSessionId)?.handoffContext
+                        }).orEmpty().trim()
+                        listOf(devPrompt, mem, handoffCtx, recap, taggedInput).filter { it.isNotBlank() }.joinToString("\n\n")
+                    } else {
+                        taggedInput
+                    }
+                    val res = bootstrap.runCliChatTurn(
+                        cli = chosenCli,
+                        streamSpeech = voiceInput,
+                        runId = runId,
+                        prompt = promptForCli,
+                        cliSessionId = existingCliSession,
+                        sessionId = targetSessionId,
+                        attachmentName = attachment?.name,
+                        attachmentBase64 = attachment?.imageBase64Jpeg,
+                        attachmentText = attachment?.textContent,
+                    )
+                    if (res.isFailure) {
+                        synchronized(this@AgentRunner) {
+                            finishRun(cliRun)
+                            appendEntryForSession(
+                                targetSessionId,
+                                ChatEntry(
+                                    role = ChatRole.ERROR,
+                                    title = "${chosenCli.displayName} 起動エラー",
+                                    text = res.exceptionOrNull()?.message ?: "Termux の実行に失敗しました",
+                                ),
+                                persist = true,
+                            )
+                        }
                     }
                 }
             }
+            startCliRun(existingCliSession, recap = "")
             return
         }
 
@@ -1758,6 +1769,19 @@ class AgentRunner private constructor(
             if (json.optBoolean("_methings_done", false)) {
                 val rc = json.optInt("rc", 0)
                 val errTail = json.optString("stderr_tail", "").trim()
+                // A run restored after an app restart no longer knows what it resumed; the chat still does.
+                val lostSession = run.resumedCliSessionId ?: cliSessionIdForSession(run.sessionId, cliId).orEmpty()
+                if (rc != 0 && !run.emittedAssistant && LostCliSession.isReportedBy(errTail, lostSession)) {
+                    // Forget the dead id even if this turn cannot be sent again, so the next message works.
+                    forgetCliSessionIdForSession(run.sessionId, cliId)
+                    val restart = run.restartFresh
+                    if (restart != null) {
+                        run.toolTimes.clear()
+                        runIdToSessionId.remove(run.runId, run.sessionId)
+                        restart() // Registers its own run in place of this one, keeping the chat busy.
+                        return
+                    }
+                }
                 if (rc != 0 && !run.emittedAssistant) {
                     appendEntryForSession(
                         run.sessionId,
@@ -2564,6 +2588,22 @@ class AgentRunner private constructor(
         val updatedCliIds = existing.cliSessionIds.toMutableMap().apply { put(cliId, externalSessionId) }
         sessionStore.saveSession(existing.copy(cliSessionIds = updatedCliIds, updatedAtMs = System.currentTimeMillis()))
     }
+
+    private fun cliSessionIdForSession(sessionId: String, cliId: String): String? =
+        if (sessionId == _activeSessionId.value) cliSessionIds[cliId] else sessionStore.loadSession(sessionId)?.cliSessionIds?.get(cliId)
+
+    private fun forgetCliSessionIdForSession(sessionId: String, cliId: String) {
+        if (sessionId == _activeSessionId.value) {
+            cliSessionIds.remove(cliId)
+            persistActiveSession()
+            return
+        }
+        val existing = sessionStore.loadSession(sessionId) ?: return
+        sessionStore.saveSession(existing.copy(cliSessionIds = existing.cliSessionIds - cliId, updatedAtMs = System.currentTimeMillis()))
+    }
+
+    private fun entriesForSession(sessionId: String): List<ChatEntry> =
+        if (sessionId == _activeSessionId.value) _chatEntries.value else sessionStore.loadSession(sessionId)?.entries.orEmpty()
 
     private fun updateEntryDurationsForSession(sessionId: String, completed: Map<Long, Long>) {
         if (sessionId == _activeSessionId.value) {

@@ -96,7 +96,7 @@ object SessionHandoffBuilder {
         return out
     }
 
-    private fun cleanDisplayText(raw: String, maxLen: Int): String {
+    internal fun cleanDisplayText(raw: String, maxLen: Int): String {
         val cleaned = raw.replace(MEDIA_MARKER_RE, "")
             .replace(Regex("""\n{3,}"""), "\n\n")
             .trim()
