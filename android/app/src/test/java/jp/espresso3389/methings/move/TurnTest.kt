@@ -1,7 +1,11 @@
 package jp.espresso3389.methings.move
 
+import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import jp.espresso3389.methings.move.Turn.Other
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,5 +68,47 @@ class TurnTest {
         assertEquals("\\/data\\/data\\/$b\\/files", fix("\\/data\\/data\\/$a\\/files"))
         assertEquals("/data/user/0/${a}x/files", fix("/data/user/0/${a}x/files"))
         assertEquals("the app $a/", fix("the app $a/"))
+    }
+
+    @Test fun offerExpiresAfterWindow() {
+        val t0 = 1_000_000L
+        assertTrue(Move.isOfferFresh(t0, t0))
+        assertTrue(Move.isOfferFresh(t0, t0 + 10L * 60 * 1000))
+        assertFalse(Move.isOfferFresh(t0, t0 + 10L * 60 * 1000 + 1))
+        assertFalse(Move.isOfferFresh(t0, t0 - 1))
+    }
+
+    @Test fun offeredFileNamesRestrictsToManifest() {
+        val f = Files.createTempDirectory("move-list").resolve("files.json").toFile()
+        f.writeText(JSONArray().put(JSONObject().put("name", "a.jpg")).put(JSONObject().put("name", "b.mp4")).toString())
+        assertEquals(setOf("a.jpg", "b.mp4"), Move.offeredFileNames(f))
+        assertFalse(Move.offeredFileNames(f).contains("later.jpg"))
+    }
+
+    @Test fun sharedFileSkipChecksContentDigest() {
+        val dir = Files.createTempDirectory("move-sha").toFile()
+        val existing = File(dir, "same.bin").apply { writeText("aaaa") }
+        fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        assertFalse(Move.needsSharedFile(existing, 4L, sha("aaaa")))
+        assertTrue(Move.needsSharedFile(existing, 4L, sha("bbbb")))
+        assertTrue(Move.needsSharedFile(existing, 5L, sha("aaaa")))
+        assertTrue(Move.needsSharedFile(null, 4L, sha("aaaa")))
+    }
+
+    @Test fun auditAppendsStructuredMetadata() {
+        val log = Files.createTempDirectory("move-audit").resolve("move/audit.log").toFile()
+        Move.appendAudit(log, "offer_approved", mapOf("to" to "jp.espresso3389.methings.body", "shared_files" to 3), nowMs = 1234L)
+        Move.appendAudit(log, "commit", mapOf("to" to "jp.espresso3389.methings.body", "result" to "OK", "turn" to 2L), nowMs = 5678L)
+        val lines = log.readLines()
+        assertEquals(2, lines.size)
+        val first = JSONObject(lines[0])
+        assertEquals("offer_approved", first.getString("event"))
+        assertEquals(1234L, first.getLong("at_ms"))
+        assertEquals("jp.espresso3389.methings.body", first.getString("to"))
+        assertEquals(3, first.getInt("shared_files"))
+        val second = JSONObject(lines[1])
+        assertEquals("commit", second.getString("event"))
+        assertEquals("OK", second.getString("result"))
+        assertEquals(2L, second.getLong("turn"))
     }
 }

@@ -59,7 +59,34 @@ object Move {
     private fun inZip(c: Context) = File(dir(c), "in.zip")
     private fun incoming(c: Context) = File(dir(c), "in_files")
     private fun arrivedFile(c: Context) = File(dir(c), "arrived")
+    private fun auditFile(c: Context) = File(dir(c), "audit.log")
     private fun whole(c: Context) = DataBackup(c.dataDir, wholeDevice = true)
+
+    @Synchronized
+    internal fun appendAudit(file: File, event: String, fields: Map<String, Any?> = emptyMap(), nowMs: Long = System.currentTimeMillis()) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val entry = JSONObject().put("at_ms", nowMs).put("event", event)
+            for ((k, v) in fields) if (v != null) entry.put(k, v)
+            file.appendText(entry.toString() + "\n")
+        }
+    }
+
+    private fun audit(c: Context, event: String, fields: Map<String, Any?> = emptyMap()) =
+        appendAudit(auditFile(c), event, fields)
+
+    internal fun isOfferFresh(atMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs - atMs in 0..OFFER_MS
+
+    internal fun offeredFileNames(listFile: File): Set<String> = runCatching {
+        val arr = JSONArray(listFile.readText())
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("name")?.takeIf(String::isNotBlank) }.toSet()
+    }.getOrDefault(emptySet())
+
+    internal fun needsSharedFile(existing: File?, expectedSize: Long, expectedSha: String): Boolean {
+        if (existing == null || !existing.isFile || existing.length() != expectedSize) return true
+        return expectedSha.isNotEmpty() && sha(existing) != expectedSha
+    }
 
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
     private fun sha(f: File): String = MessageDigest.getInstance("SHA-256").also { md ->
@@ -119,6 +146,7 @@ object Move {
         if (awake && mine != null && (body || pinned(c))) thread(name = "move-check") {
             if (!Turn.mayWake(mine, ask(c), body)) {
                 Log.w(TAG, "The other me.things took over later, going to sleep")
+                audit(c, "auto_sleep", mapOf("turn" to mine.number))
                 sleep(c, mine.copy(awake = false))
                 exit(c)
             }
@@ -147,7 +175,7 @@ object Move {
     private fun fingerprint(c: Context): String = MessageDigest.getInstance("SHA-256").also { md ->
         (File(c.filesDir, "sessions").listFiles().orEmpty().filter { it.name.endsWith(".json") } + File(c.filesDir, "memory.json"))
             .filter { it.exists() }.sortedBy { it.name }.forEach { md.update(it.name.toByteArray()); md.update(it.readBytes()) }
-        SharedFiles(c).list().sortedBy { it.name }.forEach { md.update("${it.name} ${it.length()}\n".toByteArray()) }
+        SharedFiles(c).list().sortedBy { it.name }.forEach { md.update("${it.name} ${it.length()} ${it.lastModified()}\n".toByteArray()) }
     }.digest().let(::hex)
 
     /** Called after the user approved. Returns the ticket that only the other app can use. */
@@ -158,11 +186,18 @@ object Move {
         val zip = outZip(c)
         whole(c).pack(zip.outputStream(), android.os.Build.MODEL.orEmpty(), BuildConfig.VERSION_NAME)
         val list = JSONArray()
-        for (f in SharedFiles(c).list()) list.put(JSONObject().put("name", f.name).put("size", f.length()).put("time", f.lastModified()))
+        for (f in SharedFiles(c).list()) {
+            list.put(JSONObject().put("name", f.name).put("size", f.length()).put("time", f.lastModified()).put("sha", sha(f)))
+        }
         AtomicFiles.writeText(listFile(c), list.toString())
         pin(c)
         AtomicFiles.writeText(offerFile(c), JSONObject().put("token", token).put("to", other(c)).put("state", state)
             .put("sha", sha(zip)).put("at", System.currentTimeMillis()).toString())
+        audit(c, "offer_approved", mapOf(
+            "to" to other(c),
+            "cert" to cert(c, other(c))?.take(12),
+            "shared_files" to list.length(),
+        ))
         return token
     }
 
@@ -173,12 +208,16 @@ object Move {
     }
 
     internal fun openOffered(c: Context, who: String?, token: String?, path: List<String>): File {
-        offered(c, who, token)
+        val o = offered(c, who, token)
         check(turn(c).awake) { "Already moved" }
+        if (!isOfferFresh(o.atMs)) {
+            outZip(c).delete()
+            throw SecurityException("Expired")
+        }
         return when (path.firstOrNull()) {
             "data" -> outZip(c)
             "list" -> listFile(c)
-            "file" -> path.getOrNull(1)?.let(SharedFiles(c)::find)
+            "file" -> path.getOrNull(1)?.takeIf { offeredFileNames(listFile(c)).contains(it) }?.let(SharedFiles(c)::find)
             else -> null
         } ?: throw java.io.FileNotFoundException(path.toString())
     }
@@ -192,7 +231,7 @@ object Move {
             !mine.awake && mine.token == o.token -> "OK"
             !mine.awake -> "asleep"
             sha != o.sha -> "damaged"
-            System.currentTimeMillis() - o.atMs !in 0..OFFER_MS -> "expired"
+            !isOfferFresh(o.atMs) -> "expired"
             (c.applicationContext as MethingsApp).agentRunner.anyRunning.value -> "running"
             fingerprint(c) != o.state -> "changed"
             else -> {
@@ -202,6 +241,11 @@ object Move {
                 "OK"
             }
         }
+        audit(c, "commit", mapOf(
+            "to" to who,
+            "result" to if (!mine.awake && mine.token == o.token) "OK_idempotent" else result,
+            "turn" to mine.number,
+        ))
         return Bundle().apply { putString("result", result); putLong("number", mine.number) }
     }
 
@@ -218,7 +262,9 @@ object Move {
         incoming(c).mkdirs()
         val list = JSONArray(open("list").use { String(it.readBytes()) })
         val mine = SharedFiles(c)
-        val missing = (0 until list.length()).map { list.getJSONObject(it) }.filter { mine.find(it.getString("name"))?.length() != it.getLong("size") }
+        val missing = (0 until list.length()).map { list.getJSONObject(it) }.filter {
+            needsSharedFile(mine.find(it.getString("name")), it.getLong("size"), it.optString("sha", ""))
+        }
         val bytes = missing.sumOf { it.getLong("size") }
         open("data").use { i ->
             val size = i.channel.size()
@@ -232,7 +278,8 @@ object Move {
             if (name.contains('/') || name.contains('\\') || name.contains("..") || name.startsWith(".")) throw IOException("Unexpected name")
             val f = File(incoming(c), name)
             open("file", name).use { i -> f.outputStream().use { o -> i.copyTo(o); o.fd.sync() } }
-            if (f.length() != e.getLong("size")) throw Refused("changed")
+            val expectedSha = e.optString("sha", "")
+            if (f.length() != e.getLong("size") || (expectedSha.isNotEmpty() && sha(f) != expectedSha)) throw Refused("changed")
             f.setLastModified(e.getLong("time"))
             done += f.length()
             if (bytes > 0) progress((done * 100 / bytes).toInt())
@@ -240,6 +287,7 @@ object Move {
         AtomicFiles.writeText(stepFile(c), "asked $token")
         val answer = askCommit(c, token)
         if (answer != "OK") { giveUp(c); throw Refused(answer) }
+        audit(c, "move_committed", mapOf("from" to other(c), "shared_files_fetched" to missing.size))
         BootstrapLink.waking()
     }
 
@@ -289,6 +337,11 @@ object Move {
         pin(c)
         if (BootstrapLink.isBody(c)) AtomicFiles.writeText(arrivedFile(c), "") // Has the bootstrap take a snapshot.
         Turn.write(turnFile(c), Turn(true, number))
+        audit(c, "move_completed", mapOf(
+            "from" to other(c),
+            "cert" to cert(c, other(c))?.take(12),
+            "turn" to number,
+        ))
         f.delete()
         inZip(c).delete()
         incoming(c).deleteRecursively()
@@ -310,7 +363,9 @@ object Move {
     internal fun wake(c: Context, other: Turn.Other) {
         check(other !is Turn.Other.Says || !other.turn.awake) { "The other app is awake" }
         giveUp(c)
-        Turn.write(turnFile(c), Turn.next(Turn.read(turnFile(c)), other))
+        val next = Turn.next(Turn.read(turnFile(c)), other)
+        Turn.write(turnFile(c), next)
+        audit(c, "manual_wake", mapOf("other" to other::class.simpleName, "turn" to next.number))
         BootstrapLink.waking()
     }
 
