@@ -1,6 +1,7 @@
 package jp.espresso3389.methings.agent
 
 import android.content.Context
+import jp.espresso3389.methings.util.AtomicFiles
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,9 +19,9 @@ data class MemoryItem(
  * Persistent long-term memory stored in filesDir/memory.json.
  * Automatically injected into the system prompt for both interactive Agent and Programs.
  */
-class MemoryStore(context: Context) {
+class MemoryStore internal constructor(private val file: File) {
+    constructor(context: Context) : this(File(context.filesDir, "memory.json"))
 
-    private val file = File(context.filesDir, "memory.json")
     private val lock = Any()
 
     private val _items = MutableStateFlow<List<MemoryItem>>(load())
@@ -95,6 +96,6 @@ class MemoryStore(context: Context) {
                     .put("updatedAtMs", m.updatedAtMs)
             )
         }
-        file.writeText(arr.toString(2))
+        AtomicFiles.writeText(file, arr.toString(2))
     }
 }

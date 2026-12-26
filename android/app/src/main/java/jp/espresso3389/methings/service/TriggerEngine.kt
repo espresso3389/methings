@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Build
 import jp.espresso3389.methings.notification.AgentNotificationListener
 import jp.espresso3389.methings.notification.NotificationItem
+import jp.espresso3389.methings.util.AtomicFiles
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -266,7 +267,7 @@ class TriggerEngine(
         runCatching {
             val arr = JSONArray()
             for (r in rules) arr.put(r.toJson())
-            storeFile.writeText(arr.toString(2))
+            AtomicFiles.writeText(storeFile, arr.toString(2))
         }
     }
 }

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import jp.espresso3389.methings.ui.MainActivity
+import jp.espresso3389.methings.util.AtomicFiles
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -662,7 +663,7 @@ class GitHubIssueWatcher internal constructor(
             storeFile.parentFile?.mkdirs()
             val arr = JSONArray()
             for (item in tracked.values) arr.put(item.toJson())
-            storeFile.writeText(arr.toString(), StandardCharsets.UTF_8)
+            AtomicFiles.writeText(storeFile, arr.toString())
         }
     }
 }
