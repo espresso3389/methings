@@ -875,7 +875,7 @@ Subcommands:
     rest = args[1:]
     if sub == "install":
         if not rest:
-            sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant]\n")
+            sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant] [--note TEXT]\n")
             sys.exit(1)
         apk_path = None
         launch = False
@@ -892,7 +892,7 @@ Subcommands:
             elif not a.startswith("-") and not apk_path:
                 apk_path = a
         if not apk_path:
-            sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant]\n")
+            sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant] [--note TEXT]\n")
             sys.exit(1)
         _stream_apk_install(apk_path, launch=launch, grant=grant, note=note)
     elif sub == "setup":
