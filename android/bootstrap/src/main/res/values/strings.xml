@@ -80,5 +80,8 @@
     <string name="proposed_text">me.things made a new version of itself: %1$s\n\nIt gets access to all data in me.things. If it does not start, you can go back to the current version.</string>
     <string name="proposed_note">What the agent says about it</string>
     <string name="proposed_no">Do not install</string>
+    <string name="decline_title">Do not install this version?</string>
+    <string name="decline_text">The agent is told. If you write why, it can change the version and offer it again.</string>
+    <string name="decline_hint">Reason (optional)</string>
     <string name="proposed_notice">me.things made a new version of itself. Tap to look at it.</string>
 </resources>

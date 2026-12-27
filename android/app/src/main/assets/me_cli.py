@@ -502,6 +502,11 @@ def _stream_apk_install(apk_path, launch=False, grant=True, note=""):
     tok = os.environ.get("METHINGS_TOKEN", "").strip()
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
+    # Tells me.things which chat asks, so that the user's answer can go there.
+    for name, var in (("X-Methings-Run-Id", "METHINGS_RUN_ID"), ("X-Methings-Session-Id", "METHINGS_SESSION_ID")):
+        value = os.environ.get(var, "").strip()
+        if value:
+            headers[name] = value
     print(f"Streaming {os.path.basename(apk_path)} ({size / (1024 * 1024):.2f} MB) to me.things host...")
     conn = http.client.HTTPConnection(host, port, timeout=180)
     try:

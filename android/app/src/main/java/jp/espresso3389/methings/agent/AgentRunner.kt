@@ -2320,6 +2320,37 @@ class AgentRunner private constructor(
         return AppHandoffResult(session.id, title, null)
     }
 
+    enum class Delivery { DONE, BUSY, NO_AGENT }
+
+    /**
+     * Sends [text] to the chat [sessionId], or to the open one if that is gone, and lets the agent answer.
+     * Nothing is sent unless the result is DONE. Without [wake] the text is only added to the chat.
+     */
+    @Synchronized
+    fun deliver(sessionId: String, sender: String, text: String, wake: Boolean = true): Delivery {
+        val target = sessionId.takeIf { it.isNotBlank() && (it == _activeSessionId.value || sessionStore.loadSession(it) != null) }
+            ?: _activeSessionId.value
+        if (wake) {
+            if (isSessionBusy(target) || toolRegistry?.voice?.chatActive == true || activeRuns.size >= maxConcurrentSessions) return Delivery.BUSY
+            val linux = termuxBootstrap
+            if (linux != null) {
+                val state = linux.status.value
+                if (state.selectedCli !in state.authenticatedClis || (!state.linuxReady && !linux.canAttemptOnDemandWake())) return Delivery.NO_AGENT
+            }
+        }
+        dispatchUserMessageInternal(
+            targetSessionId = target,
+            trimmed = text,
+            attachment = null,
+            maxSteps = 60,
+            normalizedSender = sender,
+            shouldTriggerCli = wake,
+            snap = null,
+            wasInterrupt = false,
+        )
+        return Delivery.DONE
+    }
+
     fun resolveSessionIdForCaller(runId: String?, sessionId: String?): String = synchronized(this) {
         val cleanRunId = runId?.trim().orEmpty()
         val cleanSessionId = sessionId?.trim().orEmpty()

@@ -23,6 +23,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.backup.DataBackup
@@ -38,6 +39,7 @@ object BootstrapLink {
     private const val PROOF_WAIT_S = 5L
     private const val TIE = 1
     private const val SNAPSHOT = 2
+    private const val NEWS = 3
 
     /** A bootstrap renames the app when it signs it with the key of this device. */
     fun isBody(c: Context): Boolean = c.packageName != BuildConfig.APPLICATION_ID
@@ -92,9 +94,27 @@ object BootstrapLink {
         data.finishPending()
     }
 
-    /** Reports this app as healthy once its own server answers, and then keeps the link. */
-    fun start() {
+    private lateinit var onAnswer: (BuildAnswer) -> Unit
+    private val answers = Executors.newSingleThreadExecutor()
+
+    /** Fetches what became of our builds. An answer stays with the bootstrap until [onAnswer] has returned. */
+    private fun fetchAnswers() = answers.execute {
+        runCatching {
+            while (true) {
+                val answer = BuildAnswer.of(call("answer")) ?: break
+                onAnswer(answer)
+                call("answer", answer.id)
+            }
+        }.onFailure { Log.w(TAG, "Answer not passed on: $it") }
+    }
+
+    /**
+     * Reports this app as healthy once its own server answers, and then keeps the link.
+     * [onAnswer] runs on a thread of its own and may take its time.
+     */
+    fun start(onAnswer: (BuildAnswer) -> Unit) {
         if (boot == null) return
+        this.onAnswer = onAnswer
         kotlin.concurrent.thread(name = "bootstrap-link") {
             val page = waitForPage()
             if (page == 0) { say("The server does not answer"); return@thread }
@@ -166,8 +186,11 @@ object BootstrapLink {
         } finally { zip.delete() }
     }.getOrElse { "failed: $it" }
 
-    /** Hands a new build of this app to the bootstrap, where the user decides about it. Throws if it was not accepted. */
-    fun propose(apk: File, note: String) {
+    /**
+     * Hands a new build of this app to the bootstrap, where the user decides about it. Throws if it was not accepted.
+     * The answer goes to the chat [sessionId].
+     */
+    fun propose(apk: File, note: String, sessionId: String) {
         checkNotNull(boot) { "There is no bootstrap to install this build" }
         check(call("propose")?.getBoolean("ready") == true) { "The bootstrap is too old to accept builds. Update it first" }
         val name = UUID.randomUUID().toString()
@@ -176,16 +199,17 @@ object BootstrapLink {
         ParcelFileDescriptor.AutoCloseOutputStream(fd).use { out ->
             DigestOutputStream(out, sha).let { digest -> apk.inputStream().use { it.copyTo(digest) }; digest.flush() }
         }
-        val answer = call("propose", name, Bundle().apply { putByteArray("sha", sha.digest()); putString("note", note) })
+        val answer = call("propose", name, Bundle().apply { putByteArray("sha", sha.digest()); putString("note", note); putString("tag", sessionId) })
         check(answer?.getBoolean("ok") == true) { "The bootstrap refused this build: ${answer?.getString("error")}" }
     }
 
     /** Its owner hears at once when this process dies. */
     private val life = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != SNAPSHOT) return super.onTransact(code, data, reply, flags)
+            if (code != SNAPSHOT && code != NEWS) return super.onTransact(code, data, reply, flags)
             val caller = app.packageManager.getPackagesForUid(getCallingUid()).orEmpty()
             if (getCallingUid() == Process.myUid() || boot !in caller) throw SecurityException("Bootstrap only")
+            if (code == NEWS) { fetchAnswers(); return true }
             val result = deposit(data.readString().orEmpty())
             reply?.writeNoException()
             reply?.writeString(result)
@@ -201,6 +225,7 @@ object BootstrapLink {
                 data.writeStrongBinder(life)
                 binder.transact(TIE, data, reply, 0)
                 reply.readException()
+                fetchAnswers()
             } catch (e: Exception) {
                 Log.w(TAG, "Tie failed: $e")
             } finally {

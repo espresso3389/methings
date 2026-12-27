@@ -33,6 +33,14 @@ public class Guard extends Service {
         }, "snapshot").start();
         try { return f.get(30, java.util.concurrent.TimeUnit.SECONDS); } catch (Exception e) { return "timeout"; }
     }
+    /** Tells the living body that an answer waits for it. Otherwise it asks when it starts. */
+    static void news() {
+        IBinder b;
+        synchronized (Guard.class) { b = life; }
+        if (b == null) return;
+        Parcel i = Parcel.obtain();
+        try { b.transact(3, i, null, IBinder.FLAG_ONEWAY); } catch (RemoteException ignored) { } finally { i.recycle(); }
+    }
     static void snapshotIfDue(Context app) {
         if (tied() && Snapshots.due(app)) new Thread(() -> {
             String r = snapshot("daily");

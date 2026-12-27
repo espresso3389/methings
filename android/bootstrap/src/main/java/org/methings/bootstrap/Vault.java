@@ -25,8 +25,12 @@ public class Vault extends ContentProvider {
             else if (method.equals("propose")) {
                 // Asked without a name first, so that a bootstrap that does not know builds is not sent one.
                 if (arg == null) out.putBoolean("ready", true);
-                else try { Proposal.accept(c.getApplicationContext(), arg, args.getByteArray("sha"), args.getString("note")); out.putBoolean("ok", true); }
+                else try { Proposal.accept(c.getApplicationContext(), arg, args.getByteArray("sha"), args.getString("note"), args.getString("tag")); out.putBoolean("ok", true); }
                 catch (Exception e) { Rescue.log(c, "build refused: " + e.getMessage()); out.putString("error", String.valueOf(e.getMessage())); }
+            }
+            else if (method.equals("answer")) {
+                if (arg == null) return Answer.get(c);
+                Answer.done(c, arg);
             }
             else if (method.equals("say")) Rescue.log(c, "body: " + arg);
             return out;

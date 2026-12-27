@@ -329,7 +329,7 @@ class DebugBridgeServer(
                 if (!isLocal || peerIdHeader.isNotEmpty()) {
                     jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Local APK install is only permitted from this device's local Linux environment.").toString())
                 } else {
-                    handleLocalApkInstall(input, contentLength, query)
+                    handleLocalApkInstall(input, contentLength, query, mcpRunIdHeader, mcpSessionIdHeader)
                 }
             } else if (method == "GET" && path == "/ui/linux/fs/download") {
                 handleLinuxFsDownload(query)
@@ -406,6 +406,8 @@ class DebugBridgeServer(
         input: BufferedInputStream,
         contentLength: Int,
         query: Map<String, String>,
+        runId: String,
+        sessionId: String,
     ): HttpResp {
         val maxBytes = 200 * 1024 * 1024
         if (contentLength <= 0) {
@@ -457,7 +459,7 @@ class DebugBridgeServer(
             // Only the bootstrap has the key of this app. It installs nothing before the user agrees.
             if (BootstrapLink.isBody(app) && (isSelf || pkgName == BuildConfig.APPLICATION_ID)) {
                 try {
-                    BootstrapLink.propose(apkFile, query["note"].orEmpty())
+                    BootstrapLink.propose(apkFile, query["note"].orEmpty(), app.agentRunner.resolveSessionIdForCaller(runId, sessionId))
                 } finally {
                     apkFile.delete()
                 }
@@ -469,7 +471,7 @@ class DebugBridgeServer(
                         .put("version_name", verName)
                         .put("self_update", true)
                         .put("method", "bootstrap")
-                        .put("message", "Handed to the bootstrap, not installed yet. The user decides there. Do not wait: me.things restarts once it is installed.")
+                        .put("message", "Handed to the bootstrap, not installed yet. The user decides there. End your turn now: the answer arrives in this chat, and me.things restarts once it is installed.")
                         .toString(),
                 )
             }
