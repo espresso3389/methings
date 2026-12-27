@@ -133,6 +133,9 @@ me apk actions --branch exp/my-feature
 # Stream & install any local APK from Linux VM via Wireless ADB
 me apk install /tmp/app-debug.apk --launch
 
+# Let a me.things installed by the bootstrap build itself (experimental, see docs/BOOTSTRAP.md)
+me apk self setup && me apk self build
+
 # Everyday shortcuts
 me status                                     # App version, CLI, network & ADB
 me state                                      # Battery, screen, volume, media

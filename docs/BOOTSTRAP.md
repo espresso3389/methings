@@ -15,6 +15,15 @@
 
 A build of your own can be installed too. It is signed with the same key, so it replaces the current body and keeps its data. Only versions that contain `jp.espresso3389.methings.body.BodyService` are accepted.
 
+The phone can make that build itself, in the Linux environment of me.things (ARM64 Ubuntu or Debian):
+
+```bash
+me apk self setup                 # once: JDK 21, Android SDK 36, source code in ~/methings
+me apk self build                 # after changing ~/methings/android, --test also runs the unit tests
+```
+
+It needs about 5 GB of storage and 2 GB of free memory, and stops when the phone runs out of memory. Google builds `aapt2` for x86-64 only and the one in Ubuntu cannot read Android 16, so Google's runs through `qemu-user`. The SDK files are pinned by SHA-256, and the x86-64 libraries come from the distribution's signed archive.
+
 me.things can hand over a build of itself: `me apk install app-debug.apk --note "What changed"`, run in its Linux environment. The bootstrap checks it and shows "A new version is ready" with the note, which is marked as the agent's words. Nothing is installed before the user agrees there and in Android's screen. The agreement covers exactly the APK that was shown. A newer build replaces one that is still waiting.
 
 The agent is told what became of its build, in the chat it came from: installed, declined (with the reason if the user wrote one), stopped in Android's screen, failed to install, or put back because it did not start. The bootstrap keeps this answer until me.things has passed it on, so it survives the restart. me.things waits while the agent is busy. If no agent is signed in, the answer is only shown in the chat.
