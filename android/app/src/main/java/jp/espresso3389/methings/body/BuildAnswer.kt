@@ -26,7 +26,10 @@ data class BuildAnswer(val id: String, val sessionId: String, val version: Strin
             "broken" -> say(
                 "It was installed but did not start, so the version before it was put back. Find the cause before you hand over another build.",
                 "入りましたが起動しなかったため、前の版に戻りました。次の版を渡す前に、原因を調べてください。",
-            )
+            ) + if (detail.isEmpty()) say(
+                " It could not report an error.",
+                "エラーの内容は届いていません。",
+            ) else say("\nIts error:\n", "\nエラーの内容：\n") + "```\n" + detail.replace("```", "") + "\n```"
             else -> say(
                 "It could not be installed. The version before it is still running. Cause: $detail",
                 "入れられませんでした。前の版が動き続けています。原因：$detail",

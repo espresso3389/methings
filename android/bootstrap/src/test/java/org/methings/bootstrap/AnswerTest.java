@@ -9,4 +9,10 @@ public class AnswerTest {
         assertEquals(Answer.FAILED, Answer.of("1 INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed"));
         assertEquals(Answer.FAILED, Answer.of("timeout"));
     }
+    @Test public void aReportKeepsItsLinesButIsBounded() {
+        assertEquals("A: b\n at  c", Answer.report("A: b\n\tat\u202e c\n"));
+        assertEquals("", Answer.report(null));
+        assertEquals(2000, Answer.report("x".repeat(5000)).length());
+        assertEquals(1999, Answer.report("x".repeat(1999) + "\ud83d\udd27").length());
+    }
 }

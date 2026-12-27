@@ -66,6 +66,7 @@ class MethingsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        BootstrapLink.reportStartupErrors(this)
         val backup = DataBackup(dataDir)
         backup.finishPending() // Before anything below reads the data.
         BootstrapLink.prepare(this, dataDir)

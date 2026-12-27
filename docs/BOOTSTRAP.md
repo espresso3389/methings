@@ -26,7 +26,7 @@ It uses about 3 GB of storage, wants 5 GB free to begin with, and needs 2 GB of 
 
 me.things can hand over a build of itself: `me apk install app-debug.apk --note "What changed"`, run in its Linux environment. The bootstrap checks it and shows "A new version is ready" with the note, which is marked as the agent's words. Nothing is installed before the user agrees there and in Android's screen. The agreement covers exactly the APK that was shown. A newer build replaces one that is still waiting.
 
-The agent is told what became of its build, in the chat it came from: installed, declined (with the reason if the user wrote one), stopped in Android's screen, failed to install, or put back because it did not start. The bootstrap keeps this answer until me.things has passed it on, so it survives the restart. me.things waits while the agent is busy. If no agent is signed in, the answer is only shown in the chat.
+The agent is told what became of its build, in the chat it came from: installed, declined (with the reason if the user wrote one), stopped in Android's screen, failed to install, or put back because it did not start. In the last case the answer includes the error, if the app could still report one: the types, the messages cut to 200 characters, and the first places in the code. Such a message can quote data of the app. It goes only to the chat the build came from, and with it to the model of that agent. The bootstrap keeps this answer until me.things has passed it on, so it survives the restart. me.things waits while the agent is busy. If no agent is signed in, the answer is only shown in the chat.
 
 The official app and the body use the same port and the same Linux home, so only one of them may run. While the official app is installed, the bootstrap accepts only versions that know how to sleep (they contain `jp.espresso3389.methings.move.MoveProvider`).
 
@@ -67,6 +67,7 @@ The body calls the provider `<bootstrap>.vault`:
 | --- | --- |
 | `prove` (`nonce`) | Returns `proof`: SHA256withECDSA over `me.things body link v1\n` followed by the nonce |
 | `heartbeat` (`code`, `state`, `asleep`) | The body's own server answers with the real page, or the body is asleep and may end at any time |
+| `trouble` (text, `code`) | This version cannot start, and why. Counts only during an update, and only the first report of a version |
 | `waking` | A sleeping body is about to start for real, and has to be rescued if that fails |
 | open `deposit/<uuid>`, then `commit` | Hands over a snapshot, which is kept only if its SHA-256 matches |
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |

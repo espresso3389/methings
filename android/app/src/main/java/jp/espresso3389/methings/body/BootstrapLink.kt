@@ -37,6 +37,7 @@ object BootstrapLink {
     private const val TAG = "BootstrapLink"
     private const val HOME = "http://127.0.0.1:33390/"
     private const val PROOF_WAIT_S = 5L
+    private const val TROUBLE_WAIT_S = 3L
     private const val TIE = 1
     private const val SNAPSHOT = 2
     private const val NEWS = 3
@@ -69,6 +70,36 @@ object BootstrapLink {
             .call(Uri.parse("content://$installer.vault"), "prove", null, Bundle().apply { putByteArray("nonce", nonce) })
             ?.getByteArray("proof") ?: return null
         return installer.takeIf { BootstrapProof.holds(key, nonce, proof) }
+    }
+
+    /** True once the bootstrap knows that this version works. Later errors are not about the start. */
+    @Volatile private var started = false
+
+    /**
+     * Tells the bootstrap why this app could not start, so that the agent that built it can find the cause.
+     * Runs first, because an error can come from anything after it.
+     */
+    fun reportStartupErrors(c: Context) {
+        if (!isBody(c)) return
+        app = c.applicationContext ?: c
+        val next = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            if (!started) runCatching { trouble(StartupError.describe(error)) }
+            next?.uncaughtException(thread, error)
+        }
+    }
+
+    /** Waits only briefly: a bootstrap that hangs must not keep a broken process alive. */
+    private fun trouble(what: String) {
+        val told = CompletableFuture<Unit>()
+        kotlin.concurrent.thread(name = "startup-error") {
+            runCatching {
+                if (boot == null) boot = find()
+                if (boot != null) call("trouble", what, Bundle().apply { putLong("code", version()) })
+            }
+            told.complete(Unit)
+        }
+        runCatching { told.get(TROUBLE_WAIT_S, TimeUnit.SECONDS) }
     }
 
     /** Finds the bootstrap and takes back the data it offers. Runs before anything reads the data. */
@@ -117,11 +148,12 @@ object BootstrapLink {
         this.onAnswer = onAnswer
         kotlin.concurrent.thread(name = "bootstrap-link") {
             val page = waitForPage()
-            if (page == 0) { say("The server does not answer"); return@thread }
+            if (page == 0) { trouble("The app started, but its own server at $HOME did not return the page."); return@thread }
             runCatching {
                 call("heartbeat", null, Bundle().apply {
                     putLong("code", version()); putString("state", "server ok, page $page bytes")
                 })
+                started = true
                 if (Move.justArrived(app)) say("Data moved in, snapshot: ${deposit("moved in")}")
             }.onSuccess { later.post(::tie) }.onFailure { Log.w(TAG, "Heartbeat failed: $it") }
         }
