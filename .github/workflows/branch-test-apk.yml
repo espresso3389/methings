@@ -59,7 +59,7 @@ jobs:
           ./gradlew :app:testDebugUnitTest :app:assembleDebug :bootstrap:testDebugUnitTest :bootstrap:assembleDebug :bootstrap:assembleRelease --no-daemon
           # Signing reads the manifest with aapt, which rejects some resource references.
           "$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)" dump badging \
-            bootstrap/build/outputs/apk/release/bootstrap-release-unsigned.apk | head -n 1
+            bootstrap/build/outputs/apk/release/bootstrap-release-unsigned.apk > /dev/null
 
       - name: Cache jsdom for Web UI tests
         id: cache-jsdom
