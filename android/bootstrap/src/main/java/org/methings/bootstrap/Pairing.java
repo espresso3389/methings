@@ -10,6 +10,8 @@ import io.github.muntashirakon.adb.android.AdbMdns;
 public class Pairing extends BroadcastReceiver {
     private static final long SEARCH_TIMEOUT_MS = 5 * 60_000L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    enum State { IDLE, SEARCHING, TIMED_OUT, DONE }
+    static volatile State state = State.IDLE;
     private static AdbMdns mdns;
     private static Runnable timeout;
 
@@ -21,9 +23,11 @@ public class Pairing extends BroadcastReceiver {
         mdns.start();
         timeout = () -> {
             stop();
+            state = State.TIMED_OUT;
             Rescue.log(app, "pairing search timed out");
         };
         MAIN.postDelayed(timeout, SEARCH_TIMEOUT_MS);
+        state = State.SEARCHING;
         Rescue.log(app, "looking for the pairing dialog");
     }
 
@@ -73,6 +77,7 @@ public class Pairing extends BroadcastReceiver {
                     return;
                 }
                 stop();
+                state = State.DONE;
                 String msg;
                 try {
                     boolean ready = Adb.ready(app);

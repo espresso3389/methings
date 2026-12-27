@@ -23,6 +23,8 @@ final class Rescue {
     static volatile long logVersion;
     /** Going back to the last working version, which the user should be told. */
     static volatile boolean recovering;
+    /** A new version is being put in place, as opposed to starting the installed one again. */
+    static volatile boolean updating;
 
     static void log(Context c, String m) {
         String line = String.format(Locale.US, "%tT %s\n", new Date(), m);
@@ -102,30 +104,6 @@ final class Rescue {
         if (!b) c.getSystemService(NotificationManager.class).cancel(8);
     }
 
-    /** The answer the main screen has to get from the user, or null. */
-    static volatile CompletableFuture<Boolean> goBack;
-
-    /** Android's confirmation looks the same for a new version and for the way back, so say first what it is about. */
-    private static boolean userWantsToGoBack(Context app) throws Exception {
-        CompletableFuture<Boolean> answer = new CompletableFuture<>();
-        goBack = answer;
-        Main m = Main.current;
-        if (m != null && Main.resumed) m.runOnUiThread(m::askToGoBack);
-        else callUser(app, R.string.repair_text);
-        try {
-            boolean yes = answer.get(150, TimeUnit.SECONDS);
-            log(app, yes ? "the user agreed to go back" : "the user will repair later");
-            return yes;
-        } catch (TimeoutException e) {
-            log(app, "nobody answered, the repair waits for the user");
-            return false;
-        } finally {
-            goBack = null;
-            Main last = Main.current;
-            if (last != null) last.runOnUiThread(last::closeGoBack);
-        }
-    }
-
     /** Brings the user to our screen, which then opens Android's confirmation or offers the repair. */
     static void callUser(Context c, int text) {
         NotificationManager n = c.getSystemService(NotificationManager.class);
@@ -157,7 +135,7 @@ final class Rescue {
                 expected = bodyCode(app);
                 boolean fresh = broken(app) && state(app).getBoolean("broken_fresh", false);
                 // A version that never started will not start now either.
-                for (int i = 1; i <= 2 && !ok && !(asked && fresh); i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
+                for (int i = 1; i <= 2 && !ok && !(asked && (fresh || i > 1)); i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
                 else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
                 else rollback(app, t0, fresh, asked);
@@ -196,9 +174,15 @@ final class Rescue {
         if (!good.exists()) { log(app, "FAILED and there is no fallback body"); return; }
         // Asked once already. Do not send the user a new request with every patrol.
         if (!asked && broken(app) && !mayRepairNow(app)) { log(app, "still waiting for the user to start the repair"); return; }
-        log(app, "NO HEARTBEAT, going back to the last working version");
         boolean quiet = mayRepairNow(app);
-        if (!asked && !quiet && !userWantsToGoBack(app)) { setBroken(app, true, fresh); return; }
+        if (!asked && !quiet) {
+            // Android's confirmation looks the same for a new version and for the way back, so our screen says first what it is about.
+            log(app, "NO HEARTBEAT, the repair waits for the user");
+            setBroken(app, true, fresh);
+            if (!Main.resumed) callUser(app, R.string.repair_text);
+            return;
+        }
+        log(app, "NO HEARTBEAT, going back to the last working version");
         recovering = true;
         Main.redraw();
         // Older data than what has moved in would silently take chats back in time. The other app has the newest.
@@ -210,6 +194,7 @@ final class Rescue {
         if (!ok && bodyCode(app) == before) {
             Snapshots.give(app, null, 0);
             setBroken(app, true, fresh);
+            Main.notice = R.string.failed_repair;
             if (!Main.resumed) callUser(app, R.string.repair_text);
             log(app, "RECOVERY FAILED: could not install fallback body (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
             return;
@@ -220,7 +205,7 @@ final class Rescue {
             Snapshots.give(app, tries.get(i), expected);
             ok = revive(app);
         }
-        if (!ok) setBroken(app, true, false);
+        if (!ok) { setBroken(app, true, false); Main.notice = R.string.failed_repair; }
         log(app, (ok ? "RECOVERED" : "RECOVERY FAILED") + " (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
     }
 
@@ -228,6 +213,7 @@ final class Rescue {
         log(c, "heartbeat from body " + code + " " + state);
         state(c).edit().putBoolean("asleep", asleep).commit();
         setBroken(c, false, false);
+        if (Main.notice == R.string.failed_repair) Main.notice = 0;
         if (code == expected) beat.countDown();
     }
 
@@ -243,6 +229,8 @@ final class Rescue {
     /** Gets an APK from [source], signs it as this device's body and puts it in place. */
     static void update(Context app, String what, Source source) {
         synchronized (Rescue.class) { if (busy) return; busy = true; }
+        updating = true;
+        Main.notice = 0;
         new Thread(() -> {
             long t0 = System.currentTimeMillis();
             File incoming = new File(app.getCacheDir(), "incoming.apk"), good = new File(app.getFilesDir(), "good.apk");
@@ -260,13 +248,14 @@ final class Rescue {
                 } else if (bodyCode(app) == before) {
                     // Nothing was replaced, so the current body and its data are still good.
                     expected = before;
+                    Main.notice = R.string.failed_install;
                     log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
                 } else {
                     setBroken(app, false, false);  // A new case, even if an earlier one was still open.
                     rollback(app, t0, fresh, false);
                 }
-            } catch (Exception e) { log(app, "ERROR " + e); }
-            finally { incoming.delete(); busy = false; recovering = false; Keep.end(); Main.redraw(); }
+            } catch (Exception e) { Main.notice = R.string.failed_install; log(app, "ERROR " + e); }
+            finally { incoming.delete(); busy = false; updating = false; recovering = false; Keep.end(); Main.redraw(); }
         }, "rescue").start();
     }
 

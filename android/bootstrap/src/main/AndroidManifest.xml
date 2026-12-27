@@ -19,11 +19,11 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/App">
 
         <activity
             android:name=".Main"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
