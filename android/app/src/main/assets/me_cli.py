@@ -2,12 +2,14 @@
 """me — CLI bridge from Linux Terminal to me.things agent & MCP tools."""
 import base64
 import glob
+import hashlib
 import http.client
 import json
 import mimetypes
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,18 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MINI_SDK_DIR = os.path.expanduser("~/.methings/android-mini-sdk")
 ANDROID_PLATFORM_URL = "https://dl.google.com/android/repository/platform-35_r02.zip"
 R8_JAR_URL = "https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.6.2/r8-9.6.2.jar"
+
+
+SELF_DIR = os.path.expanduser("~/.methings/self-build")
+SELF_SOURCE = os.path.expanduser("~/methings")
+SELF_REPO = "https://github.com/espresso3389/methings.git"
+# Google's own files, pinned so that nothing else can end up in an app that sees all of the user's data.
+SELF_PLATFORM = ("https://dl.google.com/android/repository/platform-36_r02.zip",
+                 "37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e")
+SELF_BUILD_TOOLS = ("https://dl.google.com/android/repository/build-tools_r36_linux.zip",
+                    "5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b")
+SELF_MIN_DISK_GB = 5
+SELF_MIN_MEMORY_MB = 2000
 
 
 def _load_runner_env():
@@ -611,6 +625,201 @@ def _apk_setup():
     print("  - android.jar (API 35), r8.jar (D8), aapt, javac, zipalign, apksigner, debug.keystore")
 
 
+def _self_fail(message):
+    sys.stderr.write(f"me apk self: {message}\n")
+    sys.exit(1)
+
+
+def _self_jdk():
+    found = sorted(glob.glob("/usr/lib/jvm/java-21-openjdk*/bin/javac"))
+    return os.path.dirname(os.path.dirname(found[0])) if found else None
+
+
+def _self_fetch(source, label):
+    """Downloads a pinned file and returns its path. The caller removes it."""
+    url, sha256 = source
+    path = os.path.join(SELF_DIR, os.path.basename(url))
+    _download_file(url, path, label)
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != sha256:
+        os.remove(path)
+        _self_fail(f"{url} is not the expected file. Stopped.")
+    return path
+
+
+def _self_unzip(path, top, dest):
+    """Unpacks the folder [top] of a zip as [dest]. An interrupted run leaves nothing that looks complete."""
+    tmp = dest + ".part"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(path) as zf:
+        zf.extractall(tmp)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    os.rename(os.path.join(tmp, top), dest)
+    shutil.rmtree(tmp)
+    os.remove(path)
+
+
+def _self_x86_root(root):
+    """The x86-64 libraries aapt2 needs, from the distribution's signed archive.
+
+    apt works on folders of its own here, so the packages of this Linux do not change.
+    """
+    apt = os.path.join(SELF_DIR, "apt")
+    shutil.rmtree(apt, ignore_errors=True)
+    for d in ("lists", "cache"):
+        os.makedirs(os.path.join(apt, d))
+    open(os.path.join(apt, "status"), "w").close()
+    cmd = ["apt-get", "-qq"]
+    for o in ("APT::Architecture=amd64", "APT::Architectures=amd64", f"Dir::State::Lists={apt}/lists", f"Dir::Cache={apt}/cache",
+              f"Dir::State::status={apt}/status", "Acquire::Languages=none", "APT::Sandbox::User=root"):
+        cmd += ["-o", o]
+    subprocess.check_call(cmd + ["update"])
+    subprocess.check_call(cmd + ["download", "libc6", "libgcc-s1"], cwd=apt)
+    tmp = root + ".part"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(os.path.join(tmp, "lib64"))
+    for deb in glob.glob(os.path.join(apt, "*.deb")):
+        subprocess.check_call(["dpkg", "-x", deb, tmp])
+    loader = os.path.join(tmp, "lib64", "ld-linux-x86-64.so.2")
+    if not os.path.lexists(loader):
+        os.symlink("../usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", loader)
+    os.rename(tmp, root)
+    shutil.rmtree(apt)
+
+
+def _self_setup():
+    """Everything a full build of me.things needs on this phone. Finished steps are skipped, so it can be run again."""
+    sys.stdout.reconfigure(line_buffering=True)
+    if os.uname().machine not in ("aarch64", "arm64"):
+        _self_fail("this setup is for ARM64 only")
+    if not shutil.which("apt-get"):
+        _self_fail("needs the Ubuntu or Debian environment of me.things")
+    os.makedirs(SELF_DIR, exist_ok=True)
+    sdk = os.path.join(SELF_DIR, "sdk")
+    tools = os.path.join(sdk, "build-tools", "36.0.0")
+    if not os.path.isdir(tools) and shutil.disk_usage(SELF_DIR).free < SELF_MIN_DISK_GB << 30:
+        _self_fail(f"needs {SELF_MIN_DISK_GB} GB of free storage")
+    packages = [p for p, there in (("openjdk-21-jdk-headless", _self_jdk()), ("git", shutil.which("git")),
+                                   ("qemu-user", shutil.which("qemu-x86_64"))) if not there]
+    if packages:
+        print(f"[1/5] Installing {', '.join(packages)}...")
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        prefix = [] if os.geteuid() == 0 else ["sudo", "-E"]
+        subprocess.check_call(prefix + ["apt-get", "update", "-qq"], env=env)
+        subprocess.check_call(prefix + ["apt-get", "install", "-y", "-qq", "--no-install-recommends"] + packages, env=env, stdout=subprocess.DEVNULL)
+    platform = os.path.join(sdk, "platforms", "android-36")
+    if not os.path.isdir(platform):
+        _self_unzip(_self_fetch(SELF_PLATFORM, "[2/5] Android 16 platform"), "android-36", platform)
+    if not os.path.isdir(tools):
+        _self_unzip(_self_fetch(SELF_BUILD_TOOLS, "[3/5] Android build tools"), "android-16", tools)
+    root = os.path.join(SELF_DIR, "x86")
+    if not os.path.isdir(root):
+        print("[4/5] Fetching the libraries for Google's aapt2...")
+        _self_x86_root(root)
+    # Google builds aapt2 for x86-64 only, and the one in the distribution cannot read this platform.
+    real = os.path.join(tools, "aapt2")
+    os.chmod(real, 0o755)
+    wrapper = os.path.join(SELF_DIR, "aapt2")
+    with open(wrapper, "w", encoding="utf-8") as f:
+        f.write(f"""#!/bin/sh
+exec qemu-x86_64 -L '{root}' -E LD_LIBRARY_PATH='{tools}/lib64' '{real}' "$@"
+""")
+    os.chmod(wrapper, 0o755)
+    if subprocess.run([wrapper, "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        _self_fail("aapt2 does not run here")
+    if not os.path.isdir(SELF_SOURCE):
+        print(f"[5/5] Fetching the source code into {SELF_SOURCE}...")
+        subprocess.check_call(["git", "clone", "-q", "--filter=blob:none", SELF_REPO, SELF_SOURCE])
+    print(f"Ready. Source: {SELF_SOURCE}\nBuild it with: me apk self build")
+
+
+def _self_memory():
+    """Free memory and free swap in MB. Swap is None if there is none."""
+    info = {}
+    with open("/proc/meminfo", encoding="ascii") as f:
+        for line in f:
+            key, value = line.split(":")
+            info[key] = int(value.split()[0]) // 1024
+    return info.get("MemAvailable", 0), info.get("SwapFree", 0) if info.get("SwapTotal") else None
+
+
+def _self_run(cmd, cwd, env, log_path):
+    """Runs a build and stops it before Android has to kill me.things for memory. Returns its exit code."""
+    started = time.time()
+    low = ticks = 0
+    with open(log_path, "wb") as log:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            while True:
+                try:
+                    return proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+                free, swap = _self_memory()
+                low = low + 1 if free < 500 or (swap is not None and swap < 500) else 0
+                if low >= 4:
+                    _self_fail("stopped, because the phone ran out of memory. Close other apps and try again")
+                ticks += 1
+                if ticks % 15 == 0:
+                    print(f"  {int(time.time() - started)} s, {free} MB free", flush=True)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+
+
+def _self_build(args):
+    source, name, tasks = SELF_SOURCE, time.strftime("self-%Y%m%d-%H%M"), []
+    words = iter(args)
+    for a in words:
+        if a == "--name":
+            name = next(words, "")
+        elif a == "--test":
+            tasks = [":app:testDebugUnitTest"]
+        elif a.startswith("-"):
+            _self_fail(f"unknown option {a}")
+        else:
+            source = os.path.abspath(a)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", name):
+        _self_fail("--name takes letters, digits, dot, dash and underscore")
+    project = os.path.join(source, "android")
+    if not os.path.isfile(os.path.join(project, "gradlew")):
+        _self_fail(f"no me.things source at {source}. Run: me apk self setup")
+    wrapper, jdk = os.path.join(SELF_DIR, "aapt2"), _self_jdk()
+    if not os.path.isfile(wrapper) or not jdk:
+        _self_fail("not set up yet. Run: me apk self setup")
+    free, _ = _self_memory()
+    if free < SELF_MIN_MEMORY_MB:
+        _self_fail(f"only {free} MB of memory is free, and a build needs {SELF_MIN_MEMORY_MB}. Close other apps and try again")
+    env = dict(os.environ, JAVA_HOME=jdk, ANDROID_HOME=os.path.join(SELF_DIR, "sdk"))
+    env.pop("ANDROID_SDK_ROOT", None)
+    log_path = os.path.join(SELF_DIR, "build.log")
+    # The bootstrap raises the version code when it signs the app, so the number here does not matter.
+    cmd = ["nice", "-n", "10", "bash", "gradlew", ":app:assembleDebug", *tasks, "--no-daemon", "--no-parallel", "--max-workers=2",
+           "--no-watch-fs", "--console=plain", "-Pkotlin.compiler.execution.strategy=in-process",
+           f"-Pandroid.aapt2FromMavenOverride={wrapper}", "-PmethingsVersionCode=290", f"-PmethingsVersionName={name}",
+           "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m -XX:+UseSerialGC -Dfile.encoding=UTF-8"]
+    print(f"Building {name} from {source}. The first build downloads about 1 GB. Log: {log_path}", flush=True)
+    started = time.time()
+    code = _self_run(cmd, project, env, log_path)
+    if code != 0:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        errors = [x for x in lines if x.startswith("e: ") or "error:" in x or x.endswith("FAILED")]
+        sys.stderr.write("\n".join((errors or lines)[-30:]) + "\n")
+        _self_fail(f"the build failed. Log: {log_path}")
+    apk = os.path.join(project, "app", "build", "outputs", "apk", "debug", "app-debug.apk")
+    print(f"Built in {int(time.time() - started)} s: {apk}")
+    print(f'Hand it to the user with: me apk install {apk} --note "<what changed>"')
+
+
 def _apk_init(args):
     if not args:
         sys.stderr.write("Usage: me apk init <dir> [package] [app_name]\n")
@@ -868,6 +1077,12 @@ Subcommands:
   me apk setup
       Install lightweight ARM64 Android Mini-SDK (~500 MB: OpenJDK 21, aapt, D8,
       android.jar API 35, zipalign, apksigner, debug.keystore).
+  me apk self setup
+      Prepare this phone to build me.things itself (JDK 21, Android SDK 36,
+      source code in ~/methings). Uses about 3 GB with the first build. Can be run again.
+  me apk self build [SOURCE_DIR] [--name VERSION] [--test]
+      Build me.things (3 to 10 minutes, about 2 GB of free memory). --test also
+      runs the unit tests. Only a me.things installed by the bootstrap can take the result.
   me apk init <DIR> [PACKAGE] [APP_NAME]
       Scaffold a minimal Gradle-less Android app project.
   me apk build <DIR> [--install] [--launch]
@@ -902,6 +1117,13 @@ Subcommands:
         _stream_apk_install(apk_path, launch=launch, grant=grant, note=note)
     elif sub == "setup":
         _apk_setup()
+    elif sub == "self":
+        if rest[:1] == ["setup"] and len(rest) == 1:
+            _self_setup()
+        elif rest[:1] == ["build"]:
+            _self_build(rest[1:])
+        else:
+            _self_fail("use: me apk self setup | me apk self build [SOURCE_DIR] [--name VERSION] [--test]")
     elif sub == "init":
         _apk_init(rest)
     elif sub == "build":
@@ -921,7 +1143,7 @@ Usage:
   me send <FILE> [MESSAGE...] [-w]      Upload & send a file (image/audio/video/any) to agent
   me tool <NAME> [JSON | k=v ...]       Call any MCP tool directly (--raw, --save OUT.jpg)
   me tools [FILTER]                     List available MCP tools
-  me apk <setup|init|build|install|actions>  Build/fetch & install Android APKs on this phone
+  me apk <setup|init|build|install|actions|self>  Build/fetch & install Android APKs on this phone
   me status                             Show me.things app, CLI, network & ADB status
   me state                              Show Android device state (battery/screen/volume/media)
   me notify [-t TITLE] <MESSAGE>        Send an Android notification
