@@ -15,8 +15,9 @@ public class ApkPatchTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
     private static final String OLD = "com.example.app.v2", NEW = "org.example.a.much.longer.name";
 
-    private static byte[] manifest() throws IOException {
-        try (InputStream i = ApkPatchTest.class.getResourceAsStream("/manifest.bin")) { return i.readAllBytes(); }
+    private static byte[] manifest() throws IOException { return fixture("/manifest.bin"); }
+    private static byte[] fixture(String name) throws IOException {
+        try (InputStream i = ApkPatchTest.class.getResourceAsStream(name)) { return i.readAllBytes(); }
     }
 
     /** "tag attribute=value" for every attribute. */
@@ -45,6 +46,19 @@ public class ApkPatchTest {
         assertTrue(after.contains("activity name=com.example.app.v22.Other"));
         assertTrue(after.contains("activity label=Screen"));
         assertTrue(after.contains("manifest versionName=1.2 日本語"));
+    }
+
+    /** manifest-icon.bin has an icon, a round icon and the meta-data that names a third one. */
+    @Test public void usesTheIconForAppsThatAreNotOfficial() throws Exception {
+        List<String> before = read(fixture("/manifest-icon.bin")), after = read(ApkPatch.manifest(fixture("/manifest-icon.bin"), OLD, NEW, 41, "x"));
+        String own = find(before, "meta-data resource=");
+        assertNotEquals(own, find(before, "application icon="));
+        assertEquals(own, find(after, "application icon="));
+        assertEquals(own, find(after, "application roundIcon="));
+        assertEquals(find(before, "activity icon="), find(after, "activity icon="));
+    }
+    private static String find(List<String> l, String start) {
+        return l.stream().filter(s -> s.startsWith(start)).map(s -> s.substring(start.length())).findFirst().orElseThrow();
     }
 
     @Test public void canBePatchedAgainAndRefusesAnotherApp() throws Exception {

@@ -45,7 +45,7 @@ if ($Build) {
     Write-Host "[1/3] Building release APK..." -ForegroundColor Cyan
     Push-Location (Join-Path $RepoRoot "android")
     try {
-        & .\gradlew.bat :app:assembleRelease --no-daemon "-PmethingsVersionName=$VersionName" "-PmethingsVersionCode=$VersionCode"
+        & .\gradlew.bat :app:assembleRelease --no-daemon "-PmethingsOfficial=true" "-PmethingsVersionName=$VersionName" "-PmethingsVersionCode=$VersionCode"
         if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
     } finally {
         Pop-Location

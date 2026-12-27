@@ -16,7 +16,7 @@ case "${1:-}" in
       sha256sum android/bootstrap/build/outputs/apk/release/bootstrap-release-unsigned.apk
       exit 0
     fi
-    sh android/gradlew -p android :app:testDebugUnitTest :app:bundleDebugWebUi :app:assembleRelease --no-daemon
+    sh android/gradlew -p android :app:testDebugUnitTest :app:bundleDebugWebUi :app:assembleRelease --no-daemon -PmethingsOfficial=true
     deps=$(mktemp -d)
     trap 'rm -rf -- "$deps"' EXIT
     npm install --prefix "$deps" --no-audit --no-fund --ignore-scripts jsdom@26
@@ -40,6 +40,12 @@ manifest() {
   info=$("$tools/aapt" dump badging "$1")
   [[ "$info" == "package: name='jp.espresso3389.methings.v2' versionCode="* ||
      "$info" == "package: name='org.methings.bootstrap' versionCode="* ]] || die "Unexpected APK package."
+  # The official app must not go out with the icon of a self-built one.
+  "$tools/aapt" dump xmltree "$1" AndroidManifest.xml | awk '
+    /android:icon\(/ && !icon { split($0, a, "="); icon = a[2] }
+    /methings\.OWN_ICON"/ { found = 1 }
+    found && !own && /android:resource\(/ { split($0, a, "="); own = a[2] }
+    END { exit (icon == "" || icon == own) }' || die "This APK does not have the official icon."
   if grep -q '^application-debuggable' <<< "$info"; then die "Refusing debuggable APK."; fi
   head -n 1 <<< "$info"
 }

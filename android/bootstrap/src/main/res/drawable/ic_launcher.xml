@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The key that stays on the phone. Same background as me.things. -->
+<!-- The one that watches over me.things and rescues it. Same background as the official app. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
-    <foreground android:drawable="@drawable/ic_key" />
-    <monochrome android:drawable="@drawable/ic_key" />
+    <foreground android:drawable="@drawable/ic_robot" />
+    <monochrome android:drawable="@drawable/ic_robot" />
 </adaptive-icon>

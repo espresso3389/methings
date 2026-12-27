@@ -33,6 +33,11 @@ android {
         versionCode = buildCode?.toInt() ?: 290
         versionName = buildName ?: "0.0.0-dev"
 
+        // Only scripts/release_apk.sh and publish_release.ps1 set this, so every other build can be told apart.
+        val official = providers.gradleProperty("methingsOfficial").orNull == "true"
+        manifestPlaceholders["appIcon"] = if (official) "@mipmap/ic_launcher" else "@mipmap/ic_launcher_own"
+        manifestPlaceholders["appRoundIcon"] = if (official) "@mipmap/ic_launcher_round" else "@mipmap/ic_launcher_own"
+
         // Who the app of this phone's own bootstrap accepts data from, see docs/BOOTSTRAP.md.
         buildConfigField("String", "OFFICIAL_CERT", "\"154c024b1374c2da55b3dfa4fd7d57b9a05a44ed46977b4c0bb10471e0cd624f\"")
 

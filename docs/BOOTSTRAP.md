@@ -10,7 +10,7 @@
 ## Where the body comes from
 
 1. The bootstrap reads `https://methings.org/latest.json`, downloads the APK, and checks both its SHA-256 and the official signing certificate.
-2. It rewrites the package name, version and label in the binary manifest, because Android does not let an app signed with a different key replace the official one.
+2. It rewrites the package name, version and label in the binary manifest, because Android does not let an app signed with a different key replace the official one. It also switches to the green icon that every build except the official one has, so the two can be told apart.
 3. It signs the result with the device key and installs it through the Android installer, which always asks the user to confirm.
 
 A build of your own can be installed too. It is signed with the same key, so it replaces the current body and keeps its data. Only versions that contain `jp.espresso3389.methings.body.BodyService` are accepted.
