@@ -166,9 +166,10 @@ class TermuxBootstrapManager(private val context: Context) {
         const val ATTACHMENTS_BASE_URL = "http://127.0.0.1:33390/attachments"
         const val TERMUX_SCRIPT_BASE_URL = "http://127.0.0.1:33390/termux/script"
         internal const val TERMUX_INLINE_SCRIPT_MAX_BYTES = 16_384
-        private const val CURRENT_ME_CLI_VERSION = 4
-        private const val WORKSPACE_GUIDE_VERSION = "v2-robot-28"
-        private const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-28 -->
+        // Existing installs get a changed me_cli.py or guide only with a new number. ShippedVersionsTest checks this.
+        internal const val CURRENT_ME_CLI_VERSION = 5
+        internal const val WORKSPACE_GUIDE_VERSION = "v2-robot-29"
+        internal const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-29 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
