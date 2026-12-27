@@ -1079,7 +1079,7 @@ Subcommands:
       android.jar API 35, zipalign, apksigner, debug.keystore).
   me apk self setup
       Prepare this phone to build me.things itself (JDK 21, Android SDK 36,
-      source code in ~/methings). Needs about 5 GB. Can be run again.
+      source code in ~/methings). Uses about 3 GB with the first build. Can be run again.
   me apk self build [SOURCE_DIR] [--name VERSION] [--test]
       Build me.things (3 to 10 minutes, about 2 GB of free memory). --test also
       runs the unit tests. Only a me.things installed by the bootstrap can take the result.
