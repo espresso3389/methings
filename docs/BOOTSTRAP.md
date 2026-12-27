@@ -15,6 +15,8 @@
 
 A build of your own can be installed too. It is signed with the same key, so it replaces the current body and keeps its data. Only versions that contain `jp.espresso3389.methings.body.BodyService` are accepted.
 
+me.things can hand over a build of itself: `me apk install app-debug.apk --note "What changed"`, run in its Linux environment. The bootstrap checks it and shows "A new version is ready" with the note, which is marked as the agent's words. Nothing is installed before the user agrees there and in Android's screen. The agreement covers exactly the APK that was shown. A newer build replaces one that is still waiting.
+
 The official app and the body use the same port and the same Linux home, so only one of them may run. While the official app is installed, the bootstrap accepts only versions that know how to sleep (they contain `jp.espresso3389.methings.move.MoveProvider`).
 
 ## When the user is asked
@@ -57,6 +59,7 @@ The body calls the provider `<bootstrap>.vault`:
 | `waking` | A sleeping body is about to start for real, and has to be rescued if that fails |
 | open `deposit/<uuid>`, then `commit` | Hands over a snapshot, which is kept only if its SHA-256 matches |
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
+| `propose`, open `deposit/<uuid>`, then `propose` (`sha`, `note`) | Asks whether builds are accepted, then hands one over for the user to decide about |
 | `say` | Adds a line to the bootstrap's log |
 
 After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK (see "When the user is asked"), first with the current data and then with up to three older snapshots. Snapshots from before the last move are not used, because the other app holds newer data.

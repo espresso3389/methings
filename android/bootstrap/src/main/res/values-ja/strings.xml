@@ -73,4 +73,9 @@
     <string name="sources_title">インストールの許可</string>
     <string name="sources_text">me.thingsを入れるには許可が必要です。次の画面でオンにして、この画面に戻ってください。</string>
     <string name="sources_button">設定を開く</string>
+    <string name="proposed_title">新しい版が届きました</string>
+    <string name="proposed_text">me.thingsが、自分の新しい版を作りました：%1$s\n\nme.thingsの中のデータをすべて扱えるようになります。起動しないときは、今の版に戻せます。</string>
+    <string name="proposed_note">エージェントの説明</string>
+    <string name="proposed_no">入れない</string>
+    <string name="proposed_notice">me.thingsが新しい版を作りました。タップして確認してください。</string>
 </resources>

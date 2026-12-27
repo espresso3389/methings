@@ -166,6 +166,20 @@ object BootstrapLink {
         } finally { zip.delete() }
     }.getOrElse { "failed: $it" }
 
+    /** Hands a new build of this app to the bootstrap, where the user decides about it. Throws if it was not accepted. */
+    fun propose(apk: File, note: String) {
+        checkNotNull(boot) { "There is no bootstrap to install this build" }
+        check(call("propose")?.getBoolean("ready") == true) { "The bootstrap is too old to accept builds. Update it first" }
+        val name = UUID.randomUUID().toString()
+        val sha = MessageDigest.getInstance("SHA-256")
+        val fd = checkNotNull(app.contentResolver.openFileDescriptor(uri("deposit", name), "w"))
+        ParcelFileDescriptor.AutoCloseOutputStream(fd).use { out ->
+            DigestOutputStream(out, sha).let { digest -> apk.inputStream().use { it.copyTo(digest) }; digest.flush() }
+        }
+        val answer = call("propose", name, Bundle().apply { putByteArray("sha", sha.digest()); putString("note", note) })
+        check(answer?.getBoolean("ok") == true) { "The bootstrap refused this build: ${answer?.getString("error")}" }
+    }
+
     /** Its owner hears at once when this process dies. */
     private val life = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {

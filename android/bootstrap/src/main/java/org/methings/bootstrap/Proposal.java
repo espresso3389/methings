@@ -1,0 +1,75 @@
+package org.methings.bootstrap;
+
+import android.content.*;
+import java.io.*;
+import java.nio.file.*;
+import java.security.*;
+
+/** A build of me.things that me.things itself handed over. It waits here until the user decides. */
+final class Proposal {
+    private static final int MAX_NOTE = 300;
+    /** SHA-256 of the APK. The user agrees to exactly this one, whatever arrives in the meantime. */
+    final String id;
+    final String version, note;
+    private Proposal(String id, String version, String note) { this.id = id; this.version = version; this.note = note; }
+
+    private static SharedPreferences state(Context c) { return c.getSharedPreferences("proposal", Context.MODE_PRIVATE); }
+    private static File file(Context c) { return new File(c.getFilesDir(), "proposal.apk"); }
+
+    static synchronized Proposal get(Context c) {
+        SharedPreferences s = state(c);
+        String id = s.getString("id", null);
+        return id == null || !file(c).exists() ? null : new Proposal(id, s.getString("version", ""), s.getString("note", ""));
+    }
+
+    /** Takes the APK deposited as [name]. A newer proposal replaces an older one. */
+    static void accept(Context c, String name, byte[] sha, String note) throws Exception {
+        File in = Snapshots.incoming(c, name);
+        try {
+            if (Rescue.busy()) throw new IOException("the bootstrap is busy, try again later");
+            String id = sha256(in);
+            if (sha == null || !id.equals(hex(sha))) throw new IOException("the APK was damaged on the way");
+            String version = Rescue.readBuild(c, in).versionName;
+            synchronized (Proposal.class) {
+                Files.move(in.toPath(), file(c).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                state(c).edit().putString("id", id).putString("version", clean(version)).putString("note", clean(note)).commit();
+            }
+            Rescue.log(c, "me.things handed over a build: " + clean(version) + " " + id.substring(0, 12));
+            if (!Main.resumed) Rescue.callUser(c, R.string.proposed_notice);
+        } finally { in.delete(); }
+    }
+
+    /** Moves the APK the user agreed to into [to]. */
+    static synchronized void take(Context c, String id, File to) throws Exception {
+        if (!id.equals(state(c).getString("id", null))) throw new IOException("another build arrived in the meantime");
+        Files.move(file(c).toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        state(c).edit().clear().commit();
+        if (!id.equals(sha256(to))) throw new IOException("the APK was damaged while it waited");
+    }
+
+    static synchronized void drop(Context c) {
+        file(c).delete();
+        state(c).edit().clear().commit();
+        Rescue.log(c, "the user declined the build");
+    }
+
+    /** The note is written by the agent. Keep it one short, plain line, so that it cannot imitate our own text. */
+    static String clean(String s) {
+        String t = s == null ? "" : s.replaceAll("[\\p{C}\\p{Z}]+", " ").trim();
+        return t.length() <= MAX_NOTE ? t : t.substring(0, t.offsetByCodePoints(0, t.codePointCount(0, MAX_NOTE) - 1)) + "\u2026";
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder s = new StringBuilder();
+        for (byte x : b) s.append(String.format("%02x", x));
+        return s.toString();
+    }
+    private static String sha256(File f) throws Exception {
+        MessageDigest d = MessageDigest.getInstance("SHA-256");
+        try (InputStream i = new FileInputStream(f)) {
+            byte[] b = new byte[65536];
+            for (int n; (n = i.read(b)) > 0; ) d.update(b, 0, n);
+        }
+        return hex(d.digest());
+    }
+}

@@ -22,6 +22,12 @@ public class Vault extends ContentProvider {
             else if (method.equals("prove")) out.putByteArray("proof", Keys.prove(args.getByteArray("nonce")));
             else if (method.equals("commit")) Snapshots.commit(c, arg, args.getByteArray("sha"), args.getLong("code"), args.getString("reason", ""), args.getInt("files"));
             else if (method.equals("restored")) Snapshots.restored(c);
+            else if (method.equals("propose")) {
+                // Asked without a name first, so that a bootstrap that does not know builds is not sent one.
+                if (arg == null) out.putBoolean("ready", true);
+                else try { Proposal.accept(c.getApplicationContext(), arg, args.getByteArray("sha"), args.getString("note")); out.putBoolean("ok", true); }
+                catch (Exception e) { Rescue.log(c, "build refused: " + e.getMessage()); out.putString("error", String.valueOf(e.getMessage())); }
+            }
             else if (method.equals("say")) Rescue.log(c, "body: " + arg);
             return out;
         } catch (RuntimeException e) { throw e; } catch (Exception e) { throw new RuntimeException(e); }

@@ -476,7 +476,7 @@ def cmd_entries(args):
         print(f"[{sender}]{img} {text}")
 
 
-def _stream_apk_install(apk_path, launch=False, grant=True):
+def _stream_apk_install(apk_path, launch=False, grant=True, note=""):
     if not os.path.isfile(apk_path):
         sys.stderr.write(f"me apk install: file not found: {apk_path}\n")
         sys.exit(1)
@@ -491,6 +491,7 @@ def _stream_apk_install(apk_path, launch=False, grant=True):
         "filename": os.path.basename(apk_path),
         "launch": "1" if launch else "0",
         "grant": "1" if grant else "0",
+        "note": note[:300],
     })
     path = f"/termux/install_apk?{q}"
     headers = {
@@ -854,9 +855,11 @@ def cmd_apk(args):
         print("""me apk — On-device Mini-SDK & GitHub Actions APK helper
 
 Subcommands:
-  me apk install <FILE.apk> [--launch] [--no-grant]
+  me apk install <FILE.apk> [--launch] [--no-grant] [--note TEXT]
       Stream any APK from Linux VM to Android host and install via Wireless ADB
       (supports Agent-Surviving self-update for me.things test APKs too).
+      A me.things installed by the bootstrap hands its own builds to it. The
+      user decides there; --note tells them what changed.
   me apk setup
       Install lightweight ARM64 Android Mini-SDK (~500 MB: OpenJDK 21, aapt, D8,
       android.jar API 35, zipalign, apksigner, debug.keystore).
@@ -877,8 +880,12 @@ Subcommands:
         apk_path = None
         launch = False
         grant = True
-        for a in rest:
-            if a == "--launch":
+        note = ""
+        words = iter(rest)
+        for a in words:
+            if a == "--note":
+                note = next(words, "")
+            elif a == "--launch":
                 launch = True
             elif a == "--no-grant":
                 grant = False
@@ -887,7 +894,7 @@ Subcommands:
         if not apk_path:
             sys.stderr.write("Usage: me apk install <FILE.apk> [--launch] [--no-grant]\n")
             sys.exit(1)
-        _stream_apk_install(apk_path, launch=launch, grant=grant)
+        _stream_apk_install(apk_path, launch=launch, grant=grant, note=note)
     elif sub == "setup":
         _apk_setup()
     elif sub == "init":

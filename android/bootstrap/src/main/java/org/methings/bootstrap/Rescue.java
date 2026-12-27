@@ -259,8 +259,8 @@ final class Rescue {
         }, "rescue").start();
     }
 
-    /** Installs through Android's confirmation screen. Only a repair the user has allowed may be [quiet]. */
-    private static boolean tryBody(Context app, File apk, File data, boolean quiet) throws Exception {
+    /** What [apk] is, or an exception that says why it cannot become the body. */
+    static PackageInfo readBuild(Context app, File apk) throws IOException {
         PackageInfo info = app.getPackageManager().getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SERVICES | PackageManager.GET_PROVIDERS);
         if (info == null || !info.packageName.startsWith("jp.espresso3389.methings.")) throw new IOException("not a me.things APK");
         boolean linked = false;
@@ -270,6 +270,12 @@ final class Rescue {
         if (info.providers != null) for (ProviderInfo p : info.providers) moves |= MOVE_PROVIDER.equals(p.name);
         // Both would use the same port and Linux environment. Only a version that can sleep may be put beside it.
         if (!moves && officialInstalled(app)) throw new IOException("this version of me.things cannot be installed beside the official app yet");
+        return info;
+    }
+
+    /** Installs through Android's confirmation screen. Only a repair the user has allowed may be [quiet]. */
+    private static boolean tryBody(Context app, File apk, File data, boolean quiet) throws Exception {
+        PackageInfo info = readBuild(app, apk);
         int code = (int) Math.max(info.getLongVersionCode(), bodyCode(app) + 1);
         File a = new File(app.getCacheDir(), "patched.apk"), b = new File(app.getCacheDir(), "signed.apk");
         String r;
