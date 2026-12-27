@@ -1,0 +1,6 @@
+[package]
+name = "chibi-core"
+description = "GGUF reading, weight expansion and SIMD kernels shared by the chibi runtimes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

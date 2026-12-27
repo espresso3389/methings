@@ -1,0 +1,40 @@
+kome-tts
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This is an unofficial derivative of the following works. It is not made or endorsed by their authors.
+
+- mame-tts, Copyright 2026 shunmoridev (Apache-2.0)  https://github.com/shunmoridev/mame-tts
+  voice/chibi-tts-looped-cnn.bin is its voice model, unchanged. It is kept for comparison and for the early training code.
+  ios/engine/src/voice.rs is a port of its src/chibi-tts-looped-cnn.js to Rust.
+  Changes: whole sentences only (no streaming), another source of random numbers; every sentence is brought to the same loudness.
+  voice/micro/student.py is its training/chibi-tts-looped-cnn/student.py, unchanged.
+  standalone/mame-yomi.js and standalone/matmul.js are its src files, unchanged; standalone/mame-yomi.lzma is its
+  models/mame-yomi.bin, compressed without loss. The rule for long vowels in standalone/index.js comes from its voice code.
+  Its NOTICE names the sources of mame-yomi: Haqumei (Apache-2.0) and the IPA dictionary mecab-ipadic (Copyright 2000-2003
+  Nara Institute of Science and Technology; standalone/LICENSE-ipadic.txt).
+  Its NOTICE names these sources of the voice: chibi-tts (Apache-2.0), tiny-voca (Apache-2.0), and for the English part
+  of the voice Kokoro-82M by hexgrad (Apache-2.0).
+- chibi-tts, Copyright 2026 Sakasegawa (Apache-2.0)  https://github.com/simulacra-inc/chibi-tts
+  voice/kome-voice.bin (ios/App/Data/voice.lzma, compressed without loss) and voice/micro/voice-16kb.lzma
+  and voice-30kb.lzma are small models trained here to imitate its voice mio, in the form of mame-tts's voice model. The voice model of mame-tts was trained by its author to imitate chibi-tts.
+  The way sound is made comes from chibi-tts.
+- chibi-yomi, by simulacra-inc (Apache-2.0)  https://github.com/simulacra-inc/chibi-yomi
+  The accent model (accent/accent.bin, ios/App/Data/accent.lzma) is a small model trained on the accents chibi-yomi gives.
+  The corrections (chain/fix.json, chain/fix-mac.json, chain/fix-win.json) come from comparing its readings with those of the
+  tokenizers of Apple's systems and Windows.
+  The page for browsers uses its model chibi-yomi-int4.gguf unchanged, and web/words.lzma is its words.tsv, compressed.
+- chibi-runtime, by simulacra-inc (Apache-2.0), commit 5108208  https://github.com/simulacra-inc/chibi-runtime
+  ios/engine/vendor/chibi-runtime holds its crates core and yomi.
+  Changes: crates/core/src/linear.rs has the aarch64 (NEON) kernels of niratama/chibi-tts-android (Apache-2.0);
+  the crate yomi is without its own web interface (src/web.rs) and
+  gives the character each kana is of (aligned in src/model.rs); the crate tts is left out.
+  ios/engine/src/front.rs is a port of parts of its js/frontend.js.
+
+chibi-tts in turn began from tiny-voca by Muhammed Nazeem (Apache-2.0); its voices were designed from text captions with
+Irodori-TTS v4.1-Small by Aratako (MIT), and its readings and accents come from Haqumei (Apache-2.0; dictionaries
+naist-jdic, UniDic and Open JTalk under BSD-3-Clause).
+
+The page for browsers also lets people hear mame-tts and chibi-tts beside kome-tts. For that it serves, unchanged and with
+their licenses, mame-tts's src and models, the npm package chibi-runtime 0.6.0 (parts tts and yomi; its .mjs files are renamed to .js for the server) and chibi-tts-int4.gguf.
+
+The sentences used to make and test the corrections (Japanese Wikipedia, JSUT, the ITA corpus, JKYB) are not included.

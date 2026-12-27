@@ -1498,14 +1498,14 @@ class ToolRegistry(
             voiceSessionOptions(), listOf("session_id")),
         tool("stt_stop", "Stop recognition and return the final transcript so far.",
             obj("session_id" to prop("string", "Session ID from stt_start.")), listOf("session_id")),
-        tool("tts_speak", "Speak through Android TTS, replacing current speech. Optionally wait for actual playback completion.",
+        tool("tts_speak", "Speak through the built-in Japanese kome-tts (default for Japanese) or Android TTS, replacing current speech. Optionally wait for actual playback completion.",
             speechOptions(false, true).apply {
                 put("text", prop("string", "Text to speak."))
                 put("enqueue", prop("boolean", "Append this speech chunk to the Android queue instead of replacing it. Default false."))
                 put("wait", prop("boolean", "Wait for playback completion, default false."))
                 put("timeout_ms", prop("integer", "Playback timeout, 1000-120000 ms, default 60000."))
             }, listOf("text")),
-        tool("tts_voices", "List Android TTS voices, installation and network requirements.",
+        tool("tts_voices", "List available TTS voices (including built-in offline kome-mio for Japanese and Android TTS voices), installation and network requirements.",
             obj("language" to prop("string", "Optional language or locale filter."))),
         tool("tts_stop", "Immediately stop Android text-to-speech.", obj()),
         tool("voice_chat", "Hands-free conversation with the selected CLI. Start requires foreground consent. Replies stream to Android TTS. Return from the current turn after starting.",

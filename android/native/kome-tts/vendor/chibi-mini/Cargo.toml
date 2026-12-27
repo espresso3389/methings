@@ -1,0 +1,15 @@
+[package]
+name = "chibi-mini"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "chibi_mini"
+crate-type = ["rlib"]
+
+[dependencies]
+chibi-yomi = { path = "../chibi-runtime/crates/yomi" }
+unicode-normalization = "0.1"
+serde_json = "1"
+lzma-rs = "0.3"

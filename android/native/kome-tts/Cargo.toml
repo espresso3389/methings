@@ -1,0 +1,28 @@
+[package]
+name = "kome-tts-android"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "kome_tts"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+chibi-mini = { path = "vendor/chibi-mini" }
+chibi-yomi = { path = "vendor/chibi-runtime/crates/yomi" }
+fancy-regex = "0.14"
+jni = { version = "0.21", optional = true }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+[features]
+default = ["android-jni"]
+android-jni = ["dep:jni"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,19 @@
+[package]
+name = "chibi-yomi"
+description = "chibi-yomi (readings and pitch accent of Japanese text) in the browser"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+chibi-core.workspace = true
+serde_json.workspace = true
+
+
+# Each crate names its check apart, since examples of one name collide in the shared target folder.
+[[example]]
+name = "check-yomi"
+path = "examples/check.rs"

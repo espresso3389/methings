@@ -36,8 +36,19 @@ internal data class SpeechOptions(
     }
 }
 
+internal enum class TtsBackend { KOME, ANDROID }
+
+internal fun selectTtsBackend(options: SpeechOptions, komeAvailable: Boolean): TtsBackend {
+    if (options.voice == KOME_VOICE_NAME) return TtsBackend.KOME
+    if (options.voice.isNotEmpty()) return TtsBackend.ANDROID
+    val lang = Locale.forLanguageTag(options.language).language
+    if (lang.equals("ja", ignoreCase = true) && komeAvailable) return TtsBackend.KOME
+    return TtsBackend.ANDROID
+}
+
 // Engine operations run on Main. Binder callbacks only resolve their own utterance.
 internal class SpeechOutput(private val context: Context) {
+    private val kome = KomeTtsEngine(context)
     private var engine: TextToSpeech? = null
     private var ready: CompletableDeferred<Boolean>? = null
     private var generation = 0
@@ -69,9 +80,21 @@ internal class SpeechOutput(private val context: Context) {
     }
 
     suspend fun voices(language: String): JSONObject = withContext(Dispatchers.Main.immediate) {
-        val tts = engine()
         val items = JSONArray()
-        tts.voices.orEmpty().sortedBy { it.name }.forEach { voice ->
+        if (kome.isAvailable() &&
+            (language.isBlank() || KOME_LANGUAGE.equals(language, true) || language.equals("ja", true) || language.startsWith("ja-", true))
+        ) {
+            items.put(
+                JSONObject()
+                    .put("name", KOME_VOICE_NAME)
+                    .put("language", KOME_LANGUAGE)
+                    .put("network_required", false)
+                    .put("installed", true)
+                    .put("engine", "kome-tts")
+            )
+        }
+        val tts = runCatching { engine() }.getOrNull()
+        tts?.voices.orEmpty().sortedBy { it.name }.forEach { voice ->
             val tag = voice.locale.toLanguageTag()
             if (language.isBlank() || tag.equals(language, true) || tag.startsWith("$language-", true)) {
                 items.put(JSONObject().put("name", voice.name).put("language", tag)
@@ -79,24 +102,46 @@ internal class SpeechOutput(private val context: Context) {
                     .put("installed", TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()))
             }
         }
+        if (items.length() == 0 && tts == null) error("tts_unavailable")
         JSONObject().put("voices", items)
     }
 
-    fun stop() {
+    private fun stopAndroid() {
         generation++
         pending.keys.toList().forEach { pending.remove(it)?.complete("tts_stopped") }
         engine?.stop()
     }
 
+    fun stop() {
+        kome.stop()
+        stopAndroid()
+    }
+
     fun shutdown() {
-        stop()
+        kome.shutdown()
+        stopAndroid()
         ready?.complete(false)
         ready = null
         engine?.shutdown()
         engine = null
     }
 
-    suspend fun speak(text: String, options: SpeechOptions, wait: Boolean, timeoutMs: Long, enqueue: Boolean = false): JSONObject =
+    suspend fun speak(text: String, options: SpeechOptions, wait: Boolean, timeoutMs: Long, enqueue: Boolean = false): JSONObject {
+        when (selectTtsBackend(options, kome.isAvailable())) {
+            TtsBackend.KOME -> {
+                if (!enqueue) {
+                    withContext(Dispatchers.Main.immediate) { stopAndroid() }
+                }
+                return kome.speak(text, options.rate, wait, timeoutMs, enqueue)
+            }
+            TtsBackend.ANDROID -> {
+                if (!enqueue) kome.stop()
+                return speakAndroid(text, options, wait, timeoutMs, enqueue)
+            }
+        }
+    }
+
+    private suspend fun speakAndroid(text: String, options: SpeechOptions, wait: Boolean, timeoutMs: Long, enqueue: Boolean): JSONObject =
         withContext(Dispatchers.Main.immediate) {
             require(text.isNotBlank() && text.length <= TextToSpeech.getMaxSpeechInputLength()) { "invalid_text_length" }
             val ticket = if (enqueue) generation else ++generation
