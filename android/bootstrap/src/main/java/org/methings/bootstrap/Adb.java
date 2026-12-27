@@ -62,9 +62,31 @@ final class Adb extends AbsAdbConnectionManager {
         } catch (Exception e) { Rescue.log(c, "ADB not available: " + e); return false; }
     }
 
+    /**
+     * The library waits forever if the phone never answers, for example after Wi-Fi is lost, and holds its lock
+     * meanwhile. Then no repair could use ADB again. So interrupt the wait and close the connection.
+     */
+    private static AdbStream open(Adb a, String service) throws Exception {
+        AdbConnection connection = a.getAdbConnection();
+        java.util.concurrent.FutureTask<AdbStream> f = new java.util.concurrent.FutureTask<>(() -> a.openStream(service));
+        Thread t = new Thread(f, "adb-open");
+        t.setDaemon(true);
+        t.start();
+        try { return f.get(10, TimeUnit.SECONDS); }
+        catch (java.util.concurrent.ExecutionException e) { throw e.getCause() instanceof Exception x ? x : e; }
+        catch (java.util.concurrent.TimeoutException e) {
+            t.interrupt();
+            Thread close = new Thread(() -> { try { if (connection != null) connection.close(); a.disconnect(); } catch (IOException ignored) { } }, "adb-abort");
+            close.setDaemon(true);
+            close.start();
+            close.join(3000);
+            throw new IOException("wireless debugging did not answer");
+        }
+    }
+
     /** Runs a command, first feeding it a file if one is given, and returns its output. */
     static String exec(Context c, String cmd, File in) throws Exception {
-        AdbStream s = get(c).openStream("exec:" + cmd);
+        AdbStream s = open(get(c), "exec:" + cmd);
         Thread guard = new Thread(() -> {
             try { Thread.sleep(60_000); s.close(); } catch (InterruptedException | IOException ignored) { }
         });
