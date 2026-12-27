@@ -78,17 +78,19 @@ public class Main extends Activity {
     private void refresh() {
         if (page == Page.PAIR && Pairing.state == Pairing.State.DONE)
             page = Boolean.TRUE.equals(Rescue.autoRepair(this)) ? Page.READY : Page.HOME;
-        Face face = Face.of(Rescue.busy(), Rescue.bodyCode(this) != 0, Rescue.broken(this), Rescue.asleep(this), Guard.tied());
+        Proposal proposal = Proposal.get(this);
+        Face face = Face.of(Rescue.busy(), Rescue.bodyCode(this) != 0, Rescue.broken(this), proposal != null, Rescue.asleep(this), Guard.tied());
         boolean paired = Adb.paired(this), auto = paired && Boolean.TRUE.equals(Rescue.autoRepair(this));
         // Every log line ends up here. Rebuild only if something changed, so that buttons do not vanish under a finger.
         String key = page + " " + face + " " + paired + auto + checking + notice + Pairing.state + Rescue.recovering + Rescue.updating
-            + (percent >= 0) + Rescue.officialInstalled(this) + Rescue.bodyName(this);
+            + (percent >= 0) + Rescue.officialInstalled(this) + Rescue.bodyName(this)
+            + (proposal == null ? "" : proposal.id + proposal.note);
         if (!key.equals(shown)) {
             shown = key;
             column.removeAllViews();
             message = log = null;
             switch (page) {
-                case HOME: home(face, auto); break;
+                case HOME: home(face, auto, proposal); break;
                 case DETAILS: details(face, paired); break;
                 case CONSENT: consent(paired); break;
                 case PAIR: pair(); break;
@@ -99,7 +101,7 @@ public class Main extends Activity {
         if (log != null && shownLog != Rescue.logVersion) showLog();
     }
 
-    private void home(Face face, boolean auto) {
+    private void home(Face face, boolean auto, Proposal proposal) {
         switch (face) {
             case WORKING:
                 ProgressBar p = new ProgressBar(this);
@@ -123,6 +125,16 @@ public class Main extends Activity {
                 warn();
                 main(R.string.broken_button, R.color.warning, () -> prepare(() -> Rescue.repair(getApplicationContext(), true)));
                 break;
+            case PROPOSED:
+                badge("\u2191", R.color.accent);
+                title(R.string.proposed_title);
+                text(getString(R.string.proposed_text, proposal.version));
+                if (!proposal.note.isEmpty()) quote(proposal.note);
+                warn();
+                main(R.string.install, R.color.accent, () -> prepare(() -> install("build handed over by me.things",
+                    to -> Proposal.take(getApplicationContext(), proposal.id, to))));
+                link(R.string.proposed_no, () -> { Proposal.drop(this); refresh(); });
+                return;
             case ASLEEP:
                 badge("…", R.color.accent);
                 title(R.string.asleep_title);
@@ -336,6 +348,7 @@ public class Main extends Activity {
         resumed = true;
         // The notification brought the user here to repair, or to confirm.
         if (Rescue.broken(this) && page != Page.PAIR) page = Page.HOME;
+        getSystemService(android.app.NotificationManager.class).cancel(8);
         refresh();
         Intent confirm = Result.takeWaiting();
         if (confirm != null) startActivity(confirm);
@@ -397,6 +410,18 @@ public class Main extends Activity {
         message.setGravity(Gravity.CENTER);
         message.setLineSpacing(0, 1.2f);
         add(message, -1, -2, dp(12));
+    }
+    /** Words that are not ours. */
+    private void quote(String s) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        box.setBackground(shape(R.color.card, 14));
+        box.addView(words(R.string.proposed_note, 13, R.color.muted));
+        TextView t = words(R.string.proposed_note, 16, R.color.text);
+        t.setText(s);
+        box.addView(t);
+        add(box, -1, -2, dp(16));
     }
     private void warn() { if (notice != 0) notice(notice); }
     private void notice(int text) {

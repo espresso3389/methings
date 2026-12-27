@@ -76,4 +76,9 @@
     <string name="sources_title">Allow installing</string>
     <string name="sources_text">To install me.things, this app needs your permission. Turn it on in the next screen and come back.</string>
     <string name="sources_button">Open settings</string>
+    <string name="proposed_title">A new version is ready</string>
+    <string name="proposed_text">me.things made a new version of itself: %1$s\n\nIt gets access to all data in me.things. If it does not start, you can go back to the current version.</string>
+    <string name="proposed_note">What the agent says about it</string>
+    <string name="proposed_no">Do not install</string>
+    <string name="proposed_notice">me.things made a new version of itself. Tap to look at it.</string>
 </resources>

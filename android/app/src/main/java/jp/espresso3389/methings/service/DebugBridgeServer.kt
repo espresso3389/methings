@@ -13,6 +13,7 @@ import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
+import jp.espresso3389.methings.body.BootstrapLink
 import jp.espresso3389.methings.device.GitHubIssueWatcher
 import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.isAdbDiscoveryFailure
@@ -452,6 +453,26 @@ class DebugBridgeServer(
             val pkgName = pkgInfo.packageName
             val verName = pkgInfo.versionName ?: ""
             val isSelf = pkgName == app.packageName
+
+            // Only the bootstrap has the key of this app. It installs nothing before the user agrees.
+            if (BootstrapLink.isBody(app) && (isSelf || pkgName == BuildConfig.APPLICATION_ID)) {
+                try {
+                    BootstrapLink.propose(apkFile, query["note"].orEmpty())
+                } finally {
+                    apkFile.delete()
+                }
+                return jsonResp(
+                    200,
+                    JSONObject()
+                        .put("ok", true)
+                        .put("package_name", app.packageName)
+                        .put("version_name", verName)
+                        .put("self_update", true)
+                        .put("method", "bootstrap")
+                        .put("message", "Handed to the bootstrap, not installed yet. The user decides there. Do not wait: me.things restarts once it is installed.")
+                        .toString(),
+                )
+            }
 
             if (app.toolRegistry.localAdbController.isReady()) {
                 if (isSelf) {
