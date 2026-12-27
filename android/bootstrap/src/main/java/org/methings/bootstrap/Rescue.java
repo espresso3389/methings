@@ -1,6 +1,6 @@
 package org.methings.bootstrap;
 
-import android.app.PendingIntent;
+import android.app.*;
 import android.content.*;
 import android.content.pm.*;
 import java.io.*;
@@ -23,8 +23,6 @@ final class Rescue {
     static volatile long logVersion;
     /** Going back to the last working version, which the user should be told. */
     static volatile boolean recovering;
-    /** Android asks the user again if a silent update follows the previous one too closely. */
-    private static final long QUIET_MS = 40_000;
 
     static void log(Context c, String m) {
         String line = String.format(Locale.US, "%tT %s\n", new Date(), m);
@@ -64,11 +62,6 @@ final class Rescue {
         catch (PackageManager.NameNotFoundException e) { return null; }
     }
 
-    private static long lastUpdate(Context c) {
-        try { return c.getPackageManager().getPackageInfo(BODY, 0).lastUpdateTime; }
-        catch (PackageManager.NameNotFoundException e) { return 0; }
-    }
-
     static void requireBody(Context c, String who) {
         try {
             if (BODY.equals(who) && c.getPackageManager()
@@ -89,15 +82,72 @@ final class Rescue {
         Patrol.soon(c, (WAIT_S + 10) * 1000);
     }
 
+    /** The user's answer: may a repair install the last working version without asking? Null until they were asked. */
+    static Boolean autoRepair(Context c) {
+        SharedPreferences s = state(c);
+        return s.contains("auto_repair") ? s.getBoolean("auto_repair", false) : null;
+    }
+    static void allowAutoRepair(Context c, boolean yes) {
+        state(c).edit().putBoolean("auto_repair", yes).commit();
+        log(c, "automatic repair " + (yes ? "allowed" : "not allowed") + " by the user");
+    }
+    private static boolean mayRepairNow(Context c) { return Boolean.TRUE.equals(autoRepair(c)) && Adb.ready(c); }
+
+    /** A repair did not succeed, usually because nobody was there to confirm it. */
+    static boolean broken(Context c) { return state(c).getBoolean("broken", false); }
+
+    /** [fresh]: it broke during an update, so the newest snapshot is the data to go back to, also later. */
+    private static void setBroken(Context c, boolean b, boolean fresh) {
+        state(c).edit().putBoolean("broken", b).putBoolean("broken_fresh", b && fresh).commit();
+        if (!b) c.getSystemService(NotificationManager.class).cancel(8);
+    }
+
+    /** The answer the main screen has to get from the user, or null. */
+    static volatile CompletableFuture<Boolean> goBack;
+
+    /** Android's confirmation looks the same for a new version and for the way back, so say first what it is about. */
+    private static boolean userWantsToGoBack(Context app) throws Exception {
+        CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        goBack = answer;
+        Main m = Main.current;
+        if (m != null && Main.resumed) m.runOnUiThread(m::askToGoBack);
+        else callUser(app, R.string.repair_text);
+        try {
+            boolean yes = answer.get(150, TimeUnit.SECONDS);
+            log(app, yes ? "the user agreed to go back" : "the user will repair later");
+            return yes;
+        } catch (TimeoutException e) {
+            log(app, "nobody answered, the repair waits for the user");
+            return false;
+        } finally {
+            goBack = null;
+            Main last = Main.current;
+            if (last != null) last.runOnUiThread(last::closeGoBack);
+        }
+    }
+
+    /** Brings the user to our screen, which then opens Android's confirmation or offers the repair. */
+    static void callUser(Context c, int text) {
+        NotificationManager n = c.getSystemService(NotificationManager.class);
+        n.createNotificationChannel(new NotificationChannel("ask", c.getString(R.string.channel_ask), NotificationManager.IMPORTANCE_HIGH));
+        n.notify(8, new Notification.Builder(c, "ask").setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(c.getString(R.string.confirm_title)).setContentText(c.getString(text)).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(c, 8, new Intent(c, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+    }
+
     static boolean officialInstalled(Context c) {
         try { c.getPackageManager().getPackageInfo(BuildConfig.OFFICIAL, 0); return true; }
         catch (PackageManager.NameNotFoundException e) { return false; }
     }
 
     /** Lifeline cut. During an update this is expected and handled there. */
-    static void bodyDied(Context app) {
+    static void bodyDied(Context app) { repair(app, false); }
+
+    /** [asked] is true when the user pressed the repair button. */
+    static void repair(Context app, boolean asked) {
         if (asleep(app)) { log(app, "the sleeping body ended"); return; }
-        log(app, "LIFELINE CUT" + (busy ? " (update in progress)" : ""));
+        log(app, (asked ? "repair started by the user" : "LIFELINE CUT") + (busy ? " (update in progress)" : ""));
         synchronized (Rescue.class) { if (busy) return; busy = true; }
         new Thread(() -> {
             long t0 = System.currentTimeMillis();
@@ -105,10 +155,12 @@ final class Rescue {
             try {
                 Keep.begin(app);
                 expected = bodyCode(app);
-                for (int i = 1; i <= 2 && !ok; i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
+                boolean fresh = broken(app) && state(app).getBoolean("broken_fresh", false);
+                // A version that never started will not start now either.
+                for (int i = 1; i <= 2 && !ok && !(asked && fresh); i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
                 else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
-                else rollback(app, t0, false);
+                else rollback(app, t0, fresh, asked);
             } catch (Exception e) { log(app, "ERROR " + e); }
             finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
             // It may have died again while we were busy and not listening.
@@ -139,19 +191,26 @@ final class Rescue {
      * With a snapshot taken just before the failed update nothing is lost by restoring it first.
      * Otherwise the current data may be newer than any snapshot, so try to keep it first.
      */
-    private static void rollback(Context app, long t0, boolean fresh) throws Exception {
+    private static void rollback(Context app, long t0, boolean fresh, boolean asked) throws Exception {
         File good = new File(app.getFilesDir(), "good.apk");
         if (!good.exists()) { log(app, "FAILED and there is no fallback body"); return; }
+        // Asked once already. Do not send the user a new request with every patrol.
+        if (!asked && broken(app) && !mayRepairNow(app)) { log(app, "still waiting for the user to start the repair"); return; }
+        log(app, "NO HEARTBEAT, going back to the last working version");
+        boolean quiet = mayRepairNow(app);
+        if (!asked && !quiet && !userWantsToGoBack(app)) { setBroken(app, true, fresh); return; }
         recovering = true;
-        log(app, "NO HEARTBEAT, rolling back");
+        Main.redraw();
         // Older data than what has moved in would silently take chats back in time. The other app has the newest.
         List<File> tries = Snapshots.since(Snapshots.all(app), state(app).getLong("woke", 0));
         if (tries.size() > 3) tries = new ArrayList<>(tries.subList(0, 3));
         if (!fresh || tries.isEmpty()) tries.add(0, null);
         long before = bodyCode(app);
-        boolean ok = tryBody(app, good, tries.get(0));
+        boolean ok = tryBody(app, good, tries.get(0), quiet);
         if (!ok && bodyCode(app) == before) {
             Snapshots.give(app, null, 0);
+            setBroken(app, true, fresh);
+            if (!Main.resumed) callUser(app, R.string.repair_text);
             log(app, "RECOVERY FAILED: could not install fallback body (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
             return;
         }
@@ -161,12 +220,14 @@ final class Rescue {
             Snapshots.give(app, tries.get(i), expected);
             ok = revive(app);
         }
+        if (!ok) setBroken(app, true, false);
         log(app, (ok ? "RECOVERED" : "RECOVERY FAILED") + " (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
     }
 
     static void heartbeat(Context c, long code, String state, boolean asleep) {
         log(c, "heartbeat from body " + code + " " + state);
         state(c).edit().putBoolean("asleep", asleep).commit();
+        setBroken(c, false, false);
         if (code == expected) beat.countDown();
     }
 
@@ -193,20 +254,24 @@ final class Rescue {
                 String snap = before == 0 ? "no body yet" : Guard.snapshot("update");
                 boolean fresh = "OK".equals(snap);
                 if (!fresh) log(app, "no snapshot before this update: " + snap);
-                if (tryBody(app, incoming, null)) {
+                if (tryBody(app, incoming, null, false)) {
                     Files.move(incoming.toPath(), good.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     log(app, "HEALTHY, kept as fallback (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
                 } else if (bodyCode(app) == before) {
                     // Nothing was replaced, so the current body and its data are still good.
                     expected = before;
                     log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
-                } else rollback(app, t0, fresh);
+                } else {
+                    setBroken(app, false, false);  // A new case, even if an earlier one was still open.
+                    rollback(app, t0, fresh, false);
+                }
             } catch (Exception e) { log(app, "ERROR " + e); }
             finally { incoming.delete(); busy = false; recovering = false; Keep.end(); Main.redraw(); }
         }, "rescue").start();
     }
 
-    private static boolean tryBody(Context app, File apk, File data) throws Exception {
+    /** Installs through Android's confirmation screen. Only a repair the user has allowed may be [quiet]. */
+    private static boolean tryBody(Context app, File apk, File data, boolean quiet) throws Exception {
         PackageInfo info = app.getPackageManager().getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SERVICES | PackageManager.GET_PROVIDERS);
         if (info == null || !info.packageName.startsWith("jp.espresso3389.methings.")) throw new IOException("not a me.things APK");
         boolean linked = false;
@@ -227,8 +292,7 @@ final class Rescue {
             log(app, "signed on device as version " + code + " in " + (System.currentTimeMillis() - t) + " ms");
             expected = code; beat = new CountDownLatch(1);
             Snapshots.give(app, data, code);
-            // ADB first: it needs no spacing and shows no dialogs. Otherwise the user may have to confirm.
-            if (Adb.ready(app)) {
+            if (quiet) {
                 t = System.currentTimeMillis();
                 r = Adb.install(app, b, code);
                 log(app, "via ADB in " + (System.currentTimeMillis() - t) + " ms");
@@ -251,13 +315,10 @@ final class Rescue {
     }
 
     private static String viaInstaller(Context app, File b) throws Exception {
-        log(app, "ADB not in use, going through the installer");
-        long wait = lastUpdate(app) + QUIET_MS - System.currentTimeMillis();
-        if (wait > 0) { log(app, "waiting " + wait / 1000 + "s so the update can be silent"); Thread.sleep(wait); }
         PackageInstaller pi = app.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         p.setAppPackageName(BODY);
-        p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         int id = pi.createSession(p);
         CompletableFuture<String> done = new CompletableFuture<>();
         results.put(id, done);
@@ -277,7 +338,7 @@ final class Rescue {
         } catch (TimeoutException e) {
             abandon(pi, id);
             return "timeout";
-        } finally { results.remove(id); }
+        } finally { results.remove(id); Result.takeWaiting(); }
     }
 
     private static void abandon(PackageInstaller pi, int id) {

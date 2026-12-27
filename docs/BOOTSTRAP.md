@@ -11,11 +11,17 @@
 
 1. The bootstrap reads `https://methings.org/latest.json`, downloads the APK, and checks both its SHA-256 and the official signing certificate.
 2. It rewrites the package name, version and label in the binary manifest, because Android does not let an app signed with a different key replace the official one.
-3. It signs the result with the device key and installs it, over Wireless debugging when paired and otherwise through the Android installer, which may ask the user.
+3. It signs the result with the device key and installs it through the Android installer, which always asks the user to confirm.
 
 A build of your own can be installed too. It is signed with the same key, so it replaces the current body and keeps its data. Only versions that contain `jp.espresso3389.methings.body.BodyService` are accepted.
 
 The official app and the body use the same port and the same Linux home, so only one of them may run. While the official app is installed, the bootstrap accepts only versions that know how to sleep (they contain `jp.espresso3389.methings.move.MoveProvider`).
+
+## When the user is asked
+
+- **New versions**, official or your own: every time, first in the bootstrap and then by Android. The bootstrap does not hold the permission for silent updates.
+- **Repairs** (putting back the last working version): also every time, unless the user has paired Wireless debugging **and** answered yes to "Repair without asking?". The switch on the main screen takes that back. The bootstrap first explains that this is the way back, because Android's own screen looks the same as for a new version. If nobody is there to answer, a notification asks once. After that, or after "Repair later", the main screen offers a Repair button.
+- Starting a body that has stopped needs no installation and is not asked about.
 
 ## Beside the official app: one awake, one asleep
 
@@ -53,7 +59,7 @@ The body calls the provider `<bootstrap>.vault`:
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
 | `say` | Adds a line to the bootstrap's log |
 
-After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK, first with the current data and then with up to three older snapshots. Snapshots from before the last move are not used, because the other app holds newer data.
+After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK (see "When the user is asked"), first with the current data and then with up to three older snapshots. Snapshots from before the last move are not used, because the other app holds newer data.
 
 Snapshots are made before every update and about once a day. The newest five and one for each of the last seven days are kept. They contain **everything the app stores on the Android side, including keys and tokens**, unencrypted, in the bootstrap's private storage. They are not the backup file described in [BACKUP.md](BACKUP.md) and never leave the device. Chats of the CLI agents and other files in Linux are not included.
 

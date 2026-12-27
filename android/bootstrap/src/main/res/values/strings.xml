@@ -6,7 +6,7 @@
     <string name="status_asleep">me.things is installed and asleep, because the official app is the one in use. Open it to move your data.</string>
     <string name="status_stopped">me.things is installed but not connected.</string>
     <string name="working">Working on me.things…</string>
-    <string name="recovering">The new version did not start. Going back to the previous version and its data. Nothing to do for you, please wait…</string>
+    <string name="recovering">The new version did not start. Going back to the previous version and its data. If Android asks, please confirm…</string>
     <string name="downloading">Downloading… %1$d%%</string>
     <string name="official_present">The official me.things app is on this phone. What you install here stays asleep beside it until you move your data.</string>
     <string name="official_button">Install the official release</string>
@@ -19,7 +19,7 @@
     <string name="file_message">It gets access to all data in me.things. Choose only a build you trust. If it does not start, the previous version comes back.</string>
     <string name="open_button">Open me.things</string>
     <string name="pair_button">Open Wireless debugging</string>
-    <string name="pair_guide">Recommended: pair once with Wireless debugging. Updates and repairs then need no confirmation.\n\n1. Open Wireless debugging with the button below\n2. Tap \"Pair device with pairing code\"\n3. Keep the 6-digit code on screen, pull down the notifications, tap \"Enter code\" and type it</string>
+    <string name="pair_guide">Optional: pair with Wireless debugging, and the bootstrap can repair me.things without you, if you allow it. Updates always ask you.\n\n1. Open Wireless debugging with the button below\n2. Tap \"Pair device with pairing code\"\n3. Keep the 6-digit code on screen, pull down the notifications, tap \"Enter code\" and type it</string>
     <string name="pair_needs_notifications">The code is typed into a notification, so please allow notifications.</string>
     <string name="pair_title">Pair the bootstrap</string>
     <string name="pair_enter">Pull down the notifications and tap \"Enter code\"</string>
@@ -32,4 +32,18 @@
     <string name="pair_not_connected">Paired, but not connected yet</string>
     <string name="channel_pairing">Pairing</string>
     <string name="channel_rescue">Updates and repairs</string>
+    <string name="repair_button">Repair me.things</string>
+    <string name="repair_text">me.things does not start. Open the bootstrap and press Repair to put back the last version that worked. Your data is kept if possible.</string>
+    <string name="confirm_title">me.things needs you</string>
+    <string name="confirm_text">Tap to confirm the installation.</string>
+    <string name="channel_ask">Confirmations</string>
+    <string name="auto_switch">Repair me.things without asking</string>
+    <string name="auto_title">Repair without asking?</string>
+    <string name="auto_message">If me.things stops working, the bootstrap can put back the last version that worked by itself, over Wireless debugging. If needed it also goes back to older data.\n\nNew versions always ask you first. You can change this at any time.</string>
+    <string name="auto_yes">Allow</string>
+    <string name="auto_no">Ask me each time</string>
+    <string name="back_title">Repair me.things?</string>
+    <string name="back_message">The new version does not start. Repairing puts back the last version that worked, with its data.\n\n• Repair now: Android asks once more. Its screen looks the same as for a new version, but it is for the repair.\n• Repair later: me.things stays unusable until then. Start the repair with \"Repair me.things\" in the bootstrap.</string>
+    <string name="back_now">Repair now</string>
+    <string name="back_later">Repair later</string>
 </resources>

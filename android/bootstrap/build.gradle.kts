@@ -28,10 +28,8 @@ android {
     }
     buildTypes {
         debug { applicationIdSuffix = ".dev" }
-        release {
-            isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-        }
+        // Not shrunk, so that the released app is what was tested and is easy to compare with the source.
+        release { isMinifyEnabled = false }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
