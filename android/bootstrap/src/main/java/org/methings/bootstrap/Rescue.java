@@ -25,6 +25,8 @@ final class Rescue {
     static volatile boolean recovering;
     /** A new version is being put in place, as opposed to starting the installed one again. */
     static volatile boolean updating;
+    /** Why the versions tried in this update did not start, by version code. */
+    private static final ConcurrentHashMap<Long, String> troubles = new ConcurrentHashMap<>();
     /** What Android's installer said last. */
     private static volatile String lastInstall = "";
 
@@ -219,6 +221,12 @@ final class Rescue {
         if (code == expected) beat.countDown();
     }
 
+    /** The body [code] tells why it cannot start. The first report counts: later ones are often only consequences. */
+    static void trouble(Context c, long code, String report) {
+        if (!updating || troubles.putIfAbsent(code, Answer.report(report)) != null) return;
+        log(c, "body " + code + " reports: " + Proposal.clean(report));
+    }
+
     static void installed(int session, int status, String msg) {
         CompletableFuture<String> f = results.get(session);
         if (f != null) f.complete(status == 0 ? "OK" : status + " " + msg);
@@ -239,6 +247,8 @@ final class Rescue {
         new Thread(() -> {
             long t0 = System.currentTimeMillis();
             String result = null, detail = "";
+            long failed = 0;
+            troubles.clear();
             File incoming = new File(app.getCacheDir(), "incoming.apk"), good = new File(app.getFilesDir(), "good.apk");
             try {
                 log(app, "--- " + what);
@@ -261,6 +271,7 @@ final class Rescue {
                     log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
                 } else {
                     result = Answer.BROKEN;
+                    failed = expected;
                     setBroken(app, false, false);  // A new case, even if an earlier one was still open.
                     rollback(app, t0, fresh, false);
                 }
@@ -269,6 +280,8 @@ final class Rescue {
                 log(app, "ERROR " + e);
                 if (result == null) { result = Answer.FAILED; detail = String.valueOf(e.getMessage()); }
             } finally {
+                // Read only now: a server that never answers is reported after the wait here is over.
+                if (Answer.BROKEN.equals(result)) detail = troubles.getOrDefault(failed, "");
                 if (asked != null && result != null) Answer.give(app, asked, result, detail);
                 incoming.delete(); busy = false; updating = false; recovering = false; Keep.end(); Main.redraw();
             }

@@ -17,6 +17,12 @@ class BuildAnswerTest {
     }
 
     @Test
+    fun aBrokenBuildCarriesItsError() {
+        assertTrue(message("broken", "a.B: c\n  at d").endsWith("```\na.B: c\n  at d\n```"))
+        assertTrue(message("broken").endsWith("could not report an error."))
+    }
+
+    @Test
     fun everyResultNamesTheBuildAndDiffers() {
         val all = listOf("installed", "declined", "cancelled", "broken", "failed")
         for (japanese in listOf(false, true)) {
