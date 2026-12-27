@@ -2,7 +2,7 @@
 # Check the remote tag again before publishing and read its public release notes.
 set -euo pipefail
 tag=${RELEASE_TAG:?Missing version tag}
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+[[ "$tag" =~ ^(bootstrap-)?v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
 ref="refs/tags/$tag"
 git fetch --quiet --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref:$ref"
 if [[ "$(git rev-parse "$ref^{commit}")" != "$GITHUB_SHA" ]]; then

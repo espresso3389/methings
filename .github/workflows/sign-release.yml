@@ -34,6 +34,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      BOOTSTRAP: ${{ startsWith(inputs.release_tag || inputs.preview_tag, 'bootstrap-v') }}
     outputs:
       artifact: ${{ steps.unsigned.outputs.artifact-id }}
       code: ${{ steps.version.outputs.code }}
@@ -50,7 +52,7 @@ jobs:
           [[ -z "$EXPERIMENT" ]] || { echo 'OTA requires the main revision.'; exit 1; }
           if [[ -n "$TAG" ]]; then
             [[ "$MODE" == none && -z "$PREVIEW" && "$GITHUB_ACTOR" == 'github-actions[bot]' ]]
-            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+            [[ "$TAG" =~ ^(bootstrap-)?v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
           else
             [[ "$MODE" == check ]]
             [[ -z "$PREVIEW" || "$KEEP" == false ]]
@@ -94,13 +96,21 @@ jobs:
       - name: Build unsigned release and run tests without signing credentials
         run: |
           sed -i 's/\r$//' android/gradlew
-          bash scripts/release_apk.sh build
-          sha256sum android/app/build/outputs/apk/release/app-release-unsigned.apk >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$BOOTSTRAP" == true ]]; then
+            bash scripts/release_apk.sh build bootstrap
+            apk=android/bootstrap/build/outputs/apk/release/bootstrap-release-unsigned.apk
+          else
+            bash scripts/release_apk.sh build
+            apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          fi
+          mkdir unsigned
+          cp "$apk" unsigned/release-unsigned.apk
+          sha256sum unsigned/release-unsigned.apk >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         id: unsigned
         with:
           name: unsigned-${{ github.run_attempt }}
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          path: unsigned/release-unsigned.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -134,13 +144,13 @@ jobs:
           METHINGS_RELEASE_P12_B64: ${{ secrets.METHINGS_RELEASE_P12_B64 }}
           METHINGS_RELEASE_PASSWORD: ${{ secrets.METHINGS_RELEASE_PASSWORD }}
         run: |
-          bash scripts/release_apk.sh sign unsigned/app-release-unsigned.apk app-release.apk
+          bash scripts/release_apk.sh sign unsigned/release-unsigned.apk app-release.apk
           unset METHINGS_RELEASE_P12_B64 METHINGS_RELEASE_PASSWORD
           sha256sum app-release.apk >> "$GITHUB_STEP_SUMMARY"
       - name: Rehearse all OTA requests against the in-memory Worker
         if: inputs.release_tag || inputs.ota == 'check'
         run: |
-          git checkout "$GITHUB_SHA" -- scripts/publish_release.mjs scripts/publish_release.test.mjs cloudflare/update-worker/src/index.js
+          git checkout "$GITHUB_SHA" -- scripts/release_version.mjs scripts/publish_release.mjs scripts/publish_release.test.mjs cloudflare/update-worker/src/index.js
           OTA_TEST_APK=app-release.apk node --test scripts/publish_release.test.mjs
       - name: Check production version and filename before sharing the APK
         if: inputs.release_tag || inputs.preview_tag
@@ -185,7 +195,7 @@ jobs:
         run: |
           git init -q
           git fetch --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
-          git checkout "$GITHUB_SHA" -- scripts/publish_release.mjs scripts/release_apk.sh scripts/release_cert.sha256 scripts/release_tag.sh
+          git checkout "$GITHUB_SHA" -- scripts/release_version.mjs scripts/publish_release.mjs scripts/release_apk.sh scripts/release_cert.sha256 scripts/release_tag.sh
           if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
           fi

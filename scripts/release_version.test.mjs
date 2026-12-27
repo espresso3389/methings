@@ -24,3 +24,12 @@ test('reject invalid tags, code regressions and invalid manifest values', () => 
   assert.throws(() => buildVersion('v2.0.0', { versionCode: 2100000000 }));
   assert.throws(() => buildVersion('v2.0.0', {}));
 });
+
+test('bootstrap tags count on their own, starting from nothing', () => {
+  assert.deepEqual(buildVersion('bootstrap-v0.1.0', { versionCode: 0 }), { name: '0.1.0', code: 1 });
+  assert.deepEqual(buildVersion('bootstrap-v2.0.0-alpha9', { versionName: '0.1.0', versionCode: 1 }),
+    { name: '2.0.0-alpha9', code: 2 });
+  assert.throws(() => buildVersion('bootstrap-v0.1.0', { versionName: '0.1.0', versionCode: 1 }));
+  assert.throws(() => buildVersion('bootstrap-v0.1', { versionCode: 0 }));
+  assert.throws(() => buildVersion('v2.0.0', { versionCode: 0 }));
+});

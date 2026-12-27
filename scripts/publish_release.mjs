@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { appOf, apps, readLive } from './release_version.mjs';
 
 const origin = 'https://methings.org';
 const chunkSize = 10 * 1024 * 1024;
@@ -14,21 +15,22 @@ export function readRelease(file, notes) {
     encoding: 'utf8',
     env: { ...process.env, METHINGS_PUBLISH_TOKEN: '' },
   });
-  const match = report.match(/^package: name='jp\.espresso3389\.methings\.v2' versionCode='(\d+)' versionName='([a-zA-Z0-9._-]+)'/);
-  if (!match || match[2].includes('..') || Number(match[1]) <= 0) throw Error('Invalid APK version');
+  const match = report.match(/^package: name='([a-zA-Z0-9._]+)' versionCode='(\d+)' versionName='([a-zA-Z0-9._-]+)'/);
+  const app = Object.values(apps).find(a => a.package === match?.[1]);
+  if (!app || match[3].includes('..') || Number(match[2]) <= 0) throw Error('Invalid APK version');
   const bytes = readFileSync(file);
   const hash = digest(bytes);
   if (!report.split('\n').some(line => line.startsWith(hash + ' '))) {
     throw Error('APK changed after verification');
   }
-  return { bytes, versionCode: Number(match[1]), versionName: match[2], notes: notes.trim() };
+  return { app, bytes, versionCode: Number(match[2]), versionName: match[3], notes: notes.trim() };
 }
 
 export async function publish(release, { token, preflight = false, request = fetch, wait = sleep }) {
-  const { bytes, versionCode, versionName, notes } = release;
+  const { app = apps.app, bytes, versionCode, versionName, notes } = release;
   if (!preflight && !token) throw Error('Missing OTA token');
   if (!notes) throw Error('Release notes are required');
-  const filename = 'methings-v2-' + versionName + '.apk';
+  const filename = app.file + versionName + '.apk';
   const chunkCount = Math.ceil(bytes.length / chunkSize);
   const sha256 = digest(bytes);
   const meta = { versionCode, versionName, filename, sha256, sizeBytes: bytes.length, chunkCount, notes };
@@ -42,7 +44,7 @@ export async function publish(release, { token, preflight = false, request = fet
     return response.json();
   }
   async function checkVersion() {
-    const live = await json('/latest.json');
+    const live = await readLive(app, url => send(url.slice(origin.length)));
     if (!Number.isSafeInteger(live.versionCode) || versionCode <= live.versionCode ||
         filename === live.filename || versionName === live.versionName) {
       throw Error('Refusing to replace or downgrade the live version');
@@ -71,7 +73,7 @@ export async function publish(release, { token, preflight = false, request = fet
   await checkVersion();
   const matches = m => m?.apkUrl === origin + apkPath &&
     Object.keys(meta).every(k => m[k] === meta[k]);
-  console.log('Committing manifest. If interrupted, inspect latest.json before retrying.');
+  console.log('Committing manifest. If interrupted, inspect', app.manifest, 'before retrying.');
   const ack = await json('/admin/publish-commit', {
     method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify(meta),
   });
@@ -79,7 +81,10 @@ export async function publish(release, { token, preflight = false, request = fet
   // Allow KV replicas to converge without repeating a write.
   for (let attempt = 0; ; ++attempt) {
     try {
-      if (!matches(await json('/latest.json'))) throw Error('Live manifest differs');
+      if (!matches(await json(app.manifest))) throw Error('Live manifest differs');
+      if (app !== apps.app && (await json(apps.app.manifest)).filename === filename) {
+        throw Error('latest.json now offers the wrong app. Restore it at once.');
+      }
       const response = await send(apkPath);
       if (!response.ok || digest(new Uint8Array(await response.arrayBuffer())) !== sha256) {
         throw Error('Downloaded APK differs');
@@ -99,7 +104,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw Error('Usage: node scripts/publish_release.mjs --preflight|--publish signed.apk');
   }
   const release = readRelease(file, process.env.RELEASE_NOTES || '');
-  if (process.env.RELEASE_TAG !== 'v' + release.versionName ||
+  if (process.env.RELEASE_TAG !== release.app.tag + release.versionName ||
+      appOf(process.env.RELEASE_TAG) !== release.app ||
       process.env.RELEASE_CODE !== String(release.versionCode)) {
     throw Error('Signed APK must match the release tag and expected versionCode');
   }

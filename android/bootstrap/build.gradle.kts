@@ -11,8 +11,9 @@ android {
         // Silent updates of an app one has installed oneself need API 31.
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        // Releases take both from the bootstrap-v tag, see docs/RELEASE.md.
+        versionCode = providers.gradleProperty("methingsBootstrapVersionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("methingsBootstrapVersionName").orNull ?: "0.0.0-dev"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "BODY", "\"jp.espresso3389.methings.body\"")
         buildConfigField("String", "OFFICIAL", "\"jp.espresso3389.methings.v2\"")

@@ -83,6 +83,8 @@ Only publish when the user asks for a release. Pushing a new version tag starts 
 4. Follow `.github/workflows/release-tag.yml` and the `sign-release.yml` run it starts on `main`. Wait for the Linux build, tests, signing, OTA upload and download verification to finish. The first workflow only dispatches the second.
 5. Verify the live manifest version and SHA-256 against the signed APK and public download. Report the tag, commit, workflow and APK links, and any skipped tests or unverified device paths.
 
+The bootstrap in `android/bootstrap` is released separately with `bootstrap-v<x.y.z>` tags, only when the user asks for a bootstrap release. Read "The bootstrap" in [docs/RELEASE.md](docs/RELEASE.md) first.
+
 For a rehearsal, run `gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check` without pushing a tag. Optionally add `-f preview_tag=v<versionName>` to test version injection. Leave `release_tag` blank on manual runs. If publication fails, check the live manifest and download before retrying failed jobs. Never move a published tag or overwrite a live version.
 
 ## Repo Notes

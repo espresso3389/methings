@@ -56,7 +56,10 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug :bootstrap:testDebugUnitTest :bootstrap:assembleDebug --no-daemon
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :bootstrap:testDebugUnitTest :bootstrap:assembleDebug :bootstrap:assembleRelease --no-daemon
+          # Signing reads the manifest with aapt, which rejects some resource references.
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)" dump badging \
+            bootstrap/build/outputs/apk/release/bootstrap-release-unsigned.apk | head -n 1
 
       - name: Cache jsdom for Web UI tests
         id: cache-jsdom
@@ -65,13 +68,14 @@ jobs:
           path: /tmp/methings-webtest
           key: ${{ runner.os }}-jsdom-26
 
-      - name: Run bundled Web UI tests & Worker syntax check
+      - name: Run bundled Web UI and release tests & Worker syntax check
         run: |
           if [ ! -d /tmp/methings-webtest/node_modules/jsdom ]; then
             npm install --prefix /tmp/methings-webtest --no-audit --no-fund --ignore-scripts jsdom@26
           fi
           NODE_PATH=/tmp/methings-webtest/node_modules node --test scripts/web_ui.test.cjs
           node --check cloudflare/update-worker/src/index.js
+          node --test scripts/release_version.test.mjs scripts/publish_release.test.mjs
 
       - name: Package test APK artifact
         id: pkg
