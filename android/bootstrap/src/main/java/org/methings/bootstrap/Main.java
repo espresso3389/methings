@@ -16,11 +16,13 @@ import java.nio.file.*;
 
 /** Installs and looks after the body: pairing, updates and the log. */
 public class Main extends Activity {
-    private static final int NOTIFICATIONS = 1, CHOOSE = 2;
+    private static final int NOTIFICATIONS = 1, CHOOSE = 2, NOTICES = 3;
     static volatile Main current;
     static volatile boolean resumed;
     private TextView status, log;
-    private Button pair, official, file, open;
+    private Button repair, pair, official, file, open;
+    private Switch auto;
+    private AlertDialog question;
     private long shownLog = -1;
     private static volatile int percent = -1;
 
@@ -34,6 +36,7 @@ public class Main extends Activity {
         status.setTextSize(17);
         status.setPadding(0, 0, 0, pad);
         v.addView(status);
+        repair = button(v, R.string.repair_button, () -> { if (mayInstall()) Rescue.repair(getApplicationContext(), true); });
         pair = button(v, R.string.pair_button, this::startPairing);
         official = button(v, R.string.official_button, this::installOfficial);
         file = button(v, R.string.file_button, () -> { if (mayInstall()) startActivityForResult(
@@ -42,6 +45,11 @@ public class Main extends Activity {
             Intent i = getPackageManager().getLaunchIntentForPackage(Rescue.BODY);
             if (i != null) startActivity(i);
         });
+        auto = new Switch(this);
+        auto.setText(R.string.auto_switch);
+        auto.setPadding(0, pad, 0, pad);
+        auto.setOnClickListener(w -> Rescue.allowAutoRepair(this, auto.isChecked()));
+        v.addView(auto);
         log = new TextView(this);
         log.setTextIsSelectable(true);
         log.setTextSize(12);
@@ -81,8 +89,13 @@ public class Main extends Activity {
         else s.append(percent >= 0 ? getString(R.string.downloading, percent)
             : getString(Rescue.recovering ? R.string.recovering : R.string.working));
         if (beside && body == 0 && !busy) s.append("\n\n").append(getString(R.string.official_present));
+        boolean broken = body != 0 && !busy && Rescue.broken(this);
+        if (broken) s.append("\n\n").append(getString(R.string.repair_text));
         if (!paired) s.append("\n\n").append(getString(R.string.pair_guide));
         status.setText(s);
+        repair.setVisibility(broken ? Button.VISIBLE : Button.GONE);
+        auto.setVisibility(paired ? Button.VISIBLE : Button.GONE);
+        auto.setChecked(Boolean.TRUE.equals(Rescue.autoRepair(this)));
         pair.setVisibility(paired ? Button.GONE : Button.VISIBLE);
         official.setEnabled(!busy);
         file.setEnabled(!busy);
@@ -96,7 +109,10 @@ public class Main extends Activity {
     }
 
     private boolean mayInstall() {
-        if (Adb.paired(this) || getPackageManager().canRequestPackageInstalls()) return true;
+        // Repairs may need the user while another app is in front.
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTICES);
+        if (getPackageManager().canRequestPackageInstalls()) return true;
         startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
         return false;
     }
@@ -137,6 +153,7 @@ public class Main extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+        if (request != NOTIFICATIONS) return;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) openPairing();
         else status.setText(R.string.pair_needs_notifications);
     }
@@ -158,7 +175,19 @@ public class Main extends Activity {
         }
     }
 
-    @Override protected void onResume() { super.onResume(); current = this; resumed = true; refresh(); }
+    @Override protected void onResume() { super.onResume(); current = this; resumed = true; refresh();
+        Intent confirm = Result.takeWaiting();
+        if (confirm != null) startActivity(confirm);
+        else askAboutRepairs();
+    }
+
+    /** Asked once, after pairing. The switch changes it later. */
+    private void askAboutRepairs() {
+        if (!Adb.paired(this) || Rescue.autoRepair(this) != null || Rescue.busy() || question != null && question.isShowing()) return;
+        question = new AlertDialog.Builder(this).setTitle(R.string.auto_title).setMessage(R.string.auto_message)
+            .setNegativeButton(R.string.auto_no, (d, w) -> { Rescue.allowAutoRepair(this, false); refresh(); })
+            .setPositiveButton(R.string.auto_yes, (d, w) -> { Rescue.allowAutoRepair(this, true); refresh(); }).show();
+    }
     @Override protected void onPause() { resumed = false; super.onPause(); }
     @Override protected void onDestroy() { if (current == this) current = null; super.onDestroy(); }
 }
