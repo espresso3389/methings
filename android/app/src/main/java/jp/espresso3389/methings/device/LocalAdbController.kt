@@ -75,6 +75,7 @@ class LocalAdbController(private val context: Context) {
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PAIRED = "paired"
         private const val MAX_OUTPUT_BYTES = 256 * 1024
+        private const val OPEN_TIMEOUT_MS = 10_000L
         const val ACTION_PAIR_REPLY = "jp.espresso3389.methings.v2.ADB_PAIR_REPLY"
         const val EXTRA_PAIR_CODE = "adb_pair_code"
         const val EXTRA_PAIR_HOST = "adb_pair_host"
@@ -511,7 +512,10 @@ class LocalAdbController(private val context: Context) {
             }
             try {
                 val marker = "__METHINGS_ADB_RC_${System.nanoTime()}__"
-                val stream = manager.openStream("shell:${wrapShellCommand(cleanCmd, marker)}")
+                val connection = manager.adbConnection
+                val stream = withDeadline(minOf(clampedTimeout, OPEN_TIMEOUT_MS), { connection?.close() }) {
+                    manager.openStream("shell:${wrapShellCommand(cleanCmd, marker)}")
+                }
                 val output = AdbShellOutput(marker, MAX_OUTPUT_BYTES)
                 val readerThread = Thread {
                     try {
