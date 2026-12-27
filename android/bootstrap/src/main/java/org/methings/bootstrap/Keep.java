@@ -11,7 +11,7 @@ public class Keep extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel("rescue", getString(R.string.channel_rescue), NotificationManager.IMPORTANCE_LOW));
         startForeground(1, new Notification.Builder(this, "rescue").setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(getString(R.string.working)).build());
+            .setContentTitle(getString(R.string.working_title)).build());
         running = this;
         return START_NOT_STICKY;
     }

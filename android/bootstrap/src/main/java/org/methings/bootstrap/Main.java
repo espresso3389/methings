@@ -5,134 +5,286 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.*;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.view.WindowInsets;
+import android.view.*;
 import android.widget.*;
 import java.io.*;
 import java.nio.file.*;
 
-/** Installs and looks after the body: pairing, updates and the log. */
+/** Says how me.things is doing and offers the one thing to do next. Everything else is under "Details". */
 public class Main extends Activity {
-    private static final int NOTIFICATIONS = 1, CHOOSE = 2, NOTICES = 3;
+    private static final int PAIRING = 1, CHOOSE = 2, INSTALLING = 3;
+    private enum Page { HOME, DETAILS, CONSENT, PAIR, READY }
+
     static volatile Main current;
     static volatile boolean resumed;
-    private TextView status, log;
-    private Button repair, pair, official, file, open;
-    private Switch auto;
-    private AlertDialog question, goBack;
-    private long shownLog = -1;
+    /** What went wrong last, as a text for the user. 0 if nothing did. */
+    static volatile int notice;
     private static volatile int percent = -1;
+    private static volatile boolean checking;
+
+    private Page page = Page.HOME;
+    private LinearLayout column;
+    private ScrollView scroll;
+    private TextView message, log;
+    private String shown;
+    private long shownLog;
+    /** The installation that waits for the user to give the permissions it needs. */
+    private Runnable next;
+    private boolean inSettings;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         current = this;
-        LinearLayout v = new LinearLayout(this);
-        v.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
-        status = new TextView(this);
-        status.setTextSize(17);
-        status.setPadding(0, 0, 0, pad);
-        v.addView(status);
-        repair = button(v, R.string.repair_button, () -> { if (mayInstall()) Rescue.repair(getApplicationContext(), true); });
-        pair = button(v, R.string.pair_button, this::startPairing);
-        official = button(v, R.string.official_button, this::installOfficial);
-        file = button(v, R.string.file_button, () -> { if (mayInstall()) startActivityForResult(
-            new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), CHOOSE); });
-        open = button(v, R.string.open_button, () -> {
-            Intent i = getPackageManager().getLaunchIntentForPackage(Rescue.BODY);
-            if (i != null) startActivity(i);
-        });
-        auto = new Switch(this);
-        auto.setText(R.string.auto_switch);
-        auto.setPadding(0, pad, 0, pad);
-        auto.setOnClickListener(w -> Rescue.allowAutoRepair(this, auto.isChecked()));
-        v.addView(auto);
-        log = new TextView(this);
-        log.setTextIsSelectable(true);
-        log.setTextSize(12);
-        log.setPadding(0, pad, 0, 0);
-        v.addView(log);
-        ScrollView s = new ScrollView(this);
-        s.addView(v);
-        s.setOnApplyWindowInsetsListener((w, in) -> {
+        if (state != null) page = Page.valueOf(state.getString("page", Page.HOME.name()));
+        column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(column);
+        scroll.setOnApplyWindowInsetsListener((w, in) -> {
             Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            w.setPadding(pad + b.left, pad + b.top, pad + b.right, pad + b.bottom);
+            // On a wide screen, such as an unfolded phone, long lines and buttons are hard to use.
+            int side = Math.max(dp(24), (getResources().getDisplayMetrics().widthPixels - dp(520)) / 2);
+            w.setPadding(side + b.left, dp(24) + b.top, side + b.right, dp(24) + b.bottom);
             return in;
         });
-        setContentView(s);
+        setContentView(scroll);
         Patrol.schedule(this);
     }
-
-    private Button button(LinearLayout v, int label, Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(w -> action.run());
-        v.addView(b);
-        return b;
-    }
+    @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putString("page", page.name()); }
 
     static void redraw() {
         Main m = current;
         if (m != null) m.runOnUiThread(m::refresh);
     }
+    private void show(Page p) { page = p; refresh(); scroll.scrollTo(0, 0); }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (page == Page.HOME) super.onBackPressed();
+        else if (page == Page.PAIR) stopSetup();
+        else show(Page.HOME);
+    }
+
+    // ---- What to show ----
 
     private void refresh() {
-        long body = Rescue.bodyCode(this);
-        boolean busy = Rescue.busy(), paired = Adb.paired(this), beside = Rescue.officialInstalled(this);
-        StringBuilder s = new StringBuilder();
-        // While working, "not connected" would only look like an error.
-        if (!busy) s.append(getString(body == 0 ? R.string.status_none : Rescue.asleep(this) ? R.string.status_asleep : Guard.tied() ? R.string.status_running : R.string.status_stopped));
-        else s.append(percent >= 0 ? getString(R.string.downloading, percent)
-            : getString(Rescue.recovering ? R.string.recovering : R.string.working));
-        if (beside && body == 0 && !busy) s.append("\n\n").append(getString(R.string.official_present));
-        boolean broken = body != 0 && !busy && Rescue.broken(this);
-        if (broken) s.append("\n\n").append(getString(R.string.repair_text));
-        if (!paired) s.append("\n\n").append(getString(R.string.pair_guide));
-        status.setText(s);
-        repair.setVisibility(broken ? Button.VISIBLE : Button.GONE);
-        auto.setVisibility(paired ? Button.VISIBLE : Button.GONE);
-        auto.setChecked(Boolean.TRUE.equals(Rescue.autoRepair(this)));
-        pair.setVisibility(paired ? Button.GONE : Button.VISIBLE);
-        official.setEnabled(!busy);
-        file.setEnabled(!busy);
-        open.setEnabled(!busy && body != 0);
-        long lv = Rescue.logVersion;
-        if (shownLog != lv) {
-            shownLog = lv;
-            try { log.setText(new String(Files.readAllBytes(new File(getFilesDir(), "log.txt").toPath()), java.nio.charset.StandardCharsets.UTF_8)); }
-            catch (IOException e) { log.setText(""); }
+        if (page == Page.PAIR && Pairing.state == Pairing.State.DONE)
+            page = Boolean.TRUE.equals(Rescue.autoRepair(this)) ? Page.READY : Page.HOME;
+        Face face = Face.of(Rescue.busy(), Rescue.bodyCode(this) != 0, Rescue.broken(this), Rescue.asleep(this), Guard.tied());
+        boolean paired = Adb.paired(this), auto = paired && Boolean.TRUE.equals(Rescue.autoRepair(this));
+        // Every log line ends up here. Rebuild only if something changed, so that buttons do not vanish under a finger.
+        String key = page + " " + face + " " + paired + auto + checking + notice + Pairing.state + Rescue.recovering + Rescue.updating
+            + (percent >= 0) + Rescue.officialInstalled(this) + Rescue.bodyName(this);
+        if (!key.equals(shown)) {
+            shown = key;
+            column.removeAllViews();
+            message = log = null;
+            switch (page) {
+                case HOME: home(face, auto); break;
+                case DETAILS: details(face, paired); break;
+                case CONSENT: consent(paired); break;
+                case PAIR: pair(); break;
+                case READY: ready(); break;
+            }
         }
+        if (face == Face.WORKING && page == Page.HOME && percent >= 0) message.setText(getString(R.string.downloading, percent));
+        if (log != null && shownLog != Rescue.logVersion) showLog();
     }
 
-    private boolean mayInstall() {
+    private void home(Face face, boolean auto) {
+        switch (face) {
+            case WORKING:
+                ProgressBar p = new ProgressBar(this);
+                p.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.accent)));
+                add(p, dp(60), dp(60), dp(40));
+                title(Rescue.recovering ? R.string.recovering_title : Rescue.updating ? R.string.working_title : R.string.reviving_title);
+                text(getString(Rescue.recovering ? R.string.recovering_text : Rescue.updating ? R.string.working_text : R.string.reviving_text));
+                message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                return;
+            case NONE:
+                badge("+", R.color.accent);
+                title(R.string.none_title);
+                text(getString(R.string.none_text) + (Rescue.officialInstalled(this) ? "\n\n" + getString(R.string.none_beside) : ""));
+                warn();
+                main(checking ? R.string.checking : R.string.none_button, R.color.accent, this::installOfficial).setEnabled(!checking);
+                break;
+            case BROKEN:
+                badge("!", R.color.warning);
+                title(R.string.broken_title);
+                text(getString(R.string.broken_text));
+                warn();
+                main(R.string.broken_button, R.color.warning, () -> prepare(() -> Rescue.repair(getApplicationContext(), true)));
+                break;
+            case ASLEEP:
+                badge("…", R.color.accent);
+                title(R.string.asleep_title);
+                text(getString(R.string.asleep_text));
+                warn();
+                main(R.string.asleep_button, R.color.accent, this::openBody);
+                break;
+            case RUNNING:
+                badge("✓", R.color.good);
+                title(R.string.running_title);
+                text("me.things " + Rescue.bodyName(this));
+                warn();
+                main(R.string.open_button, R.color.accent, this::openBody);
+                break;
+            case STOPPED:
+                badge("–", R.color.muted);
+                title(R.string.stopped_title);
+                text(getString(R.string.stopped_text));
+                warn();
+                main(R.string.open_button, R.color.accent, this::openBody);
+                break;
+        }
+        if (face != Face.NONE) autoRow(auto);
+        link(R.string.details, () -> show(Page.DETAILS));
+    }
+
+    private void autoRow(boolean on) {
+        LinearLayout row = new LinearLayout(this), words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(words(R.string.auto_row, 16, R.color.text));
+        words.addView(words(R.string.auto_row_text, 14, R.color.muted));
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(words(on ? R.string.auto_on : R.string.auto_set_up, 15, on ? R.color.good : R.color.accent));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setBackground(ripple(R.color.card, 14));
+        row.setOnClickListener(w -> show(on ? Page.READY : Page.CONSENT));
+        add(row, -1, -2, dp(20));
+    }
+
+    private void details(Face face, boolean paired) {
+        boolean idle = face != Face.WORKING && !checking;
+        link(R.string.back, () -> show(Page.HOME));
+        title(R.string.details);
+        warn();
+        plain(R.string.official_button, this::installOfficial).setEnabled(idle);
+        plain(R.string.file_button, () -> prepare(() -> startActivityForResult(
+            new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), CHOOSE))).setEnabled(idle);
+        if (paired) plain(R.string.pair_again, () -> { Pairing.state = Pairing.State.IDLE; show(Page.PAIR); });
+        TextView h = words(R.string.log, 16, R.color.text);
+        h.setAccessibilityHeading(true);
+        add(h, -1, -2, dp(24));
+        log = new TextView(this);
+        log.setTextIsSelectable(true);
+        log.setTextSize(12);
+        log.setTextColor(getColor(R.color.muted));
+        add(log, -1, -2, dp(8));
+        showLog();
+    }
+
+    private void showLog() {
+        shownLog = Rescue.logVersion;
+        try { log.setText(new String(Files.readAllBytes(new File(getFilesDir(), "log.txt").toPath()), java.nio.charset.StandardCharsets.UTF_8)); }
+        catch (IOException e) { log.setText(""); }
+    }
+
+    // ---- Automatic repair: agree, pair, done ----
+
+    private void consent(boolean paired) {
+        title(R.string.auto_title);
+        text(getString(R.string.auto_text) + (paired ? "" : "\n\n" + getString(R.string.auto_needs_pairing)));
+        main(R.string.auto_yes, R.color.accent, () -> {
+            Rescue.allowAutoRepair(this, true);
+            Pairing.state = Pairing.State.IDLE;
+            show(Adb.paired(this) ? Page.READY : Page.PAIR);
+        });
+        link(R.string.auto_no, () -> { Rescue.allowAutoRepair(this, false); show(Page.HOME); });
+    }
+
+    private void pair() {
+        title(R.string.pair_page_title);
+        text(getString(R.string.pair_page_text));
+        message.setGravity(Gravity.START);
+        TextView hint = words(R.string.pair_page_hint, 14, R.color.text);
+        hint.setPadding(dp(16), dp(12), dp(16), dp(12));
+        hint.setBackground(shape(R.color.card, 14));
+        add(hint, -1, -2, dp(16));
+        if (Pairing.state == Pairing.State.TIMED_OUT) notice(R.string.pair_timed_out);
+        else warn();
+        main(R.string.pair_button, R.color.accent, this::startPairing);
+        link(R.string.pair_cancel, this::stopSetup);
+    }
+
+    /** Without a pairing the consent would have no effect now, and a surprising one later. */
+    private void stopSetup() {
+        Pairing.stop();
+        Pairing.state = Pairing.State.IDLE;
+        if (!Adb.paired(this)) Rescue.allowAutoRepair(this, false);
+        notice = 0;
+        show(Page.HOME);
+    }
+
+    private void ready() {
+        badge("✓", R.color.good);
+        title(R.string.ready_title);
+        text(getString(R.string.ready_text));
+        main(R.string.ready_button, R.color.accent, () -> show(Page.HOME));
+        link(R.string.auto_off, () -> { Rescue.allowAutoRepair(this, false); show(Page.HOME); });
+    }
+
+    // ---- What the buttons do ----
+
+    private void openBody() {
+        Intent i = getPackageManager().getLaunchIntentForPackage(Rescue.BODY);
+        if (i != null) startActivity(i);
+    }
+
+    /** Gets the permissions an installation needs, one at a time, and then goes on with [then]. */
+    private void prepare(Runnable then) {
+        notice = 0;
+        next = then;
         // Repairs may need the user while another app is in front.
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTICES);
-        if (getPackageManager().canRequestPackageInstalls()) return true;
-        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-        return false;
+            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, INSTALLING);
+        else goOn();
+    }
+    private void goOn() {
+        Runnable r = next;
+        if (r == null) return;
+        if (getPackageManager().canRequestPackageInstalls()) { next = null; r.run(); return; }
+        new AlertDialog.Builder(this).setTitle(R.string.sources_title).setMessage(R.string.sources_text)
+            .setNegativeButton(android.R.string.cancel, (d, w) -> next = null)
+            .setOnCancelListener(d -> next = null)
+            .setPositiveButton(R.string.sources_button, (d, w) -> {
+                inSettings = true;
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            }).show();
     }
 
-    private void installOfficial() {
-        if (!mayInstall()) return;
+    private void installOfficial() { prepare(this::findOfficial); }
+    private void findOfficial() {
         Context app = getApplicationContext();
+        checking = true;
+        refresh();
         new Thread(() -> {
             try {
                 Official.Release r = Official.latest();
                 boolean same = r.name.equals(Rescue.bodyName(app));
-                runOnUiThread(() -> { if (!isFinishing()) new AlertDialog.Builder(this)
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this)
                     .setTitle(getString(R.string.official_title, r.name))
                     .setMessage(getString(same ? R.string.official_same : R.string.official_message, r.size >> 20))
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.install, (d, w) -> Rescue.update(app, "official release " + r.name, to -> {
+                    .setPositiveButton(R.string.install, (d, w) -> install("official release " + r.name, to -> {
                         try { Official.download(app, r, to, n -> { percent = n; redraw(); }); } finally { percent = -1; }
                     })).show(); });
-            } catch (Exception e) { Rescue.log(app, "cannot read the latest release: " + e); }
+            } catch (Exception e) { notice = R.string.failed_latest; Rescue.log(app, "cannot read the latest release: " + e); }
+            finally { checking = false; redraw(); }
         }, "latest").start();
+    }
+    private void install(String what, Rescue.Source source) {
+        Rescue.update(getApplicationContext(), what, source);
+        show(Page.HOME);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -142,20 +294,23 @@ public class Main extends Activity {
         ContentResolver r = getApplicationContext().getContentResolver();
         new AlertDialog.Builder(this).setTitle(R.string.file_title).setMessage(R.string.file_message)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.install, (d, w) -> Rescue.update(getApplicationContext(), "APK chosen by the user", to -> {
+            .setPositiveButton(R.string.install, (d, w) -> install("APK chosen by the user", to -> {
                 try (InputStream i = r.openInputStream(u)) { Files.copy(i, to.toPath(), StandardCopyOption.REPLACE_EXISTING); }
             })).show();
     }
 
     private void startPairing() {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED || android.os.Build.VERSION.SDK_INT < 33) openPairing();
-        else requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIFICATIONS);
+        notice = 0;
+        if (android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) openPairing();
+        else requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, PAIRING);
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
-        if (request != NOTIFICATIONS) return;
+        // An installation also works without notifications.
+        if (request == INSTALLING) { goOn(); return; }
+        if (request != PAIRING) return;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) openPairing();
-        else status.setText(R.string.pair_needs_notifications);
+        else { notice = R.string.pair_needs_notifications; refresh(); }
     }
 
     /** Opens the Wireless debugging screen itself, or its row in developer options if this phone has no such door. */
@@ -175,31 +330,107 @@ public class Main extends Activity {
         }
     }
 
-    @Override protected void onResume() { super.onResume(); current = this; resumed = true; refresh();
+    @Override protected void onResume() {
+        super.onResume();
+        current = this;
+        resumed = true;
+        // The notification brought the user here to repair, or to confirm.
+        if (Rescue.broken(this) && page != Page.PAIR) page = Page.HOME;
+        refresh();
         Intent confirm = Result.takeWaiting();
         if (confirm != null) startActivity(confirm);
-        else if (Rescue.goBack != null) askToGoBack();
-        else askAboutRepairs();
-    }
-
-    /** Closing the dialog in any way means later. The repair button stays. */
-    void askToGoBack() {
-        java.util.concurrent.CompletableFuture<Boolean> answer = Rescue.goBack;
-        if (answer == null || !resumed || isFinishing() || goBack != null && goBack.isShowing()) return;
-        goBack = new AlertDialog.Builder(this).setTitle(R.string.back_title).setMessage(R.string.back_message)
-            .setNegativeButton(R.string.back_later, (d, w) -> answer.complete(false))
-            .setPositiveButton(R.string.back_now, (d, w) -> answer.complete(true))
-            .setOnCancelListener(d -> answer.complete(false)).show();
-    }
-    void closeGoBack() { if (goBack != null) { goBack.dismiss(); goBack = null; } }
-
-    /** Asked once, after pairing. The switch changes it later. */
-    private void askAboutRepairs() {
-        if (!Adb.paired(this) || Rescue.autoRepair(this) != null || Rescue.busy() || question != null && question.isShowing()) return;
-        question = new AlertDialog.Builder(this).setTitle(R.string.auto_title).setMessage(R.string.auto_message)
-            .setNegativeButton(R.string.auto_no, (d, w) -> { Rescue.allowAutoRepair(this, false); refresh(); })
-            .setPositiveButton(R.string.auto_yes, (d, w) -> { Rescue.allowAutoRepair(this, true); refresh(); }).show();
+        else if (inSettings) {
+            inSettings = false;
+            if (getPackageManager().canRequestPackageInstalls()) goOn(); else next = null;
+        }
     }
     @Override protected void onPause() { resumed = false; super.onPause(); }
-    @Override protected void onDestroy() { if (current == this) current = null; closeGoBack(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (current == this) current = null; super.onDestroy(); }
+
+    // ---- Building blocks ----
+
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private void add(View v, int width, int height, int above) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, height);
+        p.topMargin = above;
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        column.addView(v, p);
+    }
+    private TextView words(int text, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(size);
+        t.setTextColor(getColor(color));
+        return t;
+    }
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(getColor(color));
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+    private Drawable ripple(int color, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(getColor(R.color.ripple)), shape(color, radius), shape(color, radius));
+    }
+    private void badge(String sign, int color) {
+        TextView t = new TextView(this);
+        t.setText(sign);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 32);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(getColor(R.color.on_color));
+        t.setGravity(Gravity.CENTER);
+        t.setIncludeFontPadding(false);
+        t.setBackground(shape(color, 32));
+        t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        add(t, dp(64), dp(64), dp(40));
+    }
+    private void title(int text) {
+        TextView t = words(text, 22, R.color.text);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setAccessibilityHeading(true);
+        add(t, -1, -2, dp(20));
+    }
+    private void text(String s) {
+        message = words(R.string.details, 16, R.color.muted);
+        message.setText(s);
+        message.setGravity(Gravity.CENTER);
+        message.setLineSpacing(0, 1.2f);
+        add(message, -1, -2, dp(12));
+    }
+    private void warn() { if (notice != 0) notice(notice); }
+    private void notice(int text) {
+        TextView t = words(text, 15, R.color.warning);
+        t.setGravity(Gravity.CENTER);
+        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(t, -1, -2, dp(16));
+    }
+    private Button button(int label, int color, int background, Runnable action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(17);
+        b.setTextColor(new ColorStateList(new int[][] { { -android.R.attr.state_enabled }, {} }, new int[] { getColor(R.color.muted), getColor(color) }));
+        b.setMinHeight(dp(52));
+        b.setStateListAnimator(null);
+        b.setBackground(ripple(background, 26));
+        b.setOnClickListener(w -> action.run());
+        return b;
+    }
+    /** The one thing to do on this screen. */
+    private Button main(int label, int color, Runnable action) {
+        Button b = button(label, R.color.on_color, color, action);
+        add(b, -1, -2, dp(28));
+        return b;
+    }
+    private Button plain(int label, Runnable action) {
+        Button b = button(label, R.color.accent, R.color.card, action);
+        add(b, -1, -2, dp(12));
+        return b;
+    }
+    private void link(int label, Runnable action) {
+        Button b = button(label, R.color.accent, android.R.color.transparent, action);
+        b.setTextSize(15);
+        add(b, -2, -2, dp(12));
+    }
 }
