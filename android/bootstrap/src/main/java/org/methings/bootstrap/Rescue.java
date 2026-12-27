@@ -147,7 +147,7 @@ final class Rescue {
     /** [asked] is true when the user pressed the repair button. */
     static void repair(Context app, boolean asked) {
         if (asleep(app)) { log(app, "the sleeping body ended"); return; }
-        log(app, "LIFELINE CUT" + (busy ? " (update in progress)" : ""));
+        log(app, (asked ? "repair started by the user" : "LIFELINE CUT") + (busy ? " (update in progress)" : ""));
         synchronized (Rescue.class) { if (busy) return; busy = true; }
         new Thread(() -> {
             long t0 = System.currentTimeMillis();

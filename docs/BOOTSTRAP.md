@@ -20,7 +20,7 @@ The official app and the body use the same port and the same Linux home, so only
 ## When the user is asked
 
 - **New versions**, official or your own: every time, first in the bootstrap and then by Android. The bootstrap does not hold the permission for silent updates.
-- **Repairs** (putting back the last working version): also every time, unless the user has paired Wireless debugging **and** answered yes to "Repair without asking?". The switch on the main screen takes that back. The bootstrap first explains that this is the way back, because Android's own screen looks the same as for a new version. If nobody is there to answer, a notification asks once. After that, or after "Later", the main screen offers a Repair button.
+- **Repairs** (putting back the last working version): also every time, unless the user has paired Wireless debugging **and** answered yes to "Repair without asking?". The switch on the main screen takes that back. The bootstrap first explains that this is the way back, because Android's own screen looks the same as for a new version. If nobody is there to answer, a notification asks once. After that, or after "Repair later", the main screen offers a Repair button.
 - Starting a body that has stopped needs no installation and is not asked about.
 
 ## Beside the official app: one awake, one asleep
