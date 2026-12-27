@@ -39,4 +39,8 @@
     <string name="auto_message">me.thingsが動かなくなったとき、ワイヤレス デバッグを使って、最後に動いた版に自動で戻します。必要なら、データも前のものに戻します。\n\n新しい版を入れるときは、いつも確認します。この設定はいつでも変えられます。</string>
     <string name="auto_yes">許可する</string>
     <string name="auto_no">毎回確認する</string>
+    <string name="back_title">me.thingsが起動しません</string>
+    <string name="back_message">最後に動いた版とデータに戻しますか？\n\n次に、Androidの確認画面がもう一度出ます。新しい版を入れるときと同じ見た目ですが、元に戻すための確認です。</string>
+    <string name="back_now">元に戻す</string>
+    <string name="back_later">あとで</string>
 </resources>

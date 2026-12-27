@@ -42,4 +42,8 @@
     <string name="auto_message">If me.things stops working, the bootstrap can put back the last version that worked by itself, over Wireless debugging. If needed it also goes back to older data.\n\nNew versions always ask you first. You can change this at any time.</string>
     <string name="auto_yes">Allow</string>
     <string name="auto_no">Ask me each time</string>
+    <string name="back_title">me.things does not start</string>
+    <string name="back_message">Put back the last version that worked, with its data?\n\nAndroid then asks once more. Its screen looks the same as for a new version, but this is the way back.</string>
+    <string name="back_now">Put it back</string>
+    <string name="back_later">Later</string>
 </resources>

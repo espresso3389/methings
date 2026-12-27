@@ -22,7 +22,7 @@ public class Main extends Activity {
     private TextView status, log;
     private Button repair, pair, official, file, open;
     private Switch auto;
-    private AlertDialog question;
+    private AlertDialog question, goBack;
     private long shownLog = -1;
     private static volatile int percent = -1;
 
@@ -178,8 +178,20 @@ public class Main extends Activity {
     @Override protected void onResume() { super.onResume(); current = this; resumed = true; refresh();
         Intent confirm = Result.takeWaiting();
         if (confirm != null) startActivity(confirm);
+        else if (Rescue.goBack != null) askToGoBack();
         else askAboutRepairs();
     }
+
+    /** Closing the dialog in any way means later. The repair button stays. */
+    void askToGoBack() {
+        java.util.concurrent.CompletableFuture<Boolean> answer = Rescue.goBack;
+        if (answer == null || !resumed || isFinishing() || goBack != null && goBack.isShowing()) return;
+        goBack = new AlertDialog.Builder(this).setTitle(R.string.back_title).setMessage(R.string.back_message)
+            .setNegativeButton(R.string.back_later, (d, w) -> answer.complete(false))
+            .setPositiveButton(R.string.back_now, (d, w) -> answer.complete(true))
+            .setOnCancelListener(d -> answer.complete(false)).show();
+    }
+    void closeGoBack() { if (goBack != null) { goBack.dismiss(); goBack = null; } }
 
     /** Asked once, after pairing. The switch changes it later. */
     private void askAboutRepairs() {
@@ -189,5 +201,5 @@ public class Main extends Activity {
             .setPositiveButton(R.string.auto_yes, (d, w) -> { Rescue.allowAutoRepair(this, true); refresh(); }).show();
     }
     @Override protected void onPause() { resumed = false; super.onPause(); }
-    @Override protected void onDestroy() { if (current == this) current = null; super.onDestroy(); }
+    @Override protected void onDestroy() { if (current == this) current = null; closeGoBack(); super.onDestroy(); }
 }
