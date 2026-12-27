@@ -86,6 +86,13 @@ remains available for recovery. Avoid concurrent manual publication.
 
 ## The bootstrap
 
+**On hold: do not push a `bootstrap-v` tag for now.** Google Play Protect blocks
+the release build on the phone we tested, so publishing it would offer people an
+app they cannot install. See
+[Why there is no published APK](BOOTSTRAP.md#why-there-is-no-published-apk).
+The process below works up to the rehearsal and is kept for later. Before the
+first release, test the signed APK on a phone with Play Protect on.
+
 The [bootstrap](BOOTSTRAP.md) (`org.methings.bootstrap`) is signed with the same
 key and released on its own, only when it has changed. Its tags start with
 `bootstrap-v`, for example `bootstrap-v0.1.0`. The same two workflows build it
