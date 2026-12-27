@@ -84,11 +84,9 @@ final class Rescue {
 
     /** The body is about to start for real, with data it has just received. */
     static void waking(Context c) {
-        state(c).edit().putBoolean("asleep", false).commit();
+        state(c).edit().putBoolean("asleep", false).putLong("woke", System.currentTimeMillis()).commit();
         log(c, "body is waking up");
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            if (!busy && !Guard.tied()) bodyDied(c);
-        }, (WAIT_S + 10) * 1000);
+        Patrol.soon(c, (WAIT_S + 10) * 1000);
     }
 
     static boolean officialInstalled(Context c) {
@@ -146,7 +144,8 @@ final class Rescue {
         if (!good.exists()) { log(app, "FAILED and there is no fallback body"); return; }
         recovering = true;
         log(app, "NO HEARTBEAT, rolling back");
-        List<File> tries = new ArrayList<>(Snapshots.all(app));
+        // Older data than what has moved in would silently take chats back in time. The other app has the newest.
+        List<File> tries = Snapshots.since(Snapshots.all(app), state(app).getLong("woke", 0));
         if (tries.size() > 3) tries = new ArrayList<>(tries.subList(0, 3));
         if (!fresh || tries.isEmpty()) tries.add(0, null);
         long before = bodyCode(app);

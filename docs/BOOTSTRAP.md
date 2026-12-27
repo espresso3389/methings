@@ -31,7 +31,7 @@ A move that is cut short before step 4 changes nothing. After it, the next start
 
 Everything a snapshot holds moves along, including API keys, the `me.me` identity and the ADB key, plus the chat files. Triggers stay as they are. Android permissions belong to each app and must be granted again. The giving app keeps its copy, so a move needs room for a second one.
 
-Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The number grows with every change. If two apps ever both believe to be awake, the one with the lower number goes to sleep. An app can be woken with its older data only when the other one is gone, asleep, or (seen from the official app) does not answer.
+Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The number grows with every change. If two apps ever both believe to be awake, the one with the lower number goes to sleep. An app can be woken with its older data only when the other one is gone, asleep, or (seen from the official app) does not answer or does not run. If the other one starts later after all, its number is lower and it goes to sleep.
 
 ## Who trusts whom
 
@@ -53,7 +53,7 @@ The body calls the provider `<bootstrap>.vault`:
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
 | `say` | Adds a line to the bootstrap's log |
 
-After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK, first with the current data and then with up to three older snapshots.
+After the heartbeat the body binds to `<bootstrap>.Guard` and hands over a binder. When the process dies, the bootstrap notices at once and starts the body again. If that fails twice, it installs the last working APK, first with the current data and then with up to three older snapshots. Snapshots from before the last move are not used, because the other app holds newer data.
 
 Snapshots are made before every update and about once a day. The newest five and one for each of the last seven days are kept. They contain **everything the app stores on the Android side, including keys and tokens**, unencrypted, in the bootstrap's private storage. They are not the backup file described in [BACKUP.md](BACKUP.md) and never leave the device. Chats of the CLI agents and other files in Linux are not included.
 

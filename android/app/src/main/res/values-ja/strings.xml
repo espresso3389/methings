@@ -63,4 +63,5 @@
     <string name="move_err_space">コピーを置く空き容量が足りません。引っ越しはしていません。</string>
     <string name="move_err_untrusted">もう一方のアプリの署名が、想定と違います。引っ越しはしていません。</string>
     <string name="move_err_other">うまくいきませんでした: %1$s</string>
+    <string name="move_other_down">もう一方のme.thingsは動いていないようです。まず開いてみてください。起動できない場合は、このアプリに残っている以前のデータで戻れます。</string>
 </resources>
