@@ -8,9 +8,14 @@ die() { echo "$*" >&2; exit 1; }
 
 case "${1:-}" in
   build)
-    [[ $# == 1 ]] || die "Usage: $0 build"
+    [[ $# == 1 || "$*" == 'build bootstrap' ]] || die "Usage: $0 build [bootstrap]"
     unset METHINGS_RELEASE_P12_B64 METHINGS_RELEASE_PASSWORD METHINGS_RELEASE_P12
     cd "$here/.."
+    if [[ "${2:-}" == bootstrap ]]; then
+      sh android/gradlew -p android :bootstrap:testDebugUnitTest :bootstrap:assembleRelease --no-daemon
+      sha256sum android/bootstrap/build/outputs/apk/release/bootstrap-release-unsigned.apk
+      exit 0
+    fi
     sh android/gradlew -p android :app:testDebugUnitTest :app:bundleDebugWebUi :app:assembleRelease --no-daemon
     deps=$(mktemp -d)
     trap 'rm -rf -- "$deps"' EXIT
@@ -22,7 +27,7 @@ case "${1:-}" in
     ;;
   sign) [[ $# == 3 ]] || die "Usage: $0 sign UNSIGNED.apk OUTPUT.apk" ;;
   verify) [[ $# == 2 ]] || die "Usage: $0 verify SIGNED.apk" ;;
-  *) die "Usage: $0 build | sign UNSIGNED.apk OUTPUT.apk | verify SIGNED.apk" ;;
+  *) die "Usage: $0 build [bootstrap] | sign UNSIGNED.apk OUTPUT.apk | verify SIGNED.apk" ;;
 esac
 
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
@@ -33,7 +38,8 @@ pin=$(tr -d '\r\n' < "$here/release_cert.sha256")
 manifest() {
   local info
   info=$("$tools/aapt" dump badging "$1")
-  [[ "$info" == "package: name='jp.espresso3389.methings.v2' versionCode="* ]] || die "Unexpected APK package."
+  [[ "$info" == "package: name='jp.espresso3389.methings.v2' versionCode="* ||
+     "$info" == "package: name='org.methings.bootstrap' versionCode="* ]] || die "Unexpected APK package."
   if grep -q '^application-debuggable' <<< "$info"; then die "Refusing debuggable APK."; fi
   head -n 1 <<< "$info"
 }

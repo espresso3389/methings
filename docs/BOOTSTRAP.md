@@ -60,12 +60,16 @@ Snapshots are made before every update and about once a day. The newest five and
 ## Limits
 
 - Uninstalling the bootstrap deletes the key. The body keeps running but can no longer be updated. Save a backup file first.
-- The bootstrap does not update itself.
+- The bootstrap does not update itself. Install a newer one from methings.org over it. A build signed with another key cannot replace it.
 - The body does not update itself. Its updates go through the bootstrap.
 - `https://methings.org` links do not open the body, because Android checks them against the official package.
 - Only an official release that contains `MoveProvider` can hand over its data. Debug builds with the official package name cannot, because their certificate differs.
 - Going back needs an official app that understands the data of the newer version. Update the sleeping app first if it is older.
 - A sleeping official app does not update itself.
+
+## Get it
+
+Once released, the download page on methings.org links to the APK, and `https://methings.org/bootstrap.json` describes the current version. It is signed with the official certificate and released separately from me.things, see [RELEASE.md](RELEASE.md#the-bootstrap).
 
 ## Build
 

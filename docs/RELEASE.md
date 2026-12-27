@@ -84,6 +84,40 @@ Keep `METHINGS_PUBLISH_TOKEN` in the main-only `ota-publish` environment.
 No publish token is passed to Gradle or the signer. The Windows publisher
 remains available for recovery. Avoid concurrent manual publication.
 
+## The bootstrap
+
+The [bootstrap](BOOTSTRAP.md) (`org.methings.bootstrap`) is signed with the same
+key and released on its own, only when it has changed. Its tags start with
+`bootstrap-v`, for example `bootstrap-v0.1.0`. The same two workflows build it
+instead of me.things. Its Android version code is the live one plus one,
+starting at 1.
+
+It is published as `methings-bootstrap-<version>.apk` with its own manifest,
+[bootstrap.json](https://methings.org/bootstrap.json). It never writes
+`latest.json`, which the in-app updater reads. The download page links to it
+once it has been published.
+
+The Worker with the `/bootstrap.json` route must be deployed first. The older
+Worker would write the bootstrap into `latest.json`, so the version step and the
+publisher both refuse to continue without that route. Do not roll the Worker back
+past it while a bootstrap release is running. To check whether it is deployed:
+
+```bash
+curl -s https://methings.org/bootstrap.json   # no_bootstrap_published, or the manifest
+```
+
+Rehearse, then release after explicit authorization:
+
+```bash
+gh workflow run sign-release.yml --repo espresso3389/methings --ref main \
+  -f ota=check -f preview_tag=bootstrap-v0.1.0
+git tag -a -m "Describe the changes here." bootstrap-v0.1.0 origin/main
+git push origin refs/tags/bootstrap-v0.1.0
+```
+
+Locally, use `bash scripts/release_apk.sh build bootstrap`. The Windows
+scripts handle me.things only.
+
 ## Signing credentials
 
 Restrict `release-signing` to the main branch without required reviewers.
