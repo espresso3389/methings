@@ -6,6 +6,10 @@ matches alpha288 and the Android App Links entry on methings.org. Its SHA-256 is
 Keep this certificate when switching build types. Its original debug subject
 is expected. The release manifest must have debugging disabled.
 
+Only `scripts/release_apk.sh build` and `publish_release.ps1 -Build` set
+`methingsOfficial=true`, which gives the app the official icon. All other builds
+get the green one. Signing and verification refuse an APK with the green icon.
+
 ## Signing on GitHub
 
 An authorized agent can run the complete signing test from a checkout using

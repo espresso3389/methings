@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The robot of me.things, awake and with a lifebuoy as its frame. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="432" android:viewportHeight="432">
+    <group android:translateX="216" android:translateY="216">
+        <path android:pathData="M-32,-41H32A38,38 0,0 1,70 -3V38A38,38 0,0 1,32 76H-32A38,38 0,0 1,-70 38V-3A38,38 0,0 1,-32 -41Z"
+            android:strokeColor="#FFFFFF" android:strokeWidth="20" />
+        <path android:pathData="M32,-41A38,38 0,0 1,70 -3M70,38A38,38 0,0 1,32 76M-32,76A38,38 0,0 1,-70 38M-70,-3A38,38 0,0 1,-32 -41"
+            android:strokeColor="#F97316" android:strokeWidth="20" />
+        <path android:pathData="M0,-68V-54M-13,34a13,8 0,0 0,26 0"
+            android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" />
+        <path android:pathData="M-93,4V32M93,4V32"
+            android:strokeColor="#FFFFFF" android:strokeWidth="13" android:strokeLineCap="round" />
+        <path android:pathData="M-38,9a9,9 0,1 1,18 0a9,9 0,1 1,-18 0Z" android:fillColor="#FFFFFF" />
+        <path android:pathData="M20,9a9,9 0,1 1,18 0a9,9 0,1 1,-18 0Z" android:fillColor="#FFFFFF" />
+        <path android:pathData="M-10,-77a10,10 0,1 1,20 0a10,10 0,1 1,-20 0Z" android:fillColor="#22D3EE" />
+    </group>
+</vector>

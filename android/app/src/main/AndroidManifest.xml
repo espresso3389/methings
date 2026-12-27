@@ -36,12 +36,17 @@
     <application
         android:name=".MethingsApp"
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="${appIcon}"
+        android:roundIcon="${appRoundIcon}"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Methings">
+
+        <!-- A bootstrap uses this icon when it signs the official APK as the app of this phone. -->
+        <meta-data
+            android:name="jp.espresso3389.methings.OWN_ICON"
+            android:resource="@mipmap/ic_launcher_own" />
 
         <meta-data
             android:name="com.google.ar.core"

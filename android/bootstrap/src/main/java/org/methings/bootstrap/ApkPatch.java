@@ -7,14 +7,17 @@ import java.util.*;
 import java.util.zip.*;
 
 /**
- * Gives an APK another package name, version code and label by editing its binary manifest; no rebuild.
+ * Gives an APK another package name, version code, label and icon by editing its binary manifest; no rebuild.
  * Only the name Android knows the app by changes. Class names stay, because me.things keeps its code in a
  * package that differs from its application ID.
  */
 final class ApkPatch {
     private static final int XML = 0x0003, STRINGS = 0x0001, RES_MAP = 0x0180, START_TAG = 0x0102;
     private static final int ATTR_LABEL = 0x01010001, ATTR_VERSION_CODE = 0x0101021b;
-    private static final int UTF8 = 1 << 8, TYPE_STRING = 3;
+    private static final int ATTR_ICON = 0x01010002, ATTR_ROUND_ICON = 0x0101052c, ATTR_NAME = 0x01010003, ATTR_RESOURCE = 0x01010025;
+    /** Meta-data with the icon for an app that is not the official one. Older versions have none and keep theirs. */
+    private static final String OWN_ICON = "jp.espresso3389.methings.OWN_ICON";
+    private static final int UTF8 = 1 << 8, TYPE_STRING = 3, TYPE_REFERENCE = 1;
 
     private ApkPatch() { }
 
@@ -63,6 +66,8 @@ final class ApkPatch {
         ByteBuffer r = ByteBuffer.wrap(rest).order(ByteOrder.LITTLE_ENDIAN);
         int[] ids = new int[0];
         boolean code = false, name = false;
+        List<Integer> icons = new ArrayList<>();
+        int ownIcon = 0;
         for (int p = 0; p < rest.length; ) {
             int type = r.getShort(p) & 0xffff, head = r.getShort(p + 2) & 0xffff, size = r.getInt(p + 4);
             if (size < 8 || p + size > rest.length) throw new IOException("damaged manifest");
@@ -73,9 +78,14 @@ final class ApkPatch {
                 int ext = p + head;
                 String tag = strings.get(r.getInt(ext + 4));
                 int start = r.getShort(ext + 8) & 0xffff, each = r.getShort(ext + 10) & 0xffff, count = r.getShort(ext + 12) & 0xffff;
+                boolean own = false;
                 for (int i = 0; i < count; i++) {
                     int a = ext + start + i * each, n = r.getInt(a + 4), id = n >= 0 && n < ids.length ? ids[n] : 0;
                     if (tag.equals("manifest") && id == ATTR_VERSION_CODE) { r.putInt(a + 16, versionCode); code = true; }
+                    if (tag.equals("application") && (id == ATTR_ICON || id == ATTR_ROUND_ICON) && r.get(a + 15) == TYPE_REFERENCE) icons.add(a + 16);
+                    // Attributes are sorted by ID, so the name comes before the resource.
+                    if (tag.equals("meta-data") && id == ATTR_NAME && r.get(a + 15) == TYPE_STRING) own = OWN_ICON.equals(strings.get(r.getInt(a + 16)));
+                    if (own && id == ATTR_RESOURCE && r.get(a + 15) == TYPE_REFERENCE) ownIcon = r.getInt(a + 16);
                     if (tag.equals("application") && id == ATTR_LABEL) {
                         r.putInt(a + 8, labelIndex);
                         r.putShort(a + 12, (short) 8); r.put(a + 14, (byte) 0); r.put(a + 15, (byte) TYPE_STRING);
@@ -86,6 +96,7 @@ final class ApkPatch {
             }
             p += size;
         }
+        if (ownIcon != 0) for (int at : icons) r.putInt(at, ownIcon);
         if (!code || !name) throw new IOException("no version or label in the manifest");
 
         byte[] pool = writePool(strings);
