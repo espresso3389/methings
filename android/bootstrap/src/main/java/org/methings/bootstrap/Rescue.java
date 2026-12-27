@@ -25,6 +25,8 @@ final class Rescue {
     static volatile boolean recovering;
     /** A new version is being put in place, as opposed to starting the installed one again. */
     static volatile boolean updating;
+    /** What Android's installer said last. */
+    private static volatile String lastInstall = "";
 
     static void log(Context c, String m) {
         String line = String.format(Locale.US, "%tT %s\n", new Date(), m);
@@ -227,12 +229,16 @@ final class Rescue {
     static boolean busy() { return busy; }
 
     /** Gets an APK from [source], signs it as this device's body and puts it in place. */
-    static void update(Context app, String what, Source source) {
+    static void update(Context app, String what, Source source) { update(app, what, null, source); }
+
+    /** [asked] is the build me.things handed over, if this is one. */
+    static void update(Context app, String what, Proposal asked, Source source) {
         synchronized (Rescue.class) { if (busy) return; busy = true; }
         updating = true;
         Main.notice = 0;
         new Thread(() -> {
             long t0 = System.currentTimeMillis();
+            String result = null, detail = "";
             File incoming = new File(app.getCacheDir(), "incoming.apk"), good = new File(app.getFilesDir(), "good.apk");
             try {
                 log(app, "--- " + what);
@@ -244,18 +250,28 @@ final class Rescue {
                 if (!fresh) log(app, "no snapshot before this update: " + snap);
                 if (tryBody(app, incoming, null, false)) {
                     Files.move(incoming.toPath(), good.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    result = Answer.INSTALLED;
                     log(app, "HEALTHY, kept as fallback (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
                 } else if (bodyCode(app) == before) {
                     // Nothing was replaced, so the current body and its data are still good.
                     expected = before;
+                    detail = lastInstall;
+                    result = Answer.of(detail);
                     Main.notice = R.string.failed_install;
                     log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
                 } else {
+                    result = Answer.BROKEN;
                     setBroken(app, false, false);  // A new case, even if an earlier one was still open.
                     rollback(app, t0, fresh, false);
                 }
-            } catch (Exception e) { Main.notice = R.string.failed_install; log(app, "ERROR " + e); }
-            finally { incoming.delete(); busy = false; updating = false; recovering = false; Keep.end(); Main.redraw(); }
+            } catch (Exception e) {
+                Main.notice = R.string.failed_install;
+                log(app, "ERROR " + e);
+                if (result == null) { result = Answer.FAILED; detail = String.valueOf(e.getMessage()); }
+            } finally {
+                if (asked != null && result != null) Answer.give(app, asked, result, detail);
+                incoming.delete(); busy = false; updating = false; recovering = false; Keep.end(); Main.redraw();
+            }
         }, "rescue").start();
     }
 
@@ -296,6 +312,7 @@ final class Rescue {
             a.delete();
             b.delete();
         }
+        lastInstall = r;
         log(app, "install: " + r);
         if (!"OK".equals(r)) return false;
         for (int i = 0; i < 8 && !Main.resumed; i++) Thread.sleep(250);

@@ -1,0 +1,36 @@
+package org.methings.bootstrap;
+
+import android.content.*;
+import android.os.Bundle;
+import java.util.UUID;
+
+/** What became of a build that me.things handed over. It waits here until me.things has passed it on to the agent. */
+final class Answer {
+    static final String INSTALLED = "installed", DECLINED = "declined", CANCELLED = "cancelled", FAILED = "failed", BROKEN = "broken";
+    private Answer() { }
+
+    private static SharedPreferences state(Context c) { return c.getSharedPreferences("answer", Context.MODE_PRIVATE); }
+
+    /** A newer answer replaces one that was not fetched. */
+    static synchronized void give(Context c, Proposal p, String result, String detail) {
+        if (p.tag.isEmpty()) return;  // From a version that does not ask for answers.
+        state(c).edit().putString("id", UUID.randomUUID().toString()).putString("tag", p.tag).putString("version", p.version)
+            .putString("result", result).putString("detail", Proposal.clean(detail)).commit();
+        Guard.news();
+    }
+
+    static synchronized Bundle get(Context c) {
+        Bundle b = new Bundle();
+        SharedPreferences s = state(c);
+        for (String k : new String[] { "id", "tag", "version", "result", "detail" }) b.putString(k, s.getString(k, null));
+        return b;
+    }
+
+    /** me.things has passed on the answer [id]. */
+    static synchronized void done(Context c, String id) {
+        if (id.equals(state(c).getString("id", null))) state(c).edit().clear().commit();
+    }
+
+    /** [install] is what Android's installer said. */
+    static String of(String install) { return install.contains("INSTALL_FAILED_ABORTED") ? CANCELLED : FAILED; }
+}

@@ -198,6 +198,30 @@ class SessionHandoffTest {
     }
 
     @Test
+    fun aBuildAnswerGoesToTheChatThatAskedAndWaitsWhileItIsBusy() {
+        val (store, runner) = createRunner()
+        val asked = runner.activeSessionId.value
+        runner.sendUserMessage("Change yourself", triggerCli = false)
+        runner.newSession()
+        val open = runner.activeSessionId.value
+        assertNotEquals(asked, open)
+
+        runner.registerExternalCliRun(asked, "r1", "claude", "Claude")
+        assertEquals(AgentRunner.Delivery.BUSY, runner.deliver(asked, "@bootstrap", "Installed"))
+        assertEquals(1, store.loadSession(asked)!!.entries.size)
+
+        runner.stopCurrentSession(sessionId = asked, silent = true)
+        assertEquals(AgentRunner.Delivery.DONE, runner.deliver(asked, "@bootstrap", "Installed"))
+        assertTrue(store.loadSession(asked)!!.entries.any { it.sender == "@bootstrap" && it.text == "Installed" })
+        assertTrue(runner.chatEntries.value.isEmpty())
+        awaitIdle(runner)
+
+        assertEquals(AgentRunner.Delivery.DONE, runner.deliver("gone", "@bootstrap", "Declined", wake = false))
+        assertEquals("Declined", runner.chatEntries.value.single().text)
+        assertFalse(runner.isSessionRunning(open))
+    }
+
+    @Test
     fun appHandoffIsHeldInItsOwnChatWhenNoAgentSlotIsFree() {
         val (store, runner) = createRunner()
         val openId = runner.activeSessionId.value

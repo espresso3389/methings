@@ -9,6 +9,7 @@ import jp.espresso3389.methings.agent.SettingsStore
 import jp.espresso3389.methings.agent.ToolRegistry
 import jp.espresso3389.methings.backup.DataBackup
 import jp.espresso3389.methings.body.BootstrapLink
+import jp.espresso3389.methings.body.BuildAnswer
 import jp.espresso3389.methings.device.CameraController
 import jp.espresso3389.methings.device.GitHubIssueWatcher
 import jp.espresso3389.methings.device.OgpPreviewFetcher
@@ -202,6 +203,24 @@ class MethingsApp : Application() {
                 java.util.concurrent.TimeUnit.SECONDS,
             )
         }
-        BootstrapLink.start()
+        BootstrapLink.start(::passOn)
+    }
+
+    /** Tells the agent what became of its build. Waits while it is busy, and up to a minute for an agent that is not ready. */
+    private fun passOn(answer: BuildAnswer) {
+        val lang = getSharedPreferences("methings_ui_prefs", MODE_PRIVATE).getString("lang", "auto").orEmpty()
+        val text = answer.message(japanese = (if (lang == "ja" || lang == "en") lang else java.util.Locale.getDefault().language) == "ja")
+        val patience = android.os.SystemClock.elapsedRealtime() + 60_000
+        while (true) {
+            when (agentRunner.deliver(answer.sessionId, "@bootstrap", text)) {
+                AgentRunner.Delivery.DONE -> return
+                AgentRunner.Delivery.BUSY -> Unit
+                AgentRunner.Delivery.NO_AGENT -> if (android.os.SystemClock.elapsedRealtime() > patience) {
+                    agentRunner.deliver(answer.sessionId, "@bootstrap", text, wake = false)
+                    return
+                }
+            }
+            Thread.sleep(2000)
+        }
     }
 }

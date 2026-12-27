@@ -131,9 +131,9 @@ public class Main extends Activity {
                 text(getString(R.string.proposed_text, proposal.version));
                 if (!proposal.note.isEmpty()) quote(proposal.note);
                 warn();
-                main(R.string.install, R.color.accent, () -> prepare(() -> install("build handed over by me.things",
+                main(R.string.install, R.color.accent, () -> prepare(() -> install("build handed over by me.things", proposal,
                     to -> Proposal.take(getApplicationContext(), proposal.id, to))));
-                link(R.string.proposed_no, () -> { Proposal.drop(this); refresh(); });
+                plain(R.string.proposed_no, () -> decline(proposal));
                 return;
             case ASLEEP:
                 badge("…", R.color.accent);
@@ -294,8 +294,23 @@ public class Main extends Activity {
             finally { checking = false; redraw(); }
         }, "latest").start();
     }
-    private void install(String what, Rescue.Source source) {
-        Rescue.update(getApplicationContext(), what, source);
+    /** Asks why, so that the agent can do better. The answer may stay empty. */
+    private void decline(Proposal proposal) {
+        EditText why = new EditText(this);
+        why.setHint(R.string.decline_hint);
+        why.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        why.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(Proposal.MAX_NOTE) });
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(why);
+        new AlertDialog.Builder(this).setTitle(R.string.decline_title).setMessage(R.string.decline_text).setView(box)
+            .setNegativeButton(R.string.back, null)
+            .setPositiveButton(R.string.proposed_no, (d, w) -> { Proposal.decline(getApplicationContext(), proposal, why.getText().toString()); refresh(); })
+            .show();
+    }
+    private void install(String what, Rescue.Source source) { install(what, null, source); }
+    private void install(String what, Proposal asked, Rescue.Source source) {
+        Rescue.update(getApplicationContext(), what, asked, source);
         show(Page.HOME);
     }
 

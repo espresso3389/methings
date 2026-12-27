@@ -77,5 +77,8 @@
     <string name="proposed_text">me.thingsが、自分の新しい版を作りました：%1$s\n\nme.thingsの中のデータをすべて扱えるようになります。起動しないときは、今の版に戻せます。</string>
     <string name="proposed_note">エージェントの説明</string>
     <string name="proposed_no">入れない</string>
+    <string name="decline_title">この版を入れませんか？</string>
+    <string name="decline_text">入れないことをエージェントに伝えます。理由を書くと、エージェントが直して、もう一度渡せます。</string>
+    <string name="decline_hint">理由（書かなくてもかまいません）</string>
     <string name="proposed_notice">me.thingsが新しい版を作りました。タップして確認してください。</string>
 </resources>
