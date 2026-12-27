@@ -1,6 +1,6 @@
 # The bootstrap (experimental)
 
-`android/bootstrap` is a small app that installs me.things signed with **this device's own key**, notices when it stops working, and brings it back. The design and its reasons are in [issue #60](https://github.com/espresso3389/methings/issues/60) and [PHILOSOPHY.md](PHILOSOPHY.md). It is not part of public releases. Try it only on a device where you can afford to lose the data of the me.things it installs.
+`android/bootstrap` is a small app that installs me.things signed with **this device's own key**, notices when it stops working, and brings it back. The design and its reasons are in [issue #60](https://github.com/espresso3389/methings/issues/60) and [PHILOSOPHY.md](PHILOSOPHY.md). You build it yourself, there is no published APK. Try it only on a device where you can afford to lose the data of the me.things it installs.
 
 | Part | Role |
 | --- | --- |
@@ -66,21 +66,38 @@ Snapshots are made before every update and about once a day. The newest five and
 ## Limits
 
 - Uninstalling the bootstrap deletes the key. The body keeps running but can no longer be updated. Save a backup file first.
-- The bootstrap does not update itself. Install a newer one from methings.org over it. A build signed with another key cannot replace it.
+- The bootstrap does not update itself. Build a newer one and install it over the old one. A build signed with another key cannot replace it.
 - The body does not update itself. Its updates go through the bootstrap.
 - `https://methings.org` links do not open the body, because Android checks them against the official package.
 - Only an official release that contains `MoveProvider` can hand over its data. Debug builds with the official package name cannot, because their certificate differs.
 - Going back needs an official app that understands the data of the newer version. Update the sleeping app first if it is older.
 - A sleeping official app does not update itself.
 
-## Get it
+## Build and install it yourself
 
-Once released, the download page on methings.org links to the APK, and `https://methings.org/bootstrap.json` describes the current version. It is signed with the official certificate and released separately from me.things, see [RELEASE.md](RELEASE.md#the-bootstrap).
+There is no published APK, see [below](#why-there-is-no-published-apk). You need a computer with JDK 21 and the Android SDK (platform and build tools 36), and a phone with Android 12 or newer and an arm64 processor.
 
-## Build
+1. Build it. The first build creates a development key in `~/.gradle/methings/debug.keystore`. Keep that file: only a build signed with the same key can update the bootstrap you installed.
 
-```sh
-cd android
-./gradlew :app:createDevelopmentKey
-./gradlew :bootstrap:testDebugUnitTest :bootstrap:assembleDebug
-```
+   ```sh
+   cd android
+   ./gradlew :bootstrap:testDebugUnitTest :bootstrap:assembleDebug
+   ```
+
+2. Turn on USB debugging on the phone, connect it, and install:
+
+   ```sh
+   adb install -r bootstrap/build/outputs/apk/debug/bootstrap-debug.apk
+   ```
+
+3. Open "me.things bootstrap" and press "Make it". It downloads the official release and signs it on the phone.
+
+To install a me.things you changed, build it with `./gradlew :app:assembleDebug`, copy `app/build/outputs/apk/debug/app-debug.apk` to the phone, and choose it under "Details" > "Install an APK you built".
+
+If Google Play Protect blocks your build, do not turn the protection off for it. It guards the whole phone, not only this app.
+
+## Why there is no published APK
+
+In December 2026 Google Play Protect blocked every release build we tried on a Galaxy Fold with Android 17, as an app that may install harmful apps without the user's permission. It offered no way to install it anyway. Asking before every install and leaving the code unshrunk did not change that. The debug build was installed on the same phone with the protection on. We do not know what makes the difference, and other phones may behave differently.
+
+An app that installs other apps deserves that suspicion, so we do not try to get around the check. Most people should use the official me.things from [methings.org](https://methings.org/). The bootstrap is for people who want to build their own. The release process stays in place in case this changes, see [RELEASE.md](RELEASE.md#the-bootstrap).
