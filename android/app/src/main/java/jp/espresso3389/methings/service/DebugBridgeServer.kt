@@ -41,6 +41,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.net.Inet4Address
@@ -55,6 +56,7 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Loopback-only (127.0.0.1:33390) External AI Control & MCP Bridge (`adb forward tcp:33390 tcp:33390`).
@@ -81,6 +83,7 @@ class DebugBridgeServer(
 ) {
     private val sharedFiles = SharedFiles(app)
     private val running = AtomicBoolean(false)
+    private val listenRuns = AtomicInteger()
     private val executor = Executors.newCachedThreadPool()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = app.getSharedPreferences("remote_access_prefs", Context.MODE_PRIVATE)
@@ -220,16 +223,21 @@ class DebugBridgeServer(
     }
 
     private fun startAcceptLoop() {
+        val run = listenRuns.incrementAndGet()
+        val wanted = { running.get() && listenRuns.get() == run }
         executor.execute {
             try {
-                val bindAll = shouldBindAllInterfaces()
-                boundAllInterfaces = bindAll
-                val bindHost = if (bindAll) "0.0.0.0" else "127.0.0.1"
-                val ss = ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(InetAddress.getByName(bindHost), port), 32)
-                }
+                // The other me.things of this phone may still hold the port for a moment after a move.
+                val ss = bindPersistently(wanted, onFirstFailure = {
+                    android.util.Log.w("DebugBridgeServer", "Port $port is not free yet, trying again: $it")
+                }) {
+                    val bindAll = shouldBindAllInterfaces()
+                    boundAllInterfaces = bindAll
+                    InetSocketAddress(InetAddress.getByName(if (bindAll) "0.0.0.0" else "127.0.0.1"), port)
+                } ?: return@execute
                 serverSocket = ss
+                listening = ss
+                if (!wanted()) { ss.close(); return@execute }
                 while (running.get() && serverSocket === ss) {
                     val client = ss.accept()
                     executor.execute {
@@ -238,10 +246,18 @@ class DebugBridgeServer(
                         ) { handleClient(client) }
                     }
                 }
-            } catch (_: Exception) {
-                // Socket closed on stop or rebind
+            } catch (e: Exception) {
+                // Usually the socket was closed on stop or rebind.
+                if (wanted()) android.util.Log.w("DebugBridgeServer", "Server ended: $e")
             }
         }
+    }
+
+    companion object {
+        @Volatile private var listening: ServerSocket? = null
+
+        /** True while this process owns the port. Otherwise an answer from it comes from another app. */
+        val isListening: Boolean get() = listening?.isClosed == false
     }
 
     fun stop() {
@@ -5839,6 +5855,30 @@ internal fun resolveImportedAppKind(importResult: JSONObject): String {
         return "android"
     }
     return "web"
+}
+
+/** Binds to [address] as soon as the port is free. Null when it is not [wanted] any more. */
+internal fun bindPersistently(
+    wanted: () -> Boolean,
+    pauseMs: Long = 250,
+    onFirstFailure: (IOException) -> Unit = {},
+    address: () -> InetSocketAddress,
+): ServerSocket? {
+    var failed = false
+    while (wanted()) {
+        val socket = ServerSocket()
+        try {
+            socket.reuseAddress = true
+            socket.bind(address(), 32)
+            return socket
+        } catch (e: IOException) {
+            socket.close()
+            if (!failed) onFirstFailure(e)
+            failed = true
+            Thread.sleep(pauseMs)
+        }
+    }
+    return null
 }
 
 /** Only the Linux of this phone may install: Termux over loopback, or the Linux Terminal VM over its bridge with the token. */

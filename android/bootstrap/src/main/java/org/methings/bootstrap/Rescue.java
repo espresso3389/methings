@@ -12,8 +12,11 @@ import java.util.concurrent.*;
 final class Rescue {
     static final String BODY = BuildConfig.BODY;
     private static final String BODY_SERVICE = "jp.espresso3389.methings.body.BodyService";
+    private static final String BODY_SCREEN = "jp.espresso3389.methings.ui.MainActivity";
     private static final String MOVE_PROVIDER = "jp.espresso3389.methings.move.MoveProvider";
     private static final long WAIT_S = 15;
+    /** Short enough for the time Android gives our own foreground service. */
+    private static final long OPEN_WAIT_S = 120;
     private static final ConcurrentHashMap<Integer, CompletableFuture<String>> results = new ConcurrentHashMap<>();
     private static volatile CountDownLatch beat = new CountDownLatch(1);
     private static volatile long expected;
@@ -25,6 +28,8 @@ final class Rescue {
     static volatile boolean recovering;
     /** A new version is being put in place, as opposed to starting the installed one again. */
     static volatile boolean updating;
+    /** Android did not let the body start in the background. Nothing is wrong with it: it starts when the user opens it. */
+    private static volatile boolean refused;
     /** Why the versions tried in this update did not start, by version code. */
     private static final ConcurrentHashMap<Long, String> troubles = new ConcurrentHashMap<>();
     /** What Android's installer said last. */
@@ -109,12 +114,19 @@ final class Rescue {
     }
 
     /** Brings the user to our screen, which then opens Android's confirmation or offers the repair. */
-    static void callUser(Context c, int text) {
+    static void callUser(Context c, int text) { callUser(c, R.string.confirm_title, text, new Intent(c, Main.class)); }
+
+    /** Asks the user to open the body itself. */
+    private static void callUserToOpen(Context c) {
+        callUser(c, R.string.stopped_title, R.string.stopped_text, new Intent().setClassName(BODY, BODY_SCREEN));
+    }
+
+    private static void callUser(Context c, int title, int text, Intent to) {
         NotificationManager n = c.getSystemService(NotificationManager.class);
         n.createNotificationChannel(new NotificationChannel("ask", c.getString(R.string.channel_ask), NotificationManager.IMPORTANCE_HIGH));
         n.notify(8, new Notification.Builder(c, "ask").setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle(c.getString(R.string.confirm_title)).setContentText(c.getString(text)).setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(c, 8, new Intent(c, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            .setContentTitle(c.getString(title)).setContentText(c.getString(text)).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(c, 8, to.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
     }
 
@@ -139,9 +151,10 @@ final class Rescue {
                 expected = bodyCode(app);
                 boolean fresh = broken(app) && state(app).getBoolean("broken_fresh", false);
                 // A version that never started will not start now either.
-                for (int i = 1; i <= 2 && !ok && !(asked && (fresh || i > 1)); i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
+                for (int i = 1; i <= 2 && !ok && !(i > 1 && refused) && !(asked && (fresh || i > 1)); i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
                 else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
+                else if (refused && !asked) waitForUser(app);
                 else rollback(app, t0, fresh, asked);
             } catch (Exception e) { log(app, "ERROR " + e); }
             finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
@@ -150,9 +163,18 @@ final class Rescue {
         }, "revive").start();
     }
 
+    /** Going back to another version would not help. The patrol goes on trying, but the user hears of it only once. */
+    private static void waitForUser(Context app) {
+        log(app, "Android does not let the body start in the background, waiting for the user to open it");
+        if (broken(app) || state(app).getBoolean("told_stopped", false)) return;
+        state(app).edit().putBoolean("told_stopped", true).commit();
+        callUserToOpen(app);
+    }
+
     /** Starts the body with no screen, by binding to its service. */
     private static boolean revive(Context app) throws InterruptedException {
         beat = new CountDownLatch(1);
+        refused = false;
         CountDownLatch over = new CountDownLatch(1);
         ServiceConnection c = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, android.os.IBinder b) { }
@@ -163,7 +185,7 @@ final class Rescue {
         if (!bound) log(app, "bind refused");
         // A body that was alive all along sends no new heartbeat, but it does re-tie its lifeline.
         boolean ok = false;
-        for (int i = 0; bound && !ok && i < WAIT_S * 4; i++) ok = beat.await(250, TimeUnit.MILLISECONDS) || Guard.tied();
+        for (int i = 0; bound && !ok && !refused && i < WAIT_S * 4; i++) ok = beat.await(250, TimeUnit.MILLISECONDS) || Guard.tied();
         if (ok) Thread.sleep(1500);  // let the body attach its own lifeline before letting go
         app.unbindService(c);
         return ok;
@@ -215,10 +237,15 @@ final class Rescue {
 
     static void heartbeat(Context c, long code, String state, boolean asleep) {
         log(c, "heartbeat from body " + code + " " + state);
-        state(c).edit().putBoolean("asleep", asleep).commit();
+        state(c).edit().putBoolean("asleep", asleep).remove("told_stopped").commit();
         setBroken(c, false, false);
         if (Main.notice == R.string.failed_repair) Main.notice = 0;
         if (code == expected) beat.countDown();
+    }
+
+    static void refused(Context c) {
+        log(c, "body reports: Android refused its start in the background");
+        refused = true;
     }
 
     /** The body [code] tells why it cannot start. The first report counts: later ones are often only consequences. */
@@ -329,9 +356,16 @@ final class Rescue {
         log(app, "install: " + r);
         if (!"OK".equals(r)) return false;
         for (int i = 0; i < 8 && !Main.resumed; i++) Thread.sleep(250);
-        if (!Main.resumed) { log(app, "starting body in background"); return revive(app); }
+        if (!Main.resumed) { 
+            log(app, "starting body in background");
+            if (revive(app)) return true;
+            if (!refused) return false;
+            // This says nothing about the new version, so give the user time to open it before going back.
+            callUserToOpen(app);
+            return beat.await(OPEN_WAIT_S, TimeUnit.SECONDS);
+        }
         Main m = Main.current;
-        Intent go = new Intent().setClassName(BODY, "jp.espresso3389.methings.ui.MainActivity")
+        Intent go = new Intent().setClassName(BODY, BODY_SCREEN)
             // Own task: a crashing body must not take the bootstrap screen down with it.
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         log(app, "launching body, bootstrap in front: " + Main.resumed + ", screen alive: " + (m != null));
