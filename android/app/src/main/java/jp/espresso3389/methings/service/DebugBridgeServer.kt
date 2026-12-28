@@ -10,7 +10,10 @@ import android.util.Base64
 import androidx.core.content.ContextCompat
 import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.accessibility.AccessMode
+import jp.espresso3389.methings.accessibility.AccessibilityPolicy
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
+import jp.espresso3389.methings.accessibility.UnlockKind
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
 import jp.espresso3389.methings.body.BootstrapLink
@@ -1940,6 +1943,59 @@ class DebugBridgeServer(
                     200 to app.storageHealthManager.inspect(maxAgeDays = maxAge).toString()
                 }
 
+                method == "POST" && path == "/ui/accessibility/policy" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val store = app.toolRegistry.accessibilityPolicyStore
+                    val cur = store.policy.value
+                    fun readPkgSet(key: String, fallback: Set<String>): Set<String> {
+                        if (!req.has(key)) return fallback
+                        val arr = req.optJSONArray(key)
+                        if (arr != null) {
+                            val list = mutableListOf<String>()
+                            for (i in 0 until arr.length()) list.add(arr.optString(i, ""))
+                            return AccessibilityPolicy.parsePackageSet(list)
+                        }
+                        val str = req.optString(key, "")
+                        return AccessibilityPolicy.parsePackageSet(str.split(',', '\n', ';'))
+                    }
+                    val updated = cur.copy(
+                        paused = if (req.has("paused")) req.optBoolean("paused", cur.paused) else cur.paused,
+                        mode = if (req.has("mode")) AccessMode.fromId(req.optString("mode")) else cur.mode,
+                        allowlistPackages = readPkgSet("allowlist", cur.allowlistPackages),
+                        blocklistPackages = readPkgSet("blocklist", cur.blocklistPackages),
+                        protectPasswords = if (req.has("protect_passwords")) req.optBoolean("protect_passwords", cur.protectPasswords) else cur.protectPasswords,
+                        protectSelf = if (req.has("protect_self")) req.optBoolean("protect_self", cur.protectSelf) else cur.protectSelf,
+                        protectLockScreen = if (req.has("protect_lock_screen")) req.optBoolean("protect_lock_screen", cur.protectLockScreen) else cur.protectLockScreen,
+                        unlockEnabled = if (req.has("unlock_enabled")) req.optBoolean("unlock_enabled", cur.unlockEnabled) else cur.unlockEnabled,
+                    )
+                    store.update(updated)
+                    200 to JSONObject()
+                        .put("ok", true)
+                        .put("policy", buildAccessibilityPolicyJson())
+                        .toString()
+                }
+
+                method == "POST" && path == "/ui/accessibility/unlock_credential" -> {
+                    val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val kindRaw = req.optString("kind", "").trim().lowercase()
+                    val credStore = app.toolRegistry.unlockCredentialStore
+                    try {
+                        when (kindRaw) {
+                            "clear", "none" -> credStore.clear()
+                            "swipe_only" -> credStore.saveSwipeOnly()
+                            "pin" -> credStore.saveSecret(UnlockKind.PIN, req.optString("secret", ""))
+                            "password" -> credStore.saveSecret(UnlockKind.PASSWORD, req.optString("secret", ""))
+                            else -> return 400 to JSONObject().put("ok", false).put("error", "Invalid unlock kind").toString()
+                        }
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("policy", buildAccessibilityPolicyJson())
+                            .toString()
+                    } catch (e: IllegalArgumentException) {
+                        400 to JSONObject().put("ok", false).put("error", e.message ?: "Invalid unlock credential").toString()
+                    }
+                }
+
                 method == "POST" && path == "/ui/storage/clean" -> {
                     val req = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull() ?: JSONObject()
                     val mode = req.optString("mode", "safe").trim().lowercase()
@@ -2872,6 +2928,7 @@ class DebugBridgeServer(
             })
             put("termux", termuxObj)
             put("permissions", perms)
+            put("accessibility_policy", buildAccessibilityPolicyJson())
             put("slam", ar.toJson())
             put("remote", buildRemoteJson())
             put("relay", app.remoteRelayController.getStatusJson(accessToken))
@@ -2886,6 +2943,20 @@ class DebugBridgeServer(
             put("ui_prefs", buildUiPrefsJson())
             put("active_app", activeWebApp ?: JSONObject.NULL)
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
+        }
+    }
+
+    private fun buildAccessibilityPolicyJson(): JSONObject {
+        val policy = app.toolRegistry.accessibilityPolicyStore.policy.value
+        val unlock = app.toolRegistry.unlockCredentialStore.status()
+        val recentArr = JSONArray()
+        for (c in app.toolRegistry.accessibilityPolicyStore.recentCalls.value.take(5)) {
+            recentArr.put(c.toJson())
+        }
+        return policy.toJson().apply {
+            put("unlock_configured", unlock.configured)
+            put("unlock_kind", unlock.kind.id)
+            put("recent_calls", recentArr)
         }
     }
 

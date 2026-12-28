@@ -13,7 +13,12 @@ import android.os.Build
 import jp.espresso3389.methings.device.VoiceController
 import java.io.File
 import kotlin.math.sqrt
+import jp.espresso3389.methings.accessibility.AccessDecision
+import jp.espresso3389.methings.accessibility.AccessibilityPolicyEvaluator
+import jp.espresso3389.methings.accessibility.AccessibilityPolicyStore
 import jp.espresso3389.methings.accessibility.AgentAccessibilityService
+import jp.espresso3389.methings.accessibility.UiTreeQueryOptions
+import jp.espresso3389.methings.accessibility.UnlockCredentialStore
 import jp.espresso3389.methings.device.AiCoreController
 import jp.espresso3389.methings.device.ArCoreSlamEngine
 import jp.espresso3389.methings.device.AudioRecorderController
@@ -88,6 +93,8 @@ class ToolRegistry(
     val audioRecorderController = AudioRecorderController(context)
     val mediaClipboardController = MediaClipboardController(context)
     val bleController = BleController(context)
+    val accessibilityPolicyStore = AccessibilityPolicyStore(context)
+    val unlockCredentialStore = UnlockCredentialStore(context)
     @Volatile var triggerEngine: TriggerEngine? = null
     @Volatile var peerMeshController: jp.espresso3389.methings.device.PeerMeshController? = null
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
@@ -1052,9 +1059,16 @@ class ToolRegistry(
         // --- Android OS Possession (Accessibility + Notifications) ---
         tool(
             "screen_tree",
-            "Read the current Android screen's interactive UI elements (indices, labels, bounds, clickable/editable flags).",
+            "Read the current Android screen's interactive UI elements (indices, labels, bounds, clickable/editable flags). Supports compact output, filtering, container collapsing, password redaction, and UI stability waiting.",
             obj(
-                "max_nodes" to prop("integer", "Maximum UI nodes to return (default 120)."),
+                "max_nodes" to prop("integer", "Maximum UI nodes to return (default 120, range 10..300)."),
+                "query" to prop("string", "Optional case-insensitive filter matching text, contentDesc, hint, or viewId."),
+                "actionable_only" to prop("boolean", "Return only clickable, editable, or scrollable elements (default false)."),
+                "text_only" to prop("boolean", "Return only labeled text elements in a minimal format (default false)."),
+                "collapse_containers" to prop("boolean", "Collapse unlabeled wrapper containers around labeled descendants to save tokens (default true)."),
+                "compact" to prop("boolean", "Compact text output (default true). Set false for structured JSON."),
+                "wait_ms" to prop("integer", "Wait up to this many ms for UI content or query match to appear (default 0, max 10000)."),
+                "wait_for_stable_ms" to prop("integer", "Wait until the UI tree stops changing for this many ms (default 0, max 3000)."),
             ),
         ),
         tool(
@@ -1062,16 +1076,22 @@ class ToolRegistry(
             "Capture a screenshot of the current Android screen and return it as a vision image.",
             obj(
                 "max_edge" to prop("integer", "Max image edge in pixels (default 1080)."),
+                "jpeg_quality" to prop("integer", "JPEG quality 30..95 (default 75)."),
             ),
         ),
         tool(
             "ui_tap",
-            "Tap a UI element by index from the latest screen_tree, or by explicit (x, y) screen coordinates.",
+            "Tap a UI element by index from the latest screen_tree, by target text/desc/viewId, or by explicit (x, y) screen coordinates.",
             obj(
                 "index" to prop("integer", "Element index from the last screen_tree call."),
+                "target" to prop("string", "Direct text, contentDesc, hint, or viewId to find and tap."),
                 "x" to prop("number", "X coordinate in pixels."),
                 "y" to prop("number", "Y coordinate in pixels."),
                 "long_press" to prop("boolean", "Hold for 600ms instead of a short tap (default false)."),
+                "duration_ms" to prop("integer", "Custom press duration in ms (50..2000). Overrides long_press."),
+                "allow_clickable_parent" to prop("boolean", "When tapping by index or target, tap the enclosing clickable parent if the matched node itself is not clickable (default true)."),
+                "wait_ms" to prop("integer", "Wait up to this many ms for target to appear (default 0, max 10000)."),
+                "wait_for_stable_ms" to prop("integer", "Wait until the UI tree is stable for this many ms before tapping target (default 0, max 3000)."),
             ),
         ),
         tool(
@@ -1087,11 +1107,38 @@ class ToolRegistry(
             required = listOf("x1", "y1", "x2", "y2"),
         ),
         tool(
+            "ui_gesture",
+            "Perform an advanced touch gesture: continuous drag with optional hold_ms, multi-point path, or two-finger pinch/zoom.",
+            obj(
+                "mode" to prop("string", "Gesture mode: 'drag', 'path' (default), or 'pinch'."),
+                "points" to prop("array", "Array of [x, y] coordinate pairs (at least 2 points)."),
+                "second_points" to prop("array", "Second finger [x, y] path required when mode='pinch'."),
+                "hold_ms" to prop("integer", "Initial hold duration in ms for mode='drag' (0..2000, default 0)."),
+                "duration_ms" to prop("integer", "Gesture movement duration in ms (50..5000, default 400)."),
+            ),
+            required = listOf("points"),
+        ),
+        tool(
             "ui_scroll",
             "Scroll the current screen in a direction (down, up, left, right).",
             obj(
                 "direction" to prop("string", "Scroll direction: down (default), up, left, or right."),
             ),
+        ),
+        tool(
+            "ui_batch",
+            "Execute 1 to 8 UI steps in a single round-trip to minimize token cost and latency. Supports sequential actions (stop on first failure) or parallel read-only queries, with optional per-step delay_ms, wait_for text, and final screen_tree snapshot. Nesting and ui_unlock are disallowed.",
+            obj(
+                "mode" to prop("string", "Execution mode: 'sequence' (default) or 'parallel' (read-only steps like 'tree')."),
+                "steps" to prop("array", "List of 1..8 step objects. Each step has 'action' (tap, type, swipe, scroll, gesture, global_action, open_app, wait, tree) plus that action's parameters, optional 'delay_ms' (0..3000), and optional 'wait_for' text."),
+                "return_tree" to prop("boolean", "Include the final compact screen_tree after all steps complete (default true)."),
+            ),
+            required = listOf("steps"),
+        ),
+        tool(
+            "ui_unlock",
+            "Zero-argument local screen unlock using credentials encrypted strictly inside Android Keystore. Requires explicit user opt-in in Settings -> UI Control & Safety.",
+            obj(),
         ),
         tool(
             "open_url",
@@ -1392,17 +1439,21 @@ class ToolRegistry(
         ),
         tool(
             "ui_type",
-            "Set text on the currently focused (or first visible) editable text field.",
+            "Set text on an editable text field (by index, target label/hint/id, or currently focused field). Password fields are blocked by default policy.",
             obj(
                 "text" to prop("string", "Text to enter."),
+                "index" to prop("integer", "Optional element index from the last screen_tree."),
+                "target" to prop("string", "Optional label, hint, or viewId of the target input field."),
+                "clear" to prop("boolean", "Clear existing text before setting new text (default false)."),
+                "wait_ms" to prop("integer", "Wait up to this many ms for target field to appear (default 0, max 10000)."),
             ),
             required = listOf("text"),
         ),
         tool(
             "ui_global_action",
-            "Perform a global Android navigation action.",
+            "Perform a global Android navigation or system action.",
             obj(
-                "action" to prop("string", "One of: back, home, recents, notifications, quick_settings."),
+                "action" to prop("string", "One of: back, home, recents, notifications, quick_settings, lock_screen, take_screenshot, dismiss_notification_shade."),
             ),
             required = listOf("action"),
         ),
@@ -2336,22 +2387,36 @@ class ToolRegistry(
                 "screen_tree" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled. Ask the user to enable it in the Device tab.")
-                    val maxNodes = args.optInt("max_nodes", 120).coerceIn(10, 300)
-                    val snap = svc.dumpUiTree(maxNodes)
-                    ok(call, snap.toCompactText())
+                    checkA11yAccess(svc, toolName = "screen_tree", isAction = false)?.let { return err(call, it) }
+                    val policy = accessibilityPolicyStore.policy.value
+                    val options = UiTreeQueryOptions(
+                        maxNodes = args.optInt("max_nodes", 120).coerceIn(10, 300),
+                        query = args.optString("query", "").trim().takeIf { it.isNotEmpty() },
+                        actionableOnly = args.optBoolean("actionable_only", false),
+                        textOnly = args.optBoolean("text_only", false),
+                        collapseContainers = args.optBoolean("collapse_containers", true),
+                        compact = args.optBoolean("compact", true),
+                        redactPasswords = policy.protectPasswords,
+                    )
+                    val waitMs = args.optLong("wait_ms", 0L).coerceIn(0L, 10_000L)
+                    val waitForStableMs = args.optLong("wait_for_stable_ms", 0L).coerceIn(0L, 3_000L)
+                    val tree = svc.queryUiTree(options = options, waitMs = waitMs, waitForStableMs = waitForStableMs)
+                    ok(call, tree.format(options))
                 }
 
                 "screen_capture" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled. Ask the user to enable it in the Device tab.")
+                    checkA11yAccess(svc, toolName = "screen_capture", isAction = false)?.let { return err(call, it) }
                     val maxEdge = args.optInt("max_edge", 1080).coerceIn(360, 1920)
-                    val res = svc.captureScreenshotBase64(maxEdge = maxEdge)
+                    val jpegQuality = args.optInt("jpeg_quality", 75).coerceIn(30, 95)
+                    val res = svc.captureScreenshotBase64(maxEdge = maxEdge, jpegQuality = jpegQuality)
                     res.fold(
                         onSuccess = { b64 ->
                             ToolResult(
                                 toolCallId = call.id,
                                 toolName = call.name,
-                                text = "Screenshot captured (JPEG, max_edge=$maxEdge).",
+                                text = "Screenshot captured (JPEG, max_edge=$maxEdge, quality=$jpegQuality).",
                                 imageBase64Jpeg = b64,
                             )
                         },
@@ -2362,21 +2427,54 @@ class ToolRegistry(
                 "ui_tap" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled.")
+                    checkA11yAccess(svc, toolName = "ui_tap", isAction = true)?.let { return err(call, it) }
                     val longPress = args.optBoolean("long_press", false)
-                    val duration = if (longPress) 600L else 60L
-                    val success = if (args.has("index")) {
-                        svc.tapNode(args.getInt("index"))
-                    } else if (args.has("x") && args.has("y")) {
-                        svc.tap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat(), duration)
+                    val duration = if (args.has("duration_ms")) {
+                        args.optLong("duration_ms", 60L).coerceIn(50L, 2000L)
+                    } else if (longPress) {
+                        600L
                     } else {
-                        return err(call, "Provide either 'index' or both 'x' and 'y'.")
+                        60L
                     }
-                    ok(call, JSONObject().put("tapped", success).toString())
+                    val allowClickableParent = args.optBoolean("allow_clickable_parent", true)
+                    val target = args.optString("target", "").trim()
+                    if (args.has("index")) {
+                        val success = svc.tapNode(args.getInt("index"), durationMs = duration, allowClickableParent = allowClickableParent)
+                        ok(call, JSONObject().put("tapped", success).toString())
+                    } else if (target.isNotEmpty()) {
+                        val policy = accessibilityPolicyStore.policy.value
+                        val res = svc.tapTarget(
+                            target = target,
+                            durationMs = duration,
+                            allowClickableParent = allowClickableParent,
+                            waitMs = args.optLong("wait_ms", 0L).coerceIn(0L, 10_000L),
+                            waitForStableMs = args.optLong("wait_for_stable_ms", 0L).coerceIn(0L, 3_000L),
+                            redactPasswords = policy.protectPasswords,
+                        )
+                        if (!res.tapped) {
+                            err(call, res.error ?: "Failed to tap target '$target'")
+                        } else {
+                            ok(
+                                call,
+                                JSONObject()
+                                    .put("tapped", true)
+                                    .put("matched", res.matchedLabel ?: target)
+                                    .apply { res.bounds?.let { put("bounds", it.toJsonArray()) } }
+                                    .toString(),
+                            )
+                        }
+                    } else if (args.has("x") && args.has("y")) {
+                        val success = svc.tap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat(), duration)
+                        ok(call, JSONObject().put("tapped", success).toString())
+                    } else {
+                        err(call, "Provide 'index', 'target', or both 'x' and 'y'.")
+                    }
                 }
 
                 "ui_swipe" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled.")
+                    checkA11yAccess(svc, toolName = "ui_swipe", isAction = true)?.let { return err(call, it) }
                     val success = svc.swipe(
                         x1 = args.getDouble("x1").toFloat(),
                         y1 = args.getDouble("y1").toFloat(),
@@ -2387,9 +2485,31 @@ class ToolRegistry(
                     ok(call, JSONObject().put("swiped", success).toString())
                 }
 
+                "ui_gesture" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    checkA11yAccess(svc, toolName = "ui_gesture", isAction = true)?.let { return err(call, it) }
+                    val mode = args.optString("mode", "path").trim().lowercase()
+                    val points = parsePointList(args.optJSONArray("points"))
+                        ?: return err(call, "'points' must be an array of at least 2 [x, y] pairs.")
+                    val secondPoints = args.optJSONArray("second_points")?.let { parsePointList(it) }
+                    if (mode == "pinch" && secondPoints == null) {
+                        return err(call, "mode='pinch' requires 'second_points' with at least 2 [x, y] pairs.")
+                    }
+                    val success = svc.performGesture(
+                        mode = mode,
+                        points = points,
+                        secondPoints = secondPoints,
+                        holdMs = args.optLong("hold_ms", 0L),
+                        durationMs = args.optLong("duration_ms", 400L),
+                    )
+                    ok(call, JSONObject().put("performed", success).put("mode", mode).toString())
+                }
+
                 "ui_scroll" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled.")
+                    checkA11yAccess(svc, toolName = "ui_scroll", isAction = true)?.let { return err(call, it) }
                     val dm = context.resources.displayMetrics
                     val w = dm.widthPixels.toFloat()
                     val h = dm.heightPixels.toFloat()
@@ -2402,6 +2522,31 @@ class ToolRegistry(
                     }
                     val success = svc.swipe(x1, y1, x2, y2, 320L)
                     ok(call, JSONObject().put("scrolled", success).put("direction", dir).toString())
+                }
+
+                "ui_batch" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    executeUiBatch(call, svc, args)
+                }
+
+                "ui_unlock" -> {
+                    val svc = AgentAccessibilityService.instance.value
+                        ?: return err(call, "Accessibility Service is not enabled.")
+                    checkA11yAccess(svc, toolName = "ui_unlock", isAction = true, isUnlockCall = true)
+                        ?.let { return err(call, it) }
+                    val res = svc.unlockDeviceLocal(unlockCredentialStore)
+                    if (!res.unlocked) {
+                        err(call, res.error ?: "Unlock failed")
+                    } else {
+                        ok(
+                            call,
+                            JSONObject()
+                                .put("unlocked", true)
+                                .put("already_unlocked", res.alreadyUnlocked)
+                                .toString(),
+                        )
+                    }
                 }
 
                 "open_url" -> {
@@ -3231,13 +3376,27 @@ class ToolRegistry(
                 "ui_type" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled.")
-                    val success = svc.typeText(args.getString("text"))
-                    ok(call, JSONObject().put("typed", success).toString())
+                    checkA11yAccess(svc, toolName = "ui_type", isAction = true)?.let { return err(call, it) }
+                    val policy = accessibilityPolicyStore.policy.value
+                    val res = svc.typeTextEnhanced(
+                        text = args.getString("text"),
+                        index = if (args.has("index")) args.getInt("index") else null,
+                        target = args.optString("target", "").trim().takeIf { it.isNotEmpty() },
+                        clear = args.optBoolean("clear", false),
+                        waitMs = args.optLong("wait_ms", 0L).coerceIn(0L, 10_000L),
+                        protectPasswords = policy.protectPasswords,
+                    )
+                    if (!res.typed) {
+                        err(call, res.error ?: "Failed to set text")
+                    } else {
+                        ok(call, JSONObject().put("typed", true).toString())
+                    }
                 }
 
                 "ui_global_action" -> {
                     val svc = AgentAccessibilityService.instance.value
                         ?: return err(call, "Accessibility Service is not enabled.")
+                    checkA11yAccess(svc, toolName = "ui_global_action", isAction = true)?.let { return err(call, it) }
                     val action = args.getString("action")
                     val success = svc.performNamedGlobalAction(action)
                     ok(call, JSONObject().put("performed", success).put("action", action).toString())
@@ -4088,6 +4247,357 @@ class ToolRegistry(
         put("rx_bytes", st.rxBytes)
         put("tx_bytes", st.txBytes)
         if (st.lastError.isNotBlank()) put("last_error", st.lastError)
+    }
+
+    private fun checkA11yAccess(
+        svc: AgentAccessibilityService,
+        toolName: String,
+        isAction: Boolean,
+        isUnlockCall: Boolean = false,
+        overrideTargetPackage: String? = null,
+    ): String? {
+        val pkg = overrideTargetPackage ?: svc.activePackageName()
+        val decision = AccessibilityPolicyEvaluator.evaluate(
+            policy = accessibilityPolicyStore.policy.value,
+            targetPackage = pkg,
+            isAction = isAction,
+            isKeyguardLocked = svc.isKeyguardLocked(),
+            selfPackage = context.packageName,
+            isUnlockCall = isUnlockCall,
+        )
+        return when (decision) {
+            AccessDecision.Allowed -> {
+                accessibilityPolicyStore.recordCall(toolName, pkg, allowed = true)
+                null
+            }
+            is AccessDecision.Denied -> {
+                accessibilityPolicyStore.recordCall(toolName, pkg, allowed = false)
+                "[${decision.code}] ${decision.message}"
+            }
+        }
+    }
+
+    private fun parsePointList(arr: JSONArray?): List<Pair<Float, Float>>? {
+        if (arr == null || arr.length() < 2) return null
+        val out = ArrayList<Pair<Float, Float>>(arr.length())
+        for (i in 0 until arr.length()) {
+            val pt = arr.optJSONArray(i) ?: return null
+            if (pt.length() < 2) return null
+            val x = pt.optDouble(0, Double.NaN)
+            val y = pt.optDouble(1, Double.NaN)
+            if (x.isNaN() || y.isNaN()) return null
+            out.add(x.toFloat() to y.toFloat())
+        }
+        return out
+    }
+
+    private suspend fun executeUiBatch(
+        call: ToolCall,
+        svc: AgentAccessibilityService,
+        args: JSONObject,
+    ): ToolResult {
+        val steps = args.optJSONArray("steps")
+            ?: return err(call, "Missing 'steps' array (1..8 steps).")
+        if (steps.length() !in 1..8) {
+            return err(call, "'steps' must contain between 1 and 8 steps (got ${steps.length()}).")
+        }
+        val mode = args.optString("mode", "sequence").trim().lowercase()
+        val returnTree = args.optBoolean("return_tree", true)
+        val policy = accessibilityPolicyStore.policy.value
+
+        if (mode == "parallel") {
+            checkA11yAccess(svc, toolName = "ui_batch", isAction = false)?.let { return err(call, it) }
+            val stepObjs = (0 until steps.length()).map { steps.optJSONObject(it) ?: JSONObject() }
+            val results = coroutineScope {
+                stepObjs.mapIndexed { idx, step ->
+                    async {
+                        val action = step.optString("action", "").trim().lowercase()
+                        if (action != "tree") {
+                            JSONObject()
+                                .put("step", idx)
+                                .put("action", action)
+                                .put("ok", false)
+                                .put("error", "Only read-only action 'tree' is supported in parallel mode.")
+                        } else {
+                            val opts = UiTreeQueryOptions(
+                                maxNodes = step.optInt("max_nodes", 80).coerceIn(10, 300),
+                                query = step.optString("query", "").trim().takeIf { it.isNotEmpty() },
+                                actionableOnly = step.optBoolean("actionable_only", false),
+                                textOnly = step.optBoolean("text_only", false),
+                                collapseContainers = step.optBoolean("collapse_containers", true),
+                                compact = step.optBoolean("compact", true),
+                                redactPasswords = policy.protectPasswords,
+                            )
+                            val tree = svc.queryUiTree(opts)
+                            JSONObject()
+                                .put("step", idx)
+                                .put("action", "tree")
+                                .put("ok", true)
+                                .put("output", tree.format(opts))
+                        }
+                    }
+                }.map { it.await() }
+            }
+            val arr = JSONArray()
+            results.forEach { arr.put(it) }
+            return ok(call, JSONObject().put("mode", "parallel").put("results", arr).toString())
+        }
+
+        val results = JSONArray()
+        var failed = false
+        for (i in 0 until steps.length()) {
+            val step = steps.optJSONObject(i) ?: JSONObject()
+            val action = step.optString("action", "").trim().lowercase()
+            if (action == "batch" || action == "ui_batch" || action == "unlock" || action == "ui_unlock") {
+                results.put(
+                    JSONObject()
+                        .put("step", i)
+                        .put("action", action)
+                        .put("ok", false)
+                        .put("error", "Action '$action' is not allowed inside ui_batch.")
+                )
+                failed = true
+                break
+            }
+
+            val waitFor = step.optString("wait_for", "").trim()
+            if (waitFor.isNotEmpty()) {
+                checkA11yAccess(svc, toolName = "ui_batch:wait_for", isAction = false)?.let { deny ->
+                    results.put(JSONObject().put("step", i).put("action", action).put("ok", false).put("error", deny))
+                    failed = true
+                    break
+                }
+                val waitTimeout = step.optLong("wait_ms", 3000L).coerceIn(200L, 10_000L)
+                val found = svc.queryUiTree(
+                    options = UiTreeQueryOptions(
+                        maxNodes = 200,
+                        query = waitFor,
+                        collapseContainers = false,
+                        redactPasswords = policy.protectPasswords,
+                    ),
+                    waitMs = waitTimeout,
+                )
+                if (found.elements.isEmpty()) {
+                    results.put(
+                        JSONObject()
+                            .put("step", i)
+                            .put("action", action)
+                            .put("ok", false)
+                            .put("error", "Timed out waiting for '$waitFor'")
+                    )
+                    failed = true
+                    break
+                }
+            }
+
+            val stepResult = when (action) {
+                "wait" -> {
+                    val ms = step.optLong("delay_ms", step.optLong("ms", 300L)).coerceIn(0L, 5000L)
+                    delay(ms)
+                    JSONObject().put("ok", true).put("waited_ms", ms)
+                }
+                "tree" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:tree", isAction = false)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val opts = UiTreeQueryOptions(
+                            maxNodes = step.optInt("max_nodes", 100).coerceIn(10, 300),
+                            query = step.optString("query", "").trim().takeIf { it.isNotEmpty() },
+                            actionableOnly = step.optBoolean("actionable_only", false),
+                            textOnly = step.optBoolean("text_only", false),
+                            collapseContainers = step.optBoolean("collapse_containers", true),
+                            compact = step.optBoolean("compact", true),
+                            redactPasswords = policy.protectPasswords,
+                        )
+                        val t = svc.queryUiTree(
+                            options = opts,
+                            waitMs = step.optLong("wait_ms", 0L),
+                            waitForStableMs = step.optLong("wait_for_stable_ms", 0L),
+                        )
+                        JSONObject().put("ok", true).put("output", t.format(opts))
+                    }
+                }
+                "open_app" -> {
+                    val pkg = step.optString("package_name", "").trim()
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:open_app", isAction = true, overrideTargetPackage = pkg.ifEmpty { null })
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else if (pkg.isEmpty()) {
+                        JSONObject().put("ok", false).put("error", "Missing package_name")
+                    } else {
+                        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                        if (intent == null) {
+                            JSONObject().put("ok", false).put("error", "No launchable activity for '$pkg'")
+                        } else {
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                            JSONObject().put("ok", true).put("launched", pkg)
+                        }
+                    }
+                }
+                "tap" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:tap", isAction = true)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val duration = if (step.has("duration_ms")) {
+                            step.optLong("duration_ms", 60L).coerceIn(50L, 2000L)
+                        } else if (step.optBoolean("long_press", false)) {
+                            600L
+                        } else {
+                            60L
+                        }
+                        val allowParent = step.optBoolean("allow_clickable_parent", true)
+                        val target = step.optString("target", "").trim()
+                        if (step.has("index")) {
+                            val okTap = svc.tapNode(step.getInt("index"), duration, allowParent)
+                            JSONObject().put("ok", okTap)
+                        } else if (target.isNotEmpty()) {
+                            val r = svc.tapTarget(
+                                target = target,
+                                durationMs = duration,
+                                allowClickableParent = allowParent,
+                                waitMs = step.optLong("wait_ms", 0L),
+                                waitForStableMs = step.optLong("wait_for_stable_ms", 0L),
+                                redactPasswords = policy.protectPasswords,
+                            )
+                            JSONObject().put("ok", r.tapped).apply {
+                                if (!r.tapped && r.error != null) put("error", r.error)
+                            }
+                        } else if (step.has("x") && step.has("y")) {
+                            val okTap = svc.tap(step.getDouble("x").toFloat(), step.getDouble("y").toFloat(), duration)
+                            JSONObject().put("ok", okTap)
+                        } else {
+                            JSONObject().put("ok", false).put("error", "Provide index, target, or x/y")
+                        }
+                    }
+                }
+                "type" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:type", isAction = true)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val r = svc.typeTextEnhanced(
+                            text = step.optString("text", ""),
+                            index = if (step.has("index")) step.getInt("index") else null,
+                            target = step.optString("target", "").trim().takeIf { it.isNotEmpty() },
+                            clear = step.optBoolean("clear", false),
+                            waitMs = step.optLong("wait_ms", 0L),
+                            protectPasswords = policy.protectPasswords,
+                        )
+                        JSONObject().put("ok", r.typed).apply {
+                            if (!r.typed && r.error != null) put("error", r.error)
+                        }
+                    }
+                }
+                "swipe" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:swipe", isAction = true)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val okSwipe = svc.swipe(
+                            x1 = step.optDouble("x1", 0.0).toFloat(),
+                            y1 = step.optDouble("y1", 0.0).toFloat(),
+                            x2 = step.optDouble("x2", 0.0).toFloat(),
+                            y2 = step.optDouble("y2", 0.0).toFloat(),
+                            durationMs = step.optLong("duration_ms", 300L),
+                        )
+                        JSONObject().put("ok", okSwipe)
+                    }
+                }
+                "scroll" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:scroll", isAction = true)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val dm = context.resources.displayMetrics
+                        val w = dm.widthPixels.toFloat()
+                        val h = dm.heightPixels.toFloat()
+                        val dir = step.optString("direction", "down").lowercase()
+                        val (x1, y1, x2, y2) = when (dir) {
+                            "up" -> listOf(w * 0.5f, h * 0.25f, w * 0.5f, h * 0.75f)
+                            "left" -> listOf(w * 0.2f, h * 0.5f, w * 0.8f, h * 0.5f)
+                            "right" -> listOf(w * 0.8f, h * 0.5f, w * 0.2f, h * 0.5f)
+                            else -> listOf(w * 0.5f, h * 0.75f, w * 0.5f, h * 0.25f)
+                        }
+                        val okScroll = svc.swipe(x1, y1, x2, y2, 320L)
+                        JSONObject().put("ok", okScroll).put("direction", dir)
+                    }
+                }
+                "gesture" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:gesture", isAction = true)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val gMode = step.optString("mode", "path").trim().lowercase()
+                        val pts = parsePointList(step.optJSONArray("points"))
+                        val pts2 = step.optJSONArray("second_points")?.let { parsePointList(it) }
+                        if (pts == null || (gMode == "pinch" && pts2 == null)) {
+                            JSONObject().put("ok", false).put("error", "Invalid gesture points")
+                        } else {
+                            val okG = svc.performGesture(
+                                mode = gMode,
+                                points = pts,
+                                secondPoints = pts2,
+                                holdMs = step.optLong("hold_ms", 0L),
+                                durationMs = step.optLong("duration_ms", 400L),
+                            )
+                            JSONObject().put("ok", okG)
+                        }
+                    }
+                }
+                "global_action" -> {
+                    val deny = checkA11yAccess(svc, toolName = "ui_batch:global_action", isAction = true)
+                    if (deny != null) {
+                        JSONObject().put("ok", false).put("error", deny)
+                    } else {
+                        val act = step.optString("global_action", step.optString("name", "")).trim()
+                        val okAct = svc.performNamedGlobalAction(act)
+                        JSONObject().put("ok", okAct).put("global_action", act)
+                    }
+                }
+                else -> JSONObject().put("ok", false).put("error", "Unknown batch action '$action'")
+            }
+
+            stepResult.put("step", i).put("action", action)
+            results.put(stepResult)
+            if (!stepResult.optBoolean("ok", false)) {
+                failed = true
+                break
+            }
+
+            val delayMs = if (action == "wait") 0L else step.optLong("delay_ms", 120L).coerceIn(0L, 3000L)
+            if (delayMs > 0L && i < steps.length() - 1) {
+                delay(delayMs)
+            }
+        }
+
+        val resp = JSONObject()
+            .put("ok", !failed)
+            .put("mode", "sequence")
+            .put("completed_steps", results.length())
+            .put("total_steps", steps.length())
+            .put("results", results)
+
+        if (returnTree) {
+            val deny = checkA11yAccess(svc, toolName = "ui_batch:final_tree", isAction = false)
+            if (deny == null) {
+                val opts = UiTreeQueryOptions(
+                    maxNodes = 100,
+                    collapseContainers = true,
+                    compact = true,
+                    redactPasswords = policy.protectPasswords,
+                )
+                val finalTree = svc.queryUiTree(options = opts, waitForStableMs = 200L)
+                resp.put("screen_tree", finalTree.format(opts))
+            }
+        }
+        return if (failed) {
+            ToolResult(call.id, call.name, resp.toString(), isError = true)
+        } else {
+            ok(call, resp.toString())
+        }
     }
 
     private fun ok(call: ToolCall, text: String) = ToolResult(call.id, call.name, text, isError = false)

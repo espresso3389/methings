@@ -248,6 +248,8 @@
   var storageHealthAutoLoaded = false;
   var storageCleanBusy = false;
   var storageCleanNotice = '';
+  var a11yPolicyNotice = '';
+  var a11yPolicyErr = '';
   var storageCleanErr = '';
 
   async function loadRemoteDeviceSettings(force = false) {
@@ -595,11 +597,12 @@
     const up = uiPrefsState;
     const rlSig = { enabled: rl.enabled, connected: rl.connected, url: rl.url, unlimited: !!rl.unlimited, remMin: Math.ceil((rl.remaining_sec || 0) / 60), error: rl.error, status_text: rl.status_text };
     const pmSig = { standby: !!pm.standby_enabled, lan: pm.lan_direct_enabled !== false, lanPort: pm.lan_port || 0, lanDisc: pm.lan_discovered_count || 0, conn: !!pm.mesh_connected, err: pm.mesh_error || '', dev: pm.local_device_name || '', h: pm.local_handle || '', list: pm.peers || [], inv: pm.active_invite?.kid || '', jp: pm.just_paired_name || '', n: peerNoticeText, ne: peerNoticeIsErr };
-    const sig = JSON.stringify({ t: st.termux, p: st.permissions, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, sh: storageHealthInfo?.checked_at_ms || 0, shl: storageHealthLoading, shb: storageCleanBusy, shn: storageCleanNotice, she: storageCleanErr, v: st.status.app_version, lang: langPref, cl: currentLang() });
+    const a11yPol = st.accessibility_policy || {};
+    const sig = JSON.stringify({ t: st.termux, p: st.permissions, a11yPol, a11yNotice: a11yPolicyNotice, a11yErr: a11yPolicyErr, r, rl: rlSig, pm: pmSig, rttl: relayTtlPref, adb, adbPair: adbShowPairForm, adbOut: adbTestOutput, ac, ab, ota, up, acOut: aiCoreTestOutput, upd: appUpdateInfo, sh: storageHealthInfo?.checked_at_ms || 0, shl: storageHealthLoading, shb: storageCleanBusy, shn: storageCleanNotice, she: storageCleanErr, v: st.status.app_version, lang: langPref, cl: currentLang() });
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (
-      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail'].includes(document.activeElement.id) ||
-      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail'].includes(document.activeElement.dataset?.sc)
+      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail', 'a11yAllowlistInput', 'a11yBlocklistInput', 'a11yUnlockSecretInput', 'a11yUnlockKindSelect'].includes(document.activeElement.id) ||
+      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail', 'a11yAllowlistInput', 'a11yBlocklistInput', 'a11yUnlockSecretInput', 'a11yUnlockKindSelect'].includes(document.activeElement.dataset?.sc)
     )) return;
     lastSettingsSig = sig;
 
@@ -614,6 +617,7 @@
       cards.github,
       cards.aicore,
       cards.permissions,
+      cards.a11y_policy,
       cards.storage,
       cards.ota,
     ].join('\n');
@@ -1533,6 +1537,102 @@
       `;
     })();
 
+    const a11yPolicyCardHtml = (() => {
+      const pol = st.accessibility_policy || {
+        paused: false,
+        mode: 'blocklist',
+        allowlist: [],
+        blocklist: [],
+        protect_passwords: true,
+        protect_self: true,
+        protect_lock_screen: true,
+        unlock_enabled: false,
+        unlock_configured: false,
+        unlock_kind: 'none',
+        recent_calls: [],
+      };
+      const modes = [
+        { id: 'blocklist', label: tr('a11y_mode_blocklist') },
+        { id: 'allowlist', label: tr('a11y_mode_allowlist') },
+        { id: 'unrestricted', label: tr('a11y_mode_unrestricted') },
+      ];
+      const recentHtml = (pol.recent_calls || []).length ? `
+        <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
+          <div class="muted" style="font-size:11px;margin-bottom:4px">${esc(tr('a11y_recent_title'))}</div>
+          ${(pol.recent_calls || []).slice(0, 3).map((c) => `
+            <div style="font-family:var(--font-mono);font-size:11px;display:flex;justify-content:space-between;gap:8px;color:${c.allowed ? 'var(--text-dim)' : 'var(--red)'}">
+              <span>${esc(c.tool || '')}${c.package ? ' · ' + esc(c.package) : ''}</span>
+              <span>${c.allowed ? 'ok' : 'blocked'}</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+      return `
+        <div class="card">
+          <div class="card-title">
+            <span>${esc(tr('a11y_title'))}</span>
+            <span class="badge ${pol.paused ? 'warn' : 'ok'}">${esc(pol.paused ? tr('a11y_status_paused') : tr('a11y_status_active'))}</span>
+          </div>
+          <p class="muted" style="font-size:12px;margin:0 0 10px 0">${esc(tr('a11y_desc'))}</p>
+          ${a11yPolicyNotice ? `<div class="muted" style="color:var(--green);font-size:12px;margin-bottom:8px">${esc(a11yPolicyNotice)}</div>` : ''}
+          ${a11yPolicyErr ? `<div class="ota-err-box" style="margin-bottom:8px">${esc(a11yPolicyErr)}</div>` : ''}
+          <div class="btn-row" style="margin-bottom:10px">
+            <button type="button" class="btn ${pol.paused ? 'emerald' : 'outline'} full" id="btnA11yTogglePause" style="${pol.paused ? '' : 'color:var(--amber);border-color:rgba(245,158,11,0.45)'}">
+              ${esc(pol.paused ? tr('a11y_resume_btn') : tr('a11y_pause_btn'))}
+            </button>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:5px">${esc(tr('a11y_mode_label'))}</div>
+          <div class="seg-toggle" style="margin-bottom:10px" role="radiogroup">
+            ${modes.map((m) => `<button type="button" class="seg-toggle-btn ${pol.mode === m.id ? 'active' : ''}" data-a11y-mode="${m.id}" aria-pressed="${pol.mode === m.id ? 'true' : 'false'}">${esc(m.label)}</button>`).join('')}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;font-size:12px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="chkA11yProtectPasswords" ${pol.protect_passwords !== false ? 'checked' : ''} />
+              <span>${esc(tr('a11y_guard_passwords'))}</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="chkA11yProtectSelf" ${pol.protect_self !== false ? 'checked' : ''} />
+              <span>${esc(tr('a11y_guard_self'))}</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="chkA11yProtectLock" ${pol.protect_lock_screen !== false ? 'checked' : ''} />
+              <span>${esc(tr('a11y_guard_lockscreen'))}</span>
+            </label>
+          </div>
+          <details style="margin-bottom:10px">
+            <summary class="muted" style="cursor:pointer;font-size:12px">${esc(pol.mode === 'allowlist' ? tr('a11y_allowlist_label') : tr('a11y_blocklist_label'))}</summary>
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px">
+              <div class="muted" style="font-size:11px">${esc(tr('a11y_allowlist_label'))}</div>
+              <textarea id="a11yAllowlistInput" rows="2" style="width:100%;font-family:var(--font-mono);font-size:11.5px;padding:6px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text)" placeholder="com.android.calculator2">${esc((pol.allowlist || []).join('\n'))}</textarea>
+              <div class="muted" style="font-size:11px">${esc(tr('a11y_blocklist_label'))}</div>
+              <textarea id="a11yBlocklistInput" rows="2" style="width:100%;font-family:var(--font-mono);font-size:11.5px;padding:6px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text)" placeholder="com.example.banking">${esc((pol.blocklist || []).join('\n'))}</textarea>
+              <button type="button" class="btn outline full" id="btnA11ySaveLists">${esc(tr('a11y_save_lists_btn'))}</button>
+            </div>
+          </details>
+          <details>
+            <summary class="muted" style="cursor:pointer;font-size:12px">${esc(tr('a11y_unlock_title'))} — ${esc(pol.unlock_configured ? tr('a11y_unlock_configured', { kind: pol.unlock_kind }) : tr('a11y_unlock_not_configured'))}</summary>
+            <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;font-size:12px">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" id="chkA11yUnlockEnabled" ${pol.unlock_enabled ? 'checked' : ''} />
+                <span>${esc(tr('a11y_unlock_enable'))}</span>
+              </label>
+              <select id="a11yUnlockKindSelect" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12px">
+                <option value="swipe_only" ${pol.unlock_kind === 'swipe_only' ? 'selected' : ''}>${esc(tr('a11y_unlock_kind_swipe'))}</option>
+                <option value="pin" ${pol.unlock_kind === 'pin' ? 'selected' : ''}>${esc(tr('a11y_unlock_kind_pin'))}</option>
+                <option value="password" ${pol.unlock_kind === 'password' ? 'selected' : ''}>${esc(tr('a11y_unlock_kind_password'))}</option>
+              </select>
+              <input type="password" id="a11yUnlockSecretInput" autocomplete="off" placeholder="${esc(tr('a11y_unlock_secret_ph'))}" style="padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12px" />
+              <div class="btn-row">
+                <button type="button" class="btn cyan grow" id="btnA11yUnlockSave">${esc(tr('a11y_unlock_save_btn'))}</button>
+                <button type="button" class="btn outline" id="btnA11yUnlockClear" style="color:var(--red);border-color:rgba(239,68,68,0.45)">${esc(tr('a11y_unlock_clear_btn'))}</button>
+              </div>
+            </div>
+          </details>
+          ${recentHtml}
+        </div>
+      `;
+    })();
+
     return {
       appearance: langCardHtml,
       remote: remoteCardHtml,
@@ -1542,6 +1642,7 @@
       github: githubCardHtml,
       aicore: aiCoreCardHtml,
       permissions: permsCardHtml,
+      a11y_policy: a11yPolicyCardHtml,
       storage: storageCardHtml,
       ota: otaCardHtml,
     };
@@ -1667,6 +1768,75 @@
       }
     };
     if (q('btnStorageSafeClean')) q('btnStorageSafeClean').onclick = () => runStorageClean('safe', []);
+
+    const updateA11yPolicy = async (patch) => {
+      a11yPolicyErr = '';
+      try {
+        const res = await api('/ui/accessibility/policy', {
+          method: 'POST',
+          body: JSON.stringify(patch),
+        });
+        if (res && res.ok) {
+          a11yPolicyNotice = tr('a11y_saved_notice');
+        } else {
+          a11yPolicyErr = res?.error || 'Failed to save policy';
+        }
+      } catch (e) {
+        a11yPolicyErr = e.message || 'Failed to save policy';
+      }
+      refreshViews();
+    };
+    if (q('btnA11yTogglePause')) q('btnA11yTogglePause').onclick = () => {
+      const curPaused = !!(st.accessibility_policy && st.accessibility_policy.paused);
+      updateA11yPolicy({ paused: !curPaused });
+    };
+    wrap.querySelectorAll('[data-a11y-mode]').forEach((b) => {
+      b.onclick = () => updateA11yPolicy({ mode: b.dataset.a11yMode });
+    });
+    if (q('chkA11yProtectPasswords')) q('chkA11yProtectPasswords').onchange = (ev) => updateA11yPolicy({ protect_passwords: !!ev.target.checked });
+    if (q('chkA11yProtectSelf')) q('chkA11yProtectSelf').onchange = (ev) => updateA11yPolicy({ protect_self: !!ev.target.checked });
+    if (q('chkA11yProtectLock')) q('chkA11yProtectLock').onchange = (ev) => updateA11yPolicy({ protect_lock_screen: !!ev.target.checked });
+    if (q('chkA11yUnlockEnabled')) q('chkA11yUnlockEnabled').onchange = (ev) => updateA11yPolicy({ unlock_enabled: !!ev.target.checked });
+    if (q('btnA11ySaveLists')) q('btnA11ySaveLists').onclick = () => {
+      const allow = q('a11yAllowlistInput')?.value || '';
+      const block = q('a11yBlocklistInput')?.value || '';
+      updateA11yPolicy({ allowlist: allow, blocklist: block });
+    };
+    if (q('btnA11yUnlockSave')) q('btnA11yUnlockSave').onclick = async () => {
+      const kind = q('a11yUnlockKindSelect')?.value || 'swipe_only';
+      const secretInp = q('a11yUnlockSecretInput');
+      const secret = secretInp ? secretInp.value : '';
+      a11yPolicyErr = '';
+      try {
+        const res = await api('/ui/accessibility/unlock_credential', {
+          method: 'POST',
+          body: JSON.stringify({ kind, secret }),
+        });
+        if (secretInp) secretInp.value = '';
+        if (res && res.ok) {
+          a11yPolicyNotice = tr('a11y_saved_notice');
+        } else {
+          a11yPolicyErr = res?.error || 'Failed to save unlock credential';
+        }
+      } catch (e) {
+        a11yPolicyErr = e.message || 'Failed to save unlock credential';
+      }
+      refreshViews();
+    };
+    if (q('btnA11yUnlockClear')) q('btnA11yUnlockClear').onclick = async () => {
+      a11yPolicyErr = '';
+      try {
+        const res = await api('/ui/accessibility/unlock_credential', {
+          method: 'POST',
+          body: JSON.stringify({ kind: 'clear' }),
+        });
+        if (res && res.ok) a11yPolicyNotice = tr('a11y_saved_notice');
+        else a11yPolicyErr = res?.error || 'Failed to clear unlock credential';
+      } catch (e) {
+        a11yPolicyErr = e.message || 'Failed to clear unlock credential';
+      }
+      refreshViews();
+    };
     if (q('btnStorageDeepClean')) q('btnStorageDeepClean').onclick = () => {
       const picked = [];
       wrap.querySelectorAll('[data-storage-cat]').forEach((cb) => {
