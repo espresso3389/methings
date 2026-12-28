@@ -64,4 +64,8 @@
     <string name="move_err_untrusted">もう一方のアプリの署名が、想定と違います。引っ越しはしていません。</string>
     <string name="move_err_other">うまくいきませんでした: %1$s</string>
     <string name="move_other_down">もう一方のme.thingsは動いていないようです。まず開いてみてください。起動できない場合は、このアプリに残っている以前のデータで戻れます。</string>
+    <string name="battery_hint_title">バックグラウンドでの動作を許可してください</string>
+    <string name="battery_hint_text">電池の使い方の設定はアプリごとに分かれているため、もう一方のme.thingsで許可した内容は、こちらには引き継がれません。\n\n許可がないと、再起動や異常終了のあと、開くまでme.thingsが止まったままになることがあります。</string>
+    <string name="battery_hint_yes">次へ</string>
+    <string name="battery_hint_no">今はしない</string>
 </resources>

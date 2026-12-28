@@ -11,7 +11,13 @@ import jp.espresso3389.methings.service.AgentForegroundService
 class BodyService : Service() {
     override fun onBind(intent: Intent?): IBinder? {
         if (!BootstrapLink.isBody(this)) return null
-        if (Move.asleep) BootstrapLink.reportAsleep() else AgentForegroundService.start(this)
+        if (Move.asleep) BootstrapLink.reportAsleep()
+        else try {
+            AgentForegroundService.start(this)
+        } catch (e: IllegalStateException) { // Android refuses this in the background unless battery use is unrestricted.
+            BootstrapLink.reportRefused(e)
+            BatteryHint.want(this)
+        }
         return Binder()
     }
 }

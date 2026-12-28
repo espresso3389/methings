@@ -66,8 +66,9 @@ The body calls the provider `<bootstrap>.vault`:
 | Call | Meaning |
 | --- | --- |
 | `prove` (`nonce`) | Returns `proof`: SHA256withECDSA over `me.things body link v1\n` followed by the nonce |
-| `heartbeat` (`code`, `state`, `asleep`) | The body's own server answers with the real page, or the body is asleep and may end at any time |
+| `heartbeat` (`code`, `state`, `asleep`) | The body's own server answers with the real page (an answer from another app on the same port does not count), or the body is asleep and may end at any time |
 | `trouble` (text, `code`) | This version cannot start, and why. Counts only during an update, and only the first report of a version |
+| `refused` | Android did not let the body start in the background. The bootstrap asks the user to open it instead of offering a repair |
 | `waking` | A sleeping body is about to start for real, and has to be rescued if that fails |
 | open `deposit/<uuid>`, then `commit` | Hands over a snapshot, which is kept only if its SHA-256 matches |
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
@@ -81,6 +82,7 @@ Snapshots are made before every update and about once a day. The newest five and
 
 ## Limits
 
+- Android may refuse to start the body in the background unless battery use is unrestricted for it. That setting belongs to each app and does not come along with a move, so the body asks for it after one. Without it, the body can stay stopped after a restart or a crash until you open it.
 - Uninstalling the bootstrap deletes the key. The body keeps running but can no longer be updated. Save a backup file first.
 - The bootstrap does not update itself. Build a newer one and install it over the old one. A build signed with another key cannot replace it.
 - The body does not update itself. Its updates go through the bootstrap.

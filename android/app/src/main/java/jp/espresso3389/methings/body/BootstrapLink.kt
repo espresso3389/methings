@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
 import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.backup.DataBackup
 import jp.espresso3389.methings.move.Move
+import jp.espresso3389.methings.service.DebugBridgeServer
 
 /**
  * Ties this app to the bootstrap that signed and installed it, which revives it or rolls it back.
@@ -148,7 +149,6 @@ object BootstrapLink {
         this.onAnswer = onAnswer
         kotlin.concurrent.thread(name = "bootstrap-link") {
             val page = waitForPage()
-            if (page == 0) { trouble("The app started, but its own server at $HOME did not return the page."); return@thread }
             runCatching {
                 call("heartbeat", null, Bundle().apply {
                     putLong("code", version()); putString("state", "server ok, page $page bytes")
@@ -165,6 +165,16 @@ object BootstrapLink {
         kotlin.concurrent.thread(name = "bootstrap-asleep") { sleeping() }
     }
 
+    /** Android did not let this app start in the background. It works as soon as the user opens it. */
+    fun reportRefused(why: Exception) {
+        Log.w(TAG, "Start refused: $why")
+        refused = true
+        if (boot != null) kotlin.concurrent.thread(name = "bootstrap-refused") {
+            runCatching { call("refused") }.onFailure { Log.w(TAG, "Refusal not reported: $it") }
+        }
+    }
+    @Volatile private var refused = false
+
     /** Must be called before the process ends, or the bootstrap would revive it as a crashed one. */
     internal fun sleeping() {
         if (boot == null) return
@@ -180,18 +190,23 @@ object BootstrapLink {
         if (boot != null) runCatching { call("waking") }.onFailure { Log.w(TAG, "Waking not reported: $it") }
     }
 
-    /** Size of the real page. An error page or a stub is much smaller. */
+    /**
+     * Waits until our own server returns the real page, and returns its size. An error page or a stub is much smaller.
+     * While another app holds the port, its page would look just as good, so that one does not count.
+     */
     private fun waitForPage(): Int {
-        repeat(60) {
-            val size = runCatching {
+        var tries = 0
+        while (true) {
+            val size = if (!DebugBridgeServer.isListening) 0 else runCatching {
                 val u = URL(HOME).openConnection() as HttpURLConnection
                 u.connectTimeout = 500; u.readTimeout = 3000
                 try { if (u.responseCode == 200) u.inputStream.use { s -> s.readBytes().size } else 0 } finally { u.disconnect() }
             }.getOrDefault(0)
             if (size > 10_000) return size
-            Thread.sleep(250)
+            // Report it, but go on: the user may open an app that Android did not let start in the background.
+            if (++tries == 60 && !refused) trouble("The app started, but its own server at $HOME did not return the page.")
+            Thread.sleep(if (tries < 60) 250 else 1000)
         }
-        return 0
     }
 
     /** Hands a copy of all data to the bootstrap. */

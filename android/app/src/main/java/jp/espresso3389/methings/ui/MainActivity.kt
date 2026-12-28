@@ -57,6 +57,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import jp.espresso3389.methings.MethingsApp
+import jp.espresso3389.methings.body.BatteryHint
 import jp.espresso3389.methings.move.Move
 import jp.espresso3389.methings.device.AppFocusBrowserHelper
 import jp.espresso3389.methings.device.awaitAdbRecovery
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var webViewRef: WebView? = null
     private var adbRecovery: Job? = null
+    private var batteryHint: android.app.AlertDialog? = null
     @Volatile private var pendingPairUri: String? = null
     private val immersiveFullscreen = mutableStateOf(false)
     private val uiPrefs by lazy { getSharedPreferences("methings_ui_prefs", Context.MODE_PRIVATE) }
@@ -267,6 +269,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (batteryHint?.isShowing != true) batteryHint = BatteryHint.show(this)
         AppFocusBrowserHelper.onActivityResumed(this)
         if (immersiveFullscreen.value) {
             applyImmersiveSystemBars(true)
@@ -290,6 +293,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         AppFocusBrowserHelper.onActivityDestroyed(this)
+        batteryHint?.dismiss()
         webViewRef?.destroy()
         webViewRef = null
         super.onDestroy()
