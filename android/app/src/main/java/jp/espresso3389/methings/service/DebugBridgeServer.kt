@@ -329,7 +329,9 @@ class DebugBridgeServer(
             } else if (method == "POST" && path == "/ui/upload") {
                 handleBinaryUpload(input, contentLength, query, contentTypeHeader, peerIdHeader)
             } else if (method == "POST" && path == "/termux/install_apk") {
-                if (!isLocal || peerIdHeader.isNotEmpty()) {
+                val fromVm = !fromLoopback && app.termuxBootstrap.status.value.backend == LinuxBackend.LINUX_TERMINAL &&
+                    isAvfBridgeClient(sock)
+                if (!mayInstallFrom(isLocal, fromVm, proxiedRemote, peerIdHeader)) {
                     jsonResp(403, JSONObject().put("ok", false).put("error", "device_only").put("message", "Local APK install is only permitted from this device's local Linux environment.").toString())
                 } else {
                     handleLocalApkInstall(input, contentLength, query, mcpRunIdHeader, mcpSessionIdHeader)
@@ -5838,3 +5840,7 @@ internal fun resolveImportedAppKind(importResult: JSONObject): String {
     }
     return "web"
 }
+
+/** Only the Linux of this phone may install: Termux over loopback, or the Linux Terminal VM over its bridge with the token. */
+internal fun mayInstallFrom(isLocal: Boolean, fromVm: Boolean, proxiedRemote: Boolean, peerId: String): Boolean =
+    (isLocal || fromVm) && !proxiedRemote && peerId.isEmpty()
