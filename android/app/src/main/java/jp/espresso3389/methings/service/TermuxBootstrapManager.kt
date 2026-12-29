@@ -169,7 +169,7 @@ class TermuxBootstrapManager(private val context: Context) {
         // Existing installs get a changed me_cli.py or guide only with a new number. ShippedVersionsTest checks this.
         internal const val CURRENT_ME_CLI_VERSION = 8
         internal const val WORKSPACE_GUIDE_VERSION = "v2-robot-35"
-        internal const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-34 -->
+        internal const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-35 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
