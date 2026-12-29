@@ -24,6 +24,6 @@ class ShippedVersionsTest {
     fun aChangedGuideHasANewVersion() {
         val guide = TermuxBootstrapManager.WORKSPACE_GUIDE_CONTENT
         assertTrue(guide.startsWith("<!-- methings-guide:${TermuxBootstrapManager.WORKSPACE_GUIDE_VERSION} -->"))
-        assertEquals("v2-robot-34 e6ea9b9e870b", "${TermuxBootstrapManager.WORKSPACE_GUIDE_VERSION} ${hash(guide)}")
+        assertEquals("v2-robot-35 415766219320", "${TermuxBootstrapManager.WORKSPACE_GUIDE_VERSION} ${hash(guide)}")
     }
 }

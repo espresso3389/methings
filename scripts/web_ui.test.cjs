@@ -4427,3 +4427,284 @@ test('the chat keeps its place when its size changes', async t => {
   resized();
   assert.equal(list.scrollTop, 300);
 });
+
+test('remote browsers recognize speech with tinyasr after one model download', async t => {
+  const vc = new VirtualConsole();
+  const errors = [];
+  vc.on('jsdomError', e => errors.push(e.message));
+  const posts = [], stored = new Map(), stopped = [];
+  let worker, badModel = true;
+  const sizes = { 'silero_vad.onnx.gz': 1936861, 'ja.tzf.gz': 38764152 };
+  const dom = new JSDOM(page, {
+    url: 'https://relay.example/', runScripts: 'dangerously', virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'ja');
+      w.setInterval = () => 0;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.isSecureContext = true;
+      w.TextEncoder = TextEncoder;
+      w.Response = Response;
+      w.DecompressionStream = class { constructor() { return new TransformStream(); } };
+      Object.defineProperty(w, 'WebAssembly', { value: { validate: () => true } });
+      Object.defineProperty(w, 'crypto', { value: { subtle: { digest: async (_, data) => Buffer.from(badModel ? '00'
+        : data.length === 1936861 ? '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13'
+          : 'a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7', 'hex') } } });
+      w.caches = { open: async () => ({
+        match: async url => stored.has(url) ? new Response('model') : undefined,
+        put: async url => { stored.set(url, true); },
+        delete: async url => stored.delete(url),
+      }) };
+      w.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop: () => stopped.push(1) }] }) };
+      w.AudioContext = class {
+        constructor() { this.state = 'running'; this.audioWorklet = { addModule: async () => {} }; }
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      };
+      w.AudioWorkletNode = class { constructor() { this.port = {}; w.mic = this.port; } };
+      w.URL.createObjectURL = () => 'blob:x';
+      w.URL.revokeObjectURL = () => {};
+      w.Worker = class {
+        constructor() { worker = this; }
+        postMessage(m) {
+          posts.push(m);
+          if (m.type === 'init') setImmediate(() => this.onmessage({ data: { type: 'ready' } }));
+        }
+        terminate() {}
+      };
+      w.fetch = async url => {
+        const file = String(url).split('/').pop();
+        if (sizes[file]) return new Response(new Uint8Array(sizes[file]));
+        if (file.endsWith('.wasm')) return new Response('wasm');
+        return { json: async () => ({ ok: true, status: {}, permissions: {}, sessions: [], entries: [],
+          termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} } }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window, get = id => w.document.getElementById(id);
+  const until = async check => { for (let i = 0; i < 400 && !check(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(check()); };
+  await tick();
+
+  get('btnVoiceMic').click();
+  assert.equal(get('webAsrCard').hidden, false);
+  assert.equal(get('webAsrBrowser'), null); // no Web Speech here
+  // A damaged download is not kept.
+  get('webAsrGet').click();
+  await until(() => /model_mismatch/.test(get('webAsrText').textContent));
+  assert.equal(stored.size, 0);
+  badModel = false;
+  get('webAsrGet').click();
+  await until(() => get('webAsrCard').hidden);
+  assert.equal(stored.size, 2);
+  assert.equal(posts.length, 0); // the microphone waits for another tap
+
+  get('btnVoiceMic').click();
+  await until(() => posts.some(m => m.type === 'start'));
+  const { id, lang } = posts.find(m => m.type === 'start');
+  assert.equal(lang, 'ja');
+  get('chatInput').value = 'メモ';
+  w.mic.onmessage({ data: new Float32Array(640) });
+  assert.equal(posts.at(-1).type, 'audio');
+  const word = text => ({ text, start: 0, end: 1, join: true });
+  worker.onmessage({ data: { type: 'events', id, events: [{ type: 'partial', open: [word('今日')], tail: [word('は')] }] } });
+  assert.match(get('voiceBannerText').textContent, /今日は$/);
+  assert.equal(get('chatInput').value, 'メモ'); // partial text stays out of the composer
+  worker.onmessage({ data: { type: 'events', id: id - 1, events: [{ type: 'commit', words: [word('古い')] }] } });
+  assert.match(get('voiceBannerText').textContent, /今日は$/);
+  worker.onmessage({ data: { type: 'events', id, events: [{ type: 'commit', words: [word('今日は晴れ。.')] }] } });
+  await until(() => !get('btnVoiceMic').classList.contains('voice-active'));
+  assert.equal(get('chatInput').value, 'メモ 今日は晴れ。');
+  assert.equal(get('voiceBanner').classList.contains('visible'), false);
+  assert.equal(stopped.length, 1);
+
+  // The engine can be changed and the model removed in the voice settings.
+  get('btnVoiceChat').click();
+  assert.equal(get('speechEngine').value, '');
+  get('speechModelDelete').click();
+  await until(() => get('speechModelDelete').style.display === 'none');
+  assert.equal(stored.size, 1);
+  get('speechStart').click();
+  assert.equal(get('webAsrCard').hidden, false);
+  get('webAsrCancel').click();
+
+  // The same choices are in a Settings card, for this browser.
+  w.document.querySelector('[data-drawer-tab="settings"]').click();
+  await until(() => w.document.querySelector('#settingsContent [data-voice="engine"]'));
+  const field = name => w.document.querySelector(`#settingsContent [data-voice="${name}"]`);
+  const prefs = () => JSON.parse(w.localStorage.getItem('methings_voice_prefs'));
+  assert.equal(field('models'), null);
+  field('rate').value = '1.5';
+  field('rate').dispatchEvent(new w.Event('change'));
+  assert.equal(prefs().rate, 1.5);
+  field('language').value = 'en-US';
+  field('language').dispatchEvent(new w.Event('change'));
+  assert.equal(prefs().language, 'en-US');
+  field('browserModel').click();
+  assert.equal(get('webAsrCard').hidden, false);
+  assert.deepEqual(errors, []);
+});
+
+test('the speech settings card controls the phone in Settings and in chat', async t => {
+  const vc = new VirtualConsole(), errors = [], calls = [];
+  vc.on('jsdomError', e => errors.push(e.message));
+  let installed = false;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'ja');
+      w.setInterval = () => 0;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.MethingsBridge = {};
+      w.fetch = async (url, opts = {}) => {
+        const body = JSON.parse(opts.body || '{}');
+        calls.push({ url, body });
+        let result = { ok: true, status: { active_session_id: 's', app_version: '1' }, permissions: {}, sessions: [],
+          termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} } };
+        if (url.startsWith('/entries?')) result = { session_id: 's', entries: [{ id: 1, role: 'TOOL', title: '⚡ show_settings_card',
+          text: JSON.stringify({ ok: true, settings_card: true, card: 'voice' }), created_at_ms: Date.now() }] };
+        if (url === '/ui/voice/models') result = { packs: [{ id: 'ja', label: 'Japanese', languages: ['ja'], installed, state: '', approx_size_bytes: 38764152 }] };
+        if (url === '/ui/voice/models/download') installed = true;
+        if (url === '/tool') result = { ok: true, text: JSON.stringify(body.name === 'tts_voices'
+          ? { voices: [{ name: 'kome-mio', installed: true }, { name: 'net', installed: true, network_required: true }] }
+          : { microphone_granted: true, on_device_available: true, tinyasr_ready: installed }) };
+        return { ok: true, json: async () => result };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const until = async check => { for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(check()); };
+  await until(() => doc.querySelector('[data-inline-card="voice"] [data-voice="models"] button'));
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  const field = name => doc.querySelector(`#settingsContent [data-voice="${name}"]`);
+  await until(() => field('models')?.querySelector('button'));
+  assert.deepEqual([...field('voice').options].map(o => o.value), ['', 'system']); // network voices are hidden while on-device only
+  assert.match(field('hint').textContent, /Android/);
+  field('models').querySelector('button').click();
+  await until(() => /tinyasr/.test(field('hint').textContent));
+  assert.deepEqual(calls.find(c => c.url === '/ui/voice/models/download').body, { pack_id: 'ja' });
+  field('local').click();
+  await until(() => field('voice').options.length === 3);
+  field('test').click();
+  const spoken = () => calls.filter(c => c.body.name === 'tts_speak').map(c => c.body.arguments);
+  await until(() => spoken().length === 1);
+  assert.equal(spoken()[0].on_device, false);
+  assert.equal(spoken()[0].voice, undefined); // the phone uses kome-mio for Japanese
+  assert.equal(field('pitch').disabled, true);
+  field('voice').value = 'system';
+  field('voice').dispatchEvent(new dom.window.Event('change'));
+  assert.equal(field('pitch').disabled, false);
+  field('test').click();
+  await until(() => spoken().length === 2);
+  assert.equal(spoken()[1].voice, 'system');
+  assert.deepEqual(errors, []);
+});
+
+test('remote browsers speak Japanese with kome-mio and offer their own voice', async t => {
+  const vc = new VirtualConsole(), errors = [], asked = [], played = [], system = [];
+  vc.on('jsdomError', e => errors.push(e.message));
+  let broken = false;
+  const dom = new JSDOM(page, {
+    url: 'https://relay.example/', runScripts: 'dangerously', virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'ja');
+      w.setInterval = () => 0;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.WebAssembly = WebAssembly;
+      w.URL.createObjectURL = () => 'blob:x';
+      w.URL.revokeObjectURL = () => {};
+      w.Worker = class {
+        postMessage(m) {
+          asked.push(m);
+          const result = m.wasm ? null : m.split !== undefined ? m.split.split(/(?<=。)/) : new Int16Array(240).buffer;
+          queueMicrotask(() => this.onmessage({ data: broken ? { id: m.id, error: 'x' } : { id: m.id, result } }));
+        }
+        terminate() {}
+      };
+      w.AudioContext = class {
+        state = 'suspended'; currentTime = 0;
+        async resume() { this.state = 'running'; }
+        createBuffer(_, n, rate) { return { duration: n / rate, getChannelData: () => new Float32Array(n) }; }
+        createBufferSource() {
+          const s = { connect() {}, start: at => { played.push(at); }, stop: () => s.onended() };
+          return s;
+        }
+      };
+      w.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      w.speechSynthesis = { getVoices: () => [{ name: 'Own JA', lang: 'ja-JP' }], speak: u => system.push(u), cancel() {} };
+      w.fetch = async (url) => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8), json: async () => ({ ok: true,
+        status: { active_session_id: 's', app_version: '1' }, permissions: {}, sessions: [], entries: [],
+        termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} } }) });
+    },
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window, doc = w.document;
+  const until = async check => { for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(check()); };
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  const field = name => doc.querySelector(`#settingsContent [data-voice="${name}"]`);
+  const choose = (name, value) => { field(name).value = value; field(name).dispatchEvent(new w.Event('change')); };
+  await until(() => field('voice'));
+  assert.deepEqual([...field('voice').options].map(o => o.value), ['', 'system', 'Own JA']);
+  assert.match(field('voice').options[0].text, /kome-mio/);
+  assert.equal(field('pitch').disabled, true);
+  field('test').click();
+  await until(() => played.length === 1);
+  assert.equal(asked.find(m => m.speak).speak, '音声会話の準備ができました。');
+  assert.equal(system.length, 0);
+
+  // A new test replaces the sound that is still playing.
+  field('test').click();
+  await until(() => played.length === 2);
+  assert.equal(played[1], played[0]);
+
+  choose('voice', 'system');
+  assert.equal(field('pitch').disabled, false);
+  field('test').click();
+  assert.equal(system.length, 1);
+  assert.equal(system[0].voice, undefined);
+
+  // kome-mio speaks Japanese only.
+  choose('language', 'en-US');
+  assert.deepEqual([...field('voice').options].map(o => o.value), ['', 'Own JA']);
+  assert.equal(field('pitch').disabled, false);
+
+  // If kome-mio fails, the browser's own voice reads the text.
+  choose('language', 'ja-JP');
+  broken = true;
+  field('test').click();
+  await until(() => system.length === 2);
+  assert.equal(system[1].text, '音声会話の準備ができました。');
+  assert.deepEqual(errors, []);
+});
+
+test('the shipped kome-tts module speaks through the worker', async () => {
+  const source = readFileSync('android/app/src/main/web/webtts.js', 'utf8');
+  const main = source.slice(source.indexOf('function webKomeWorkerMain'), source.indexOf('function loadWebKome'));
+  const asset = name => new Uint8Array(readFileSync(`android/app/src/main/assets/${name}`)).buffer;
+  const out = [], self = { postMessage: m => out.push(m) };
+  new Function('self', `${main}; webKomeWorkerMain();`)(self);
+  await self.onmessage({ data: { id: 1, wasm: asset('www/kome-tts.wasm'),
+    data: ['voice', 'mame-yomi', 'words'].map(n => asset(`kome/${n}.lzma`)) } });
+  assert.equal(out[0].error, undefined);
+  await self.onmessage({ data: { id: 2, split: '今日は晴れです。散歩に行きます。' } });
+  assert.deepEqual(out[1].result, ['今日は晴れです。', '散歩に行きます。']);
+  await self.onmessage({ data: { id: 3, speak: '今日は晴れです。', speed: 1 } });
+  const pcm = new Int16Array(out[2].result);
+  assert.ok(pcm.length > 24000 && pcm.length < 72000, `${pcm.length} samples`);
+  assert.ok(pcm.some(v => Math.abs(v) > 3000));
+  await self.onmessage({ data: { id: 4, speak: '今日は晴れです。', speed: 2 } });
+  assert.ok(out[3].result.byteLength < out[2].result.byteLength * 0.7);
+});
+
+test('the shipped tinyasr modules have the interface the worker uses', async () => {
+  const source = readFileSync('android/app/src/main/web/webasr.js', 'utf8');
+  const main = source.slice(source.indexOf('function webAsrWorkerMain'), source.indexOf('// Microphone audio at'));
+  for (const file of ['tinyasr.wasm', 'tinyasr-relaxed.wasm']) {
+    const wasm = readFileSync(`android/app/src/main/assets/www/${file}`);
+    const names = WebAssembly.Module.exports(await WebAssembly.compile(wasm)).map(e => e.name);
+    for (const [, name] of main.matchAll(/x\.(\w+)/g)) assert.ok(names.includes(name), `${file}: ${name}`);
+    const out = [], self = { postMessage: m => out.push(m) };
+    new Function('self', `${main}; webAsrWorkerMain();`)(self);
+    self.onmessage({ data: { type: 'init', wasm, model: new Uint8Array(64).buffer, vad: new Uint8Array(64).buffer } });
+    assert.equal(out[0].type, 'error'); // a bad model is reported, not a crash
+  }
+});

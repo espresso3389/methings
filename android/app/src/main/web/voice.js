@@ -8,6 +8,7 @@
     pitch: 1.0,
     duration: 3,
     wake_phrase: '',
+    web_engine: '', // remote browsers: '' = tinyasr when possible, or 'browser'
   });
   let voicePrefs = defaultVoicePrefs();
   try {
@@ -179,9 +180,7 @@
     }
     voiceListening = false;
     $('btnVoiceMic')?.classList.remove('voice-active');
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    cancelWebSpeech();
     if (!silent) hideVoiceBanner();
     syncVoiceUi(uiState);
   }
@@ -189,9 +188,7 @@
   function interruptWebSpeech() {
     if (!webVoiceChatActive) return;
     pendingWebUtterances = 0;
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    cancelWebSpeech();
     if (!uiState?.status?.running) {
       listenWebTurn();
     } else {
@@ -202,7 +199,7 @@
 
   function listenWebTurn() {
     if (!webVoiceChatActive) return;
-    const SR = getWebSpeechRecog();
+    const SR = webSpeechRecognizer();
     if (!SR) {
       stopWebVoiceChat(true);
       showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
@@ -255,7 +252,8 @@
       showVoiceBanner(`🎤 ${msg}`, 'info', 4500);
     };
     recog.onend = () => {
-      if (voiceRecog === recog) voiceRecog = null;
+      if (voiceRecog !== recog) return;
+      voiceRecog = null;
       voiceListening = false;
       if (!webVoiceChatActive || hadError) return;
       const spoken = finalTranscript.trim();
@@ -278,16 +276,15 @@
   }
 
   function startWebVoiceChat() {
-    const SR = getWebSpeechRecog();
+    const SR = webSpeechRecognizer();
     if (!SR) {
       showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
       return;
     }
     stopWebVoiceChat(true);
-    // Unlock browser TTS inside user gesture so subsequent streaming replies play without autoplay blocks
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    // Inside the tap, so that later replies may play without autoplay blocks
+    unlockWebSpeech();
+    cancelWebSpeech();
     webVoiceSession = draftId;
     webVoiceChatActive = true;
     webVoicePhase = 'listening';
@@ -312,12 +309,12 @@
   }
 
   function startBrowserDictationOnce() {
-    const SR = getWebSpeechRecog();
+    const SR = webSpeechRecognizer();
     if (!SR) {
       showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
       return;
     }
-    if (voiceListening && voiceRecog) {
+    if (voiceRecog && (voiceListening || (voiceRecog instanceof TinyAsrRecognition && voiceRecog.phase !== 'ended'))) {
       try { voiceRecog.stop(); } catch (_) {}
       return;
     }
@@ -326,7 +323,6 @@
     voiceRecog.interimResults = true;
     voiceRecog.continuous = false;
     const voiceSession = draftId;
-    const baseText = chatInput.value ? chatInput.value + ' ' : '';
     let finalTranscript = '';
     voiceRecog.onstart = () => {
       voiceListening = true;
@@ -340,10 +336,9 @@
         if (ev.results[i].isFinal) finalTranscript += t;
         else interim += t;
       }
-      if (voiceSession !== draftId) return;
-      chatInput.value = (baseText + finalTranscript + interim).trimStart();
-      chatInput.dispatchEvent(new Event('input'));
-      chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+      // Only the final text goes to the composer: partial text is rewritten many times.
+      const preview = (finalTranscript + interim).trim();
+      if (voiceListening && preview) showVoiceBanner(`🎤 ${preview}`, 'listening');
     };
     voiceRecog.onerror = (ev) => {
       voiceListening = false;
@@ -359,9 +354,14 @@
     voiceRecog.onend = () => {
       voiceListening = false;
       $('btnVoiceMic')?.classList.remove('voice-active');
-      if (finalTranscript.trim()) {
+      const spoken = finalTranscript.trim();
+      if (spoken) {
         hideVoiceBanner();
-        if (autoTtsEnabled && voiceSession === draftId) sendPrompt();
+        if (voiceSession !== draftId) return;
+        chatInput.value = (chatInput.value ? chatInput.value + ' ' : '') + spoken;
+        chatInput.dispatchEvent(new Event('input'));
+        chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+        if (autoTtsEnabled) sendPrompt();
       } else if ($('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
         hideVoiceBanner();
       }
@@ -386,7 +386,7 @@
       return;
     }
     const sid = draftId;
-    const useWebVoice = !bridge() && !!getWebSpeechRecog();
+    const useWebVoice = !bridge() && (!!getWebSpeechRecog() || webAsrOffered());
     const curLang = speechLanguage();
     const langOptionsHtml = VOICE_LANG_OPTIONS.map(o => `<option value="${o.id}" ${curLang === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
 
@@ -398,6 +398,13 @@
         <label style="font-size:12px;color:var(--ink-secondary)">${esc(tr('voice_lang'))}
           <select id="speechLang" class="field" style="margin-top:4px">${langOptionsHtml}</select>
         </label>
+        <label style="font-size:12px;color:var(--ink-secondary)">${esc(tr('web_asr_engine'))}
+          <select id="speechEngine" class="field" style="margin-top:4px"></select>
+        </label>
+        <div style="display:flex;align-items:center;gap:8px;font-size:11.5px">
+          <span id="speechEngineHint" class="muted grow" role="status"></span>
+          <button class="btn outline" id="speechModelDelete" style="padding:4px 8px;font-size:11px" type="button">${esc(tr('voice_model_delete'))}</button>
+        </div>
         <details class="voice-details">
           <summary>⚙ ${esc(tr('voice_settings'))}</summary>
           <div style="display:flex;flex-direction:column;gap:8px">
@@ -423,15 +430,28 @@
       const select = $('speechVoice');
       const fillWebVoices = () => {
         if (!select || !select.isConnected) return;
-        const voices = getBrowserVoices();
-        select.replaceChildren(new Option(tr('voice_default'), ''));
-        voices.forEach(v => select.add(new Option(`${v.name} (${v.lang})`, v.name)));
-        if (voicePrefs.voice && voices.some(v => v.name === voicePrefs.voice)) {
-          select.value = voicePrefs.voice;
-        }
+        fillVoiceSelect(select, getBrowserVoices().map(v => ({ name: v.name, label: `${v.name} (${v.lang})` })), langSel.value);
+        syncPitch();
       };
+      const syncPitch = () => { $('speech-pitch').disabled = usesKome(select.value, langSel.value); };
+      select.onchange = syncPitch;
+      const engineSel = $('speechEngine');
+      const syncEngine = () => {
+        engineSel.replaceChildren();
+        if (webAsrOffered()) engineSel.add(new Option(tr('web_asr_tiny'), ''));
+        if (getWebSpeechRecog()) engineSel.add(new Option(tr('web_asr_browser'), 'browser'));
+        engineSel.value = webAsrOffered() && voicePrefs.web_engine !== 'browser' ? '' : 'browser';
+        if (engineSel.selectedIndex < 0) engineSel.selectedIndex = 0;
+        const tiny = webAsrOffered() && engineSel.value === '';
+        $('speechEngineHint').textContent = tr(!tiny ? 'web_asr_browser_hint' : webAsrReady() ? 'web_asr_local' : 'web_asr_first');
+        $('speechModelDelete').style.display = webAsrReady() ? '' : 'none';
+      };
+      engineSel.onchange = () => { saveVoicePrefs({ web_engine: engineSel.value }); syncEngine(); };
+      $('speechModelDelete').onclick = () => deleteWebAsrModel().catch(() => {}).finally(() => { if (engineSel.isConnected) syncEngine(); });
+      syncEngine();
       langSel.onchange = () => {
         saveVoicePrefs({ language: langSel.value, voice: '' });
+        syncEngine();
         fillWebVoices();
       };
       fillWebVoices();
@@ -447,24 +467,21 @@
       });
       $('speechClose').onclick = closeModal;
       $('speechTest').onclick = () => {
-        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
         const p = readPrefs();
         saveVoicePrefs(p);
-        const sample = p.language.startsWith('ja') ? '音声会話の準備ができました。' : 'Voice chat is ready.';
-        try {
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(buildWebUtterance(sample, p));
-        } catch (_) {}
+        unlockWebSpeech();
+        cancelWebSpeech();
+        webSpeak(speechSample(p.language), p);
       };
       $('speechOnce').onclick = () => {
         saveVoicePrefs(readPrefs());
         closeModal();
-        startBrowserDictationOnce();
+        withWebSpeech(startBrowserDictationOnce);
       };
       $('speechStart').onclick = () => {
         saveVoicePrefs(readPrefs());
         closeModal();
-        startWebVoiceChat();
+        withWebSpeech(startWebVoiceChat);
       };
       return;
     }
@@ -505,9 +522,7 @@
     const once = $('speechOnce'), status = $('speechStatus');
     const modelsBox = $('tinyAsrModels');
     const current = () => status.isConnected && $('modalWrap').classList.contains('open') && sid === draftId;
-    let modelPollTimer = null;
-    const clearModelPoll = () => { if (modelPollTimer) { clearTimeout(modelPollTimer); modelPollTimer = null; } };
-    $('speechClose').onclick = () => { clearModelPoll(); closeModal(); };
+    $('speechClose').onclick = closeModal;
     try {
       let caps = await speechTool('stt_status', { language: speechLanguage() });
       if (!current()) return;
@@ -530,73 +545,15 @@
           : (caps.tinyasr_ready ? tr('voice_engine_tinyasr') : '');
         status.textContent = available ? '' : tr('voice_unavailable');
         once.disabled = start.disabled = !available;
-        select.replaceChildren(new Option(tr('voice_default'), ''));
-        voices.filter(v => v.installed && (!local.checked || !v.network_required))
-          .forEach(v => select.add(new Option(v.name, v.name)));
-        if (voicePrefs.voice && [...select.options].some(o => o.value === voicePrefs.voice)) {
-          select.value = voicePrefs.voice;
-        }
+        fillVoiceSelect(select, voices.filter(v => v.installed && (!local.checked || !v.network_required)), langSel.value);
+        syncPitch();
       };
-      const fmtMb = (b) => `${(Number(b || 0) / (1024 * 1024)).toFixed(1)} MB`;
-      const refreshModels = async () => {
-        if (!current() || !modelsBox) { clearModelPoll(); return; }
-        const data = await api('/ui/voice/models').catch(() => null);
-        if (!current() || !data) return;
-        const langBase = (langSel.value || speechLanguage()).toLowerCase().split('-')[0];
-        const packs = (data.packs || []).filter(p =>
-          p.id === 'tinylid' || p.installed || p.state === 'downloading' || p.state === 'extracting' ||
-          (Array.isArray(p.languages) && p.languages.some(l => l.toLowerCase().startsWith(langBase)))
-        );
-        modelsBox.replaceChildren();
-        let anyActive = false;
-        for (const p of packs) {
-          const row = document.createElement('div');
-          row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
-          const info = document.createElement('div');
-          info.style.cssText = 'min-width:0;flex:1';
-          const sizeLabel = p.installed ? `${tr('voice_model_installed')} · ${fmtMb(p.size_bytes)}` : fmtMb(p.approx_size_bytes);
-          info.innerHTML = `<div>${esc(p.label)}</div><div class="muted" style="font-size:11px">${esc(sizeLabel)}</div>`;
-          row.appendChild(info);
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn outline';
-          btn.style.cssText = 'padding:4px 8px;font-size:11px;flex-shrink:0';
-          if (p.state === 'downloading') {
-            anyActive = true;
-            const pct = p.total_bytes > 0 ? Math.min(99, Math.round((p.bytes_downloaded / p.total_bytes) * 100)) : 0;
-            btn.textContent = `${pct}%`;
-            btn.disabled = true;
-          } else if (p.state === 'extracting') {
-            anyActive = true;
-            btn.textContent = tr('voice_model_extracting');
-            btn.disabled = true;
-          } else if (p.installed) {
-            btn.textContent = tr('voice_model_delete');
-            btn.onclick = async () => {
-              btn.disabled = true;
-              await api('/ui/voice/models/delete', { method: 'POST', body: JSON.stringify({ pack_id: p.id }) }).catch(() => {});
-              caps = await speechTool('stt_status', { language: langSel.value || speechLanguage() }).catch(() => caps);
-              if (current()) { update(); refreshModels(); }
-            };
-          } else {
-            btn.textContent = tr('voice_model_download');
-            btn.onclick = async () => {
-              btn.disabled = true;
-              await api('/ui/voice/models/download', { method: 'POST', body: JSON.stringify({ pack_id: p.id }) }).catch(() => {});
-              refreshModels();
-            };
-          }
-          row.appendChild(btn);
-          modelsBox.appendChild(row);
-        }
-        clearModelPoll();
-        if (anyActive) {
-          modelPollTimer = setTimeout(async () => {
-            caps = await speechTool('stt_status', { language: langSel.value || speechLanguage() }).catch(() => caps);
-            if (current()) { update(); refreshModels(); }
-          }, 900);
-        }
-      };
+      const syncPitch = () => { $('speech-pitch').disabled = usesKome(select.value, langSel.value); };
+      select.onchange = syncPitch;
+      const refreshModels = voiceModelList(modelsBox, () => langSel.value || speechLanguage(), current, async () => {
+        caps = await speechTool('stt_status', { language: langSel.value || speechLanguage() }).catch(() => caps);
+        if (current()) update();
+      });
       langSel.onchange = async () => {
         saveVoicePrefs({ language: langSel.value, voice: '' });
         caps = await speechTool('stt_status', { language: speechLanguage() }).catch(() => caps);
@@ -628,8 +585,9 @@
         if (!current()) return closeModal();
         start.disabled = once.disabled = local.disabled = true;
         status.textContent = tr('voice_listening');
+        const args = options();
         try {
-          await speechTool('voice_chat', { ...options(), chat_id: sid, action: 'start', duration_sec: Number($('speechMinutes').value) * 60, ui_initiated: true });
+          await speechTool('voice_chat', { ...args, voice: phoneVoice(args.voice, args.language), chat_id: sid, action: 'start', duration_sec: Number($('speechMinutes').value) * 60, ui_initiated: true });
           if (current()) closeModal();
           pollOnce();
         } catch (err) {
@@ -664,22 +622,21 @@
     spokenEntry.offset = end;
     if (!chunk) return;
 
-    if (!bridge() && window.speechSynthesis && window.SpeechSynthesisUtterance) {
-      const utterance = buildWebUtterance(chunk);
+    if (!bridge() && webSpeechOffered()) {
+      const run = webSpeechRun;
+      const spoken = webSpeak(chunk);
       if (webVoiceChatActive) {
         pendingWebUtterances++;
         webVoicePhase = 'speaking';
         showVoiceBanner(`🔊 ${tr('voice_speaking')}`, 'speaking');
-        const onDone = () => {
+        spoken.then(() => {
+          if (run !== webSpeechRun) return;
           pendingWebUtterances = Math.max(0, pendingWebUtterances - 1);
           if (webVoiceChatActive && pendingWebUtterances === 0 && !uiState?.status?.running) {
             scheduleWebListenResume(400);
           }
-        };
-        utterance.onend = onDone;
-        utterance.onerror = onDone;
+        });
       }
-      window.speechSynthesis.speak(utterance);
       return;
     }
     const generation = speechGeneration;
@@ -688,7 +645,7 @@
       return speechTool('tts_speak', {
         text: chunk,
         language: speechLanguage(),
-        voice: voicePrefs.voice || undefined,
+        voice: phoneVoice(),
         rate: voicePrefs.rate,
         pitch: voicePrefs.pitch,
         enqueue: true,
@@ -702,9 +659,8 @@
     try { localStorage.setItem('methings_auto_tts', autoTtsEnabled ? '1' : '0'); } catch (_) {}
     syncAutoTtsBtn();
     if (!autoTtsEnabled && !uiState?.status?.voice_chat_active && bridge()) speechTool('tts_stop').catch(() => {});
-    if (!autoTtsEnabled && !webVoiceChatActive && window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    if (autoTtsEnabled) unlockWebSpeech();
+    else if (!webVoiceChatActive) cancelWebSpeech();
   });
 
   $('btnVoiceInterrupt')?.addEventListener('click', () => {
@@ -751,5 +707,5 @@
       dictate({ language: langTag, on_device: voicePrefs.on_device });
       return;
     }
-    startBrowserDictationOnce();
+    withWebSpeech(startBrowserDictationOnce);
   });

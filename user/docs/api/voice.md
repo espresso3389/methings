@@ -19,7 +19,7 @@ Common options include `language` (BCP 47, defaults to the device locale), `on_d
 ## Output
 
 - `tts_voices({"language":"ja"})` lists voices with `name`, `language`, `installed` and `network_required`. Omit the language to list all voices. Japanese includes the built-in offline `kome-mio` voice (`engine: "kome-tts"`), which is used by default for Japanese when `voice` is omitted.
-- `tts_speak({"text":"Hello.","language":"en-US","rate":1.1,"pitch":1.0,"wait":true})` waits for playback completion. Without `wait`, `queued` only means the engine accepted the request. Set `voice` to a listed name to select it explicitly (for example `"kome-mio"` or an Android TTS voice name). Rate ranges from 0.5 to 4.0 and pitch ranges from 0.5 to 2.0 (pitch applies to Android TTS voices). Playback timeout defaults to 60000 ms and accepts 1000-120000.
+- `tts_speak({"text":"Hello.","language":"en-US","rate":1.1,"pitch":1.0,"wait":true})` waits for playback completion. Without `wait`, `queued` only means the engine accepted the request. Set `voice` to a listed name to select it explicitly (for example `"kome-mio"` or an Android TTS voice name), or to `"system"` for the voice chosen in Android's own settings. Rate ranges from 0.5 to 4.0 and pitch ranges from 0.5 to 2.0 (pitch applies to Android TTS voices). Playback timeout defaults to 60000 ms and accepts 1000-120000.
 - For streaming output, submit complete clauses in order. The first call replaces current audio. Use `enqueue:true` for each following chunk, then `enqueue:true, wait:true` for the final chunk. Keep at most 32 pending utterances. `tts_stop({})` stops playback and releases pending waiters. During a spoken voice-chat reply this also ends voice mode.
 
 ## Hands-free chat
@@ -29,3 +29,7 @@ Call `voice_chat({"action":"start","language":"ja-JP","duration_sec":180,"on_dev
 Use `voice_chat({"action":"status","session_id":"<id>"})` to check progress or `voice_chat({"action":"stop","session_id":"<id>"})` to end the session. Status includes `turns`, `revision`, `status` and `reason`. Status also accepts `after_revision` and `wait_ms`.
 
 The default requires an Android on-device recognizer and local TTS voices. If unavailable, tell the user which capability is missing. Never retry with `on_device:false` without explicit permission. System speech services may send audio or text online in this mode. Local speech processing still sends finalized voice-chat messages to the selected agent, which may use a cloud provider. The usual chat history applies.
+
+## Web access
+
+In a remote browser the microphone button and voice chat use the browser's microphone, not the phone's. For Japanese and English, recognition runs inside the browser with `tinyasr` (WebAssembly, served by the phone); audio is not sent anywhere. The model (34-41 MB) is downloaded once from GitHub into the browser's cache after the user agrees. The voice settings can switch to the browser's own Web Speech recognition, which may send audio to its maker. Browsers allow the microphone only over HTTPS or on localhost, so use the relay link rather than a plain LAN address.

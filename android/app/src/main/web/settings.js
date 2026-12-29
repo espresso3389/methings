@@ -602,7 +602,8 @@
     if (!force && sig === lastSettingsSig) return;
     if (!force && document.activeElement && (
       ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail', 'a11yAllowlistInput', 'a11yBlocklistInput', 'a11yUnlockSecretInput', 'a11yUnlockKindSelect'].includes(document.activeElement.id) ||
-      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail', 'a11yAllowlistInput', 'a11yBlocklistInput', 'a11yUnlockSecretInput', 'a11yUnlockKindSelect'].includes(document.activeElement.dataset?.sc)
+      ['authCodeInput', 'adbPairPort', 'adbPairCode', 'ghDefaultRepo', 'ghGitName', 'ghGitEmail', 'a11yAllowlistInput', 'a11yBlocklistInput', 'a11yUnlockSecretInput', 'a11yUnlockKindSelect'].includes(document.activeElement.dataset?.sc) ||
+      document.activeElement.matches('[data-voice-card] select, [data-voice-card] input[type=range]')
     )) return;
     lastSettingsSig = sig;
 
@@ -610,6 +611,7 @@
     const cards = buildSettingsCards(st);
     wrap.innerHTML = [
       cards.appearance,
+      cards.voice,
       cards.remote,
       cards.peers,
       cards.adb,
@@ -1635,6 +1637,7 @@
 
     return {
       appearance: langCardHtml,
+      voice: voiceSettingsCardHtml(),
       remote: remoteCardHtml,
       peers: peersCardHtml,
       adb: adbCardHtml,
@@ -1657,6 +1660,7 @@
     const t = st.termux || {};
     const auth = new Set(t.authenticated_clis || []);
     const refreshViews = () => { lastSettingsSig = ''; lastEntriesSig = null; pollOnce(); };
+    bindVoiceCard(wrap);
 
     wrap.querySelectorAll('[data-set-lang]').forEach((b) => {
       b.onclick = () => setLangPref(b.dataset.setLang);
