@@ -135,6 +135,7 @@ me apk install /tmp/app-debug.apk --launch
 
 # Let a me.things installed by the bootstrap build itself (experimental, see docs/BOOTSTRAP.md)
 me apk self setup && me apk self build
+me apk self build --bootstrap                 # The bootstrap itself, to start from the phone alone
 
 # Everyday shortcuts
 me status                                     # App version, CLI, network & ADB
@@ -184,14 +185,17 @@ Your own me.things also receives official releases, as long as you have not chan
 
 | To | You need |
 | --- | --- |
-| Set it up | A phone with Android 14 or later, and a computer with the Android SDK to build the bootstrap |
-| Let the agent build on the phone | 12 GB of RAM recommended, and 5 GB of free storage |
+| Use it | A phone with Android 14 or later |
+| Build on the phone | 12 GB of RAM recommended, and 5 GB of free storage. A computer is not needed |
+| Build on a computer instead | JDK 21 and the Android SDK |
 
 ### Before you try it
 
 This is an experiment for people who enjoy taking their tools apart. Once Easy Setup is complete, updates install automatically, including versions your agent has written and no person has reviewed. You can turn automatic updates off in the bootstrap and approve each version yourself. The bootstrap detects a version that fails to start, but not one that starts and then misbehaves, so keep a backup of anything you cannot replace.
 
 For everyday use, we recommend the official app from [methings.org](https://methings.org/).
+
+To start, ask your agent in the official app: "Make me a me.things of my own." It builds the bootstrap on the phone and tells you what to press next.
 
 **[Get started with your own me.things →](docs/BOOTSTRAP.md#build-and-install-it-yourself)**
 

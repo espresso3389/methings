@@ -733,7 +733,8 @@ exec qemu-x86_64 -L '{root}' -E LD_LIBRARY_PATH='{tools}/lib64' '{real}' "$@"
     if not os.path.isdir(SELF_SOURCE):
         print(f"[5/5] Fetching the source code into {SELF_SOURCE}...")
         subprocess.check_call(["git", "clone", "-q", "--filter=blob:none", SELF_REPO, SELF_SOURCE])
-    print(f"Ready. Source: {SELF_SOURCE}\nBuild it with: me apk self build")
+    print(f"Ready. Source: {SELF_SOURCE}\nBuild me.things with: me apk self build\n"
+          "Build the bootstrap with: me apk self build --bootstrap")
 
 
 def _self_memory():
@@ -776,13 +777,15 @@ def _self_run(cmd, cwd, env, log_path):
 
 
 def _self_build(args):
-    source, name, tasks = SELF_SOURCE, time.strftime("self-%Y%m%d-%H%M"), []
+    source, name, module, test = SELF_SOURCE, time.strftime("self-%Y%m%d-%H%M"), "app", False
     words = iter(args)
     for a in words:
         if a == "--name":
             name = next(words, "")
         elif a == "--test":
-            tasks = [":app:testDebugUnitTest"]
+            test = True
+        elif a == "--bootstrap":
+            module = "bootstrap"
         elif a.startswith("-"):
             _self_fail(f"unknown option {a}")
         else:
@@ -801,12 +804,18 @@ def _self_build(args):
     env = dict(os.environ, JAVA_HOME=jdk, ANDROID_HOME=os.path.join(SELF_DIR, "sdk"))
     env.pop("ANDROID_SDK_ROOT", None)
     log_path = os.path.join(SELF_DIR, "build.log")
-    # The bootstrap raises the version code when it signs the app, so the number here does not matter.
-    cmd = ["nice", "-n", "10", "bash", "gradlew", ":app:assembleDebug", *tasks, "--no-daemon", "--no-parallel", "--max-workers=2",
+    if module == "app":
+        # The bootstrap raises the version code when it signs the app, so the number here does not matter.
+        version = ["-PmethingsVersionCode=290", f"-PmethingsVersionName={name}"]
+    else:
+        version = [f"-PmethingsBootstrapVersionName={name}"]
+    tasks = [f":{module}:assembleDebug"] + ([f":{module}:testDebugUnitTest"] if test else [])
+    cmd = ["nice", "-n", "10", "bash", "gradlew", *tasks, *version, "--no-daemon", "--no-parallel", "--max-workers=2",
            "--no-watch-fs", "--console=plain", "-Pkotlin.compiler.execution.strategy=in-process",
-           f"-Pandroid.aapt2FromMavenOverride={wrapper}", "-PmethingsVersionCode=290", f"-PmethingsVersionName={name}",
+           f"-Pandroid.aapt2FromMavenOverride={wrapper}",
            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m -XX:+UseSerialGC -Dfile.encoding=UTF-8"]
-    print(f"Building {name} from {source}. The first build downloads about 1 GB. Log: {log_path}", flush=True)
+    what = "me.things" if module == "app" else "the bootstrap"
+    print(f"Building {what} {name} from {source}. The first build downloads about 1 GB. Log: {log_path}", flush=True)
     started = time.time()
     code = _self_run(cmd, project, env, log_path)
     if code != 0:
@@ -815,9 +824,13 @@ def _self_build(args):
         errors = [x for x in lines if x.startswith("e: ") or "error:" in x or x.endswith("FAILED")]
         sys.stderr.write("\n".join((errors or lines)[-30:]) + "\n")
         _self_fail(f"the build failed. Log: {log_path}")
-    apk = os.path.join(project, "app", "build", "outputs", "apk", "debug", "app-debug.apk")
+    apk = os.path.join(project, module, "build", "outputs", "apk", "debug", f"{module}-debug.apk")
     print(f"Built in {int(time.time() - started)} s: {apk}")
-    print(f'Hand it to the user with: me apk install {apk} --note "<what changed>"')
+    if module == "app":
+        print(f'Hand it to the user with: me apk install {apk} --note "<what changed>"')
+    else:
+        print(f"Install it with: me apk install {apk} --launch")
+        print("Keep ~/.gradle/methings/debug.keystore. Only a build signed with it can update this bootstrap.")
 
 
 def _apk_init(args):
@@ -1080,9 +1093,10 @@ Subcommands:
   me apk self setup
       Prepare this phone to build me.things itself (JDK 21, Android SDK 36,
       source code in ~/methings). Uses about 3 GB with the first build. Can be run again.
-  me apk self build [SOURCE_DIR] [--name VERSION] [--test]
+  me apk self build [SOURCE_DIR] [--bootstrap] [--name VERSION] [--test]
       Build me.things (3 to 10 minutes, about 2 GB of free memory). --test also
       runs the unit tests. Only a me.things installed by the bootstrap can take the result.
+      --bootstrap builds the bootstrap instead, which any me.things can install.
   me apk init <DIR> [PACKAGE] [APP_NAME]
       Scaffold a minimal Gradle-less Android app project.
   me apk build <DIR> [--install] [--launch]
@@ -1123,7 +1137,7 @@ Subcommands:
         elif rest[:1] == ["build"]:
             _self_build(rest[1:])
         else:
-            _self_fail("use: me apk self setup | me apk self build [SOURCE_DIR] [--name VERSION] [--test]")
+            _self_fail("use: me apk self setup | me apk self build [SOURCE_DIR] [--bootstrap] [--name VERSION] [--test]")
     elif sub == "init":
         _apk_init(rest)
     elif sub == "build":

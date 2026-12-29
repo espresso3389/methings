@@ -1272,7 +1272,7 @@ echo <span class="c-str">"hello"</span> | <span class="c-cmd">me clip</span>    
       <details class="trouble">
         <summary>Experimental: a me.things that changes itself</summary>
         <p class="meta">Tell your agent what you would like to be different about me.things, and it edits the source code, builds a new version on the phone, and moves into it. A small companion app, the <b>bootstrap</b>, signs each version with a key that never leaves your phone, and restores the last working one if an update fails to start.</p>
-        <p class="meta">This is an experiment for people who enjoy taking their tools apart.${bootstrap ? "" : " You build the bootstrap yourself, on a computer with the Android SDK."} For everyday use, we recommend the official app above.</p>
+        <p class="meta">This is an experiment for people who enjoy taking their tools apart.${bootstrap ? "" : " You build the bootstrap yourself, on the phone or on a computer."} For everyday use, we recommend the official app above.</p>
         <p class="meta">${bootstrap ? `<a href="${escapeHtml(bootstrap.apkUrl)}">Download the bootstrap ${escapeHtml(bootstrap.versionName)}</a> &middot; ` : ""}<a href="${repoUrl}/blob/main/docs/BOOTSTRAP.md#build-and-install-it-yourself" target="_blank" rel="noopener">Get started with your own me.things</a></p>
       </details>
     </section>

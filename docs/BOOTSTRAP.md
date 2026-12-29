@@ -19,7 +19,8 @@ The phone can make that build itself, in the Linux environment of me.things (ARM
 
 ```bash
 me apk self setup                 # once: JDK 21, Android SDK 36, source code in ~/methings
-me apk self build                 # after changing ~/methings/android, --test also runs the unit tests
+me apk self build --bootstrap     # the bootstrap
+me apk self build                 # me.things itself, after changing ~/methings/android, --test also runs the unit tests
 ```
 
 It uses about 3 GB of storage, wants 5 GB free to begin with, and needs 2 GB of free memory, and stops when the phone runs out of memory. Google builds `aapt2` for x86-64 only and the one in Ubuntu cannot read Android 16, so Google's runs through `qemu-user`. The SDK files are pinned by SHA-256, and the x86-64 libraries come from the distribution's signed archive.
@@ -106,20 +107,27 @@ Snapshots are made before every update and about once a day. The newest five and
 
 ## Build and install it yourself
 
-There is no published APK, see [below](#why-there-is-no-published-apk). You need a computer with JDK 21 and the Android SDK (platform and build tools 36), and a phone with Android 12 or newer and an arm64 processor.
+There is no published APK, see [below](#why-there-is-no-published-apk). You need a phone with Android 14 or newer and an arm64 processor. The phone can do everything itself, and a computer works too.
 
-1. Build it. The first build creates a development key in `~/.gradle/methings/debug.keystore`. Keep that file: only a build signed with the same key can update the bootstrap you installed.
+1. Build the bootstrap and install it, in one of these ways:
+
+   **On the phone.** Ask your agent in the official app: "Make me a me.things of my own." It runs the following commands, which you can also type in the terminal of me.things. They need the free storage and memory described [above](#where-the-body-comes-from).
+
+   ```bash
+   me apk self setup
+   me apk self build --bootstrap
+   me apk install ~/methings/android/bootstrap/build/outputs/apk/debug/bootstrap-debug.apk --launch
+   ```
+
+   **On a computer.** You need JDK 21 and the Android SDK (platform and build tools 36). Turn on USB debugging on the phone, connect it, and run:
 
    ```sh
    cd android
    ./gradlew :bootstrap:testDebugUnitTest :bootstrap:assembleDebug
-   ```
-
-2. Turn on USB debugging on the phone, connect it, and install:
-
-   ```sh
    adb install -r bootstrap/build/outputs/apk/debug/bootstrap-debug.apk
    ```
+
+2. Keep `~/.gradle/methings/debug.keystore`. The first build creates this key, and only a build signed with it can update the bootstrap you installed.
 
 3. Open "me.things bootstrap" and press "Make it". It downloads the official release and signs it on the phone. Your own me.things has a green icon, the official one a black icon.
 
@@ -129,7 +137,7 @@ There is no published APK, see [below](#why-there-is-no-published-apk). You need
 
 6. Ask your agent for a change, for example: "Make the send button in me.things bigger." The first time, it also sets up the build tools, which takes a while.
 
-To install a me.things you changed, build it with `./gradlew :app:assembleDebug`, copy `app/build/outputs/apk/debug/app-debug.apk` to the phone, and choose it under "Details" > "Install an APK you built".
+To install a me.things you changed on a computer, build it with `./gradlew :app:assembleDebug`, copy `app/build/outputs/apk/debug/app-debug.apk` to the phone, and choose it under "Details" > "Install an APK you built".
 
 If Google Play Protect blocks your build, do not turn the protection off for it. It guards the whole phone, not only this app.
 
