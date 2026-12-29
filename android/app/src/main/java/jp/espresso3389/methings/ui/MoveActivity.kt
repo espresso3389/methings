@@ -201,7 +201,7 @@ class HandOverActivity : ComponentActivity() {
         window.decorView.filterTouchesWhenObscured = true
         setFinishOnTouchOutside(false)
         val code = intent.getStringExtra(EXTRA_CODE).orEmpty()
-        if (Move.asleep || callingPackage != Move.other(this) || !Move.trusted(this) || !code.matches(Regex("\\d{4}"))) { finish(); return }
+        if (Move.asleep || callingPackage != Move.other(this) || !Move.mayAsk(this) || !code.matches(Regex("\\d{4}"))) { finish(); return }
         setContent { MethingsTheme { Sheet(code) } }
     }
 

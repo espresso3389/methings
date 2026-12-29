@@ -100,13 +100,21 @@ object Move {
 
     /**
      * The body knows the official certificate. The official app cannot know the key of this phone in advance:
-     * it remembers the certificate the user first approved, and refuses any other one from then on.
+     * it remembers the certificate the user approved last, and listens to no other one.
      */
     fun trusted(c: Context): Boolean {
         val now = cert(c, other(c)) ?: return false
         if (BootstrapLink.isBody(c)) return now == BuildConfig.OFFICIAL_CERT
         return !pinned(c) || pinFile(c).readText() == now
     }
+
+    /**
+     * May the user be asked to hand the data over? A new bootstrap signs with a new key, so for the official app
+     * another certificate is no reason to refuse. Android lets it appear only after the old body was uninstalled,
+     * and [offer] remembers it only after the user agreed.
+     */
+    fun mayAsk(c: Context): Boolean = if (BootstrapLink.isBody(c)) trusted(c) else cert(c, other(c)) != null
+
     private fun pinned(c: Context) = pinFile(c).exists()
     private fun pin(c: Context) {
         if (!BootstrapLink.isBody(c)) AtomicFiles.writeText(pinFile(c), checkNotNull(cert(c, other(c))))
