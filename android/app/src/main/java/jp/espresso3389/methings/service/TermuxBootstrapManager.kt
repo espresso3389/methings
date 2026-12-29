@@ -167,7 +167,7 @@ class TermuxBootstrapManager(private val context: Context) {
         const val TERMUX_SCRIPT_BASE_URL = "http://127.0.0.1:33390/termux/script"
         internal const val TERMUX_INLINE_SCRIPT_MAX_BYTES = 16_384
         // Existing installs get a changed me_cli.py or guide only with a new number. ShippedVersionsTest checks this.
-        internal const val CURRENT_ME_CLI_VERSION = 6
+        internal const val CURRENT_ME_CLI_VERSION = 7
         internal const val WORKSPACE_GUIDE_VERSION = "v2-robot-32"
         internal const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-32 -->
 # me.things Android Robot & Device Agent Guide
