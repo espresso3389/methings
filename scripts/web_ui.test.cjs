@@ -613,7 +613,11 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   assert.equal(get('btnBackToChat').classList.contains('visible'), false);
 
   // Collapse sidebar & reopen via top-bar toggle
-  get('btnDrawer').click();
+  assert.ok(get('drawerPanel').contains(get('btnDrawerCollapse')));
+  assert.ok(get('btnDrawer').querySelector('img[src="/icons/app.png"]'));
+  get('btnDrawerCollapse').focus();
+  get('btnDrawerCollapse').click();
+  assert.equal(get('btnDrawer').ownerDocument.activeElement, get('btnDrawer'));
   await tick();
   assert.equal(get('drawerOverlay').classList.contains('dock-open'), false);
   assert.equal(w.document.body.classList.contains('sidebar-open'), false);
