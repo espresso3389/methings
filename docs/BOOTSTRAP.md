@@ -67,7 +67,7 @@ Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The nu
 
 - The bootstrap serves only the package `jp.espresso3389.methings.body`, and only if it is signed with the device key.
 - The body looks at the app that installed it. It sends 32 random bytes and accepts that app as its bootstrap only if the answer is signed with the key that signed the body itself. No bootstrap certificate is built in, so anyone can build their own bootstrap.
-- For a move, the body accepts only an app with the official certificate. The official app cannot know the key of this phone, so it remembers the certificate of the body the user first agreed to, and refuses any other.
+- For a move, the body accepts only an app with the official certificate. The official app cannot know the key of this phone, so it remembers the certificate of the body the user last agreed to, and does not listen to any other. A body with another certificate (made by a new bootstrap after the old one was uninstalled) has to be agreed to again, in the same screen.
 - In the official app, whose package name is unchanged, the link to the bootstrap does not run.
 
 ## Link between the two
