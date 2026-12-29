@@ -178,6 +178,9 @@ internal class VoiceController(private val context: Context) {
         val seconds = args.optInt("duration_sec", if (once) 20 else 180).coerceIn(1, if (once) 60 else 600)
         val phrase = args.optString("wake_phrase").trim()
         val timeout = args.optLong("timeout_ms", 20000).coerceIn(1000, 60000)
+            .let { if (once) it.coerceAtMost(seconds * 1000L) else it }
+        // A one-shot attempt can listen for the whole session. Let it return its text before the session ends.
+        val sessionLimit = seconds * 1000L + if (once) TINYASR_GRACE_MS + 1000L else 0L
         val uiInitiated = args.optBoolean("ui_initiated", false)
         val backend = selectSttBackend(
             options = opts,
@@ -215,7 +218,7 @@ internal class VoiceController(private val context: Context) {
             output.stop()
             s.state = "starting"
             s.started.complete(Unit)
-            withTimeout(seconds * 1000L) {
+            withTimeout(sessionLimit) {
                 if (chat) {
                     state("waiting", "Waiting for the current turn…", "現在の応答を待っています…")
                     runner.isRunning.first { !it }

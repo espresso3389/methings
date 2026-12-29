@@ -22,6 +22,7 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   let connectAttempts = 0, unavailable = true, installs = 0;
   const sent = [];
   const speech = [];
+  let dictation = null;
   const fileRequests = [];
   const sketch = '#include <Wire.h>\nvoid setup() { Serial.begin(9600); }\nvoid loop() {} // <img src=x>';
   let copied = '';
@@ -66,6 +67,9 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
           result.text = JSON.stringify(body.name === 'stt_status' ? status : body.name === 'tts_voices'
             ? { voices: [{ name: 'local', installed: true }, { name: 'online', installed: true, network_required: true }] }
             : { session_id: 'voice-one' });
+        }
+        if (url === '/tool' && body.name === 'stt_listen') {
+          result.text = JSON.stringify(await new Promise(resolve => { dictation = resolve; }));
         }
         if (url === '/ui/state') result = structuredClone(state);
         if (url.startsWith('/entries?')) result = { session_id: state.status.active_session_id, entries };
@@ -288,6 +292,26 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   assert.equal(spokenWeb.at(-1)?.text, 'Web reply works.');
   await click('btnVoiceChat');
   assert.equal(get('btnVoiceChat').classList.contains('live'), false);
+
+  // Android dictation: live partial in the banner, then the final text in the composer
+  w.MethingsBridge = { requestMicrophonePermission() { errors.push('unexpected_permission_request'); } };
+  state.permissions.microphone = true;
+  if (get('btnAutoTts').classList.contains('tts-on')) await click('btnAutoTts');
+  get('chatInput').value = '';
+  state.status.voice_chat_mode = 'stt_listen';
+  state.status.voice_chat_partial = 'hel';
+  await poll();
+  await click('btnVoiceMic');
+  assert.equal(speech.at(-1).name, 'stt_listen');
+  await poll();
+  assert.match(get('voiceBannerText').textContent, /hel/);
+  dictation({ text: 'hello' });
+  await tick();
+  await tick();
+  assert.equal(get('chatInput').value, 'hello');
+  assert.equal(get('voiceBanner').classList.contains('visible'), false);
+  state.status.voice_chat_mode = state.status.voice_chat_partial = '';
+  get('chatInput').value = '';
   w.MethingsBridge = savedBridge;
 
   const links = [];

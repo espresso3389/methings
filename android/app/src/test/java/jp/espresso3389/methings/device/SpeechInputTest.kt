@@ -4,14 +4,33 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechInputTest {
+
+    @Test
+    fun deliversWorkerPartialsInTheCallerContext() = runBlocking {
+        val caller = Thread.currentThread()
+        val delivered = CompletableDeferred<Pair<String, Thread>>()
+        val result = withCallerPartials({ delivered.complete(it to Thread.currentThread()) }) { report ->
+            thread { report("hello") }.join()
+            withTimeout(5000) { delivered.await() }
+            "done"
+        }
+        assertEquals("done", result)
+        assertEquals("hello", delivered.await().first)
+        assertSame(caller, delivered.await().second)
+    }
 
     @Test
     fun prefersTinyAsrWhenReadyInAutoMode() {

@@ -138,6 +138,9 @@
       if (nState === 'speaking') showVoiceBanner(`🔊 ${tr('voice_speaking')}`, 'speaking');
       else if (nState === 'thinking' || nState === 'waiting') showVoiceBanner(`⏳ ${tr('voice_thinking')}`, 'thinking');
       else showVoiceBanner(`🎙 ${nPartial || tr('voice_listening')}`, 'listening');
+    } else if (voiceListening && st?.status?.voice_chat_mode === 'stt_listen') {
+      const partial = (st.status.voice_chat_partial || '').trim();
+      if (partial) showVoiceBanner(`🎤 ${partial}`, 'listening');
     } else if (!webVoiceChatActive && !voiceListening && $('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
       hideVoiceBanner();
     }

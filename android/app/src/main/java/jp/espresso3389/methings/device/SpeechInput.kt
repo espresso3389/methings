@@ -8,6 +8,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class SttBackend { TINYASR, ANDROID_ON_DEVICE, ANDROID_SYSTEM }
@@ -39,6 +42,21 @@ internal fun selectSttBackend(
 internal fun onDeviceAvailable(context: Context) = Build.VERSION.SDK_INT >= 31 &&
     SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
+// tinyasr reports partials from its worker thread, but the callback updates views.
+// Deliver only the newest one in the caller's context, and none after the block ends.
+internal suspend fun <T> withCallerPartials(
+    partial: (String) -> Unit,
+    block: suspend (report: (String) -> Unit) -> T,
+): T = coroutineScope {
+    val updates = Channel<String>(Channel.CONFLATED)
+    val delivery = launch { for (text in updates) partial(text) }
+    try {
+        block { updates.trySend(it) }
+    } finally {
+        delivery.cancel()
+    }
+}
+
 // Use a fresh recognizer for each utterance so late results cannot enter a new turn.
 internal suspend fun recognize(
     context: Context,
@@ -62,7 +80,9 @@ internal suspend fun recognize(
         error(reason)
     }
     if (backend == SttBackend.TINYASR) {
-        return checkNotNull(tinyAsr).recognizeOnce(options.language, timeoutMs, partial)
+        return withCallerPartials(partial) { report ->
+            checkNotNull(tinyAsr).recognizeOnce(options.language, timeoutMs, report)
+        }
     }
     val recognizer = if (backend == SttBackend.ANDROID_ON_DEVICE) {
         check(Build.VERSION.SDK_INT >= 31 && onDeviceAvailable(context)) { "on_device_unavailable" }
