@@ -2,7 +2,6 @@ package org.methings.bootstrap;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -21,7 +20,20 @@ import java.nio.file.*;
 /** Says how me.things is doing and offers the one thing to do next. Everything else is under "Details". */
 public class Main extends Activity {
     private static final int PAIRING = 1, CHOOSE = 2, INSTALLING = 3;
-    private enum Page { HOME, DETAILS, CONSENT, PAIR, READY }
+    private enum Page { HOME, DETAILS, CONSENT, PAIR, READY, ASK }
+
+    /** A question on a page of its own, where other apps would open a dialog. */
+    private static final class Question {
+        final String title, text;
+        final int yes, no;
+        final Runnable onYes, onNo;
+        final Page from;
+        /** What the user can fill in, or null. */
+        View input;
+        Question(String title, String text, int yes, Runnable onYes, int no, Runnable onNo, Page from) {
+            this.title = title; this.text = text; this.yes = yes; this.onYes = onYes; this.no = no; this.onNo = onNo; this.from = from;
+        }
+    }
 
     static volatile Main current;
     static volatile boolean resumed;
@@ -39,18 +51,21 @@ public class Main extends Activity {
     /** The installation that waits for the user to give the permissions it needs. */
     private Runnable next;
     private boolean inSettings;
+    private Question question;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         current = this;
         if (state != null) page = Page.valueOf(state.getString("page", Page.HOME.name()));
+        // What the answer would do cannot be saved.
+        if (page == Page.ASK) page = Page.HOME;
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(column);
         scroll.setOnApplyWindowInsetsListener((w, in) -> {
-            Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             // On a wide screen, such as an unfolded phone, long lines and buttons are hard to use.
             int side = Math.max(dp(24), (getResources().getDisplayMetrics().widthPixels - dp(520)) / 2);
             w.setPadding(side + b.left, dp(24) + b.top, side + b.right, dp(24) + b.bottom);
@@ -71,6 +86,7 @@ public class Main extends Activity {
     @Override public void onBackPressed() {
         if (page == Page.HOME) super.onBackPressed();
         else if (page == Page.PAIR) stopSetup();
+        else if (page == Page.ASK) answer(question.onNo);
         else show(Page.HOME);
     }
 
@@ -87,6 +103,8 @@ public class Main extends Activity {
             + (Rescue.busy() || History.all(this).isEmpty() ? "" : History.all(this).get(0).line())
             + (percent >= 0) + Rescue.officialInstalled(this) + Rescue.bodyName(this)
             + (proposal == null ? "" : proposal.id + proposal.note);
+        // Nothing on this page depends on the rest, and rebuilding it would interrupt typing.
+        if (page == Page.ASK) key = "ask " + System.identityHashCode(question);
         if (!key.equals(shown)) {
             shown = key;
             column.removeAllViews();
@@ -98,6 +116,7 @@ public class Main extends Activity {
                 case CONSENT: consent(paired); break;
                 case PAIR: pair(); break;
                 case READY: ready(); break;
+                case ASK: question(); break;
             }
         }
         if (face == Face.WORKING && page == Page.HOME && percent >= 0) message.setText(getString(R.string.downloading, percent));
@@ -311,6 +330,31 @@ public class Main extends Activity {
         link(R.string.auto_off, () -> { Rescue.allowAutoRepair(this, false); show(Page.HOME); });
     }
 
+    // ---- Questions ----
+
+    private Question ask(String title, String text, int yes, Runnable onYes) { return ask(title, text, yes, onYes, android.R.string.cancel, () -> { }); }
+    private Question ask(String title, String text, int yes, Runnable onYes, int no, Runnable onNo) {
+        return new Question(title, text, yes, onYes, no, onNo, page == Page.ASK ? question.from : page);
+    }
+    private void show(Question q) { question = q; show(Page.ASK); }
+
+    private void question() {
+        badge("?", R.color.accent);
+        title(question.title);
+        text(question.text);
+        if (question.input != null) add(question.input, -1, -2, dp(20));
+        main(question.yes, R.color.accent, () -> answer(question.onYes));
+        link(question.no, () -> answer(question.onNo));
+    }
+    /** Goes back to where the question came up, then does what was chosen. */
+    private void answer(Runnable chosen) {
+        Page from = question.from;
+        question = null;
+        getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+        show(from);
+        chosen.run();
+    }
+
     // ---- What the buttons do ----
 
     private void openBody() {
@@ -331,13 +375,10 @@ public class Main extends Activity {
         Runnable r = next;
         if (r == null) return;
         if (getPackageManager().canRequestPackageInstalls()) { next = null; r.run(); return; }
-        new AlertDialog.Builder(this).setTitle(R.string.sources_title).setMessage(R.string.sources_text)
-            .setNegativeButton(android.R.string.cancel, (d, w) -> next = null)
-            .setOnCancelListener(d -> next = null)
-            .setPositiveButton(R.string.sources_button, (d, w) -> {
-                inSettings = true;
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-            }).show();
+        show(ask(getString(R.string.sources_title), getString(R.string.sources_text), R.string.sources_button, () -> {
+            inSettings = true;
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+        }, android.R.string.cancel, () -> next = null));
     }
 
     private void installOfficial() { prepare(this::findOfficial); }
@@ -349,13 +390,14 @@ public class Main extends Activity {
             try {
                 Official.Release r = Official.latest();
                 boolean same = r.name.equals(Rescue.bodyName(app));
-                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this)
-                    .setTitle(getString(R.string.official_title, r.name))
-                    .setMessage(getString(same ? R.string.official_same : R.string.official_message, r.size >> 20))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.install, (d, w) -> install("official release " + r.name, to -> {
-                        try { Official.download(app, r, to, n -> { percent = n; redraw(); }); } finally { percent = -1; }
-                    })).show(); });
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    show(ask(getString(R.string.official_title, r.name),
+                        getString(same ? R.string.official_same : R.string.official_message, r.size >> 20),
+                        R.string.install, () -> install("official release " + r.name, to -> {
+                            try { Official.download(app, r, to, n -> { percent = n; redraw(); }); } finally { percent = -1; }
+                        })));
+                });
             } catch (Exception e) { notice = R.string.failed_latest; Rescue.log(app, "cannot read the latest release: " + e); }
             finally { checking = false; redraw(); }
         }, "latest").start();
@@ -366,13 +408,17 @@ public class Main extends Activity {
         why.setHint(R.string.decline_hint);
         why.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         why.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(Proposal.MAX_NOTE) });
-        FrameLayout box = new FrameLayout(this);
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        box.addView(why);
-        new AlertDialog.Builder(this).setTitle(R.string.decline_title).setMessage(R.string.decline_text).setView(box)
-            .setNegativeButton(R.string.back, null)
-            .setPositiveButton(R.string.proposed_no, (d, w) -> { Proposal.decline(getApplicationContext(), proposal, why.getText().toString()); refresh(); })
-            .show();
+        why.setTextSize(16);
+        why.setTextColor(getColor(R.color.text));
+        why.setHintTextColor(getColor(R.color.muted));
+        why.setMinLines(3);
+        why.setGravity(Gravity.TOP | Gravity.START);
+        why.setPadding(dp(16), dp(12), dp(16), dp(12));
+        why.setBackground(shape(R.color.card, 14));
+        Question q = ask(getString(R.string.decline_title), getString(R.string.decline_text), R.string.proposed_no,
+            () -> { Proposal.decline(getApplicationContext(), proposal, why.getText().toString()); refresh(); }, R.string.back, () -> { });
+        q.input = why;
+        show(q);
     }
     private void install(String what, Rescue.Source source) { install(what, null, source); }
     private void install(String what, Proposal asked, Rescue.Source source) {
@@ -385,11 +431,10 @@ public class Main extends Activity {
         Uri u = data == null ? null : data.getData();
         if (request != CHOOSE || result != RESULT_OK || u == null) return;
         ContentResolver r = getApplicationContext().getContentResolver();
-        new AlertDialog.Builder(this).setTitle(R.string.file_title).setMessage(R.string.file_message)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.install, (d, w) -> install("APK chosen by the user", to -> {
+        show(ask(getString(R.string.file_title), getString(R.string.file_message), R.string.install,
+            () -> install("APK chosen by the user", to -> {
                 try (InputStream i = r.openInputStream(u)) { Files.copy(i, to.toPath(), StandardCopyOption.REPLACE_EXISTING); }
-            })).show();
+            })));
     }
 
     private void startPairing() {
@@ -428,7 +473,7 @@ public class Main extends Activity {
         current = this;
         resumed = true;
         // The notification brought the user here to repair, or to confirm.
-        if (Rescue.broken(this) && page != Page.PAIR) page = Page.HOME;
+        if (Rescue.broken(this) && page != Page.PAIR && page != Page.ASK) page = Page.HOME;
         getSystemService(android.app.NotificationManager.class).cancel(8);
         refresh();
         Intent confirm = Result.takeWaiting();
@@ -505,8 +550,10 @@ public class Main extends Activity {
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return t;
     }
-    private void title(int text) {
-        TextView t = words(text, 22, R.color.text);
+    private void title(int text) { title(getString(text)); }
+    private void title(String s) {
+        TextView t = words(R.string.details, 22, R.color.text);
+        t.setText(s);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);
         t.setAccessibilityHeading(true);
