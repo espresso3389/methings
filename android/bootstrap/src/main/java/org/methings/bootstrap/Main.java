@@ -91,6 +91,7 @@ public class Main extends Activity {
             shown = key;
             column.removeAllViews();
             message = log = null;
+            header();
             switch (page) {
                 case HOME: home(face, auto, proposal); break;
                 case DETAILS: details(face, paired); break;
@@ -122,14 +123,14 @@ public class Main extends Activity {
                 main(checking ? R.string.checking : R.string.none_button, R.color.accent, this::installOfficial).setEnabled(!checking);
                 break;
             case BROKEN:
-                badge("!", R.color.warning);
+                body("!", R.color.warning);
                 title(R.string.broken_title);
                 text(getString(R.string.broken_text));
                 warn();
                 main(R.string.broken_button, R.color.warning, () -> prepare(() -> Rescue.repair(getApplicationContext(), true)));
                 break;
             case PROPOSED:
-                badge("\u2191", R.color.accent);
+                body("\u2191", R.color.accent);
                 title(R.string.proposed_title);
                 text(getString(R.string.proposed_text, proposal.version));
                 if (!proposal.note.isEmpty()) quote(proposal.note);
@@ -139,21 +140,21 @@ public class Main extends Activity {
                 plain(R.string.proposed_no, () -> decline(proposal));
                 return;
             case ASLEEP:
-                badge("…", R.color.accent);
+                body("…", R.color.accent);
                 title(R.string.asleep_title);
                 text(getString(R.string.asleep_text));
                 warn();
                 main(R.string.asleep_button, R.color.accent, this::openBody);
                 break;
             case RUNNING:
-                badge("✓", R.color.good);
+                body("✓", R.color.good);
                 title(R.string.running_title);
                 text("me.things " + Rescue.bodyName(this));
                 warn();
                 main(R.string.open_button, R.color.accent, this::openBody);
                 break;
             case STOPPED:
-                badge("–", R.color.muted);
+                body("–", R.color.muted);
                 title(R.string.stopped_title);
                 text(getString(R.string.stopped_text));
                 warn();
@@ -465,17 +466,44 @@ public class Main extends Activity {
     private Drawable ripple(int color, int radius) {
         return new RippleDrawable(ColorStateList.valueOf(getColor(R.color.ripple)), shape(color, radius), shape(color, radius));
     }
-    private void badge(String sign, int color) {
+    private ImageView icon(Drawable d) {
+        ImageView i = new ImageView(this);
+        i.setImageDrawable(d);
+        i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return i;
+    }
+    /** Says which app this is: the icon of me.things further down is not the one of this app. */
+    private void header() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(icon(getApplicationInfo().loadIcon(getPackageManager())), dp(28), dp(28));
+        TextView t = words(R.string.app_name, 14, R.color.muted);
+        t.setPadding(dp(8), 0, 0, 0);
+        row.addView(t);
+        add(row, -1, -2, 0);
+    }
+    /** The me.things that is looked after, by its icon on the home screen, and how it is doing. */
+    private void body(String sign, int color) {
+        Drawable d;
+        try { d = getPackageManager().getApplicationIcon(Rescue.BODY); }
+        catch (PackageManager.NameNotFoundException e) { badge(sign, color); return; }
+        FrameLayout box = new FrameLayout(this);
+        box.addView(icon(d), new FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER));
+        box.addView(sign(sign, color, 30), new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.BOTTOM | Gravity.END));
+        add(box, dp(88), dp(84), dp(28));
+    }
+    private void badge(String sign, int color) { add(sign(sign, color, 64), dp(64), dp(64), dp(40)); }
+    private TextView sign(String sign, int color, int size) {
         TextView t = new TextView(this);
         t.setText(sign);
-        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 32);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size / 2);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(getColor(R.color.on_color));
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
-        t.setBackground(shape(color, 32));
+        t.setBackground(shape(color, size / 2));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        add(t, dp(64), dp(64), dp(40));
+        return t;
     }
     private void title(int text) {
         TextView t = words(text, 22, R.color.text);
