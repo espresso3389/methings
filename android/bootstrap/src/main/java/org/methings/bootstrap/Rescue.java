@@ -30,6 +30,10 @@ final class Rescue {
     static volatile boolean updating;
     /** Android did not let the body start in the background. Nothing is wrong with it: it starts when the user opens it. */
     private static volatile boolean refused;
+    /** Where an update or repair is. Null when the body is only started again. */
+    static volatile Step step;
+    private static void step(Step s) { step = s; Keep.refresh(); Main.redraw(); }
+    static int workTitle() { return recovering ? R.string.recovering_title : updating ? R.string.working_title : R.string.reviving_title; }
     /** Why the versions tried in this update did not start, by version code. */
     private static final ConcurrentHashMap<Long, String> troubles = new ConcurrentHashMap<>();
     /** What Android's installer said last. */
@@ -163,12 +167,15 @@ final class Rescue {
                 boolean fresh = broken(app) && state(app).getBoolean("broken_fresh", false);
                 // A version that never started will not start now either.
                 for (int i = 1; i <= 2 && !ok && !(i > 1 && refused) && !(asked && (fresh || i > 1)); i++) { ok = start(app); log(app, "revive attempt " + i + ": " + ok); }
-                if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
+                if (ok) {
+                    log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
+                    History.add(app, History.Kind.RESTARTED, "");
+                }
                 else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
                 else if (refused && !asked) waitForUser(app);
                 else rollback(app, t0, fresh, asked);
             } catch (Exception e) { log(app, "ERROR " + e); }
-            finally { busy = false; recovering = false; Keep.end(); Main.redraw(); }
+            finally { busy = false; recovering = false; step = null; Keep.end(); Main.redraw(); }
             // It may have died again while we were busy and not listening.
             if (ok && !Guard.tied() && !asleep(app)) bodyDied(app);
         }, "revive").start();
@@ -253,6 +260,7 @@ final class Rescue {
             ok = revive(app);
         }
         if (!ok) { setBroken(app, true, false); Main.notice = R.string.failed_repair; }
+        if (ok) History.add(app, updating ? History.Kind.REVERTED : History.Kind.REPAIRED, bodyName(app));
         log(app, (ok ? "RECOVERED" : "RECOVERY FAILED") + " (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
     }
 
@@ -291,6 +299,7 @@ final class Rescue {
     static void update(Context app, String what, Proposal asked, Source source) {
         synchronized (Rescue.class) { if (busy) return; busy = true; }
         updating = true;
+        step(Step.FETCH);
         Main.notice = 0;
         new Thread(() -> {
             long t0 = System.currentTimeMillis();
@@ -303,6 +312,8 @@ final class Rescue {
                 source.fetch(incoming);
                 Keep.begin(app);
                 boolean quiet = mayInstallNow(app);
+                if (quiet) showProgress(app);
+                step(Step.COPY);
                 long before = bodyCode(app);
                 String snap = before == 0 ? "no body yet" : Guard.snapshot("update");
                 boolean fresh = "OK".equals(snap);
@@ -311,6 +322,7 @@ final class Rescue {
                     Files.move(incoming.toPath(), good.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     result = Answer.INSTALLED;
                     if (quiet) detail = Answer.AUTO;
+                    History.add(app, History.Kind.UPDATED, bodyName(app));
                     log(app, "HEALTHY, kept as fallback (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
                 } else if (bodyCode(app) == before) {
                     // Nothing was replaced, so the current body and its data are still good.
@@ -318,6 +330,7 @@ final class Rescue {
                     detail = lastInstall;
                     result = Answer.of(detail);
                     Main.notice = R.string.failed_install;
+                    if (before != 0) History.add(app, History.Kind.KEPT, bodyName(app));
                     log(app, "NOT INSTALLED" + (before == 0 ? "" : ", current body kept, alive: " + revive(app)));
                 } else {
                     result = Answer.BROKEN;
@@ -333,9 +346,18 @@ final class Rescue {
                 // Read only now: a server that never answers is reported after the wait here is over.
                 if (Answer.BROKEN.equals(result)) detail = troubles.getOrDefault(failed, "");
                 if (asked != null && result != null) Answer.give(app, asked, result, detail);
-                incoming.delete(); busy = false; updating = false; recovering = false; Keep.end(); Main.redraw();
+                incoming.delete(); busy = false; updating = false; recovering = false; step = null; Keep.end(); Main.redraw();
             }
         }, "rescue").start();
+    }
+
+    /** me.things disappears while it is replaced. Whoever is looking at it sees our screen until it is back. */
+    private static void showProgress(Context app) throws InterruptedException {
+        try {
+            if (Main.resumed || !Adb.exec(app, "dumpsys activity activities | grep -m1 topResumedActivity", null).contains(BODY + "/")) return;
+            Adb.exec(app, "am start -n " + app.getPackageName() + "/" + Main.class.getName(), null);
+        } catch (InterruptedException e) { throw e; } catch (Exception e) { log(app, "progress not shown: " + e); return; }
+        for (int i = 0; i < 12 && !Main.resumed; i++) Thread.sleep(250);
     }
 
     /** What [apk] is, or an exception that says why it cannot become the body. */
@@ -358,8 +380,8 @@ final class Rescue {
         int code = (int) Math.max(info.getLongVersionCode(), bodyCode(app) + 1);
         File a = new File(app.getCacheDir(), "patched.apk"), b = new File(app.getCacheDir(), "signed.apk");
         String r;
-        boolean front = false;
         try {
+            step(Step.SIGN);
             long t = System.currentTimeMillis();
             ApkPatch.run(apk, a, info.packageName, BODY, code, app.getString(R.string.body_name));
             Keys.sign(a, b);
@@ -367,9 +389,8 @@ final class Rescue {
             log(app, "signed on device as version " + code + " in " + (System.currentTimeMillis() - t) + " ms");
             expected = code; beat = new CountDownLatch(1);
             Snapshots.give(app, data, code);
+            step(Step.INSTALL);
             if (quiet) {
-                try { front = Adb.exec(app, "dumpsys activity activities | grep -m1 topResumedActivity", null).contains(BODY + "/"); }
-                catch (Exception e) { log(app, "cannot tell what is on the screen: " + e); }
                 t = System.currentTimeMillis();
                 r = Adb.install(app, b, code);
                 log(app, "via ADB in " + (System.currentTimeMillis() - t) + " ms");
@@ -381,15 +402,9 @@ final class Rescue {
         lastInstall = r;
         log(app, "install: " + r);
         if (!"OK".equals(r)) return false;
-        if (front) {
-            // The user was looking at it, so bring it back.
-            try {
-                Adb.exec(app, "am start -n " + BODY + "/" + BODY_SCREEN, null);
-                return beat.await(WAIT_S, TimeUnit.SECONDS);
-            } catch (Exception e) { log(app, "not opened again: " + e); }
-        }
+        step(Step.START);
         for (int i = 0; i < 8 && !Main.resumed; i++) Thread.sleep(250);
-        if (!Main.resumed) { 
+        if (!Main.resumed) {
             log(app, "starting body in background");
             if (start(app)) return true;
             if (!refused) return false;

@@ -84,4 +84,16 @@
     <string name="decline_text">The agent is told. If you write why, it can change the version and offer it again.</string>
     <string name="decline_hint">Reason (optional)</string>
     <string name="proposed_notice">me.things made a new version of itself. Tap to look at it.</string>
+    <string name="step_fetch">Get the new version</string>
+    <string name="step_copy">Copy the data, to be safe</string>
+    <string name="step_sign">Sign it with this phone\'s key</string>
+    <string name="step_install">Put it in place</string>
+    <string name="step_start">Check that it starts</string>
+    <string name="history">Lately</string>
+    <string name="did_update">Updated to %1$s</string>
+    <string name="did_keep">The new version did not go in, %1$s stays</string>
+    <string name="did_revert">The new version did not start, back to %1$s</string>
+    <string name="did_repair">Repaired, running %1$s</string>
+    <string name="did_restart">Had stopped, started again</string>
+    <string name="did_permit">Took over the permissions of the other me.things</string>
 </resources>

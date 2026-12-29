@@ -20,6 +20,7 @@ public class Vault extends ContentProvider {
             if (method.equals("heartbeat")) Rescue.heartbeat(c, args.getLong("code"), args.getString("state", ""), args.getBoolean("asleep"));
             else if (method.equals("trouble")) Rescue.trouble(c, args.getLong("code"), arg);
             else if (method.equals("adb")) Rescue.easySetup(c, args.getByteArray("key"), args.getByteArray("cert"));
+            else if (method.equals("inherited")) History.add(c, History.Kind.PERMITTED, "");
             else if (method.equals("refused")) Rescue.refused(c);
             else if (method.equals("waking")) Rescue.waking(c.getApplicationContext());
             else if (method.equals("prove")) out.putByteArray("proof", Keys.prove(args.getByteArray("nonce")));

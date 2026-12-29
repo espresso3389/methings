@@ -140,6 +140,9 @@ object BootstrapLink {
         }
     }
 
+    /** Lets the bootstrap's screen mention that permissions came along with a move. */
+    fun reportInherited() { if (boot != null) runCatching { call("inherited") } }
+
     private lateinit var onAnswer: (BuildAnswer) -> Unit
     private val answers = Executors.newSingleThreadExecutor()
 

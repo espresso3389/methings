@@ -81,4 +81,16 @@
     <string name="decline_text">入れないことをエージェントに伝えます。理由を書くと、エージェントが直して、もう一度渡せます。</string>
     <string name="decline_hint">理由（書かなくてもかまいません）</string>
     <string name="proposed_notice">me.thingsが新しい版を作りました。タップして確認してください。</string>
+    <string name="step_fetch">新しい版を受け取る</string>
+    <string name="step_copy">念のためデータを控える</string>
+    <string name="step_sign">このスマホの鍵で署名する</string>
+    <string name="step_install">入れ替える</string>
+    <string name="step_start">起動を確かめる</string>
+    <string name="history">最近の出来事</string>
+    <string name="did_update">%1$s に更新しました</string>
+    <string name="did_keep">新しい版は入らず、%1$s のままです</string>
+    <string name="did_revert">新しい版が起動せず、%1$s に戻しました</string>
+    <string name="did_repair">修復しました（%1$s）</string>
+    <string name="did_restart">止まっていたので、起動し直しました</string>
+    <string name="did_permit">もう一方のme.thingsの許可を引き継ぎました</string>
 </resources>

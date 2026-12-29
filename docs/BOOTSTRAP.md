@@ -39,6 +39,8 @@ Easy Setup in me.things is the one time. It pairs Wireless debugging, and the bo
 - **Repairs** put back the last working version.
 - **Permissions** come along with a move: the app that takes over gets those the other one has, and unrestricted battery use.
 
+The bootstrap shows the steps while this runs, on its screen and in a notification. If me.things was on the screen, the bootstrap takes its place until it is back. The result comes as a silent notification, and the last few stay on the main screen.
+
 This also means that whoever controls the agent can replace me.things without anybody seeing it. The agent already has ADB at that point, so this adds convenience, not a new power. It can be turned off on the bootstrap's main screen, and a "no" there stays.
 
 Without Easy Setup, or while Wireless debugging is off (often after a restart), the user is asked every time, first in the bootstrap and then by Android. The main screen first says that me.things does not start and offers "Repair", because Android's own screen looks the same as for a new version. If another app is in front, a notification asks once.
@@ -77,6 +79,7 @@ The body calls the provider `<bootstrap>.vault`:
 | `heartbeat` (`code`, `state`, `asleep`) | The body's own server answers with the real page (an answer from another app on the same port does not count), or the body is asleep and may end at any time |
 | `trouble` (text, `code`) | This version cannot start, and why. Counts only during an update, and only the first report of a version |
 | `adb` (`key`, `cert`) | The Wireless debugging pairing from Easy Setup. Turns on automatic updates and repairs, unless the user has turned them off |
+| `inherited` | Permissions came along with a move. Only shown to the user |
 | `refused` | Android did not let the body start in the background. The bootstrap asks the user to open it instead of offering a repair |
 | `waking` | A sleeping body is about to start for real, and has to be rescued if that fails |
 | open `deposit/<uuid>`, then `commit` | Hands over a snapshot, which is kept only if its SHA-256 matches |

@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
+import java.util.List;
 import java.io.*;
 import java.nio.file.*;
 
@@ -82,7 +83,8 @@ public class Main extends Activity {
         Face face = Face.of(Rescue.busy(), Rescue.bodyCode(this) != 0, Rescue.broken(this), proposal != null, Rescue.asleep(this), Guard.tied());
         boolean paired = Adb.paired(this), auto = paired && Boolean.TRUE.equals(Rescue.autoRepair(this));
         // Every log line ends up here. Rebuild only if something changed, so that buttons do not vanish under a finger.
-        String key = page + " " + face + " " + paired + auto + checking + notice + Pairing.state + Rescue.recovering + Rescue.updating
+        String key = page + " " + face + " " + paired + auto + checking + notice + Pairing.state + Rescue.recovering + Rescue.updating + Rescue.step
+            + (Rescue.busy() || History.all(this).isEmpty() ? "" : History.all(this).get(0).line())
             + (percent >= 0) + Rescue.officialInstalled(this) + Rescue.bodyName(this)
             + (proposal == null ? "" : proposal.id + proposal.note);
         if (!key.equals(shown)) {
@@ -107,9 +109,10 @@ public class Main extends Activity {
                 ProgressBar p = new ProgressBar(this);
                 p.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.accent)));
                 add(p, dp(60), dp(60), dp(40));
-                title(Rescue.recovering ? R.string.recovering_title : Rescue.updating ? R.string.working_title : R.string.reviving_title);
+                title(Rescue.workTitle());
                 text(getString(Rescue.recovering ? R.string.recovering_text : Rescue.updating ? R.string.working_text : R.string.reviving_text));
                 message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                if (Rescue.step != null) steps(Rescue.step);
                 return;
             case NONE:
                 badge("+", R.color.accent);
@@ -157,8 +160,46 @@ public class Main extends Activity {
                 main(R.string.open_button, R.color.accent, this::openBody);
                 break;
         }
-        if (face != Face.NONE) autoRow(auto);
+        if (face != Face.NONE) { autoRow(auto); history(); }
         link(R.string.details, () -> show(Page.DETAILS));
+    }
+
+    private void steps(Step now) {
+        LinearLayout box = card();
+        for (Step s : Step.values()) {
+            if (Rescue.recovering && s.ordinal() < Step.SIGN.ordinal()) continue;
+            int d = s.compareTo(now);
+            TextView t = words(s.text, 16, d == 0 ? R.color.text : R.color.muted);
+            t.setText((d < 0 ? "\u2713  " : d == 0 ? "\u25b6  " : "\u25cb  ") + getString(s.text));
+            if (d == 0) t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setPadding(0, dp(4), 0, dp(4));
+            box.addView(t);
+        }
+        add(box, -1, -2, dp(24));
+    }
+
+    /** What went on while nobody was looking. */
+    private void history() {
+        List<History.Entry> all = History.all(this);
+        if (all.isEmpty()) return;
+        LinearLayout box = card();
+        box.addView(words(R.string.history, 13, R.color.muted));
+        for (History.Entry e : all.subList(0, Math.min(4, all.size()))) {
+            TextView t = words(R.string.history, 15, R.color.text);
+            t.setText(android.text.format.DateUtils.formatDateTime(this, e.time, android.text.format.DateUtils.FORMAT_SHOW_DATE
+                | android.text.format.DateUtils.FORMAT_SHOW_TIME | android.text.format.DateUtils.FORMAT_ABBREV_ALL) + "  " + e.words(this));
+            t.setPadding(0, dp(6), 0, 0);
+            box.addView(t);
+        }
+        add(box, -1, -2, dp(12));
+    }
+
+    private LinearLayout card() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        box.setBackground(shape(R.color.card, 14));
+        return box;
     }
 
     private void autoRow(boolean on) {
@@ -428,10 +469,7 @@ public class Main extends Activity {
     }
     /** Words that are not ours. */
     private void quote(String s) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(12), dp(16), dp(12));
-        box.setBackground(shape(R.color.card, 14));
+        LinearLayout box = card();
         box.addView(words(R.string.proposed_note, 13, R.color.muted));
         TextView t = words(R.string.proposed_note, 16, R.color.text);
         t.setText(s);
