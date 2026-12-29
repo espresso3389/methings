@@ -314,6 +314,54 @@ for (const lang of ['en', 'ja']) test(`bundled chat UI (${lang}) covers sessions
   get('chatInput').value = '';
   w.MethingsBridge = savedBridge;
 
+  // Microphone requests from an agent: a card in the chat, answered only through the bridge
+  const consents = [], batteryAnswers = [];
+  const ask = { id: 'req-1', mode: 'stt_listen', cli: 'claude', phase: 'consent', state: 'pending', partial: '',
+    language: 'ja-JP', on_device: true, seconds: 30, wake_phrase: '', expires_in_ms: 30000 };
+  w.MethingsBridge = {
+    answerVoiceConsent(id, allow) { consents.push([id, allow]); },
+    answerBatteryHint(allow) { batteryAnswers.push(allow); },
+  };
+  state.status.voice_request = ask;
+  await poll();
+  assert.equal(get('voiceCard').hidden, false);
+  assert.equal(get('voiceCard').parentNode.id, 'deviceCards');
+  assert.match(get('voiceCard').textContent, /ja-JP/);
+  const allowBtn = get('voiceCardAllow');
+  ask.expires_in_ms = 29000;
+  await poll();
+  assert.equal(get('voiceCardAllow'), allowBtn);
+  await click('voiceCardAllow');
+  assert.deepEqual(consents, [['req-1', true]]);
+  await poll();
+  assert.equal(get('voiceCard').hidden, true);
+  state.status.voice_request = { ...ask, phase: 'active', state: 'listening', partial: '<b>hi' };
+  await poll();
+  assert.equal(get('voiceCard').hidden, false);
+  assert.equal(get('voiceCardPartial').textContent, '<b>hi');
+  assert.ok(get('voiceCardStop'));
+  state.status.voice_request = { ...ask, id: 'req-2' };
+  await poll();
+  await click('voiceCardDeny');
+  assert.deepEqual(consents.at(-1), ['req-2', false]);
+  w.MethingsBridge = undefined;
+  state.status.voice_request = { ...ask, id: 'req-3' };
+  await poll();
+  assert.equal(get('voiceCardAllow'), null);
+  assert.ok(get('voiceCardStop'));
+  delete state.status.voice_request;
+  w.MethingsBridge = { answerBatteryHint(allow) { batteryAnswers.push(allow); } };
+  state.battery_hint = true;
+  await poll();
+  assert.equal(get('voiceCard').hidden, true);
+  assert.equal(get('batteryCard').hidden, false);
+  await click('batteryHintYes');
+  await poll();
+  assert.deepEqual(batteryAnswers, [true]);
+  assert.equal(get('batteryCard').hidden, true);
+  delete state.battery_hint;
+  w.MethingsBridge = savedBridge;
+
   const links = [];
   let blockerOpens = 0, retries = 0, prompts = 0;
   Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });

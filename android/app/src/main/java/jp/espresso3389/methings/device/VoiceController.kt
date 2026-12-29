@@ -2,8 +2,8 @@ package jp.espresso3389.methings.device
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
+import android.os.SystemClock
 import android.speech.SpeechRecognizer
 import android.widget.Toast
 import java.io.File
@@ -36,6 +36,8 @@ import kotlinx.coroutines.sync.Mutex
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val CONSENT_TIMEOUT_MS = 30_000L
+
 internal class VoiceController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val output = SpeechOutput(context)
@@ -45,7 +47,7 @@ internal class VoiceController(private val context: Context) {
     private var activity: Activity? = null
     private val microphone = Mutex()
     lateinit var runner: AgentRunner
-    private var active: Session? = null
+    @Volatile private var active: Session? = null
     private var last: Session? = null
     @Volatile var chatActive = false
         private set
@@ -53,15 +55,20 @@ internal class VoiceController(private val context: Context) {
     val activePartial: String get() = active?.partial.orEmpty()
     val activeMode: String get() = active?.mode.orEmpty()
 
+    private class Request(val language: String, val offline: Boolean, val seconds: Int, val phrase: String)
+
     private class Session(val mode: String, val chat: String, val cli: String) {
         val id = UUID.randomUUID().toString()
         val started = CompletableDeferred<Unit>()
         val finished = CompletableDeferred<Unit>()
-        var state = "pending"
+        @Volatile var request: Request? = null
+        @Volatile var consent: CompletableDeferred<Boolean>? = null
+        @Volatile var consentDeadline = 0L
+        @Volatile var state = "pending"
         var reason = ""
         var transcript = ""
         val revision = MutableStateFlow(0)
-        var partial = ""
+        @Volatile var partial = ""
         fun changed() { revision.value++ }
         var turns = 0
         var job: Job? = null
@@ -151,24 +158,37 @@ internal class VoiceController(private val context: Context) {
 
     private fun local(en: String, ja: String) = if (Locale.getDefault().language == "ja") ja else en
 
-    private suspend fun approve(host: Activity, s: Session, opts: SpeechOptions, seconds: Int) {
+    /** Waits for the card in the chat. Only the WebView on this device can answer, through [answerConsent]. */
+    private suspend fun approve(s: Session) {
         val consent = CompletableDeferred<Boolean>()
-        val destination = if (s.mode == "voice_chat") {
-            local("Send each recognized message to ${s.cli} and read replies aloud.",
-                "認識した発話を ${s.cli} に送信し、返答を読み上げます。")
-        } else local("Return recognized speech to the requesting agent or client.",
-            "認識した音声をテキストにして、要求元のエージェントまたはクライアントに渡します。")
-        val engine = if (opts.offline) local("On-device speech only.", "音声処理は端末内のみです。")
-            else local("System speech services may send audio or text online.", "音声やテキストが外部の音声サービスに送られる場合があります。")
-        val dialog = AlertDialog.Builder(host)
-            .setTitle(local("Allow microphone access?", "マイクの使用を許可しますか？"))
-            .setMessage("$destination\n$engine\n${opts.language} · $seconds " + local("seconds maximum", "秒まで"))
-            .setPositiveButton(android.R.string.ok) { _, _ -> consent.complete(true) }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> consent.complete(false) }
-            .setOnCancelListener { consent.complete(false) }.show()
+        s.consentDeadline = SystemClock.elapsedRealtime() + CONSENT_TIMEOUT_MS
+        s.consent = consent
         try {
-            check(withTimeoutOrNull(30000) { consent.await() } == true) { "consent_denied" }
-        } finally { dialog.dismiss() }
+            check(withTimeoutOrNull(CONSENT_TIMEOUT_MS) { consent.await() } == true) { "consent_denied" }
+        } finally { s.consent = null }
+    }
+
+    fun answerConsent(id: String, allow: Boolean) {
+        scope.launch { active?.takeIf { it.id == id }?.consent?.complete(allow) }
+    }
+
+    /** The session an agent asked for, for the card in the chat. Null for sessions the user started there. */
+    fun requestJson(): JSONObject? {
+        val s = active ?: return null
+        val request = s.request ?: return null
+        val waiting = s.consent != null
+        return JSONObject()
+            .put("id", s.id)
+            .put("mode", s.mode)
+            .put("cli", s.cli)
+            .put("phase", if (waiting) "consent" else "active")
+            .put("state", s.state)
+            .put("partial", s.partial)
+            .put("language", request.language)
+            .put("on_device", request.offline)
+            .put("seconds", request.seconds)
+            .put("wake_phrase", request.phrase)
+            .put("expires_in_ms", if (waiting) (s.consentDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0) else 0)
     }
 
     private suspend fun runInput(s: Session, args: JSONObject, host: Activity) {
@@ -197,86 +217,76 @@ internal class VoiceController(private val context: Context) {
         }
         check(PermissionHelper.hasAll(context, listOf(Manifest.permission.RECORD_AUDIO))) { "microphone_permission_required" }
         if (!uiInitiated) {
-            approve(host, s, opts, seconds)
+            s.request = Request(opts.language, opts.offline, seconds, phrase)
+            approve(s)
         }
         check(activity === host && runner.activeSessionId.value == s.chat) { "session_changed" }
         audit("${s.mode} approved on_device=${opts.offline} engine=${backend.name.lowercase()} ui=$uiInitiated", s.chat)
-        val panel = if (!uiInitiated) {
-            AlertDialog.Builder(host)
-                .setTitle(if (chat) local("Voice chat", "音声会話") else local("Speech recognition", "音声認識"))
-                .setMessage("")
-                .setNegativeButton(local("Stop", "停止")) { _, _ -> stopInput("stopped") }
-                .setOnCancelListener { stopInput("stopped") }.show()
-        } else null
-        fun state(key: String, en: String, ja: String) {
+        fun state(key: String) {
             s.state = key
             s.changed()
-            panel?.setMessage(local(en, ja))
         }
-        try {
-            chatActive = chat
-            output.stop()
-            s.state = "starting"
-            s.started.complete(Unit)
-            withTimeout(sessionLimit) {
-                if (chat) {
-                    state("waiting", "Waiting for the current turn…", "現在の応答を待っています…")
-                    runner.isRunning.first { !it }
-                }
-                while (isActive) {
-                    check(activity === host && runner.activeSessionId.value == s.chat) { "session_changed" }
-                    state("listening", "Listening… $phrase", "聞き取り中… $phrase")
-                    val heard = recognize(context, opts, timeout, tinyAsr) { partial ->
-                        val visible = voiceMessage(partial, phrase)
-                        if (visible != s.partial) {
-                            s.partial = visible
-                            s.changed()
-                        }
-                        panel?.setMessage(partial.ifBlank { local("Listening…", "聞き取り中…") })
-                    }
-                    s.partial = ""
-                    val text = voiceMessage(heard, phrase)
-                    if (text.isEmpty()) {
-                        s.changed()
-                        if (once) error("no_speech")
-                        delay(350)
-                        continue
-                    }
-                    s.turns++
-                    audit("${s.mode} recognized", s.chat)
-                    if (chat) {
-                        state("thinking", "Waiting for ${s.cli}…", "${s.cli} の応答を待っています…")
-                        // Keep at most one utterance ahead of playback so Android can synthesize it early.
-                        coroutineScope {
-                            val stream = VoiceStream()
-                            var playing: Deferred<JSONObject>? = null
-                            suspend fun readChunks(parts: List<String>) {
-                                for (part in parts) {
-                                    ensureActive()
-                                    state("speaking", "Speaking…", "読み上げ中…")
-                                    audit("voice_chat speak", s.chat)
-                                    val queued = async(start = CoroutineStart.UNDISPATCHED) {
-                                        output.speak(part, opts, wait = true, timeoutMs = 120000, enqueue = true)
-                                    }
-                                    playing?.await()
-                                    playing = queued
-                                }
-                            }
-                            runner.voiceTurn(text, s.chat, s.cli).collect { delta ->
-                                readChunks(stream.feed(delta))
-                            }
-                            readChunks(stream.feed("", finished = true))
-                            playing?.await()
-                        }
-                    } else {
-                        s.transcript = (s.transcript + text + "\n").takeLast(16000)
-                        s.changed()
-                        if (once) break
-                    }
-                    delay(350)
-                }
+        chatActive = chat
+        output.stop()
+        s.state = "starting"
+        s.started.complete(Unit)
+        withTimeout(sessionLimit) {
+            if (chat) {
+                state("waiting")
+                runner.isRunning.first { !it }
             }
-        } finally { panel?.dismiss() }
+            while (isActive) {
+                check(activity === host && runner.activeSessionId.value == s.chat) { "session_changed" }
+                state("listening")
+                val heard = recognize(context, opts, timeout, tinyAsr) { partial ->
+                    val visible = voiceMessage(partial, phrase)
+                    if (visible != s.partial) {
+                        s.partial = visible
+                        s.changed()
+                    }
+                }
+                s.partial = ""
+                val text = voiceMessage(heard, phrase)
+                if (text.isEmpty()) {
+                    s.changed()
+                    if (once) error("no_speech")
+                    delay(350)
+                    continue
+                }
+                s.turns++
+                audit("${s.mode} recognized", s.chat)
+                if (chat) {
+                    state("thinking")
+                    // Keep at most one utterance ahead of playback so Android can synthesize it early.
+                    coroutineScope {
+                        val stream = VoiceStream()
+                        var playing: Deferred<JSONObject>? = null
+                        suspend fun readChunks(parts: List<String>) {
+                            for (part in parts) {
+                                ensureActive()
+                                state("speaking")
+                                audit("voice_chat speak", s.chat)
+                                val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                                    output.speak(part, opts, wait = true, timeoutMs = 120000, enqueue = true)
+                                }
+                                playing?.await()
+                                playing = queued
+                            }
+                        }
+                        runner.voiceTurn(text, s.chat, s.cli).collect { delta ->
+                            readChunks(stream.feed(delta))
+                        }
+                        readChunks(stream.feed("", finished = true))
+                        playing?.await()
+                    }
+                } else {
+                    s.transcript = (s.transcript + text + "\n").takeLast(16000)
+                    s.changed()
+                    if (once) break
+                }
+                delay(350)
+            }
+        }
     }
 
     private suspend fun start(mode: String, args: JSONObject): JSONObject {

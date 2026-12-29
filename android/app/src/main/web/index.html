@@ -5349,6 +5349,69 @@
       color: var(--cyan);
     }
 
+    /* Requests from the device, shown in the chat flow */
+    .device-cards { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; flex-shrink: 0; }
+    .device-card {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 8px;
+      padding: 14px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-raised);
+      border: 1px solid var(--accent-border);
+      color: var(--ink);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+      animation: deviceCardIn 0.18s ease-out;
+    }
+    .device-card[hidden] { display: none; }
+    .device-card.floating {
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      max-width: 440px;
+      margin: 0 auto;
+      z-index: 1100;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+    }
+    .device-card-head { display: flex; align-items: center; gap: 10px; }
+    .device-card-ico {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .device-card-ico.live { background: var(--red-soft); color: var(--red); animation: deviceCardPulse 1.4s ease-in-out infinite; }
+    .device-card-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; }
+    .device-card-text { font-size: 13px; line-height: 1.55; color: var(--ink-secondary); white-space: pre-line; overflow-wrap: anywhere; }
+    .device-card-text:empty { display: none; }
+    .device-card-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; font-weight: 600; }
+    .device-card-chips span { padding: 3px 9px; border-radius: 999px; background: var(--surface); color: var(--ink-secondary); }
+    .device-card-chips .safe { background: var(--green-soft); color: var(--green); }
+    .device-card-chips .warn { background: var(--amber-soft); color: var(--amber); }
+    .device-card-actions { align-items: center; font-size: 12px; }
+    .device-card-actions .btn { min-height: 42px; }
+    .device-card-timer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: var(--accent);
+      transform-origin: left;
+      animation: deviceCardTimer linear forwards;
+    }
+    @keyframes deviceCardIn { from { opacity: 0; transform: translateY(8px); } }
+    @keyframes deviceCardPulse { 50% { opacity: 0.55; } }
+    @keyframes deviceCardTimer { to { transform: scaleX(0); } }
+    @media (prefers-reduced-motion: reduce) { .device-card, .device-card-ico.live { animation: none; } }
     /* Inline Zero-Friction Action Badge in Chat */
     .action-badge-card {
       margin: 6px 0;
@@ -5821,6 +5884,11 @@
 
       <div class="chat-list" id="chatList"></div>
 
+      <div class="device-cards" id="deviceCards">
+        <div class="device-card" id="batteryCard" role="group" hidden></div>
+        <div class="device-card" id="voiceCard" role="group" hidden></div>
+      </div>
+
       <div class="thinking-bar" id="thinkingBar">
         <img id="thinkingIcon" src="/icons/agy.png" alt="agent" />
         <span class="thinking-text" id="thinkingText" data-i18n="thinking">Thinking...</span>
@@ -5990,6 +6058,7 @@
 // include chat.js
 // include composer.js
 // include voice.js
+// include devicecards.js
 // include brain.js
 // include settings.js
 // include apps.js

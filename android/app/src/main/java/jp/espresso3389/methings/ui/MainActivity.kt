@@ -76,7 +76,6 @@ class MainActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var webViewRef: WebView? = null
     private var adbRecovery: Job? = null
-    private var batteryHint: android.app.AlertDialog? = null
     @Volatile private var pendingPairUri: String? = null
     private val immersiveFullscreen = mutableStateOf(false)
     private val uiPrefs by lazy { getSharedPreferences("methings_ui_prefs", Context.MODE_PRIVATE) }
@@ -269,7 +268,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (batteryHint?.isShowing != true) batteryHint = BatteryHint.show(this)
         AppFocusBrowserHelper.onActivityResumed(this)
         if (immersiveFullscreen.value) {
             applyImmersiveSystemBars(true)
@@ -293,7 +291,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         AppFocusBrowserHelper.onActivityDestroyed(this)
-        batteryHint?.dismiss()
         webViewRef?.destroy()
         webViewRef = null
         super.onDestroy()
@@ -354,6 +351,16 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openBackup() = runOnUiThread {
             startActivity(Intent(this@MainActivity, BackupActivity::class.java))
+        }
+
+        /** Answers the voice card. There is no HTTP route for this, so remote viewers cannot allow the microphone. */
+        @JavascriptInterface
+        fun answerVoiceConsent(id: String, allow: Boolean) = app.toolRegistry.voice.answerConsent(id, allow)
+
+        @JavascriptInterface
+        fun answerBatteryHint(allow: Boolean) {
+            BatteryHint.answered(this@MainActivity)
+            if (allow) requestIgnoreBatteryOptimizations()
         }
 
         @JavascriptInterface

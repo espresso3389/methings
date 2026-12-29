@@ -68,8 +68,4 @@
     <string name="move_err_untrusted">The other app is not signed by whom it should be. Nothing was moved.</string>
     <string name="move_err_other">It did not work: %1$s</string>
     <string name="move_other_down">The other me.things does not seem to be running. Try to open it first. If it cannot start, you can go back to this one with its older data.</string>
-    <string name="battery_hint_title">Let me.things run in the background</string>
-    <string name="battery_hint_text">Android decides about battery use for each app separately, so what you allowed the other me.things does not count here.\n\nWithout this, Android may refuse to start me.things again after a restart or a crash until you open it.</string>
-    <string name="battery_hint_yes">Continue</string>
-    <string name="battery_hint_no">Not now</string>
 </resources>

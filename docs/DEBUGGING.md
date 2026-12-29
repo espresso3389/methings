@@ -42,7 +42,7 @@ The local page and the remote relay use the same bundle. The default local URL i
 
 ## Speech checks
 
-- Check `stt_status` before testing. On a device without local recognition, verify that local mode remains unavailable until the user chooses system speech. Test permission denial and leaving the activity during the confirmation dialog, recognition and playback.
+- Check `stt_status` before testing. On a device without local recognition, verify that local mode remains unavailable until the user chooses system speech. Test permission denial and leaving the activity during the consent card, recognition and playback.
 - With consent, test a multi-sentence response with each CLI. Antigravity emits text deltas. Voice turns enable Claude partial messages. Codex exec supplies completed agent messages. Ensure final message events never repeat text already read. Verify that the microphone reopens only after the last utterance completes.
 - Confirm that cancelling speech releases waiting tools and that changing chats ends recognition. Test `stt_read` with a revision timeout and verify incomplete transcripts never trigger agent actions.
 - The private `voice_audit.log` contains timestamps, chat IDs, tool calls and lifecycle events. Keep transcripts and voice session IDs out of logs. `status.voice_chat_active` suppresses WebView auto-read during native voice conversations.
