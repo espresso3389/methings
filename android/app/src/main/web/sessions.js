@@ -489,11 +489,14 @@
   }
 
   function setSidebarDockedOpen(open) {
+    const hadFocus = [$('btnDrawer'), $('btnDrawerCollapse')].includes(document.activeElement);
     sidebarDockedOpen = !!open;
     try {
       prefStorage()?.setItem('methings_sidebar_open', sidebarDockedOpen ? '1' : '0');
     } catch (_) {}
     syncDrawerLayout(sidebarDockedOpen);
+    // The button that was used is gone now; keep the keyboard at the one that undoes it.
+    if (hadFocus) $(sidebarDockedOpen ? 'btnDrawerCollapse' : 'btnDrawer')?.focus({ preventScroll: true });
     if (slamMapData && mapOpen && activeWsTab === 'map' && typeof redrawMainSlam === 'function') redrawMainSlam();
   }
 
