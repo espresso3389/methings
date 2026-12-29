@@ -8,6 +8,7 @@
     pitch: 1.0,
     duration: 3,
     wake_phrase: '',
+    web_engine: '', // remote browsers: '' = tinyasr when possible, or 'browser'
   });
   let voicePrefs = defaultVoicePrefs();
   try {
@@ -202,7 +203,7 @@
 
   function listenWebTurn() {
     if (!webVoiceChatActive) return;
-    const SR = getWebSpeechRecog();
+    const SR = webSpeechRecognizer();
     if (!SR) {
       stopWebVoiceChat(true);
       showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
@@ -255,7 +256,8 @@
       showVoiceBanner(`🎤 ${msg}`, 'info', 4500);
     };
     recog.onend = () => {
-      if (voiceRecog === recog) voiceRecog = null;
+      if (voiceRecog !== recog) return;
+      voiceRecog = null;
       voiceListening = false;
       if (!webVoiceChatActive || hadError) return;
       const spoken = finalTranscript.trim();
@@ -278,7 +280,7 @@
   }
 
   function startWebVoiceChat() {
-    const SR = getWebSpeechRecog();
+    const SR = webSpeechRecognizer();
     if (!SR) {
       showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
       return;
@@ -312,12 +314,12 @@
   }
 
   function startBrowserDictationOnce() {
-    const SR = getWebSpeechRecog();
+    const SR = webSpeechRecognizer();
     if (!SR) {
       showVoiceBanner(`🎤 ${tr('voice_browser_unsupported')}`, 'info', 4500);
       return;
     }
-    if (voiceListening && voiceRecog) {
+    if (voiceRecog && (voiceListening || (voiceRecog instanceof TinyAsrRecognition && voiceRecog.phase !== 'ended'))) {
       try { voiceRecog.stop(); } catch (_) {}
       return;
     }
@@ -386,7 +388,7 @@
       return;
     }
     const sid = draftId;
-    const useWebVoice = !bridge() && !!getWebSpeechRecog();
+    const useWebVoice = !bridge() && (!!getWebSpeechRecog() || webAsrOffered());
     const curLang = speechLanguage();
     const langOptionsHtml = VOICE_LANG_OPTIONS.map(o => `<option value="${o.id}" ${curLang === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
 
@@ -398,6 +400,13 @@
         <label style="font-size:12px;color:var(--ink-secondary)">${esc(tr('voice_lang'))}
           <select id="speechLang" class="field" style="margin-top:4px">${langOptionsHtml}</select>
         </label>
+        <label style="font-size:12px;color:var(--ink-secondary)">${esc(tr('web_asr_engine'))}
+          <select id="speechEngine" class="field" style="margin-top:4px"></select>
+        </label>
+        <div style="display:flex;align-items:center;gap:8px;font-size:11.5px">
+          <span id="speechEngineHint" class="muted grow" role="status"></span>
+          <button class="btn outline" id="speechModelDelete" style="padding:4px 8px;font-size:11px" type="button">${esc(tr('voice_model_delete'))}</button>
+        </div>
         <details class="voice-details">
           <summary>⚙ ${esc(tr('voice_settings'))}</summary>
           <div style="display:flex;flex-direction:column;gap:8px">
@@ -430,8 +439,23 @@
           select.value = voicePrefs.voice;
         }
       };
+      const engineSel = $('speechEngine');
+      const syncEngine = () => {
+        engineSel.replaceChildren();
+        if (webAsrOffered()) engineSel.add(new Option(tr('web_asr_tiny'), ''));
+        if (getWebSpeechRecog()) engineSel.add(new Option(tr('web_asr_browser'), 'browser'));
+        engineSel.value = webAsrOffered() && voicePrefs.web_engine !== 'browser' ? '' : 'browser';
+        if (engineSel.selectedIndex < 0) engineSel.selectedIndex = 0;
+        const tiny = webAsrOffered() && engineSel.value === '';
+        $('speechEngineHint').textContent = tr(!tiny ? 'web_asr_browser_hint' : webAsrReady() ? 'web_asr_local' : 'web_asr_first');
+        $('speechModelDelete').style.display = webAsrReady() ? '' : 'none';
+      };
+      engineSel.onchange = () => { saveVoicePrefs({ web_engine: engineSel.value }); syncEngine(); };
+      $('speechModelDelete').onclick = () => deleteWebAsrModel().catch(() => {}).finally(() => { if (engineSel.isConnected) syncEngine(); });
+      syncEngine();
       langSel.onchange = () => {
         saveVoicePrefs({ language: langSel.value, voice: '' });
+        syncEngine();
         fillWebVoices();
       };
       fillWebVoices();
@@ -459,12 +483,12 @@
       $('speechOnce').onclick = () => {
         saveVoicePrefs(readPrefs());
         closeModal();
-        startBrowserDictationOnce();
+        withWebSpeech(startBrowserDictationOnce);
       };
       $('speechStart').onclick = () => {
         saveVoicePrefs(readPrefs());
         closeModal();
-        startWebVoiceChat();
+        withWebSpeech(startWebVoiceChat);
       };
       return;
     }
@@ -751,5 +775,5 @@
       dictate({ language: langTag, on_device: voicePrefs.on_device });
       return;
     }
-    startBrowserDictationOnce();
+    withWebSpeech(startBrowserDictationOnce);
   });

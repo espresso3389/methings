@@ -781,6 +781,11 @@ class DebugBridgeServer(
                     HttpResp(200, "application/javascript; charset=utf-8", bytes)
                 }
 
+                method == "GET" && (path == "/tinyasr.wasm" || path == "/tinyasr-relaxed.wasm") -> {
+                    val bytes = app.assets.open("www$path").use { it.readBytes() }
+                    HttpResp(200, "application/wasm", bytes)
+                }
+
                 method == "GET" && path == "/xterm.min.js" -> {
                     val bytes = app.assets.open("www/xterm.min.js").use { it.readBytes() }
                     HttpResp(200, "application/javascript; charset=utf-8", bytes)

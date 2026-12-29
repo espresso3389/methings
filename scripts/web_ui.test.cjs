@@ -4427,3 +4427,112 @@ test('the chat keeps its place when its size changes', async t => {
   resized();
   assert.equal(list.scrollTop, 300);
 });
+
+test('remote browsers recognize speech with tinyasr after one model download', async t => {
+  const vc = new VirtualConsole();
+  const errors = [];
+  vc.on('jsdomError', e => errors.push(e.message));
+  const posts = [], stored = new Map(), stopped = [];
+  let worker, badModel = true;
+  const sizes = { 'silero_vad.onnx.gz': 1936861, 'ja.tzf.gz': 38764152 };
+  const dom = new JSDOM(page, {
+    url: 'https://relay.example/', runScripts: 'dangerously', virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'ja');
+      w.setInterval = () => 0;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.isSecureContext = true;
+      w.TextEncoder = TextEncoder;
+      w.Response = Response;
+      w.DecompressionStream = class { constructor() { return new TransformStream(); } };
+      Object.defineProperty(w, 'WebAssembly', { value: { validate: () => true } });
+      Object.defineProperty(w, 'crypto', { value: { subtle: { digest: async (_, data) => Buffer.from(badModel ? '00'
+        : data.length === 1936861 ? '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13'
+          : 'a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7', 'hex') } } });
+      w.caches = { open: async () => ({
+        match: async url => stored.has(url) ? new Response('model') : undefined,
+        put: async url => { stored.set(url, true); },
+        delete: async url => stored.delete(url),
+      }) };
+      w.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop: () => stopped.push(1) }] }) };
+      w.AudioContext = class {
+        constructor() { this.state = 'running'; this.audioWorklet = { addModule: async () => {} }; }
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      };
+      w.AudioWorkletNode = class { constructor() { this.port = {}; w.mic = this.port; } };
+      w.URL.createObjectURL = () => 'blob:x';
+      w.URL.revokeObjectURL = () => {};
+      w.Worker = class {
+        constructor() { worker = this; }
+        postMessage(m) {
+          posts.push(m);
+          if (m.type === 'init') setImmediate(() => this.onmessage({ data: { type: 'ready' } }));
+        }
+        terminate() {}
+      };
+      w.fetch = async url => {
+        const file = String(url).split('/').pop();
+        if (sizes[file]) return new Response(new Uint8Array(sizes[file]));
+        if (file.endsWith('.wasm')) return new Response('wasm');
+        return { json: async () => ({ ok: true, status: {}, permissions: {}, sessions: [], entries: [] }) };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window, get = id => w.document.getElementById(id);
+  const until = async check => { for (let i = 0; i < 400 && !check(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(check()); };
+  await tick();
+
+  get('btnVoiceMic').click();
+  assert.equal(get('webAsrCard').hidden, false);
+  assert.equal(get('webAsrBrowser'), null); // no Web Speech here
+  // A damaged download is not kept.
+  get('webAsrGet').click();
+  await until(() => /model_mismatch/.test(get('webAsrText').textContent));
+  assert.equal(stored.size, 0);
+  badModel = false;
+  get('webAsrGet').click();
+  await until(() => get('webAsrCard').hidden);
+  assert.equal(stored.size, 2);
+  assert.equal(posts.length, 0); // the microphone waits for another tap
+
+  get('btnVoiceMic').click();
+  await until(() => posts.some(m => m.type === 'start'));
+  const { id, lang } = posts.find(m => m.type === 'start');
+  assert.equal(lang, 'ja');
+  w.mic.onmessage({ data: new Float32Array(640) });
+  assert.equal(posts.at(-1).type, 'audio');
+  const word = text => ({ text, start: 0, end: 1, join: true });
+  worker.onmessage({ data: { type: 'events', id, events: [{ type: 'partial', open: [word('今日')], tail: [word('は')] }] } });
+  assert.equal(get('chatInput').value, '今日は');
+  worker.onmessage({ data: { type: 'events', id: id - 1, events: [{ type: 'commit', words: [word('古い')] }] } });
+  assert.equal(get('chatInput').value, '今日は');
+  worker.onmessage({ data: { type: 'events', id, events: [{ type: 'commit', words: [word('今日は晴れ。.')] }] } });
+  await until(() => !get('btnVoiceMic').classList.contains('voice-active'));
+  assert.equal(get('chatInput').value, '今日は晴れ。');
+  assert.equal(stopped.length, 1);
+
+  // The engine can be changed and the model removed in the voice settings.
+  get('btnVoiceChat').click();
+  assert.equal(get('speechEngine').value, '');
+  get('speechModelDelete').click();
+  await until(() => get('speechModelDelete').style.display === 'none');
+  assert.equal(stored.size, 1);
+  get('speechStart').click();
+  assert.equal(get('webAsrCard').hidden, false);
+  assert.deepEqual(errors, []);
+});
+
+test('the shipped tinyasr modules have the interface the worker uses', async () => {
+  const source = readFileSync('android/app/src/main/web/webasr.js', 'utf8');
+  const main = source.slice(source.indexOf('function webAsrWorkerMain'), source.indexOf('// Microphone audio at'));
+  for (const file of ['tinyasr.wasm', 'tinyasr-relaxed.wasm']) {
+    const wasm = readFileSync(`android/app/src/main/assets/www/${file}`);
+    const names = WebAssembly.Module.exports(await WebAssembly.compile(wasm)).map(e => e.name);
+    for (const [, name] of main.matchAll(/x\.(\w+)/g)) assert.ok(names.includes(name), `${file}: ${name}`);
+    const out = [], self = { postMessage: m => out.push(m) };
+    new Function('self', `${main}; webAsrWorkerMain();`)(self);
+    self.onmessage({ data: { type: 'init', wasm, model: new Uint8Array(64).buffer, vad: new Uint8Array(64).buffer } });
+    assert.equal(out[0].type, 'error'); // a bad model is reported, not a crash
+  }
+});
