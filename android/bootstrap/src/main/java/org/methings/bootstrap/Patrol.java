@@ -15,6 +15,9 @@ public class Patrol extends JobService {
         c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(2, new ComponentName(c, Patrol.class))
             .setMinimumLatency(ms).setOverrideDeadline(ms + 5000).build());
     }
+    /** A phone that has just started is slow, and me.things starts by itself then. */
+    private static final long AFTER_BOOT_MS = 45_000;
+
     static void check(Context c, String why) {
         Guard.snapshotIfDue(c);
         if (Guard.tied() || Rescue.bodyCode(c) == 0 || Rescue.asleep(c)) return;
@@ -37,6 +40,8 @@ public class Patrol extends JobService {
         @Override public void onReceive(Context c, Intent i) {
             schedule(c);
             Context app = c.getApplicationContext();
+            // Not from here: Android refuses our kind of foreground service to a receiver of this broadcast.
+            if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) { soon(app, AFTER_BOOT_MS); return; }
             // A living body re-ties by itself within a second or two.
             PendingResult r = goAsync();
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
