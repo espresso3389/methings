@@ -2322,14 +2322,18 @@ class AgentRunner private constructor(
 
     enum class Delivery { DONE, BUSY, NO_AGENT }
 
+    /** The chat [sessionId], or the open one if that is gone. */
+    fun deliveryTarget(sessionId: String): String =
+        sessionId.takeIf { it.isNotBlank() && (it == _activeSessionId.value || sessionStore.loadSession(it) != null) }
+            ?: _activeSessionId.value
+
     /**
      * Sends [text] to the chat [sessionId], or to the open one if that is gone, and lets the agent answer.
      * Nothing is sent unless the result is DONE. Without [wake] the text is only added to the chat.
      */
     @Synchronized
     fun deliver(sessionId: String, sender: String, text: String, wake: Boolean = true): Delivery {
-        val target = sessionId.takeIf { it.isNotBlank() && (it == _activeSessionId.value || sessionStore.loadSession(it) != null) }
-            ?: _activeSessionId.value
+        val target = deliveryTarget(sessionId)
         if (wake) {
             if (isSessionBusy(target) || toolRegistry?.voice?.chatActive == true || activeRuns.size >= maxConcurrentSessions) return Delivery.BUSY
             val linux = termuxBootstrap

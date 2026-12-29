@@ -96,6 +96,8 @@ class ToolRegistry(
     val accessibilityPolicyStore = AccessibilityPolicyStore(context)
     val unlockCredentialStore = UnlockCredentialStore(context)
     @Volatile var triggerEngine: TriggerEngine? = null
+    /** The chat whose agent is calling. */
+    @Volatile var callerSessionProvider: () -> String = { "" }
     @Volatile var peerMeshController: jp.espresso3389.methings.device.PeerMeshController? = null
     @Volatile var capabilitiesProvider: (() -> JSONObject)? = null
     @Volatile var appActionHandler: ((action: String, args: JSONObject) -> JSONObject)? = null
@@ -859,15 +861,19 @@ class ToolRegistry(
         // --- Event-Driven Trigger Engine ---
         tool(
             "trigger_list",
-            "List all persistent event-driven automation triggers (notification, battery_low, power_connected, power_disconnected, wifi_connected, wifi_disconnected, usb_attached, usb_detached).",
+            "List all persistent automation triggers (time, notification, battery_low, power_connected, power_disconnected, wifi_connected, wifi_disconnected, usb_attached, usb_detached).",
             obj(),
         ),
         tool(
             "trigger_add",
-            "Create a persistent event-driven trigger that fires an agent prompt, runs a saved JS program, or sends a silent notification when a device event occurs.",
+            "Create a persistent trigger that sends a prompt to the agent or shows a notification, at a time (schedule, reminder, timer) or when a device event occurs. With event='time' you can wake yourself up later: the prompt comes back to this chat, also when the app was closed or the phone restarted in between.",
             obj(
                 "name" to prop("string", "Short descriptive name for the trigger."),
-                "event" to prop("string", "Event type: 'notification', 'battery_low', 'power_connected', 'power_disconnected', 'wifi_connected', 'wifi_disconnected', 'usb_attached', or 'usb_detached'."),
+                "event" to prop("string", "Event type: 'time', 'notification', 'battery_low', 'power_connected', 'power_disconnected', 'wifi_connected', 'wifi_disconnected', 'usb_attached', or 'usb_detached'."),
+                "at" to prop("string", "For 'time': local time 'HH:MM' (the next one) or '2026-01-31T15:05'."),
+                "in_minutes" to prop("integer", "For 'time': minutes from now, instead of 'at'."),
+                "days" to prop("string", "For 'time': repeat at 'at' (HH:MM) on 'daily', 'weekdays', 'weekends' or 'mon,wed,fri'."),
+                "every_minutes" to prop("integer", "For 'time': repeat at this interval (15 or more), from 'at', 'in_minutes' or now. Without 'days' and 'every_minutes' it fires once and is then removed."),
                 "package_contains" to prop("string", "For 'notification': optional substring match on package name."),
                 "text_contains" to prop("string", "For 'notification': optional substring match on title/text."),
                 "threshold_pct" to prop("integer", "For 'battery_low': battery percentage threshold (1-99, default 20)."),
@@ -1974,6 +1980,7 @@ class ToolRegistry(
                 }
                 "trigger_add" -> {
                     val te = triggerEngine ?: return ToolResult(call.id, call.name, """{"ok":false,"error":"TriggerEngine unavailable"}""", isError = true)
+                    if (args.optString("session_id").isBlank()) args.put("session_id", callerSessionProvider())
                     val res = te.addRule(args)
                     ToolResult(call.id, call.name, res.toString(), isError = !res.optBoolean("ok", true))
                 }
