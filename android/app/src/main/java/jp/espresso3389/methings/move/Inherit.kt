@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.util.Log
 import java.io.File
 import jp.espresso3389.methings.body.BatteryHint
+import jp.espresso3389.methings.body.BootstrapLink
 import jp.espresso3389.methings.device.LocalAdbController
 import jp.espresso3389.methings.util.AtomicFiles
 import kotlin.concurrent.thread
@@ -51,6 +52,7 @@ object Inherit {
                 }
                 if (ok) {
                     AtomicFiles.writeText(doneFile(c), "$number")
+                    if (moved) BootstrapLink.reportInherited()
                     onDone()
                 }
             } catch (e: Exception) { Log.w(TAG, "Not taken over: $e") } finally {
