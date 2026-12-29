@@ -99,6 +99,12 @@ class SpeechInputTest {
             TinyAsrWord("です。", 0.7, 0.9, true),
         )
         assertEquals("今日は晴れです。", joinTinyAsrWords(ja))
+
+        // The Japanese model may end a sentence with both periods.
+        assertEquals("はい。", joinTinyAsrWords(listOf(TinyAsrWord("はい。.", 0.1, 0.4, false))))
+        assertEquals("はい。 本当？", joinTinyAsrWords(listOf(
+            TinyAsrWord("はい。.", 0.1, 0.4, false), TinyAsrWord("本当？.", 0.6, 0.9, false))))
+        assertEquals("It is 3.5.", joinTinyAsrWords(listOf(TinyAsrWord("It is 3.5.", 0.1, 0.4, false))))
     }
 
     @Test
