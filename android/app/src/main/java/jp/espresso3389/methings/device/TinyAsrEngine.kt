@@ -90,6 +90,9 @@ internal fun parseTinyAsrWords(arr: JSONArray?): List<TinyAsrWord> {
     return out
 }
 
+// The Japanese model may end a sentence with both periods. webasr.js has the same rule.
+private val DOUBLE_PERIOD = Regex("([。？！])\\.(?=\\s|$)")
+
 internal fun joinTinyAsrWords(words: List<TinyAsrWord>): String {
     if (words.isEmpty()) return ""
     val sb = StringBuilder()
@@ -100,7 +103,7 @@ internal fun joinTinyAsrWords(words: List<TinyAsrWord>): String {
         }
         sb.append(w.text)
     }
-    return sb.toString().trim()
+    return sb.toString().replace(DOUBLE_PERIOD, "$1").trim()
 }
 
 internal class TinyAsrTranscriptAccumulator {
