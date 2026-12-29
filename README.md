@@ -186,7 +186,7 @@ Your own me.things also receives official releases, as long as you have not chan
 | To | You need |
 | --- | --- |
 | Use it | A phone with Android 14 or later |
-| Build on the phone | 12 GB of RAM recommended, and 5 GB of free storage. A computer is not needed |
+| Build on the phone | 12 GB of RAM recommended, 8 GB is tight, and 5 GB of free storage. A computer is not needed |
 | Build on a computer instead | JDK 21 and the Android SDK |
 
 ### Before you try it

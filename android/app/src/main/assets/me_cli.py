@@ -39,6 +39,8 @@ SELF_BUILD_TOOLS = ("https://dl.google.com/android/repository/build-tools_r36_li
 SELF_MIN_DISK_GB = 5
 SELF_MIN_MEMORY_MB = 2000
 SELF_MAX_CACHE_MB = 400
+SELF_SMALL_MEMORY_MB = 6000
+SELF_SMALL_CACHE_MB = 250
 
 
 def _load_runner_env():
@@ -692,7 +694,7 @@ def _self_x86_root(root):
     shutil.rmtree(apt)
 
 
-def _self_trim_cache():
+def _self_trim_cache(limit=SELF_MAX_CACHE_MB):
     """Keeps the page cache of a Linux virtual machine small while this command runs.
 
     To Android the cache is memory the machine uses. It grows with every file that is read or written, and on a phone
@@ -705,7 +707,7 @@ def _self_trim_cache():
     def loop():
         while True:
             info = _self_meminfo()
-            if info.get("Cached", 0) - info.get("Shmem", 0) > SELF_MAX_CACHE_MB:
+            if info.get("Cached", 0) - info.get("Shmem", 0) > limit:
                 done = subprocess.run(drop, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if done.returncode != 0:
                     return  # Not a machine of our own, for example PRoot. There Android manages the cache.
@@ -778,11 +780,54 @@ def _self_memory():
     return info.get("MemAvailable", 0), info.get("SwapFree", 0) if info.get("SwapTotal") else None
 
 
+def _self_small_memory():
+    """True where a build has to be careful: the Linux Terminal of a phone with 8 GB of RAM has less than 4 GB."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            return int(f.readline().split()[1]) // 1024 < SELF_SMALL_MEMORY_MB
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def _self_repair_cache():
+    """Removes half-written entries from Gradle's cache. If Linux stops during a build, they fail every later build."""
+    removed = 0
+    for entry in glob.glob(os.path.expanduser("~/.gradle/caches/*/transforms/*")):
+        if not re.fullmatch(r"[0-9a-f]{32}", os.path.basename(entry)) or os.path.islink(entry):
+            continue
+        try:
+            broken = os.path.getsize(os.path.join(entry, "metadata.bin")) == 0
+        except FileNotFoundError:
+            broken = True
+        except OSError:
+            continue
+        if broken:
+            shutil.rmtree(entry, ignore_errors=True)
+            removed += 1
+    if removed:
+        print(f"Removed {removed} half-written entries from Gradle's cache. Gradle makes them again.", flush=True)
+
+
+def _self_steps(module, test, small):
+    """The Gradle runs of a build, as lists of tasks.
+
+    Where memory is short the app is built in several runs. Gradle keeps what a step used until it ends, so in one run
+    the last steps need the most. At about 2.8 GB of shared memory Android starts to reclaim the virtual machine's
+    memory, and Linux then hangs until the phone is restarted.
+    """
+    last = [f":{module}:assembleDebug"]
+    tests = [f":{module}:testDebugUnitTest"] if test else []
+    if module != "app" or not small:
+        return [last + tests]
+    steps = [[":app:compileDebugKotlin"], [":app:dexBuilderDebug", ":app:mergeDebugGlobalSynthetics"], [":app:mergeExtDexDebug"], last]
+    return steps + ([tests] if tests else [])
+
+
 def _self_run(cmd, cwd, env, log_path):
     """Runs a build and stops it before Android has to kill me.things for memory. Returns its exit code."""
     started = time.time()
     low = ticks = 0
-    with open(log_path, "wb") as log:
+    with open(log_path, "ab") as log:
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             while True:
@@ -840,17 +885,30 @@ def _self_build(args):
         version = ["-PmethingsVersionCode=290", f"-PmethingsVersionName={name}"]
     else:
         version = [f"-PmethingsBootstrapVersionName={name}"]
-    tasks = [f":{module}:assembleDebug"] + ([f":{module}:testDebugUnitTest"] if test else [])
-    cmd = ["nice", "-n", "10", "bash", "gradlew", *tasks, *version, "--no-daemon", "--no-parallel", "--max-workers=2",
-           "--no-watch-fs", "--console=plain", "-Pkotlin.compiler.execution.strategy=in-process",
-           f"-Pandroid.aapt2FromMavenOverride={wrapper}",
-           "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m -XX:+UseSerialGC -Dfile.encoding=UTF-8"]
+    small = _self_small_memory()
+    if small:
+        workers, jvm = 1, "-Xmx1200m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=128m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20"
+    else:
+        workers, jvm = 2, "-Xmx2048m -XX:MaxMetaspaceSize=768m"
+    options = [*version, "--no-daemon", "--no-parallel", f"--max-workers={workers}",
+               "--no-watch-fs", "--console=plain", "-Pkotlin.compiler.execution.strategy=in-process",
+               f"-Pandroid.aapt2FromMavenOverride={wrapper}",
+               f"-Dorg.gradle.jvmargs={jvm} -XX:+UseSerialGC -Dfile.encoding=UTF-8"]
     what = "me.things" if module == "app" else "the bootstrap"
     print(f"Building {what} {name} from {source}. The first build downloads about 1 GB. Log: {log_path}", flush=True)
-    _self_trim_cache()
+    _self_repair_cache()
+    _self_trim_cache(SELF_MAX_CACHE_MB if not small else SELF_SMALL_CACHE_MB)
     started = time.time()
-    code = _self_run(cmd, project, env, log_path)
-    if code != 0:
+    open(log_path, "wb").close()
+    steps = _self_steps(module, test, small)
+    for number, tasks in enumerate(steps, 1):
+        if len(steps) > 1:
+            print(f"Step {number} of {len(steps)}", flush=True)
+            if number > 1:
+                time.sleep(5)  # Linux gives the memory of the last step back to Android a few seconds later.
+        code = _self_run(["nice", "-n", "10", "bash", "gradlew", *tasks, *options], project, env, log_path)
+        if code == 0:
+            continue
         with open(log_path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         errors = [x for x in lines if x.startswith("e: ") or "error:" in x or x.endswith("FAILED")]
