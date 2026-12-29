@@ -13,6 +13,7 @@ class BodyService : Service() {
         if (!BootstrapLink.isBody(this)) return null
         if (Move.asleep) BootstrapLink.reportAsleep()
         else try {
+            BootstrapLink.foundBy()
             AgentForegroundService.start(this)
         } catch (e: IllegalStateException) { // Android refuses this in the background unless battery use is unrestricted.
             BootstrapLink.reportRefused(e)
