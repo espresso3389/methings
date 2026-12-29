@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/Android-14%2B-34d399?style=for-the-badge&logo=android&logoColor=white)](#quick-start)
 [![Kotlin](https://img.shields.io/badge/Kotlin-JVM%20%2F%20Android-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)](#build-from-source)
 
-[Download & Releases](https://methings.org/) · [Philosophy](#philosophy) · [Quick Start](#quick-start) · [Capabilities](#key-capabilities) · [`me.me` Device Mesh](#meme-multi-device-e2ee-mesh) · [`me` CLI](#me-terminal-cli) · [Architecture](#architecture) · [Build from Source](#build-from-source)
+[Download & Releases](https://methings.org/) · [Philosophy](#philosophy) · [Quick Start](#quick-start) · [Capabilities](#key-capabilities) · [`me.me` Device Mesh](#meme-multi-device-e2ee-mesh) · [`me` CLI](#me-terminal-cli) · [Architecture](#architecture) · [Self-Changing Build](#a-methings-that-changes-itself-experimental) · [Build from Source](#build-from-source)
 
 <br />
 
@@ -161,6 +161,39 @@ me photo out.jpg                              # Capture device camera photo
 - [`cloudflare/update-worker/`](cloudflare/update-worker/) — Cloudflare Worker + Durable Objects hosting [`https://methings.org/`](https://methings.org/), Zero-Knowledge E2EE Remote Relay (`/r/<sid>/`), signed GitHub Issue push-wakeup webhook (`/webhook/github`), `me.me` App Links (`/.well-known/assetlinks.json`, `/m/pair`), `/latest.json`, `/releases/*.apk`, `/install.ps1`, and `/install.sh`
 - [`scripts/`](scripts/) — Cross-platform PC ADB auto-installers (`install.ps1`, `install.sh`), OTA publisher (`publish_release.mjs`), Windows recovery publisher (`publish_release.ps1`), and bundled Web UI test suite (`web_ui.test.cjs`)
 - [`user/docs/api/`](user/docs/api/) & [`docs/`](docs/) — Agent-facing MCP API references (`auth.md`, `chat.md`, `storage.md`, `usb.md`, `voice.md`), design philosophy ([`PHILOSOPHY.md`](docs/PHILOSOPHY.md)), architecture diagram, and debugging guides
+
+---
+
+## A me.things That Changes Itself (Experimental)
+
+me.things can build apps for you. It can also rebuild itself. Tell your agent what you would like to be different about me.things, and it edits the source code, builds a new version on the phone, and moves into it. The conversation continues where it left off, in the app you asked for.
+
+### How it works
+
+Android only accepts an update signed with the same key as the installed app. The official me.things is signed by this project, so nobody else can update it. A me.things of your own is signed with a key that is created on your phone and never leaves it.
+
+A small companion app, the **bootstrap**, keeps that key and looks after me.things from the outside:
+
+1. **Install:** it signs each new version, saves a copy of your data, and installs the update.
+2. **Watch:** it checks that the new version starts.
+3. **Rescue:** if it does not start, the bootstrap restores the last working version and tells the agent what went wrong, so that it can try again.
+
+Your own me.things also receives official releases, as long as you have not changed it yourself. It can take over the data of the official app, and hand it back if you change your mind.
+
+### What you need
+
+| To | You need |
+| --- | --- |
+| Set it up | A phone with Android 14 or later, and a computer with the Android SDK to build the bootstrap |
+| Let the agent build on the phone | 12 GB of RAM recommended, and 5 GB of free storage |
+
+### Before you try it
+
+This is an experiment for people who enjoy taking their tools apart. Once Easy Setup is complete, updates install automatically, including versions your agent has written and no person has reviewed. You can turn automatic updates off in the bootstrap and approve each version yourself. The bootstrap detects a version that fails to start, but not one that starts and then misbehaves, so keep a backup of anything you cannot replace.
+
+For everyday use, we recommend the official app from [methings.org](https://methings.org/).
+
+**[Get started with your own me.things →](docs/BOOTSTRAP.md#build-and-install-it-yourself)**
 
 ---
 

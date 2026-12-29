@@ -121,7 +121,13 @@ There is no published APK, see [below](#why-there-is-no-published-apk). You need
    adb install -r bootstrap/build/outputs/apk/debug/bootstrap-debug.apk
    ```
 
-3. Open "me.things bootstrap" and press "Make it". It downloads the official release and signs it on the phone.
+3. Open "me.things bootstrap" and press "Make it". It downloads the official release and signs it on the phone. Your own me.things has a green icon, the official one a black icon.
+
+4. If you already use the official app, bring your data over. Your own me.things stays asleep until you do, because only one of the two can be active. Open it, press "Move everything here", and check that both apps show the same number. To go back, do the same from the official app.
+
+5. Run Easy Setup in your own me.things. If you moved your data and had already completed Easy Setup in the official app, you can skip this step. Updates and repairs are automatic from now on, see [When the user is asked](#when-the-user-is-asked).
+
+6. Ask your agent for a change, for example: "Make the send button in me.things bigger." The first time, it also sets up the build tools, which takes a while.
 
 To install a me.things you changed, build it with `./gradlew :app:assembleDebug`, copy `app/build/outputs/apk/debug/app-debug.apk` to the phone, and choose it under "Details" > "Install an APK you built".
 
@@ -129,6 +135,6 @@ If Google Play Protect blocks your build, do not turn the protection off for it.
 
 ## Why there is no published APK
 
-In December 2026 Google Play Protect blocked every release build we tried on a Galaxy Fold with Android 17, as an app that may install harmful apps without the user's permission. It offered no way to install it anyway. Asking before every install and leaving the code unshrunk did not change that. The debug build was installed on the same phone with the protection on. We do not know what makes the difference, and other phones may behave differently.
+In December 2026 Google Play Protect blocked every release build we tried on Android 17, as an app that may install harmful apps without the user's permission. It offered no way to install it anyway. Asking before every install and leaving the code unshrunk did not change that. The debug build was installed on the same phone with the protection on. We do not know what makes the difference, and other phones may behave differently.
 
 An app that installs other apps deserves that suspicion, so we do not try to get around the check. Most people should use the official me.things from [methings.org](https://methings.org/). The bootstrap is for people who want to build their own. The release process stays in place in case this changes, see [RELEASE.md](RELEASE.md#the-bootstrap).
