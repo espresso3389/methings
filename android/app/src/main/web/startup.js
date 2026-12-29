@@ -128,6 +128,7 @@
   if (typeof syncDeviceToolsPopover === 'function') syncDeviceToolsPopover();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   startPollLoop();
+  setTimeout(() => document.body.classList.add('panes-ready'), 300);
   try {
     const pendingPair = bridge()?.consumePendingPairUri?.();
     if (pendingPair) {
