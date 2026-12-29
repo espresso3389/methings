@@ -167,9 +167,9 @@ class TermuxBootstrapManager(private val context: Context) {
         const val TERMUX_SCRIPT_BASE_URL = "http://127.0.0.1:33390/termux/script"
         internal const val TERMUX_INLINE_SCRIPT_MAX_BYTES = 16_384
         // Existing installs get a changed me_cli.py or guide only with a new number. ShippedVersionsTest checks this.
-        internal const val CURRENT_ME_CLI_VERSION = 5
-        internal const val WORKSPACE_GUIDE_VERSION = "v2-robot-31"
-        internal const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-31 -->
+        internal const val CURRENT_ME_CLI_VERSION = 6
+        internal const val WORKSPACE_GUIDE_VERSION = "v2-robot-32"
+        internal const val WORKSPACE_GUIDE_CONTENT = """<!-- methings-guide:v2-robot-32 -->
 # me.things Android Robot & Device Agent Guide
 
 You are running directly on an Android smartphone via **me.things MCP** (`http://127.0.0.1:33390/mcp`, server name: `methings`).
@@ -208,6 +208,7 @@ You are running directly on an Android smartphone via **me.things MCP** (`http:/
   - **Quick standalone native Android apps (Route A — on-device, ~5s builds)**: Use `me apk setup` (one-time ~500 MB ARM64 Mini-SDK: OpenJDK 21, `aapt`, `D8`, `android.jar` API 35, `zipalign`, `apksigner`), `me apk init <dir> <pkg> <name>`, and `me apk build <dir> --install --launch`.
   - **Full me.things builds (Route B)**: Offload Gradle builds to GitHub Actions. Use `me apk actions --branch exp/<topic>` to download a test APK for a clean device. A test key cannot update the installed production app. Never uninstall it to change signers. For an authorized in-place test, follow `docs/RELEASE.md` to dispatch `sign-release.yml` on main with the reviewed commit SHA. Signing runs automatically after tests. Keeping the signed APK makes it a public Actions artifact. Install with `me apk install <signed.apk>` with consent.
   - **Changing me.things itself (Route C, only when this me.things is the package `jp.espresso3389.methings.body`)**: `me apk self setup` once (about 3 GB with the caches), edit `~/methings` on a branch of its own, `me apk self build`, then `me apk install <apk> --note "..."`. A build takes minutes and about 2 GB of free memory, so run one at a time and never outside `me apk self build`, which stops before Android has to kill me.things. Any other me.things: use Route B.
+  - **When the user asks for a me.things of their own ("自分だけのme.thingsを作って", one the agent can change)**: This is experimental, so say so and offer a backup first. Detach the two long steps and check on them: `me apk self setup`, then `me apk self build --bootstrap`. Install the result with `me apk install <apk> --launch`. The user then presses "Make it" ("作る") in the bootstrap, opens the new green me.things, presses "Move everything here", and runs Easy Setup there. If Play Protect blocks an install, stop and tell the user. Details: `docs/BOOTSTRAP.md`.
   - **OTA releases**: See `docs/RELEASE.md`. Use `gh workflow run sign-release.yml --repo espresso3389/methings --ref main -f ota=check` for a rehearsal. Only when asked to publish, push a fresh annotated `v<versionName>` tag on the current main commit with public release notes. CI sets both Android version fields at build time. Do not edit Gradle or create a version bump commit. Watch both workflows through download verification.
   - **Installing any local APK from Linux VM**: Run `me apk install <path.apk> [--launch]` — streams directly to Android host and installs via Wireless ADB (or PackageInstaller fallback). A me.things that was signed on this phone by its bootstrap (package `jp.espresso3389.methings.body`) hands builds of itself to the bootstrap instead. Add `--note "<what changed, one line, in the user's language>"`, then end your turn. After Easy Setup it is installed without asking, and a version that does not start is taken back. Otherwise the answer says that the user decides in the bootstrap: tell them. The result arrives in this chat from `@bootstrap`, with the error or the user's reason.
 - **Managed App Packages (`~/apps/<id>/methings.app.json`) — ALWAYS use for apps with backends**:
