@@ -615,6 +615,9 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   // Collapse sidebar & reopen via top-bar toggle
   assert.ok(get('drawerPanel').contains(get('btnDrawerCollapse')));
   assert.ok(get('btnDrawer').querySelector('img[src="/icons/app.png"]'));
+  assert.equal(w.document.body.classList.contains('panes-ready'), false);
+  get('btnDrawerCollapse').dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+  assert.equal(w.document.body.classList.contains('panes-ready'), true);
   get('btnDrawerCollapse').focus();
   get('btnDrawerCollapse').click();
   assert.equal(get('btnDrawer').ownerDocument.activeElement, get('btnDrawer'));
@@ -4312,4 +4315,43 @@ for (const native of [true, false]) test(`keep-screen-on switch ${native ? 'togg
   get('keepScreenOnLabel').click();
   assert.equal(on, false);
   assert.equal(sw.classList.contains('on'), false);
+});
+
+test('the chat keeps its place when its size changes', async t => {
+  let resized;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: new VirtualConsole(),
+    beforeParse(w) {
+      w.setInterval = () => {};
+      w.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { if (el.id === 'chatList') resized = this.f; } disconnect() {} };
+      w.fetch = async () => ({ json: async () => ({ ok: true, sessions: [], entries: [] }) });
+    },
+  });
+  t.after(() => dom.window.close());
+  await tick();
+  const list = dom.window.document.getElementById('chatList');
+  let height = 1000;
+  Object.defineProperty(list, 'scrollHeight', { get: () => height });
+  Object.defineProperty(list, 'clientHeight', { get: () => 400 });
+  const scrollTo = y => { list.scrollTop = y; list.dispatchEvent(new dom.window.Event('scroll')); };
+  scrollTo(600);
+  height = 1500;
+  resized();
+  assert.equal(list.scrollTop, 1500);
+  // Half of the second message is above the top. It becomes twice as high.
+  let size = 200;
+  list.innerHTML = '<div></div><div></div><div></div>';
+  [...list.children].forEach((c, i) => {
+    Object.defineProperty(c, 'offsetHeight', { get: () => size });
+    Object.defineProperty(c, 'offsetTop', { get: () => i * size });
+  });
+  scrollTo(300);
+  size = 400;
+  height = 1800;
+  resized();
+  assert.equal(list.scrollTop, 600);
+  list.dispatchEvent(new dom.window.Event('scroll'));
+  size = 200;
+  resized();
+  assert.equal(list.scrollTop, 300);
 });

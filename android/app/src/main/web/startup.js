@@ -77,6 +77,28 @@
     document.addEventListener('focusout', () => setTimeout(syncKb, 120));
   })();
 
+  /* Text wraps anew when a pane opens or closes. Keep the end of the chat in view, or else what is at the top. */
+  (() => {
+    const list = $('chatList');
+    if (!list || !window.ResizeObserver) return;
+    let atEnd = true, el = null, part = 0, kept = -1;
+    list.addEventListener('scroll', () => {
+      if (Math.abs(list.scrollTop - kept) < 1) return; // Our own doing. Reading it back would drift.
+      kept = -1;
+      atEnd = (list.scrollHeight - list.scrollTop - list.clientHeight) < 110;
+      const top = list.scrollTop + list.offsetTop;
+      el = atEnd ? null : [...list.children].find((c) => c.offsetTop + c.offsetHeight > top);
+      if (el) part = (top - el.offsetTop) / el.offsetHeight;
+    }, { passive: true });
+    new ResizeObserver(() => {
+      if (!list.clientHeight) return;
+      if (atEnd) list.scrollTop = list.scrollHeight;
+      else if (el?.isConnected) list.scrollTop = el.offsetTop - list.offsetTop + part * el.offsetHeight;
+      else return;
+      kept = list.scrollTop;
+    }).observe(list);
+  })();
+
   /* Draggable Left Sidebar Resizer (PC / Wide Screen) */
   (() => {
     const resizer = $('leftPaneResizer');
@@ -128,6 +150,9 @@
   if (typeof syncDeviceToolsPopover === 'function') syncDeviceToolsPopover();
   api('/ui/termux/sync', { method: 'POST' }).catch(() => {});
   startPollLoop();
+  for (const type of ['pointerdown', 'keydown']) {
+    document.addEventListener(type, () => document.body.classList.add('panes-ready'), { capture: true, once: true });
+  }
   try {
     const pendingPair = bridge()?.consumePendingPairUri?.();
     if (pendingPair) {

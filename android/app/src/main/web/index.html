@@ -1947,7 +1947,7 @@
     .icon-btn svg { width: 18px; height: 18px; }
 
     /* Pages */
-    .pages { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+    .pages { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow-x: clip; }
     .page { display: none; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
     .page.active { display: flex; }
     .scroll-page {
@@ -5102,9 +5102,12 @@
       #page-agent.map-open .pane-resizer.dragging::after {
         background: #090d16;
       }
+      /* Where the panel is while it slides out: the chat has the whole width again below it. */
+      #slamHud { left: auto; width: max(260px, var(--map-pane-w, 44%)); }
       #page-agent.map-open #slamHud {
         position: static;
         inset: auto;
+        width: auto;
         z-index: auto;
         grid-column: 3;
         grid-row: 1 / 4;
@@ -5116,9 +5119,7 @@
     /* PC / Wide Screen Docked Left Panel */
     @media (min-width: 960px) {
       #drawerOverlay {
-        position: static;
-        inset: auto;
-        z-index: auto;
+        right: auto;
         background: transparent;
         display: none;
         flex-shrink: 0;
@@ -5126,13 +5127,15 @@
         width: var(--left-pane-w, 272px);
       }
       #drawerOverlay.dock-open {
+        position: static;
+        z-index: auto;
         display: flex;
       }
       /* The docked sidebar has the icon and a button of its own, so the one in the strip withdraws behind it. */
       .drawer-close-btn { display: inline-flex; }
       .drawer-brand-left { flex: 1; }
       .main-top-strip .top-drawer-btn {
-        transition: margin-left 180ms ease, transform 180ms ease, opacity 180ms ease, visibility 180ms;
+        transition: margin-left var(--pane-t) ease, transform var(--pane-t) ease, opacity var(--pane-t) ease, visibility var(--pane-t);
       }
       body.sidebar-open .main-top-strip .top-drawer-btn {
         margin-left: -36px;
@@ -5173,6 +5176,28 @@
       body.sidebar-open .left-pane-resizer.dragging::after {
         background: #090d16;
       }
+    }
+
+    /* Sidebar and right panel slide in and out. Only they move: the rest takes its final layout at once, so that
+       a long chat or a terminal is not laid out again for every frame. Where the browser cannot do this, they
+       appear at once. panes-ready comes with the first touch or key, so nothing moves while the page loads. */
+    :root { --pane-t: 220ms; }
+    @media (prefers-reduced-motion: reduce) { :root { --pane-t: 0s; } }
+    body.panes-ready #drawerOverlay {
+      transition: background-color var(--pane-t) ease, display var(--pane-t) allow-discrete;
+    }
+    body.panes-ready #drawerOverlay .drawer,
+    body.panes-ready #slamHud {
+      transition: transform var(--pane-t) cubic-bezier(.2, 0, 0, 1), display var(--pane-t) allow-discrete;
+    }
+    body.panes-ready #drawerOverlay:not(.open):not(.dock-open) { background-color: transparent; pointer-events: none; }
+    body.panes-ready #drawerOverlay:not(.open):not(.dock-open) .drawer { transform: translateX(-100%); }
+    body.panes-ready #page-agent:not(.map-open) #slamHud { transform: translateX(100%); pointer-events: none; }
+    @starting-style {
+      body.panes-ready #drawerOverlay.open { background-color: transparent; }
+      body.panes-ready #drawerOverlay.open .drawer,
+      body.panes-ready #drawerOverlay.dock-open .drawer { transform: translateX(-100%); }
+      body.panes-ready #page-agent.map-open #slamHud { transform: translateX(100%); }
     }
 
     /* Unified Remote Access Subsections (LAN + Tailscale) */
