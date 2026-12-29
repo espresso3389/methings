@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit
 import jp.espresso3389.methings.BuildConfig
 import jp.espresso3389.methings.MethingsApp
 import jp.espresso3389.methings.backup.DataBackup
-import jp.espresso3389.methings.body.BatteryHint
 import jp.espresso3389.methings.body.BootstrapLink
 import jp.espresso3389.methings.service.AgentForegroundService
 import jp.espresso3389.methings.util.AtomicFiles
@@ -350,10 +349,7 @@ object Move {
         for (x in incoming(c).listFiles().orEmpty()) check(x.renameTo(File(home, x.name))) { "Cannot move ${x.name}" }
         File(c.dataDir, "restore.old").deleteRecursively() // The giving app still has everything.
         pin(c)
-        if (BootstrapLink.isBody(c)) {
-            AtomicFiles.writeText(arrivedFile(c), "") // Has the bootstrap take a snapshot.
-            BatteryHint.want(c)
-        }
+        if (BootstrapLink.isBody(c)) AtomicFiles.writeText(arrivedFile(c), "") // Has the bootstrap take a snapshot.
         Turn.write(turnFile(c), Turn(true, number))
         audit(c, "move_completed", mapOf(
             "from" to other(c),

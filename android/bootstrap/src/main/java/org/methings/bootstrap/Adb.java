@@ -42,12 +42,32 @@ final class Adb extends AbsAdbConnectionManager {
     static synchronized Adb get(Context c) throws Exception { return instance == null ? instance = new Adb(c) : instance; }
     static boolean paired(Context c) { return new File(c.getFilesDir(), "adb.paired").exists(); }
 
+    /** Uses the pairing of the body, so that the user pairs only once. A pairing of our own stays. */
+    static synchronized void share(Context c, byte[] key, byte[] cert) throws Exception {
+        File shared = new File(c.getFilesDir(), "adb.shared"), k = new File(c.getFilesDir(), "adb.pk8");
+        if (paired(c) && !shared.exists()) return;
+        if (paired(c) && k.exists() && Arrays.equals(Files.readAllBytes(k.toPath()), key)) return;
+        PrivateKey p = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(key));
+        Certificate x = CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(cert));
+        if (!(p instanceof java.security.interfaces.RSAPrivateKey a) || !(x.getPublicKey() instanceof java.security.interfaces.RSAPublicKey b)
+            || !a.getModulus().equals(b.getModulus())) throw new IOException("key and certificate do not belong together");
+        new File(c.getFilesDir(), "adb.paired").delete();
+        shared.createNewFile();
+        Files.write(k.toPath(), key);
+        Files.write(new File(c.getFilesDir(), "adb.der").toPath(), cert);
+        Adb old = instance;
+        instance = null;
+        if (old != null) try { old.disconnect(); } catch (IOException ignored) { }
+        new File(c.getFilesDir(), "adb.paired").createNewFile();
+        Rescue.log(c, "uses the Wireless debugging pairing of me.things");
+    }
+
     static void pair(Context c, String host, int port, String code) throws Exception {
         Adb a = get(c);
         Exception last = null;
         for (String h : new String[] { "127.0.0.1", host }) {
             if (h == null) continue;
-            try { if (a.pair(h, port, code)) { new File(c.getFilesDir(), "adb.paired").createNewFile(); return; } }
+            try { if (a.pair(h, port, code)) { new File(c.getFilesDir(), "adb.shared").delete(); new File(c.getFilesDir(), "adb.paired").createNewFile(); return; } }
             catch (Exception e) { if (last == null || last instanceof java.net.ConnectException) last = e; }
         }
         throw last != null ? last : new IOException("pairing refused");

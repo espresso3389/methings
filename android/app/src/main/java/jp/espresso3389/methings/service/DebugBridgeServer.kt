@@ -479,7 +479,14 @@ class DebugBridgeServer(
 
             // Only the bootstrap has the key of this app. It installs nothing before the user agrees.
             if (BootstrapLink.isBody(app) && (isSelf || pkgName == BuildConfig.APPLICATION_ID)) {
-                try {
+                val busy = app.toolRegistry.collectUpdateBlockers()
+                if (busy.isNotEmpty()) {
+                    apkFile.delete()
+                    return jsonResp(409, JSONObject().put("ok", false)
+                        .put("error", "Not installed, because this is running: ${busy.joinToString { it.label }}. Try again when it has ended").toString())
+                }
+                val auto = try {
+                    app.agentRunner.flushStateForRestart()
                     BootstrapLink.propose(apkFile, query["note"].orEmpty(), app.agentRunner.resolveSessionIdForCaller(runId, sessionId))
                 } finally {
                     apkFile.delete()
@@ -492,7 +499,8 @@ class DebugBridgeServer(
                         .put("version_name", verName)
                         .put("self_update", true)
                         .put("method", "bootstrap")
-                        .put("message", "Handed to the bootstrap, not installed yet. The user decides there. End your turn now: the answer arrives in this chat, and me.things restarts once it is installed.")
+                        .put("message", if (auto) "Being installed now without asking. me.things restarts in a moment. End your turn now: the result arrives in this chat."
+                            else "Handed to the bootstrap, not installed yet. The user decides there. End your turn now: the answer arrives in this chat, and me.things restarts once it is installed.")
                         .toString(),
                 )
             }
@@ -1558,6 +1566,7 @@ class DebugBridgeServer(
                         put("handle", app.peerMeshController.getLocalHandle())
                         put("model", android.os.Build.MODEL ?: "Android")
                         put("app_version", jp.espresso3389.methings.BuildConfig.VERSION_NAME)
+                        put("self_signed", BootstrapLink.isBody(app))
                         put("app_version_code", BuildConfig.VERSION_CODE)
                         put("update_offer", true)
                         put(

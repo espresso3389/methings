@@ -24,7 +24,7 @@ me apk self build                 # after changing ~/methings/android, --test al
 
 It uses about 3 GB of storage, wants 5 GB free to begin with, and needs 2 GB of free memory, and stops when the phone runs out of memory. Google builds `aapt2` for x86-64 only and the one in Ubuntu cannot read Android 16, so Google's runs through `qemu-user`. The SDK files are pinned by SHA-256, and the x86-64 libraries come from the distribution's signed archive.
 
-me.things can hand over a build of itself: `me apk install app-debug.apk --note "What changed"`, run in its Linux environment. The bootstrap checks it and shows "A new version is ready" with the note, which is marked as the agent's words. Nothing is installed before the user agrees there and in Android's screen. The agreement covers exactly the APK that was shown. A newer build replaces one that is still waiting.
+me.things can hand over a build of itself: `me apk install app-debug.apk --note "What changed"`, run in its Linux environment. The bootstrap checks it and shows "A new version is ready" with the note, which is marked as the agent's words. Unless [automatic updates](#when-the-user-is-asked) are on, nothing is installed before the user agrees there and in Android's screen. The agreement covers exactly the APK that was shown. A newer build replaces one that is still waiting.
 
 The agent is told what became of its build, in the chat it came from: installed, declined (with the reason if the user wrote one), stopped in Android's screen, failed to install, or put back because it did not start. In the last case the answer includes the error, if the app could still report one: the types, the messages cut to 200 characters, and the first places in the code. Such a message can quote data of the app. It goes only to the chat the build came from, and with it to the model of that agent. The bootstrap keeps this answer until me.things has passed it on, so it survives the restart. me.things waits while the agent is busy. If no agent is signed in, the answer is only shown in the chat.
 
@@ -32,8 +32,16 @@ The official app and the body use the same port and the same Linux home, so only
 
 ## When the user is asked
 
-- **New versions**, official or your own: every time, first in the bootstrap and then by Android. The bootstrap does not hold the permission for silent updates.
-- **Repairs** (putting back the last working version): also every time, unless the user has turned on "Automatic repair", which includes pairing Wireless debugging with the bootstrap. It can be turned off on the main screen. The main screen first says that me.things does not start and offers "Repair", because Android's own screen looks the same as for a new version. If another app is in front, a notification asks once.
+Easy Setup in me.things is the one time. It pairs Wireless debugging, and the body hands that pairing to the bootstrap. From then on nobody is asked:
+
+- **New versions** go in over ADB, official ones as well as those the agent made. A copy of the data is made first, and a version that does not start is taken back. One that starts but behaves badly is not noticed.
+- **Official releases** follow the setting for automatic updates in me.things. They never replace a body that was changed on this phone.
+- **Repairs** put back the last working version.
+- **Permissions** come along with a move: the app that takes over gets those the other one has, and unrestricted battery use.
+
+This also means that whoever controls the agent can replace me.things without anybody seeing it. The agent already has ADB at that point, so this adds convenience, not a new power. It can be turned off on the bootstrap's main screen, and a "no" there stays.
+
+Without Easy Setup, or while Wireless debugging is off (often after a restart), the user is asked every time, first in the bootstrap and then by Android. The main screen first says that me.things does not start and offers "Repair", because Android's own screen looks the same as for a new version. If another app is in front, a notification asks once.
 - Starting a body that has stopped needs no installation and is not asked about.
 
 ## Beside the official app: one awake, one asleep
@@ -48,7 +56,7 @@ A new body starts **asleep** next to an official app: no server, relay, trigger 
 
 A move that is cut short before step 4 changes nothing. After it, the next start of the receiving app asks again, gets the same answer and completes the move. If there is no answer, it stays asleep. At no point do both act as this device.
 
-Everything a snapshot holds moves along, including API keys, the `me.me` identity and the ADB key, plus the chat files. Triggers stay as they are. Android permissions belong to each app and must be granted again. The giving app keeps its copy, so a move needs room for a second one.
+Everything a snapshot holds moves along, including API keys, the `me.me` identity and the ADB key, plus the chat files. Triggers stay as they are. Android permissions belong to each app. They are taken over through ADB; without it they must be granted again. The giving app keeps its copy, so a move needs room for a second one.
 
 Each app keeps `awake` or `asleep` and a number in `no_backup/move/turn`. The number grows with every change. If two apps ever both believe to be awake, the one with the lower number goes to sleep. An app can be woken with its older data only when the other one is gone, asleep, or (seen from the official app) does not answer or does not run. If the other one starts later after all, its number is lower and it goes to sleep.
 
@@ -68,11 +76,12 @@ The body calls the provider `<bootstrap>.vault`:
 | `prove` (`nonce`) | Returns `proof`: SHA256withECDSA over `me.things body link v1\n` followed by the nonce |
 | `heartbeat` (`code`, `state`, `asleep`) | The body's own server answers with the real page (an answer from another app on the same port does not count), or the body is asleep and may end at any time |
 | `trouble` (text, `code`) | This version cannot start, and why. Counts only during an update, and only the first report of a version |
+| `adb` (`key`, `cert`) | The Wireless debugging pairing from Easy Setup. Turns on automatic updates and repairs, unless the user has turned them off |
 | `refused` | Android did not let the body start in the background. The bootstrap asks the user to open it instead of offering a repair |
 | `waking` | A sleeping body is about to start for real, and has to be rescued if that fails |
 | open `deposit/<uuid>`, then `commit` | Hands over a snapshot, which is kept only if its SHA-256 matches |
 | open `restore`, then `restored` | Takes a snapshot offered to exactly this version |
-| `propose`, open `deposit/<uuid>`, then `propose` (`sha`, `note`, `tag`) | Asks whether builds are accepted, then hands one over for the user to decide about |
+| `propose`, open `deposit/<uuid>`, then `propose` (`sha`, `note`, `tag`) | Asks whether builds are accepted, then hands one over. `auto` in the answer tells whether it is being installed at once |
 | `answer`, then `answer` (id) | Fetches what became of the build that came with this `tag`, then confirms that it was passed on |
 | `say` | Adds a line to the bootstrap's log |
 
@@ -82,10 +91,11 @@ Snapshots are made before every update and about once a day. The newest five and
 
 ## Limits
 
-- Android may refuse to start the body in the background unless battery use is unrestricted for it. That setting belongs to each app and does not come along with a move, so the body asks for it after one. Without it, the body can stay stopped after a restart or a crash until you open it.
+- Android may refuse to start the body in the background unless battery use is unrestricted for it. That setting belongs to each app and does not come along with a move. The body sets it through ADB, or asks for it. Without it, the body can stay stopped after a restart or a crash until you open it.
 - Uninstalling the bootstrap deletes the key. The body keeps running but can no longer be updated. Save a backup file first.
 - The bootstrap does not update itself. Build a newer one and install it over the old one. A build signed with another key cannot replace it.
 - The body does not update itself. Its updates go through the bootstrap.
+- Automatic updates and repairs need Wireless debugging and Wi-Fi.
 - `https://methings.org` links do not open the body, because Android checks them against the official package.
 - Only an official release that contains `MoveProvider` can hand over its data. Debug builds with the official package name cannot, because their certificate differs.
 - Going back needs an official app that understands the data of the newer version. Update the sleeping app first if it is older.

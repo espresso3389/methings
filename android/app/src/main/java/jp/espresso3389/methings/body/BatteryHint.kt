@@ -9,21 +9,24 @@ import android.os.PowerManager
 import android.provider.Settings
 import java.io.File
 import jp.espresso3389.methings.R
+import jp.espresso3389.methings.move.Inherit
 
 /**
- * Asks the user for unrestricted battery use. Android grants it to each app separately, so it does not come along
+ * Asks the user for unrestricted battery use, when [Inherit] cannot set it. Android grants it to each app separately, so it does not come along
  * with a move, and without it the bootstrap may not start this app again in the background.
  */
 object BatteryHint {
     // Describes this installation and must not travel with the data.
     private fun file(c: Context) = File(c.noBackupFilesDir, "battery_hint")
 
+    fun wanted(c: Context): Boolean = file(c).exists()
+
     /** Has the app explain it the next time it is on the screen. */
     fun want(c: Context) { runCatching { file(c).writeText("") } }
 
     /** The dialog, or null when there is nothing to ask. It comes back until it is answered. */
     fun show(a: Activity): AlertDialog? {
-        if (!file(a).exists()) return null
+        if (!wanted(a) || Inherit.trying) return null
         if (a.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(a.packageName)) {
             file(a).delete()
             return null

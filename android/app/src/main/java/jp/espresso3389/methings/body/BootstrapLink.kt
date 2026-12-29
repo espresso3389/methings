@@ -126,6 +126,20 @@ object BootstrapLink {
         data.finishPending()
     }
 
+    /** Private key and certificate of our Wireless debugging pairing, if there is one. */
+    var pairing: () -> Pair<ByteArray, ByteArray>? = { null }
+
+    /** Lets the bootstrap use the pairing from Easy Setup, so that updates and repairs need nobody. */
+    fun sharePairing() {
+        if (boot == null) return
+        kotlin.concurrent.thread(name = "share-pairing") {
+            runCatching {
+                val (key, cert) = pairing() ?: return@thread
+                call("adb", null, Bundle().apply { putByteArray("key", key); putByteArray("cert", cert) })
+            }.onFailure { Log.w(TAG, "Pairing not shared: $it") }
+        }
+    }
+
     private lateinit var onAnswer: (BuildAnswer) -> Unit
     private val answers = Executors.newSingleThreadExecutor()
 
@@ -154,6 +168,7 @@ object BootstrapLink {
                     putLong("code", version()); putString("state", "server ok, page $page bytes")
                 })
                 started = true
+                sharePairing()
                 if (Move.justArrived(app)) say("Data moved in, snapshot: ${deposit("moved in")}")
             }.onSuccess { later.post(::tie) }.onFailure { Log.w(TAG, "Heartbeat failed: $it") }
         }
@@ -234,10 +249,10 @@ object BootstrapLink {
     }.getOrElse { "failed: $it" }
 
     /**
-     * Hands a new build of this app to the bootstrap, where the user decides about it. Throws if it was not accepted.
-     * The answer goes to the chat [sessionId].
+     * Hands a new build of this app to the bootstrap. Throws if it was not accepted. The answer goes to the chat [sessionId].
+     * True if it is being installed now, false if the user decides about it there.
      */
-    fun propose(apk: File, note: String, sessionId: String) {
+    fun propose(apk: File, note: String, sessionId: String): Boolean {
         checkNotNull(boot) { "There is no bootstrap to install this build" }
         check(call("propose")?.getBoolean("ready") == true) { "The bootstrap is too old to accept builds. Update it first" }
         val name = UUID.randomUUID().toString()
@@ -248,6 +263,7 @@ object BootstrapLink {
         }
         val answer = call("propose", name, Bundle().apply { putByteArray("sha", sha.digest()); putString("note", note); putString("tag", sessionId) })
         check(answer?.getBoolean("ok") == true) { "The bootstrap refused this build: ${answer?.getString("error")}" }
+        return answer.getBoolean("auto")
     }
 
     /** Its owner hears at once when this process dies. */
