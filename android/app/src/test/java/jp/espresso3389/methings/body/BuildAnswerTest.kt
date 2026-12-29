@@ -17,6 +17,12 @@ class BuildAnswerTest {
     }
 
     @Test
+    fun anAutomaticUpdateDoesNotClaimThatTheUserAgreed() {
+        assertTrue(message("installed").contains("The user agreed"))
+        assertFalse(message("installed", "auto").contains("agreed"))
+    }
+
+    @Test
     fun aBrokenBuildCarriesItsError() {
         assertTrue(message("broken", "a.B: c\n  at d").endsWith("```\na.B: c\n  at d\n```"))
         assertTrue(message("broken").endsWith("could not report an error."))

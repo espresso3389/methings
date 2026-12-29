@@ -24,8 +24,8 @@ final class Proposal {
         return id == null || !file(c).exists() ? null : new Proposal(id, s.getString("version", ""), s.getString("note", ""), s.getString("tag", ""));
     }
 
-    /** Takes the APK deposited as [name]. A newer proposal replaces an older one. */
-    static void accept(Context c, String name, byte[] sha, String note, String tag) throws Exception {
+    /** Takes the APK deposited as [name]. A newer proposal replaces an older one. True if it is installed without asking. */
+    static boolean accept(Context c, String name, byte[] sha, String note, String tag) throws Exception {
         File in = Snapshots.incoming(c, name);
         try {
             if (Rescue.busy()) throw new IOException("the bootstrap is busy, try again later");
@@ -37,7 +37,13 @@ final class Proposal {
                 state(c).edit().putString("id", id).putString("version", clean(version)).putString("note", clean(note)).putString("tag", clean(tag)).commit();
             }
             Rescue.log(c, "me.things handed over a build: " + clean(version) + " " + id.substring(0, 12));
+            if (Rescue.mayInstallNow(c)) {
+                Proposal p = get(c);
+                Rescue.update(c, "installing it without asking, as set up", p, to -> take(c, p.id, to));
+                return true;
+            }
             if (!Main.resumed) Rescue.callUser(c, R.string.proposed_notice);
+            return false;
         } finally { in.delete(); }
     }
 

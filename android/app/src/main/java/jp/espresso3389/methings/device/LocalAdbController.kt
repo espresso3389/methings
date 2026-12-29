@@ -1,5 +1,7 @@
 package jp.espresso3389.methings.device
 
+import jp.espresso3389.methings.BuildConfig
+import jp.espresso3389.methings.body.BootstrapLink
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -194,6 +196,14 @@ class LocalAdbController(private val context: Context) {
 
     fun isPaired(): Boolean = prefs.getBoolean(KEY_PAIRED, false)
 
+    /** Private key (PKCS#8) and certificate of a pairing in use. Only for the bootstrap that holds the key of this app. */
+    fun pairedIdentity(): Pair<ByteArray, ByteArray>? {
+        if (!isEnabled() || !isPaired()) return null
+        val (key, cert) = loadOrCreateKeyPair()
+        return key.encoded to cert.encoded
+    }
+    @Volatile var onPaired: () -> Unit = {}
+
     fun isConnected(): Boolean = runCatching { manager.isConnected }.getOrDefault(false)
 
     fun isReady(): Boolean = isEnabled() && isConnected()
@@ -385,6 +395,7 @@ class LocalAdbController(private val context: Context) {
                 .apply()
             stopPairingDiscovery()
             lastError = null
+            onPaired()
             runCatching { manager.autoConnect(context, 6_000L) }.getOrDefault(false)
         }
         // Automatically collapse notification shade and bring me.things back to the foreground!
@@ -558,6 +569,11 @@ class LocalAdbController(private val context: Context) {
      * so me.things can update and relaunch itself completely unattended!
      */
     suspend fun selfInstallApkAndRelaunch(apkFile: File, observeFailure: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
+        if (BootstrapLink.isBody(context)) return@withContext runCatching {
+            // Only the bootstrap can sign this app. It goes on by itself, or asks the user.
+            check(BootstrapLink.propose(apkFile, "me.things ${BuildConfig.VERSION_NAME} \u2192 update", "")) { "The new version waits for you in the bootstrap app" }
+            "Updating through the bootstrap"
+        }
         if (!apkFile.exists() || apkFile.length() < 1024L) {
             return@withContext Result.failure(IllegalArgumentException("APK file missing or too small"))
         }

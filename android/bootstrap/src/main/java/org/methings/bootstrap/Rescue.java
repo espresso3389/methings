@@ -99,8 +99,19 @@ final class Rescue {
         return s.contains("auto_repair") ? s.getBoolean("auto_repair", false) : null;
     }
     static void allowAutoRepair(Context c, boolean yes) {
-        state(c).edit().putBoolean("auto_repair", yes).commit();
-        log(c, "automatic repair " + (yes ? "allowed" : "not allowed") + " by the user");
+        state(c).edit().putBoolean("auto_repair", yes).putBoolean("auto_install", yes).commit();
+        log(c, "automatic updates and repairs " + (yes ? "allowed" : "not allowed") + " by the user");
+    }
+    /** Whoever agreed to repairs only, before new versions were part of it, is still asked about those. */
+    static boolean mayInstallNow(Context c) { return state(c).getBoolean("auto_install", false) && mayRepairNow(c); }
+
+    /** Easy Setup in me.things covers us too: one pairing, and no more questions. A "no" given here stays. */
+    static void easySetup(Context c, byte[] key, byte[] cert) throws Exception {
+        if (Boolean.FALSE.equals(autoRepair(c))) return;
+        Adb.share(c, key, cert);
+        if (state(c).getBoolean("auto_install", false)) return;
+        state(c).edit().putBoolean("auto_repair", true).putBoolean("auto_install", true).commit();
+        log(c, "automatic updates and repairs are on, from Easy Setup in me.things");
     }
     private static boolean mayRepairNow(Context c) { return Boolean.TRUE.equals(autoRepair(c)) && Adb.ready(c); }
 
@@ -151,7 +162,7 @@ final class Rescue {
                 expected = bodyCode(app);
                 boolean fresh = broken(app) && state(app).getBoolean("broken_fresh", false);
                 // A version that never started will not start now either.
-                for (int i = 1; i <= 2 && !ok && !(i > 1 && refused) && !(asked && (fresh || i > 1)); i++) { ok = revive(app); log(app, "revive attempt " + i + ": " + ok); }
+                for (int i = 1; i <= 2 && !ok && !(i > 1 && refused) && !(asked && (fresh || i > 1)); i++) { ok = start(app); log(app, "revive attempt " + i + ": " + ok); }
                 if (ok) log(app, "REVIVED in background (" + (System.currentTimeMillis() - t0) + " ms)");
                 else if (bodyCode(app) == 0) log(app, "the body was uninstalled");  // By the user, so leave it at that.
                 else if (refused && !asked) waitForUser(app);
@@ -169,6 +180,16 @@ final class Rescue {
         if (broken(app) || state(app).getBoolean("told_stopped", false)) return;
         state(app).edit().putBoolean("told_stopped", true).commit();
         callUserToOpen(app);
+    }
+
+    /** Starts the body with no screen. If Android refuses that, lifts the battery restriction when we may and tries again. */
+    private static boolean start(Context app) throws InterruptedException {
+        if (revive(app)) return true;
+        if (!refused || !mayRepairNow(app)) return false;
+        try { Adb.exec(app, "cmd deviceidle whitelist +" + BODY, null); }
+        catch (Exception e) { log(app, "battery restriction not lifted: " + e); return false; }
+        log(app, "battery restriction lifted, trying again");
+        return revive(app);
     }
 
     /** Starts the body with no screen, by binding to its service. */
@@ -281,13 +302,15 @@ final class Rescue {
                 log(app, "--- " + what);
                 source.fetch(incoming);
                 Keep.begin(app);
+                boolean quiet = mayInstallNow(app);
                 long before = bodyCode(app);
                 String snap = before == 0 ? "no body yet" : Guard.snapshot("update");
                 boolean fresh = "OK".equals(snap);
                 if (!fresh) log(app, "no snapshot before this update: " + snap);
-                if (tryBody(app, incoming, null, false)) {
+                if (tryBody(app, incoming, null, quiet)) {
                     Files.move(incoming.toPath(), good.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     result = Answer.INSTALLED;
+                    if (quiet) detail = Answer.AUTO;
                     log(app, "HEALTHY, kept as fallback (" + (System.currentTimeMillis() - t0) / 1000 + "s)");
                 } else if (bodyCode(app) == before) {
                     // Nothing was replaced, so the current body and its data are still good.
@@ -329,12 +352,13 @@ final class Rescue {
         return info;
     }
 
-    /** Installs through Android's confirmation screen. Only a repair the user has allowed may be [quiet]. */
+    /** Installs through Android's confirmation screen. Only what the user has allowed before may be [quiet]. */
     private static boolean tryBody(Context app, File apk, File data, boolean quiet) throws Exception {
         PackageInfo info = readBuild(app, apk);
         int code = (int) Math.max(info.getLongVersionCode(), bodyCode(app) + 1);
         File a = new File(app.getCacheDir(), "patched.apk"), b = new File(app.getCacheDir(), "signed.apk");
         String r;
+        boolean front = false;
         try {
             long t = System.currentTimeMillis();
             ApkPatch.run(apk, a, info.packageName, BODY, code, app.getString(R.string.body_name));
@@ -344,6 +368,8 @@ final class Rescue {
             expected = code; beat = new CountDownLatch(1);
             Snapshots.give(app, data, code);
             if (quiet) {
+                try { front = Adb.exec(app, "dumpsys activity activities | grep -m1 topResumedActivity", null).contains(BODY + "/"); }
+                catch (Exception e) { log(app, "cannot tell what is on the screen: " + e); }
                 t = System.currentTimeMillis();
                 r = Adb.install(app, b, code);
                 log(app, "via ADB in " + (System.currentTimeMillis() - t) + " ms");
@@ -355,10 +381,17 @@ final class Rescue {
         lastInstall = r;
         log(app, "install: " + r);
         if (!"OK".equals(r)) return false;
+        if (front) {
+            // The user was looking at it, so bring it back.
+            try {
+                Adb.exec(app, "am start -n " + BODY + "/" + BODY_SCREEN, null);
+                return beat.await(WAIT_S, TimeUnit.SECONDS);
+            } catch (Exception e) { log(app, "not opened again: " + e); }
+        }
         for (int i = 0; i < 8 && !Main.resumed; i++) Thread.sleep(250);
         if (!Main.resumed) { 
             log(app, "starting body in background");
-            if (revive(app)) return true;
+            if (start(app)) return true;
             if (!refused) return false;
             // This says nothing about the new version, so give the user time to open it before going back.
             callUserToOpen(app);

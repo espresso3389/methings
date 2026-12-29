@@ -8,7 +8,10 @@ data class BuildAnswer(val id: String, val sessionId: String, val version: Strin
     fun message(japanese: Boolean): String {
         fun say(en: String, ja: String) = if (japanese) ja else en
         val what = when (result) {
-            "installed" -> say(
+            "installed" -> if (detail == "auto") say(
+                "It was installed without asking, as the user set it up, and is running now. Tell the user briefly what changed and go on with what is left, if anything.",
+                "設定どおり確認なしで入り、この版が動いています。何が変わったかを短く報告し、残っている作業があれば続けてください。",
+            ) else say(
                 "The user agreed. This version is installed and running now. Tell the user briefly and go on with what is left, if anything.",
                 "ユーザーが許可し、この版が入って動いています。短く報告し、残っている作業があれば続けてください。",
             )

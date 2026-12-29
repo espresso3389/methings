@@ -17,6 +17,7 @@ import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.RemoteRelayController
 import jp.espresso3389.methings.device.SensorController
 import jp.espresso3389.methings.device.StorageHealthManager
+import jp.espresso3389.methings.move.Inherit
 import jp.espresso3389.methings.move.Move
 import jp.espresso3389.methings.service.TermuxBootstrapManager
 import jp.espresso3389.methings.service.TriggerEngine
@@ -204,7 +205,11 @@ class MethingsApp : Application() {
                 java.util.concurrent.TimeUnit.SECONDS,
             )
         }
+        val adb = toolRegistry.localAdbController
+        BootstrapLink.pairing = adb::pairedIdentity
+        adb.onPaired = BootstrapLink::sharePairing
         BootstrapLink.start(::passOn)
+        Inherit.start(this, adb) { termuxBootstrap.refreshStatus() }
     }
 
     /** Tells the agent what became of its build. Waits while it is busy, and up to a minute for an agent that is not ready. */

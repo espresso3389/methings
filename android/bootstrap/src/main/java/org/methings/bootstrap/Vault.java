@@ -19,6 +19,7 @@ public class Vault extends ContentProvider {
             Context c = getContext();
             if (method.equals("heartbeat")) Rescue.heartbeat(c, args.getLong("code"), args.getString("state", ""), args.getBoolean("asleep"));
             else if (method.equals("trouble")) Rescue.trouble(c, args.getLong("code"), arg);
+            else if (method.equals("adb")) Rescue.easySetup(c, args.getByteArray("key"), args.getByteArray("cert"));
             else if (method.equals("refused")) Rescue.refused(c);
             else if (method.equals("waking")) Rescue.waking(c.getApplicationContext());
             else if (method.equals("prove")) out.putByteArray("proof", Keys.prove(args.getByteArray("nonce")));
@@ -27,7 +28,10 @@ public class Vault extends ContentProvider {
             else if (method.equals("propose")) {
                 // Asked without a name first, so that a bootstrap that does not know builds is not sent one.
                 if (arg == null) out.putBoolean("ready", true);
-                else try { Proposal.accept(c.getApplicationContext(), arg, args.getByteArray("sha"), args.getString("note"), args.getString("tag")); out.putBoolean("ok", true); }
+                else try {
+                    out.putBoolean("auto", Proposal.accept(c.getApplicationContext(), arg, args.getByteArray("sha"), args.getString("note"), args.getString("tag")));
+                    out.putBoolean("ok", true);
+                }
                 catch (Exception e) { Rescue.log(c, "build refused: " + e.getMessage()); out.putString("error", String.valueOf(e.getMessage())); }
             }
             else if (method.equals("answer")) {

@@ -6,6 +6,8 @@ import java.util.UUID;
 
 /** What became of a build that me.things handed over. It waits here until me.things has passed it on to the agent. */
 final class Answer {
+    /** Detail of a version that was installed without asking. */
+    static final String AUTO = "auto";
     static final String INSTALLED = "installed", DECLINED = "declined", CANCELLED = "cancelled", FAILED = "failed", BROKEN = "broken";
     private static final int MAX_REPORT = 2000;
     private Answer() { }

@@ -205,7 +205,7 @@
           ? autoBlockerControl(ab, 'adb', 'wizBtnAutoBlocker') : ''}
         ${adb.last_error ? `<p class="muted" style="color:var(--amber)">${esc(adb.last_error)}</p>` : ''}
         ${!adb.paired ? `
-          <p class="muted">${esc(tr('wiz_adb_desc'))}</p>
+          <p class="muted">${esc(tr('wiz_adb_desc'))}${uiState?.status?.self_signed ? ' ' + esc(tr('wiz_adb_own')) : ''}</p>
           <p class="muted" style="font-size:12px">${esc(tr('adb_pair_desc'))}</p>
           <button class="btn cyan full" id="wizBtnOpenDev">${esc(tr('adb_open_dev_btn'))}</button>
         ` : `

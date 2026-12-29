@@ -325,8 +325,10 @@ class AppUpdater(private val context: Context) {
 
     suspend fun checkForUpdate(serverBaseUrl: String): Result<UpdateCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
-            // The official APK would be installed as a second app beside this one.
-            check(!BootstrapLink.isBody(context)) { "This me.things is updated from its bootstrap app" }
+            // An official release would undo what the user's agent has changed.
+            check(!BootstrapLink.isBody(context) || BuildConfig.OFFICIAL_RELEASE) {
+                "This me.things was changed on this phone. An official version can be installed from the bootstrap app"
+            }
             val cleanBase = serverBaseUrl.trim().trimEnd('/')
             require(cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
                 "Update Server URL must start with https:// (or http://)"
