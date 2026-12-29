@@ -561,9 +561,9 @@ class ToolRegistry(
         ),
         tool(
             "show_settings_card",
-            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'remote' (E2EE relay & LAN), 'peers' (me.me paired devices & QR pairing), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'github' (GitHub CLI gh install/login & issue repo), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
+            "Embed an interactive Settings card component directly inline inside the chat so the user can view or operate it without leaving chat. Cards: 'appearance' (theme/accent/language), 'voice' (speech input/output: language, engine, offline models, voice), 'remote' (E2EE relay & LAN), 'peers' (me.me paired devices & QR pairing), 'adb' (Wireless ADB), 'cli' (Termux/AVF & CLI harnesses), 'github' (GitHub CLI gh install/login & issue repo), 'aicore' (Gemini Nano), 'permissions' (Android permissions), 'ota' (App OTA update).",
             obj(
-                "card" to prop("string", "Card id: 'appearance', 'remote', 'peers', 'adb', 'cli', 'github', 'aicore', 'permissions', or 'ota'."),
+                "card" to prop("string", "Card id: 'appearance', 'voice', 'remote', 'peers', 'adb', 'cli', 'github', 'aicore', 'permissions', or 'ota'."),
                 "reason" to prop("string", "Optional short note shown above the inline card."),
             ),
             listOf("card"),

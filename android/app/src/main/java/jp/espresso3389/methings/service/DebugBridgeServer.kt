@@ -3763,7 +3763,7 @@ class DebugBridgeServer(
                 }
 
                 "show_settings_card" -> {
-                    val validCards = setOf("appearance", "remote", "peers", "adb", "cli", "github", "aicore", "permissions", "ota", "storage")
+                    val validCards = setOf("appearance", "voice", "remote", "peers", "adb", "cli", "github", "aicore", "permissions", "ota", "storage")
                     val card = args.optString("card", "").trim().lowercase()
                     if (card !in validCards) {
                         return JSONObject().put("ok", false).put("error", "Unknown card '$card'. Valid: ${validCards.joinToString(",")}")

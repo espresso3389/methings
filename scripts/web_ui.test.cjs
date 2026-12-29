@@ -4474,7 +4474,8 @@ test('remote browsers recognize speech with tinyasr after one model download', a
         const file = String(url).split('/').pop();
         if (sizes[file]) return new Response(new Uint8Array(sizes[file]));
         if (file.endsWith('.wasm')) return new Response('wasm');
-        return { json: async () => ({ ok: true, status: {}, permissions: {}, sessions: [], entries: [] }) };
+        return { json: async () => ({ ok: true, status: {}, permissions: {}, sessions: [], entries: [],
+          termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} } }) };
       };
     },
   });
@@ -4523,6 +4524,69 @@ test('remote browsers recognize speech with tinyasr after one model download', a
   assert.equal(stored.size, 1);
   get('speechStart').click();
   assert.equal(get('webAsrCard').hidden, false);
+  get('webAsrCancel').click();
+
+  // The same choices are in a Settings card, for this browser.
+  w.document.querySelector('[data-drawer-tab="settings"]').click();
+  await until(() => w.document.querySelector('#settingsContent [data-voice="engine"]'));
+  const field = name => w.document.querySelector(`#settingsContent [data-voice="${name}"]`);
+  const prefs = () => JSON.parse(w.localStorage.getItem('methings_voice_prefs'));
+  assert.equal(field('models'), null);
+  field('rate').value = '1.5';
+  field('rate').dispatchEvent(new w.Event('change'));
+  assert.equal(prefs().rate, 1.5);
+  field('language').value = 'en-US';
+  field('language').dispatchEvent(new w.Event('change'));
+  assert.equal(prefs().language, 'en-US');
+  field('browserModel').click();
+  assert.equal(get('webAsrCard').hidden, false);
+  assert.deepEqual(errors, []);
+});
+
+test('the speech settings card controls the phone in Settings and in chat', async t => {
+  const vc = new VirtualConsole(), errors = [], calls = [];
+  vc.on('jsdomError', e => errors.push(e.message));
+  let installed = false;
+  const dom = new JSDOM(page, {
+    url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: vc,
+    beforeParse(w) {
+      w.localStorage.setItem('methings_lang', 'ja');
+      w.setInterval = () => 0;
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.MethingsBridge = {};
+      w.fetch = async (url, opts = {}) => {
+        const body = JSON.parse(opts.body || '{}');
+        calls.push({ url, body });
+        let result = { ok: true, status: { active_session_id: 's', app_version: '1' }, permissions: {}, sessions: [],
+          termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} } };
+        if (url.startsWith('/entries?')) result = { session_id: 's', entries: [{ id: 1, role: 'TOOL', title: '⚡ show_settings_card',
+          text: JSON.stringify({ ok: true, settings_card: true, card: 'voice' }), created_at_ms: Date.now() }] };
+        if (url === '/ui/voice/models') result = { packs: [{ id: 'ja', label: 'Japanese', languages: ['ja'], installed, state: '', approx_size_bytes: 38764152 }] };
+        if (url === '/ui/voice/models/download') installed = true;
+        if (url === '/tool') result = { ok: true, text: JSON.stringify(body.name === 'tts_voices'
+          ? { voices: [{ name: 'kome', installed: true }, { name: 'net', installed: true, network_required: true }] }
+          : { microphone_granted: true, on_device_available: true, tinyasr_ready: installed }) };
+        return { ok: true, json: async () => result };
+      };
+    },
+  });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const until = async check => { for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(check()); };
+  await until(() => doc.querySelector('[data-inline-card="voice"] [data-voice="models"] button'));
+  doc.querySelector('[data-drawer-tab="settings"]').click();
+  const field = name => doc.querySelector(`#settingsContent [data-voice="${name}"]`);
+  await until(() => field('models')?.querySelector('button'));
+  assert.deepEqual([...field('voice').options].map(o => o.value), ['', 'kome']); // network voices are hidden while on-device only
+  assert.match(field('hint').textContent, /Android/);
+  field('models').querySelector('button').click();
+  await until(() => /tinyasr/.test(field('hint').textContent));
+  assert.deepEqual(calls.find(c => c.url === '/ui/voice/models/download').body, { pack_id: 'ja' });
+  field('local').click();
+  await until(() => field('voice').options.length === 3);
+  field('test').click();
+  await until(() => calls.some(c => c.body.name === 'tts_speak'));
+  assert.equal(calls.find(c => c.body.name === 'tts_speak').body.arguments.on_device, false);
   assert.deepEqual(errors, []);
 });
 
