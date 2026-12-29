@@ -17,7 +17,7 @@ class ShippedVersionsTest {
     @Test
     fun aChangedCommandHasANewVersion() {
         val cli = File("src/main/assets/me_cli.py").readText()
-        assertEquals("6 f88f40200dd1", "${TermuxBootstrapManager.CURRENT_ME_CLI_VERSION} ${hash(cli)}")
+        assertEquals("7 25a359087f4e", "${TermuxBootstrapManager.CURRENT_ME_CLI_VERSION} ${hash(cli)}")
     }
 
     @Test

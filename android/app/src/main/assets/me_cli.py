@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -37,6 +38,7 @@ SELF_BUILD_TOOLS = ("https://dl.google.com/android/repository/build-tools_r36_li
                     "5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b")
 SELF_MIN_DISK_GB = 5
 SELF_MIN_MEMORY_MB = 2000
+SELF_MAX_CACHE_MB = 400
 
 
 def _load_runner_env():
@@ -690,6 +692,28 @@ def _self_x86_root(root):
     shutil.rmtree(apt)
 
 
+def _self_trim_cache():
+    """Keeps the page cache of a Linux virtual machine small while this command runs.
+
+    To Android the cache is memory the machine uses. It grows with every file that is read or written, and on a phone
+    with 8 GB Android then kills the whole Linux. A machine with page reporting gives freed memory back.
+    """
+    if not os.path.exists("/sys/module/page_reporting/parameters/page_reporting_order"):
+        return
+    drop = ([] if os.geteuid() == 0 else ["sudo", "-n"]) + ["sh", "-c", "echo 1 > /proc/sys/vm/drop_caches"]
+
+    def loop():
+        while True:
+            info = _self_meminfo()
+            if info.get("Cached", 0) - info.get("Shmem", 0) > SELF_MAX_CACHE_MB:
+                done = subprocess.run(drop, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if done.returncode != 0:
+                    return  # Not a machine of our own, for example PRoot. There Android manages the cache.
+            time.sleep(2)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def _self_setup():
     """Everything a full build of me.things needs on this phone. Finished steps are skipped, so it can be run again."""
     sys.stdout.reconfigure(line_buffering=True)
@@ -697,6 +721,7 @@ def _self_setup():
         _self_fail("this setup is for ARM64 only")
     if not shutil.which("apt-get"):
         _self_fail("needs the Ubuntu or Debian environment of me.things")
+    _self_trim_cache()
     os.makedirs(SELF_DIR, exist_ok=True)
     sdk = os.path.join(SELF_DIR, "sdk")
     tools = os.path.join(sdk, "build-tools", "36.0.0")
@@ -737,13 +762,19 @@ exec qemu-x86_64 -L '{root}' -E LD_LIBRARY_PATH='{tools}/lib64' '{real}' "$@"
           "Build the bootstrap with: me apk self build --bootstrap")
 
 
-def _self_memory():
-    """Free memory and free swap in MB. Swap is None if there is none."""
+def _self_meminfo():
+    """/proc/meminfo in MB."""
     info = {}
     with open("/proc/meminfo", encoding="ascii") as f:
         for line in f:
             key, value = line.split(":")
             info[key] = int(value.split()[0]) // 1024
+    return info
+
+
+def _self_memory():
+    """Free memory and free swap in MB. Swap is None if there is none."""
+    info = _self_meminfo()
     return info.get("MemAvailable", 0), info.get("SwapFree", 0) if info.get("SwapTotal") else None
 
 
@@ -816,6 +847,7 @@ def _self_build(args):
            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m -XX:+UseSerialGC -Dfile.encoding=UTF-8"]
     what = "me.things" if module == "app" else "the bootstrap"
     print(f"Building {what} {name} from {source}. The first build downloads about 1 GB. Log: {log_path}", flush=True)
+    _self_trim_cache()
     started = time.time()
     code = _self_run(cmd, project, env, log_path)
     if code != 0:
