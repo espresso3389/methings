@@ -180,9 +180,7 @@
     }
     voiceListening = false;
     $('btnVoiceMic')?.classList.remove('voice-active');
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    cancelWebSpeech();
     if (!silent) hideVoiceBanner();
     syncVoiceUi(uiState);
   }
@@ -190,9 +188,7 @@
   function interruptWebSpeech() {
     if (!webVoiceChatActive) return;
     pendingWebUtterances = 0;
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    cancelWebSpeech();
     if (!uiState?.status?.running) {
       listenWebTurn();
     } else {
@@ -286,10 +282,9 @@
       return;
     }
     stopWebVoiceChat(true);
-    // Unlock browser TTS inside user gesture so subsequent streaming replies play without autoplay blocks
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    // Inside the tap, so that later replies may play without autoplay blocks
+    unlockWebSpeech();
+    cancelWebSpeech();
     webVoiceSession = draftId;
     webVoiceChatActive = true;
     webVoicePhase = 'listening';
@@ -435,13 +430,11 @@
       const select = $('speechVoice');
       const fillWebVoices = () => {
         if (!select || !select.isConnected) return;
-        const voices = getBrowserVoices();
-        select.replaceChildren(new Option(tr('voice_default'), ''));
-        voices.forEach(v => select.add(new Option(`${v.name} (${v.lang})`, v.name)));
-        if (voicePrefs.voice && voices.some(v => v.name === voicePrefs.voice)) {
-          select.value = voicePrefs.voice;
-        }
+        fillVoiceSelect(select, getBrowserVoices().map(v => ({ name: v.name, label: `${v.name} (${v.lang})` })), langSel.value);
+        syncPitch();
       };
+      const syncPitch = () => { $('speech-pitch').disabled = usesKome(select.value, langSel.value); };
+      select.onchange = syncPitch;
       const engineSel = $('speechEngine');
       const syncEngine = () => {
         engineSel.replaceChildren();
@@ -474,14 +467,11 @@
       });
       $('speechClose').onclick = closeModal;
       $('speechTest').onclick = () => {
-        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
         const p = readPrefs();
         saveVoicePrefs(p);
-        const sample = speechSample(p.language);
-        try {
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(buildWebUtterance(sample, p));
-        } catch (_) {}
+        unlockWebSpeech();
+        cancelWebSpeech();
+        webSpeak(speechSample(p.language), p);
       };
       $('speechOnce').onclick = () => {
         saveVoicePrefs(readPrefs());
@@ -555,13 +545,11 @@
           : (caps.tinyasr_ready ? tr('voice_engine_tinyasr') : '');
         status.textContent = available ? '' : tr('voice_unavailable');
         once.disabled = start.disabled = !available;
-        select.replaceChildren(new Option(tr('voice_default'), ''));
-        voices.filter(v => v.installed && (!local.checked || !v.network_required))
-          .forEach(v => select.add(new Option(v.name, v.name)));
-        if (voicePrefs.voice && [...select.options].some(o => o.value === voicePrefs.voice)) {
-          select.value = voicePrefs.voice;
-        }
+        fillVoiceSelect(select, voices.filter(v => v.installed && (!local.checked || !v.network_required)), langSel.value);
+        syncPitch();
       };
+      const syncPitch = () => { $('speech-pitch').disabled = usesKome(select.value, langSel.value); };
+      select.onchange = syncPitch;
       const refreshModels = voiceModelList(modelsBox, () => langSel.value || speechLanguage(), current, async () => {
         caps = await speechTool('stt_status', { language: langSel.value || speechLanguage() }).catch(() => caps);
         if (current()) update();
@@ -597,8 +585,9 @@
         if (!current()) return closeModal();
         start.disabled = once.disabled = local.disabled = true;
         status.textContent = tr('voice_listening');
+        const args = options();
         try {
-          await speechTool('voice_chat', { ...options(), chat_id: sid, action: 'start', duration_sec: Number($('speechMinutes').value) * 60, ui_initiated: true });
+          await speechTool('voice_chat', { ...args, voice: phoneVoice(args.voice, args.language), chat_id: sid, action: 'start', duration_sec: Number($('speechMinutes').value) * 60, ui_initiated: true });
           if (current()) closeModal();
           pollOnce();
         } catch (err) {
@@ -633,22 +622,21 @@
     spokenEntry.offset = end;
     if (!chunk) return;
 
-    if (!bridge() && window.speechSynthesis && window.SpeechSynthesisUtterance) {
-      const utterance = buildWebUtterance(chunk);
+    if (!bridge() && webSpeechOffered()) {
+      const run = webSpeechRun;
+      const spoken = webSpeak(chunk);
       if (webVoiceChatActive) {
         pendingWebUtterances++;
         webVoicePhase = 'speaking';
         showVoiceBanner(`🔊 ${tr('voice_speaking')}`, 'speaking');
-        const onDone = () => {
+        spoken.then(() => {
+          if (run !== webSpeechRun) return;
           pendingWebUtterances = Math.max(0, pendingWebUtterances - 1);
           if (webVoiceChatActive && pendingWebUtterances === 0 && !uiState?.status?.running) {
             scheduleWebListenResume(400);
           }
-        };
-        utterance.onend = onDone;
-        utterance.onerror = onDone;
+        });
       }
-      window.speechSynthesis.speak(utterance);
       return;
     }
     const generation = speechGeneration;
@@ -657,7 +645,7 @@
       return speechTool('tts_speak', {
         text: chunk,
         language: speechLanguage(),
-        voice: voicePrefs.voice || undefined,
+        voice: phoneVoice(),
         rate: voicePrefs.rate,
         pitch: voicePrefs.pitch,
         enqueue: true,
@@ -671,9 +659,8 @@
     try { localStorage.setItem('methings_auto_tts', autoTtsEnabled ? '1' : '0'); } catch (_) {}
     syncAutoTtsBtn();
     if (!autoTtsEnabled && !uiState?.status?.voice_chat_active && bridge()) speechTool('tts_stop').catch(() => {});
-    if (!autoTtsEnabled && !webVoiceChatActive && window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
+    if (autoTtsEnabled) unlockWebSpeech();
+    else if (!webVoiceChatActive) cancelWebSpeech();
   });
 
   $('btnVoiceInterrupt')?.addEventListener('click', () => {

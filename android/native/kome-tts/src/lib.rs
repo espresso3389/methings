@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native Android JNI wrapper for kome-tts (chibi-mini + mame-yomi + words).
+//! kome-tts (chibi-mini + mame-yomi + words) for Android (JNI) and for browsers (WebAssembly).
 
 pub mod mame_yomi;
-
-use std::sync::{Mutex, OnceLock};
 
 use chibi_mini::{accent::polite, sentences, unpack, utter, voice::Voice};
 use chibi_yomi::words::Words;
@@ -75,6 +73,7 @@ impl KomeEngine {
 #[cfg(feature = "android-jni")]
 mod jni_bridge {
     use super::*;
+    use std::sync::{Mutex, OnceLock};
     use jni::objects::{JByteArray, JClass, JString};
     use jni::sys::{jboolean, jfloat, jobjectArray, jshortArray, JNI_FALSE, JNI_TRUE};
     use jni::JNIEnv;
@@ -160,6 +159,82 @@ mod jni_bridge {
             return std::ptr::null_mut();
         }
         arr.into_raw()
+    }
+}
+
+/// Plain exports for a page's worker. Results are left in one buffer, read with kome_out / kome_out_len (bytes).
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ENGINE: RefCell<Option<KomeEngine>> = const { RefCell::new(None) };
+        static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[no_mangle]
+    pub extern "C" fn kome_alloc(n: usize) -> *mut u8 {
+        Box::into_raw(vec![0u8; n].into_boxed_slice()).cast()
+    }
+
+    /// # Safety
+    /// p came from kome_alloc(n) and is not used again.
+    unsafe fn take(p: *mut u8, n: usize) -> Vec<u8> {
+        Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, n)).into_vec()
+    }
+
+    /// # Safety
+    /// Each pair came from kome_alloc; they are freed here.
+    #[no_mangle]
+    pub unsafe extern "C" fn kome_init(v: *mut u8, vn: usize, y: *mut u8, yn: usize, w: *mut u8, wn: usize) -> i32 {
+        let (v, y, w) = (take(v, vn), take(y, yn), take(w, wn));
+        match KomeEngine::from_compressed(&v, &y, Some(&w)) {
+            Ok(engine) => {
+                ENGINE.with(|slot| *slot.borrow_mut() = Some(engine));
+                1
+            }
+            Err(_) => 0,
+        }
+    }
+
+    fn with_text(text: Vec<u8>, run: impl FnOnce(&KomeEngine, &str) -> Option<Vec<u8>>) -> i32 {
+        let text = String::from_utf8_lossy(&text);
+        let out = ENGINE.with(|slot| slot.borrow().as_ref().and_then(|engine| run(engine, &text)));
+        let ok = out.is_some();
+        OUT.with(|slot| *slot.borrow_mut() = out.unwrap_or_default());
+        ok as i32
+    }
+
+    /// The sentences of a UTF-8 text, as a JSON array.
+    ///
+    /// # Safety
+    /// (p, n) came from kome_alloc; it is freed here.
+    #[no_mangle]
+    pub unsafe extern "C" fn kome_split(p: *mut u8, n: usize) -> i32 {
+        with_text(take(p, n), |engine, text| serde_json::to_vec(&engine.split_sentences(text)).ok())
+    }
+
+    /// One sentence as 24 kHz 16-bit little-endian mono samples.
+    ///
+    /// # Safety
+    /// (p, n) came from kome_alloc; it is freed here.
+    #[no_mangle]
+    pub unsafe extern "C" fn kome_speak(p: *mut u8, n: usize, speed: f32) -> i32 {
+        with_text(take(p, n), |engine, text| {
+            let pcm = engine.synthesize_sentence(text, speed).ok()?;
+            Some(pcm.into_iter().flat_map(i16::to_le_bytes).collect())
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn kome_out() -> *const u8 {
+        OUT.with(|slot| slot.borrow().as_ptr())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn kome_out_len() -> usize {
+        OUT.with(|slot| slot.borrow().len())
     }
 }
 

@@ -336,7 +336,7 @@ class ToolRegistry(
         if (output) {
             put("rate", prop("number", "Speech rate 0.5-4, default 1."))
             put("pitch", prop("number", "Pitch 0.5-2, default 1."))
-            put("voice", prop("string", "Android voice name from tts_voices."))
+            put("voice", prop("string", "Voice name from tts_voices, or system for the voice chosen in Android settings."))
         }
     }
 

@@ -39,6 +39,9 @@ internal data class SpeechOptions(
     }
 }
 
+// Asks for the phone's own speech engine and the voice chosen there.
+internal const val SYSTEM_VOICE_NAME = "system"
+
 internal enum class TtsBackend { KOME, ANDROID }
 
 internal fun selectTtsBackend(options: SpeechOptions, komeAvailable: Boolean): TtsBackend {
@@ -152,14 +155,18 @@ internal class SpeechOutput(private val context: Context) {
             check(ticket == generation) { "tts_stopped" }
             val locale = Locale.forLanguageTag(options.language)
             val voices = tts.voices.orEmpty()
-            val voice = if (options.voice.isNotEmpty()) {
+            val system = options.voice == SYSTEM_VOICE_NAME
+            val voice = if (options.voice.isNotEmpty() && !system) {
                 voices.firstOrNull { it.name == options.voice } ?: error("voice_not_found")
             } else {
-                voices.filter { it.locale.language == locale.language &&
+                val usable = voices.filter { it.locale.language == locale.language &&
                     (locale.country.isEmpty() || it.locale.country == locale.country) &&
                     (!options.offline || !it.isNetworkConnectionRequired) &&
                     TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                }.maxByOrNull { it.quality } ?: error("tts_language_unavailable")
+                }
+                val preferred = if (system) runCatching { tts.defaultVoice }.getOrNull()?.name else null
+                usable.firstOrNull { it.name == preferred } ?: usable.maxByOrNull { it.quality }
+                    ?: error("tts_language_unavailable")
             }
             check(!options.offline || !voice.isNetworkConnectionRequired) { "voice_requires_network" }
             check(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()) { "voice_not_installed" }

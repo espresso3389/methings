@@ -89,8 +89,11 @@
       ? (voiceCardPhone?.voices || []).filter(v => v.installed && (!voicePrefs.on_device || !v.network_required))
       : getBrowserVoices().map(v => ({ name: v.name, label: `${v.name} (${v.lang})` })));
     const option = (value, label, chosen) => `<option value="${esc(value)}" ${chosen ? 'selected' : ''}>${esc(label)}</option>`;
-    const slider = (key, max) => `<label class="grow" style="font-size:12px">${esc(tr(`voice_${key}`))} <output>${esc(voicePrefs[key])}</output>
-      <input type="range" data-voice="${key}" min="0.5" max="${max}" step="0.1" value="${esc(voicePrefs[key])}" style="width:100%"></label>`;
+    const choices = voiceChoices(voices, lang);
+    const chosenVoice = choices.some(([value]) => value === voicePrefs.voice) ? voicePrefs.voice : '';
+    const noPitch = usesKome(chosenVoice, lang);
+    const slider = (key, max, off = false) => `<label class="grow" style="font-size:12px${off ? ';opacity:.5' : ''}">${esc(tr(`voice_${key}`))} <output>${esc(voicePrefs[key])}</output>
+      <input type="range" data-voice="${key}" min="0.5" max="${max}" step="0.1" value="${esc(voicePrefs[key])}" style="width:100%" ${off ? 'disabled' : ''}></label>`;
     const heading = (key) => `<div style="font-size:13px;font-weight:700;margin-top:4px">${esc(tr(key))}</div>`;
     slot.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px">
       <label style="font-size:12px">${esc(tr('voice_lang'))}
@@ -107,8 +110,9 @@
       ${heading('voice_card_tts')}
       <label style="font-size:12.5px"><input type="checkbox" data-voice="auto" ${autoTtsEnabled ? 'checked' : ''}> ${esc(tr('voice_auto'))}</label>
       <label style="font-size:12px">${esc(tr('voice_name'))}
-        <select class="field" data-voice="voice" style="margin-top:4px">${option('', tr('voice_default'), !voicePrefs.voice)}${voices.map(v => option(v.name, v.label || v.name, v.name === voicePrefs.voice)).join('')}</select></label>
-      <div class="btn-row">${slider('rate', 4)}${slider('pitch', 2)}</div>
+        <select class="field" data-voice="voice" style="margin-top:4px">${choices.map(([value, label]) => option(value, label, value === chosenVoice)).join('')}</select></label>
+      <div class="btn-row">${slider('rate', 4)}${slider('pitch', 2, noPitch)}</div>
+      ${noPitch ? `<div class="muted" style="font-size:12px">${esc(tr('voice_no_pitch'))}</div>` : ''}
       <button type="button" class="btn outline full" data-voice="test">🔊 ${esc(tr('voice_test'))}</button>
     </div>`;
 
@@ -118,7 +122,7 @@
     on('engine', 'onchange', (el) => { saveVoicePrefs({ web_engine: el.value }); syncVoiceCards(); });
     on('local', 'onchange', (el) => { saveVoicePrefs({ on_device: el.checked }); syncVoiceCards(); });
     on('auto', 'onchange', () => { $('btnAutoTts').click(); syncVoiceCards(); });
-    on('voice', 'onchange', (el) => { saveVoicePrefs({ voice: el.value }); el.blur(); });
+    on('voice', 'onchange', (el) => { saveVoicePrefs({ voice: el.value }); el.blur(); syncVoiceCards(); });
     for (const key of ['rate', 'pitch']) {
       on(key, 'oninput', (el) => { el.parentNode.querySelector('output').textContent = el.value; });
       on(key, 'onchange', (el) => { saveVoicePrefs({ [key]: Number(el.value) || 1 }); el.blur(); });
@@ -138,12 +142,12 @@
     on('test', 'onclick', async () => {
       const text = speechSample(lang);
       if (!phone) {
-        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(buildWebUtterance(text));
+        unlockWebSpeech();
+        cancelWebSpeech();
+        webSpeak(text);
         return;
       }
-      await speechTool('tts_speak', { text, language: lang, voice: voicePrefs.voice || undefined, rate: voicePrefs.rate,
+      await speechTool('tts_speak', { text, language: lang, voice: phoneVoice(), rate: voicePrefs.rate,
         pitch: voicePrefs.pitch, on_device: voicePrefs.on_device }).catch((e) => { if (get('hint')) get('hint').textContent = speechError(e); });
     });
     if (phone) {

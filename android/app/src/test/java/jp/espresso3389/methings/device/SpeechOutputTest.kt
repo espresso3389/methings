@@ -39,4 +39,10 @@ class SpeechOutputTest {
         )
         assertEquals(TtsBackend.ANDROID, selectTtsBackend(explicitAndroid, komeAvailable = true))
     }
+
+    @Test
+    fun systemVoiceUsesAndroidEvenForJapanese() {
+        val opts = SpeechOptions.parse(JSONObject().put("language", "ja-JP").put("voice", SYSTEM_VOICE_NAME))
+        assertEquals(TtsBackend.ANDROID, selectTtsBackend(opts, komeAvailable = true))
+    }
 }

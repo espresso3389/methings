@@ -781,9 +781,15 @@ class DebugBridgeServer(
                     HttpResp(200, "application/javascript; charset=utf-8", bytes)
                 }
 
-                method == "GET" && (path == "/tinyasr.wasm" || path == "/tinyasr-relaxed.wasm") -> {
+                method == "GET" && (path == "/tinyasr.wasm" || path == "/tinyasr-relaxed.wasm" || path == "/kome-tts.wasm") -> {
                     val bytes = app.assets.open("www$path").use { it.readBytes() }
                     HttpResp(200, "application/wasm", bytes)
+                }
+
+                // Data of the built-in Japanese voice, for kome-tts.wasm.
+                method == "GET" && path in listOf("/kome/voice.lzma", "/kome/mame-yomi.lzma", "/kome/words.lzma") -> {
+                    val bytes = app.assets.open(path.drop(1)).use { it.readBytes() }
+                    HttpResp(200, "application/octet-stream", bytes)
                 }
 
                 method == "GET" && path == "/xterm.min.js" -> {
