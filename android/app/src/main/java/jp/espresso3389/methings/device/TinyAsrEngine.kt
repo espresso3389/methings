@@ -121,6 +121,11 @@ internal class TinyAsrTranscriptAccumulator {
                     committed.addAll(words)
                     openWords = emptyList()
                     tailWords = emptyList()
+                    // tinyasr emits Eou at q=6 (0.24s) BEFORE Commit at q=12 (0.48s),
+                    // or Commit after 3s silence; a non-empty Commit completes the utterance.
+                    if (words.isNotEmpty()) {
+                        eouTriggered = true
+                    }
                 }
                 "replace" -> {
                     committed.clear()

@@ -89,7 +89,11 @@ class SpeechInputTest {
         assertEquals("Hello there", acc.currentPreview())
         assertFalse(acc.eouTriggered)
 
-        acc.applyEventsJson("""[{"type":"commit","words":[{"text":"Hello,","start":0.1,"end":0.4},{"text":"world.","start":0.4,"end":0.8}]},{"type":"eou","at":1.2,"p":0.92}]""")
+        // tinyasr emits Eou at q=6 (0.24s) BEFORE Commit at q=12 (0.48s)
+        acc.applyEventsJson("""[{"type":"eou","at":0.9,"p":0.92}]""")
+        assertFalse(acc.eouTriggered)
+
+        acc.applyEventsJson("""[{"type":"commit","words":[{"text":"Hello,","start":0.1,"end":0.4},{"text":"world.","start":0.4,"end":0.8}]}]""")
         assertTrue(acc.eouTriggered)
         assertEquals("Hello, world.", acc.finalText())
 
