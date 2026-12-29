@@ -43,6 +43,8 @@
     <string name="broken_button">Repair</string>
     <string name="working_title">Installing me.things</string>
     <string name="working_text">If Android asks, please confirm. If the new version does not start, you can go back.</string>
+    <string name="working_text_auto">This takes about half a minute and needs nothing from you. If the new version does not start, the previous one is put back.</string>
+    <string name="recovering_text_auto">The last version that worked is being put back. This needs nothing from you.</string>
     <string name="recovering_title">Repairing me.things</string>
     <string name="recovering_text">The last version that worked is being put back. If Android asks, please confirm.</string>
     <string name="reviving_title">Starting me.things again</string>

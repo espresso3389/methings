@@ -34,6 +34,12 @@ final class Rescue {
     static volatile Step step;
     private static void step(Step s) { step = s; Keep.refresh(); Main.redraw(); }
     static int workTitle() { return recovering ? R.string.recovering_title : updating ? R.string.working_title : R.string.reviving_title; }
+    /** Only speaks of Android's confirmation when one is to be expected. */
+    static int workText(Context c) {
+        if (recovering) return mayRepairNow(c) ? R.string.recovering_text_auto : R.string.recovering_text;
+        if (updating) return mayInstallNow(c) ? R.string.working_text_auto : R.string.working_text;
+        return R.string.reviving_text;
+    }
     /** Why the versions tried in this update did not start, by version code. */
     private static final ConcurrentHashMap<Long, String> troubles = new ConcurrentHashMap<>();
     /** What Android's installer said last. */

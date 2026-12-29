@@ -110,7 +110,7 @@ public class Main extends Activity {
                 p.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.accent)));
                 add(p, dp(60), dp(60), dp(40));
                 title(Rescue.workTitle());
-                text(getString(Rescue.recovering ? R.string.recovering_text : Rescue.updating ? R.string.working_text : R.string.reviving_text));
+                text(getString(Rescue.workText(this)));
                 message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 if (Rescue.step != null) steps(Rescue.step);
                 return;
