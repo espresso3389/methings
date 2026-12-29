@@ -24,6 +24,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val TINYASR_SAMPLE_RATE = 16000
+// Time beyond the listening limit for loading the model and decoding the last audio.
+internal const val TINYASR_GRACE_MS = 4000L
 
 internal object TinyAsrNative {
     private val loaded: Boolean by lazy {
@@ -360,7 +362,7 @@ internal class TinyAsrEngine(
         }
 
         return try {
-            withTimeoutOrNull(timeoutMs + 2000L) { done.await() }.orEmpty()
+            withTimeoutOrNull(timeoutMs + TINYASR_GRACE_MS) { done.await() }.orEmpty()
         } catch (e: CancellationException) {
             stopFlag.set(true)
             throw e
