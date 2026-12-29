@@ -152,6 +152,7 @@
       const running = !!st.status.running;
       const agentReady = isAgentReady(st);
       syncVoiceUi(st);
+      syncDeviceCards(st);
       syncTopUpdateUi(st);
       if (typeof syncPeerPairingModals === 'function') syncPeerPairingModals(st);
       syncPeerUpdate(st);

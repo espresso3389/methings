@@ -36,7 +36,7 @@ Build an Android 14+ app that provides an agentic device environment with:
 ## Web UI source of truth
 - Edit `android/app/src/main/web/index.html` and the JavaScript files in the same directory. The template lists the execution order with `// include` directives inside a shared closure.
 - Gradle bundles these into a single `www/index.html` for both WebView and the encrypted remote UI. Do not edit generated assets. Static icons and vendor assets live under `android/app/src/main/assets/www/`.
-- Use `i18n.js` for English and Japanese interface strings. Keep the offline UI independent of CDNs.
+- Never use Android `AlertDialog`, `alert`, `confirm` or `prompt`. Show requests as a card in the chat (`devicecards.js`), or use the HTML dialogs in `dialogs.js`. The bootstrap has no WebView: ask on a page of its own (`Page.ASK` in `Main.java`). Use `i18n.js` for English and Japanese interface strings. Keep the offline UI independent of CDNs.
 - For session routing and the internal WebView API, see `docs/DEBUGGING.md`. Agent-facing API changes belong in `user/docs/api/`.
 
 ## Conventions

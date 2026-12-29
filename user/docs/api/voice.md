@@ -1,6 +1,6 @@
 # Android speech tools
 
-Antigravity, Claude Code and Codex share these MCP tools. The Android app must be in the foreground for recognition. Ask the user to grant microphone permission in the app and approve the native dialog for each listening session. The dialog shows the destination, duration and whether system network speech services are allowed. Leaving the app or pressing Stop ends listening. A voice stop does not undo an action or cancel an agent turn already submitted.
+Antigravity, Claude Code and Codex share these MCP tools. The Android app must be in the foreground for recognition. Ask the user to grant microphone permission in the app and approve the card in the chat for each listening session. The card shows the destination, duration and whether system network speech services are allowed. Leaving the app or pressing Stop ends listening. A voice stop does not undo an action or cancel an agent turn already submitted.
 
 ## Input
 

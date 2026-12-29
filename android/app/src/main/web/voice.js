@@ -132,7 +132,8 @@
     }
     if ($('btnVoiceMic')) $('btnVoiceMic').disabled = live;
     syncAutoTtsBtn();
-    if (nativeLive) {
+    // Sessions requested by an agent show their state in the voice card instead.
+    if (nativeLive && !st.status.voice_request) {
       const nState = st.status.voice_chat_state || 'listening';
       const nPartial = (st.status.voice_chat_partial || '').trim();
       if (nState === 'speaking') showVoiceBanner(`🔊 ${tr('voice_speaking')}`, 'speaking');

@@ -17,6 +17,7 @@ import jp.espresso3389.methings.accessibility.UnlockKind
 import jp.espresso3389.methings.agent.LlmProvider
 import jp.espresso3389.methings.agent.ToolCall
 import jp.espresso3389.methings.body.BootstrapLink
+import jp.espresso3389.methings.body.BatteryHint
 import jp.espresso3389.methings.device.GitHubIssueWatcher
 import jp.espresso3389.methings.device.PeerMeshController
 import jp.espresso3389.methings.device.isAdbDiscoveryFailure
@@ -2989,6 +2990,7 @@ class DebugBridgeServer(
             put("network", buildNetworkJson())
             put("app_update", currentAppUpdateStatusJson())
             put("peer_update", peerUpdates.toStateJson())
+            put("battery_hint", BatteryHint.pending(app))
             put("ui_prefs", buildUiPrefsJson())
             put("active_app", activeWebApp ?: JSONObject.NULL)
             put("has_builtin_llm", app.settingsStore.settings.value.apiKey.isNotBlank())
@@ -4520,6 +4522,7 @@ class DebugBridgeServer(
             put("voice_chat_state", app.toolRegistry.voice.activeState)
             put("voice_chat_partial", app.toolRegistry.voice.activePartial)
             put("voice_chat_mode", app.toolRegistry.voice.activeMode)
+            app.toolRegistry.voice.requestJson()?.let { put("voice_request", it) }
             put("status_text", app.agentRunner.statusText.value)
             put("active_session_id", app.agentRunner.activeSessionId.value)
             put("active_session_title", app.agentRunner.activeSessionTitle.value)
