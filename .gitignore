@@ -58,3 +58,7 @@ logs/
 # Native kome-tts Rust build output (prebuilt arm64-v8a JNI lib is tracked for CI)
 android/native/kome-tts/target/
 !android/app/src/main/jniLibs/arm64-v8a/libkome_tts.so
+
+# Native tinyasr Rust build output (prebuilt arm64-v8a JNI lib is tracked for CI)
+android/native/tinyasr/target/
+!android/app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so

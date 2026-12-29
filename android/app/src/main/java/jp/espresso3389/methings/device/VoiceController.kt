@@ -11,6 +11,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import jp.espresso3389.methings.agent.AgentRunner
+import jp.espresso3389.methings.util.SharedFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -32,11 +33,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal class VoiceController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val output = SpeechOutput(context)
+    val tinyAsrModels = TinyAsrModelManager(context)
+    val tinyAsr = TinyAsrEngine(context, tinyAsrModels)
     private val auditWriter = Executors.newSingleThreadExecutor()
     private var activity: Activity? = null
     private val microphone = Mutex()
@@ -100,7 +104,27 @@ internal class VoiceController(private val context: Context) {
         scope.launch {
             stopInput("service_stopped")
             output.shutdown()
+            tinyAsr.shutdown()
         }
+    }
+
+    fun tinyAsrModelsStatus(): JSONObject = tinyAsrModels.statusJson(tinyAsr.isNativeAvailable())
+
+    fun startTinyAsrDownload(packId: String): JSONObject {
+        val pack = tinyAsrModels.findPackById(packId) ?: error("unknown_pack")
+        val existing = tinyAsrModels.progress(pack.id)
+        if (existing != null && (existing.state == "downloading" || existing.state == "extracting")) {
+            return JSONObject().put("ok", true).put("pack_id", pack.id).put("state", existing.state)
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching { tinyAsrModels.downloadPack(pack.id) }
+        }
+        return JSONObject().put("ok", true).put("pack_id", pack.id).put("state", "downloading")
+    }
+
+    fun deleteTinyAsrModel(packId: String): JSONObject {
+        val deleted = tinyAsrModels.deletePack(packId) { tinyAsr.unloadCachedModels() }
+        return JSONObject().put("ok", deleted).put("pack_id", packId)
     }
 
     private fun audit(event: String, chat: String = runner.activeSessionId.value) {
@@ -155,15 +179,25 @@ internal class VoiceController(private val context: Context) {
         val phrase = args.optString("wake_phrase").trim()
         val timeout = args.optLong("timeout_ms", 20000).coerceIn(1000, 60000)
         val uiInitiated = args.optBoolean("ui_initiated", false)
-        check(if (opts.offline) onDeviceAvailable(context) else SpeechRecognizer.isRecognitionAvailable(context)) {
-            if (opts.offline) "on_device_unavailable" else "recognizer_unavailable"
+        val backend = selectSttBackend(
+            options = opts,
+            tinyAsrReady = tinyAsr.isReadyForLanguage(opts.language),
+            androidOnDeviceAvailable = onDeviceAvailable(context),
+            androidSystemAvailable = SpeechRecognizer.isRecognitionAvailable(context),
+        )
+        check(backend != null) {
+            when {
+                opts.engine == "tinyasr" -> "tinyasr_model_missing"
+                opts.offline -> "on_device_unavailable"
+                else -> "recognizer_unavailable"
+            }
         }
         check(PermissionHelper.hasAll(context, listOf(Manifest.permission.RECORD_AUDIO))) { "microphone_permission_required" }
         if (!uiInitiated) {
             approve(host, s, opts, seconds)
         }
         check(activity === host && runner.activeSessionId.value == s.chat) { "session_changed" }
-        audit("${s.mode} approved on_device=${opts.offline} ui=$uiInitiated", s.chat)
+        audit("${s.mode} approved on_device=${opts.offline} engine=${backend.name.lowercase()} ui=$uiInitiated", s.chat)
         val panel = if (!uiInitiated) {
             AlertDialog.Builder(host)
                 .setTitle(if (chat) local("Voice chat", "音声会話") else local("Speech recognition", "音声認識"))
@@ -189,7 +223,7 @@ internal class VoiceController(private val context: Context) {
                 while (isActive) {
                     check(activity === host && runner.activeSessionId.value == s.chat) { "session_changed" }
                     state("listening", "Listening… $phrase", "聞き取り中… $phrase")
-                    val heard = recognize(context, opts, timeout) { partial ->
+                    val heard = recognize(context, opts, timeout, tinyAsr) { partial ->
                         val visible = voiceMessage(partial, phrase)
                         if (visible != s.partial) {
                             s.partial = visible
@@ -307,10 +341,59 @@ internal class VoiceController(private val context: Context) {
                     args.optLong("timeout_ms", 60000).coerceIn(1000, 120000), args.optBoolean("enqueue", false))
             }
             "stt_listen", "stt_start" -> start(name, args)
-            "stt_status" -> JSONObject().put("active", active != null).put("foreground", activity != null)
-                .put("on_device_available", onDeviceAvailable(context))
-                .put("system_available", SpeechRecognizer.isRecognitionAvailable(context))
-                .put("microphone_granted", PermissionHelper.hasAll(context, listOf(Manifest.permission.RECORD_AUDIO)))
+            "stt_status" -> {
+                val lang = args.optString("language").trim().ifEmpty { Locale.getDefault().toLanguageTag() }
+                val androidLocal = onDeviceAvailable(context)
+                val tinyReady = tinyAsr.isReadyForLanguage(lang)
+                val tinyLangs = tinyAsrModels.installedLanguages()
+                JSONObject()
+                    .put("active", active != null)
+                    .put("foreground", activity != null)
+                    .put("on_device_available", androidLocal || tinyReady || tinyLangs.isNotEmpty())
+                    .put("android_on_device_available", androidLocal)
+                    .put("system_available", SpeechRecognizer.isRecognitionAvailable(context))
+                    .put("microphone_granted", PermissionHelper.hasAll(context, listOf(Manifest.permission.RECORD_AUDIO)))
+                    .put("tinyasr_available", tinyAsr.isNativeAvailable())
+                    .put("tinyasr_ready", tinyReady)
+                    .put("tinyasr_languages", JSONArray(tinyLangs))
+                    .put("tinylid_ready", tinyAsr.isLidReady())
+            }
+            "stt_transcribe_file" -> {
+                val file = resolveAudioFile(args.getString("path"))
+                val language = args.optString("language").trim().ifEmpty { null }
+                val beam = args.optInt("beam", 4).coerceIn(1, 8)
+                val includeWords = args.optBoolean("include_words", false)
+                val result = tinyAsr.transcribeFile(file, language, beam)
+                JSONObject()
+                    .put("text", result.text)
+                    .put("language", result.language)
+                    .put("duration_sec", result.durationSec)
+                    .put("engine", "tinyasr")
+                    .apply {
+                        if (result.detectedLanguage != null) {
+                            put("detected_language", result.detectedLanguage)
+                            put("detected_probability", result.detectedProbability ?: 0.0)
+                        }
+                        if (includeWords) {
+                            val arr = JSONArray()
+                            result.words.forEach { w ->
+                                arr.put(JSONObject().put("text", w.text).put("start", w.start).put("end", w.end))
+                            }
+                            put("words", arr)
+                        }
+                    }
+            }
+            "stt_detect_language" -> {
+                val file = resolveAudioFile(args.getString("path"))
+                val candidates = args.optString("candidates").trim()
+                    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val lid = tinyAsr.detectLanguage(file, candidates)
+                JSONObject()
+                    .put("detected", lid != null)
+                    .put("language", lid?.language.orEmpty())
+                    .put("probability", lid?.probability ?: 0.0)
+                    .put("engine", "tinylid")
+            }
             else -> {
                 val action = if (name == "voice_chat") args.optString("action", "start")
                     else if (name == "stt_stop") "stop" else "read"
@@ -332,6 +415,22 @@ internal class VoiceController(private val context: Context) {
                 s.status()
             }
         }
+    }
+
+    private fun resolveAudioFile(rawPath: String): File {
+        val trimmed = rawPath.trim()
+        require(trimmed.isNotEmpty()) { "invalid_path" }
+        val clean = trimmed.removePrefix("/files/")
+        val candidate = File(trimmed)
+        val file = when {
+            candidate.isAbsolute && candidate.isFile -> candidate
+            else -> {
+                val shared = File(SharedFiles(context).dir(), clean)
+                if (shared.isFile) shared else File(context.filesDir, clean)
+            }
+        }
+        require(file.isFile && file.canRead()) { "file_not_found" }
+        return file
     }
 }
 

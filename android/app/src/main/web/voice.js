@@ -485,6 +485,10 @@
             <label class="grow">${esc(tr('voice_duration'))}<input class="field" type="number" id="speechMinutes" min="1" max="10" value="${esc(voicePrefs.duration)}"></label>
           </div>
           <input id="speechPhrase" class="field" value="${esc(voicePrefs.wake_phrase)}" placeholder="${esc(tr('voice_phrase'))}">
+          <div style="margin-top:4px;padding-top:8px;border-top:1px solid var(--border)">
+            <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:6px">${esc(tr('voice_models_title'))}</div>
+            <div id="tinyAsrModels" style="display:flex;flex-direction:column;gap:6px;font-size:12px"></div>
+          </div>
         </div>
       </details>
       <div class="btn-row">
@@ -495,10 +499,13 @@
     const langSel = $('speechLang');
     const local = $('speechLocal'), select = $('speechVoice'), start = $('speechStart');
     const once = $('speechOnce'), status = $('speechStatus');
+    const modelsBox = $('tinyAsrModels');
     const current = () => status.isConnected && $('modalWrap').classList.contains('open') && sid === draftId;
-    $('speechClose').onclick = closeModal;
+    let modelPollTimer = null;
+    const clearModelPoll = () => { if (modelPollTimer) { clearTimeout(modelPollTimer); modelPollTimer = null; } };
+    $('speechClose').onclick = () => { clearModelPoll(); closeModal(); };
     try {
-      const caps = await speechTool('stt_status');
+      let caps = await speechTool('stt_status', { language: speechLanguage() });
       if (!current()) return;
       if (!caps.foreground) { status.textContent = tr('voice_remote'); return; }
       if (!caps.microphone_granted) {
@@ -513,8 +520,10 @@
       let voices = (await speechTool('tts_voices', { language: speechLanguage() }).catch(() => ({ voices: [] }))).voices || [];
       if (!current()) return;
       const update = () => {
-        const available = local.checked ? caps.on_device_available : caps.system_available;
-        $('speechHint').textContent = local.checked ? '' : tr('voice_net');
+        const available = local.checked ? caps.on_device_available : (caps.system_available || caps.tinyasr_ready);
+        $('speechHint').textContent = !local.checked
+          ? tr('voice_net')
+          : (caps.tinyasr_ready ? tr('voice_engine_tinyasr') : '');
         status.textContent = available ? '' : tr('voice_unavailable');
         once.disabled = start.disabled = !available;
         select.replaceChildren(new Option(tr('voice_default'), ''));
@@ -524,13 +533,75 @@
           select.value = voicePrefs.voice;
         }
       };
+      const fmtMb = (b) => `${(Number(b || 0) / (1024 * 1024)).toFixed(1)} MB`;
+      const refreshModels = async () => {
+        if (!current() || !modelsBox) { clearModelPoll(); return; }
+        const data = await api('/ui/voice/models').catch(() => null);
+        if (!current() || !data) return;
+        const langBase = (langSel.value || speechLanguage()).toLowerCase().split('-')[0];
+        const packs = (data.packs || []).filter(p =>
+          p.id === 'tinylid' || p.installed || p.state === 'downloading' || p.state === 'extracting' ||
+          (Array.isArray(p.languages) && p.languages.some(l => l.toLowerCase().startsWith(langBase)))
+        );
+        modelsBox.replaceChildren();
+        let anyActive = false;
+        for (const p of packs) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+          const info = document.createElement('div');
+          info.style.cssText = 'min-width:0;flex:1';
+          const sizeLabel = p.installed ? `${tr('voice_model_installed')} · ${fmtMb(p.size_bytes)}` : fmtMb(p.approx_size_bytes);
+          info.innerHTML = `<div>${esc(p.label)}</div><div class="muted" style="font-size:11px">${esc(sizeLabel)}</div>`;
+          row.appendChild(info);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn outline';
+          btn.style.cssText = 'padding:4px 8px;font-size:11px;flex-shrink:0';
+          if (p.state === 'downloading') {
+            anyActive = true;
+            const pct = p.total_bytes > 0 ? Math.min(99, Math.round((p.bytes_downloaded / p.total_bytes) * 100)) : 0;
+            btn.textContent = `${pct}%`;
+            btn.disabled = true;
+          } else if (p.state === 'extracting') {
+            anyActive = true;
+            btn.textContent = tr('voice_model_extracting');
+            btn.disabled = true;
+          } else if (p.installed) {
+            btn.textContent = tr('voice_model_delete');
+            btn.onclick = async () => {
+              btn.disabled = true;
+              await api('/ui/voice/models/delete', { method: 'POST', body: JSON.stringify({ pack_id: p.id }) }).catch(() => {});
+              caps = await speechTool('stt_status', { language: langSel.value || speechLanguage() }).catch(() => caps);
+              if (current()) { update(); refreshModels(); }
+            };
+          } else {
+            btn.textContent = tr('voice_model_download');
+            btn.onclick = async () => {
+              btn.disabled = true;
+              await api('/ui/voice/models/download', { method: 'POST', body: JSON.stringify({ pack_id: p.id }) }).catch(() => {});
+              refreshModels();
+            };
+          }
+          row.appendChild(btn);
+          modelsBox.appendChild(row);
+        }
+        clearModelPoll();
+        if (anyActive) {
+          modelPollTimer = setTimeout(async () => {
+            caps = await speechTool('stt_status', { language: langSel.value || speechLanguage() }).catch(() => caps);
+            if (current()) { update(); refreshModels(); }
+          }, 900);
+        }
+      };
       langSel.onchange = async () => {
         saveVoicePrefs({ language: langSel.value, voice: '' });
+        caps = await speechTool('stt_status', { language: speechLanguage() }).catch(() => caps);
         voices = (await speechTool('tts_voices', { language: speechLanguage() }).catch(() => ({ voices: [] }))).voices || [];
-        if (current()) update();
+        if (current()) { update(); refreshModels(); }
       };
       local.onchange = update;
       update();
+      refreshModels();
       const options = () => {
         const opts = {
           language: langSel.value || speechLanguage(),

@@ -1036,6 +1036,22 @@ class DebugBridgeServer(
                     200 to JSONObject().put("ok", true).toString()
                 }
 
+                method == "GET" && path == "/ui/voice/models" -> {
+                    200 to app.toolRegistry.voice.tinyAsrModelsStatus().toString()
+                }
+
+                method == "POST" && path == "/ui/voice/models/download" -> {
+                    val req = JSONObject(body)
+                    val packId = req.getString("pack_id").trim()
+                    200 to app.toolRegistry.voice.startTinyAsrDownload(packId).toString()
+                }
+
+                method == "POST" && path == "/ui/voice/models/delete" -> {
+                    val req = JSONObject(body)
+                    val packId = req.getString("pack_id").trim()
+                    200 to app.toolRegistry.voice.deleteTinyAsrModel(packId).toString()
+                }
+
                 method == "POST" && path == "/tool" -> {
                     val req = JSONObject(body)
                     val name = req.getString("name").trim()

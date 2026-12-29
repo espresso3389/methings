@@ -10,12 +10,61 @@ import android.speech.SpeechRecognizer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal enum class SttBackend { TINYASR, ANDROID_ON_DEVICE, ANDROID_SYSTEM }
+
+internal fun selectSttBackend(
+    options: SpeechOptions,
+    tinyAsrReady: Boolean,
+    androidOnDeviceAvailable: Boolean,
+    androidSystemAvailable: Boolean,
+): SttBackend? {
+    return when (options.engine) {
+        "tinyasr" -> if (tinyAsrReady) SttBackend.TINYASR else null
+        "android" -> if (options.offline) {
+            if (androidOnDeviceAvailable) SttBackend.ANDROID_ON_DEVICE else null
+        } else {
+            if (androidSystemAvailable) SttBackend.ANDROID_SYSTEM else null
+        }
+        else -> {
+            if (tinyAsrReady) SttBackend.TINYASR
+            else if (options.offline) {
+                if (androidOnDeviceAvailable) SttBackend.ANDROID_ON_DEVICE else null
+            } else {
+                if (androidSystemAvailable) SttBackend.ANDROID_SYSTEM else null
+            }
+        }
+    }
+}
+
 internal fun onDeviceAvailable(context: Context) = Build.VERSION.SDK_INT >= 31 &&
     SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
 // Use a fresh recognizer for each utterance so late results cannot enter a new turn.
-internal suspend fun recognize(context: Context, options: SpeechOptions, timeoutMs: Long, partial: (String) -> Unit): String {
-    val recognizer = if (options.offline) {
+internal suspend fun recognize(
+    context: Context,
+    options: SpeechOptions,
+    timeoutMs: Long,
+    tinyAsr: TinyAsrEngine? = null,
+    partial: (String) -> Unit,
+): String {
+    val backend = selectSttBackend(
+        options = options,
+        tinyAsrReady = tinyAsr?.isReadyForLanguage(options.language) == true,
+        androidOnDeviceAvailable = onDeviceAvailable(context),
+        androidSystemAvailable = SpeechRecognizer.isRecognitionAvailable(context),
+    )
+    if (backend == null) {
+        val reason = when {
+            options.engine == "tinyasr" -> "tinyasr_model_missing"
+            options.offline -> "on_device_unavailable"
+            else -> "recognizer_unavailable"
+        }
+        error(reason)
+    }
+    if (backend == SttBackend.TINYASR) {
+        return checkNotNull(tinyAsr).recognizeOnce(options.language, timeoutMs, partial)
+    }
+    val recognizer = if (backend == SttBackend.ANDROID_ON_DEVICE) {
         check(Build.VERSION.SDK_INT >= 31 && onDeviceAvailable(context)) { "on_device_unavailable" }
         SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
     } else {

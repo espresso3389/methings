@@ -19,6 +19,7 @@ internal data class SpeechOptions(
     val rate: Float,
     val pitch: Float,
     val offline: Boolean,
+    val engine: String = "auto",
 ) {
     companion object {
         fun parse(args: JSONObject): SpeechOptions {
@@ -30,8 +31,10 @@ internal data class SpeechOptions(
                 require(value in 0.5..max) { "invalid_$key" }
                 return value.toFloat()
             }
+            val engine = args.optString("engine").trim().lowercase(Locale.ROOT).ifEmpty { "auto" }
+            require(engine in listOf("auto", "tinyasr", "android")) { "invalid_engine" }
             return SpeechOptions(locale.toLanguageTag(), args.optString("voice"), factor("rate", 4.0),
-                factor("pitch", 2.0), args.optBoolean("on_device", true))
+                factor("pitch", 2.0), args.optBoolean("on_device", true), engine)
         }
     }
 }

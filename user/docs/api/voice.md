@@ -4,15 +4,17 @@ Antigravity, Claude Code and Codex share these MCP tools. The Android app must b
 
 ## Input
 
-- `stt_status({})` returns `foreground`, `microphone_granted`, `active`, `on_device_available` and `system_available`. Availability does not guarantee installation of the requested language.
+- `stt_status({"language":"ja-JP"})` returns `foreground`, `microphone_granted`, `active`, `on_device_available`, `android_on_device_available`, `system_available`, `tinyasr_available`, `tinyasr_ready`, `tinyasr_languages`, and `tinylid_ready`. Availability does not guarantee installation of the requested language.
 - `stt_listen({"language":"ja-JP","timeout_ms":15000})` waits for one final utterance. Read `text` on success. The total listening limit defaults to 20 seconds and can be set with `duration_sec` up to 60.
 - `stt_start({"language":"ja-JP","duration_sec":120})` starts bounded continuous recognition after approval. Save the returned `session_id` and `revision`. Use one session per conversation.
 - `stt_read({"session_id":"<id>","after_revision":3,"wait_ms":8000})` returns a snapshot immediately when the revision differs, or waits for a change up to 10000 ms. Pass the last observed revision on the next call. Replace the displayed `partial` on each update. It can change or be empty, depending on the engine. Never treat it as a command. `text` holds the latest 16000 characters of finalized speech. Do not append the entire snapshot to previous results. `turns` counts accepted utterances.
 - `stt_stop({"session_id":"<id>"})` stops capture and returns finalized speech. It discards unconfirmed partials.
+- `stt_transcribe_file({"path":"/files/mic_123.m4a","language":"auto","beam":4,"include_words":false})` transcribes a local audio file (`.wav`, `.m4a`, `.mp3`, `.ogg`) offline using an installed `tinyasr` model. Set `language:"auto"` (or omit it) to detect the spoken language automatically when `tinylid` is installed.
+- `stt_detect_language({"path":"/files/mic_123.m4a","candidates":"ja,en,zh"})` identifies the spoken language of a local audio file offline using `tinylid` (78 languages).
 
 A session is scoped to its chat. Only the latest finished session is available for up to 60 seconds, or until another session starts. Keep the opaque session ID private. The microphone is exclusive with `audio_record`.
 
-Common options include `language` (BCP 47, defaults to the device locale), `on_device` (default true), `chat_id` (optional expected chat), `wake_phrase` (optional required prefix for every utterance) and `timeout_ms` (1000-60000 per attempt). Continuous modes default to 180 seconds with a maximum of 600 seconds including agent processing and playback. A wake phrase filters recognized speech inside an approved session. It does not listen while the app is closed.
+Common options include `language` (BCP 47, defaults to the device locale), `on_device` (default true), `engine` (`auto` default — prefers an installed offline `tinyasr` model before falling back to Android SpeechRecognizer — or explicit `tinyasr` / `android`), `chat_id` (optional expected chat), `wake_phrase` (optional required prefix for every utterance) and `timeout_ms` (1000-60000 per attempt). Continuous modes default to 180 seconds with a maximum of 600 seconds including agent processing and playback. A wake phrase filters recognized speech inside an approved session. It does not listen while the app is closed. Offline `tinyasr` language packs and `tinylid` are downloaded on demand from the Voice settings modal in the app.
 
 ## Output
 

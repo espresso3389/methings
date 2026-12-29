@@ -331,6 +331,7 @@ class ToolRegistry(
             put("duration_sec", prop("integer", "Maximum duration, 1-600 seconds (one-shot max 60)."))
             put("timeout_ms", prop("integer", "One recognition attempt, 1000-60000 ms, default 20000."))
             put("wake_phrase", prop("string", "Optional required prefix on each utterance. Filtered after recognition."))
+            put("engine", prop("string", "STT backend: auto (default, prefers installed tinyasr offline model), tinyasr, or android."))
         }
         if (output) {
             put("rate", prop("number", "Speech rate 0.5-4, default 1."))
@@ -1548,13 +1549,26 @@ class ToolRegistry(
             "Return basic Android device info and status of Accessibility, Notifications, and USB-Serial.",
             obj(),
         ),
-        tool("stt_status", "Check foreground Android speech capabilities and microphone permission.", obj()),
+        tool("stt_status", "Check foreground Android speech capabilities, installed tinyasr offline models, and microphone permission.",
+            obj("language" to prop("string", "Optional BCP 47 language tag to check tinyasr readiness for."))),
         tool("stt_listen", "Ask for on-phone consent and return one final transcript.", speechOptions(true, false)),
         tool("stt_start", "Start continuous foreground recognition with on-phone consent. Use stt_read and stt_stop with the returned session_id.", speechOptions(true, false)),
         tool("stt_read", "Read final text and replaceable partial transcript. Supports long polling by revision.",
             voiceSessionOptions(), listOf("session_id")),
         tool("stt_stop", "Stop recognition and return the final transcript so far.",
             obj("session_id" to prop("string", "Session ID from stt_start.")), listOf("session_id")),
+        tool("stt_transcribe_file", "Transcribe an audio file (.wav, .m4a, .mp3, .ogg) offline on-device using tinyasr. Supports automatic language detection with language='auto' when tinylid is installed.",
+            obj(
+                "path" to prop("string", "Path or /files/<name> of the audio file to transcribe."),
+                "language" to prop("string", "BCP 47 language tag (e.g. ja-JP, en-US) or 'auto' (requires tinylid)."),
+                "beam" to prop("integer", "Full-context beam width, 1-8, default 4."),
+                "include_words" to prop("boolean", "Include word-level timestamps array, default false."),
+            ), listOf("path")),
+        tool("stt_detect_language", "Detect the spoken language of an audio file offline using tinylid (78 languages).",
+            obj(
+                "path" to prop("string", "Path or /files/<name> of the audio file."),
+                "candidates" to prop("string", "Optional comma-separated candidate language codes (e.g. 'ja,en,zh')."),
+            ), listOf("path")),
         tool("tts_speak", "Speak through the built-in Japanese kome-tts (default for Japanese) or Android TTS, replacing current speech. Optionally wait for actual playback completion.",
             speechOptions(false, true).apply {
                 put("text", prop("string", "Text to speak."))
@@ -3631,7 +3645,7 @@ class ToolRegistry(
                 }
 
                 "tts_speak", "tts_stop", "tts_voices", "stt_listen", "stt_start", "stt_status",
-                "stt_read", "stt_stop", "voice_chat" -> {
+                "stt_read", "stt_stop", "stt_transcribe_file", "stt_detect_language", "voice_chat" -> {
                     val safeArgs = if (call.id.startsWith("ext_")) args else JSONObject(args.toString()).apply { remove("ui_initiated") }
                     ok(call, voice.execute(call.name, safeArgs).toString())
                 }
