@@ -17,13 +17,13 @@ class ShippedVersionsTest {
     @Test
     fun aChangedCommandHasANewVersion() {
         val cli = File("src/main/assets/me_cli.py").readText()
-        assertEquals("7 25a359087f4e", "${TermuxBootstrapManager.CURRENT_ME_CLI_VERSION} ${hash(cli)}")
+        assertEquals("8 ea651d40afb2", "${TermuxBootstrapManager.CURRENT_ME_CLI_VERSION} ${hash(cli)}")
     }
 
     @Test
     fun aChangedGuideHasANewVersion() {
         val guide = TermuxBootstrapManager.WORKSPACE_GUIDE_CONTENT
         assertTrue(guide.startsWith("<!-- methings-guide:${TermuxBootstrapManager.WORKSPACE_GUIDE_VERSION} -->"))
-        assertEquals("v2-robot-32 ffe8f4979a15", "${TermuxBootstrapManager.WORKSPACE_GUIDE_VERSION} ${hash(guide)}")
+        assertEquals("v2-robot-33 ffe8f4979a15", "${TermuxBootstrapManager.WORKSPACE_GUIDE_VERSION} ${hash(guide)}")
     }
 }
