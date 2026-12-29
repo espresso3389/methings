@@ -795,6 +795,9 @@ class DebugBridgeServer(
                     HttpResp(200, "text/css; charset=utf-8", bytes)
                 }
 
+                method == "GET" && path == "/icons/app.png" ->
+                    HttpResp(200, "image/png", jp.espresso3389.methings.ui.AppIcon.png(app), mapOf("Cache-Control" to "no-cache"))
+
                 method == "GET" && path.startsWith("/icons/") -> {
                     val name = path.removePrefix("/icons/")
                     if (name.contains("/") || name.contains("..")) {
