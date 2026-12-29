@@ -1695,8 +1695,14 @@
       return;
     }
 
-    // Event Triggers tab
+    // Triggers tab
     const trigs = creationsCache.triggers;
+    const scheduleText = (tg) => {
+      const when = (ms) => new Date(ms).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const repeat = tg.days ? `${tg.days} ${tg.at}` : tg.every_minutes ? tr('trigger_every', { n: tg.every_minutes }) : '';
+      const next = tg.enabled && tg.next_ms ? tr('trigger_next', { time: when(tg.next_ms) }) : repeat ? '' : when(tg.at_ms);
+      return [repeat, next].filter(Boolean).join(' · ');
+    };
     if (!trigs.length) {
       list.innerHTML = `<p class="muted" style="font-size:12.5px;line-height:1.5">${esc(tr('event_empty'))}</p>`;
       return;
@@ -1707,7 +1713,7 @@
           <span class="creation-ico-box">${uiIco('bolt', 16)}</span>
           <div class="creation-card-info">
             <div class="creation-card-title">${esc(tg.name || tg.id)}</div>
-            <div class="creation-card-meta">${esc(tg.event)} → ${esc(tg.action_type)}${tg.fire_count ? ` · fired ${tg.fire_count}×` : ''}</div>
+            <div class="creation-card-meta">${esc(tg.event === 'time' ? scheduleText(tg) : tg.event)} → ${esc(tg.action_type)}${tg.fire_count ? ` · fired ${tg.fire_count}×` : ''}</div>
           </div>
           <span class="pill ${tg.enabled ? 'ok' : ''}" style="font-size:10px">${tg.enabled ? 'ON' : 'OFF'}</span>
           <button type="button" class="icon-btn ghost card-more-btn" data-ctrg-menu="${esc(tg.id)}" title="${esc(tr('action_more'))}" aria-haspopup="menu" aria-expanded="false">${uiIco('more', 15)}</button>

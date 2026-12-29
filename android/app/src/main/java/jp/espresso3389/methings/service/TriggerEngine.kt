@@ -1,5 +1,7 @@
 package jp.espresso3389.methings.service
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,13 +21,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 
 class TriggerEngine(
     private val context: Context,
     private val onFirePrompt: (prompt: String, ruleName: String) -> Unit,
     private val onFireNotify: (title: String, body: String) -> Unit,
+    /** Brings a scheduled prompt to its chat, and returns when that is done or [Due.wanted] has become false. */
+    private val onDue: (Due) -> Unit = {},
 ) {
+    class Due(val name: String, val prompt: String, val sessionId: String, val dueMs: Long, val wanted: () -> Boolean)
+
+
     data class TriggerRule(
         val id: String,
         val name: String,
@@ -39,6 +48,11 @@ class TriggerEngine(
         @Volatile var enabled: Boolean = true,
         @Volatile var lastFiredMs: Long = 0L,
         @Volatile var fireCount: Int = 0,
+        val schedule: Schedule? = null,
+        /** The chat that a scheduled prompt goes to. */
+        val sessionId: String = "",
+        /** Stays in the past until the prompt has been delivered, so that nothing is lost if the app ends before. */
+        @Volatile var nextMs: Long = 0L,
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("id", id)
@@ -53,6 +67,12 @@ class TriggerEngine(
             put("enabled", enabled)
             put("last_fired_ms", lastFiredMs)
             put("fire_count", fireCount)
+            if (schedule != null) {
+                schedule.putInto(this)
+                put("at_ms", schedule.atMs)
+                put("session_id", sessionId)
+                put("next_ms", nextMs)
+            }
         }
 
         companion object {
@@ -69,6 +89,9 @@ class TriggerEngine(
                 enabled = o.optBoolean("enabled", true),
                 lastFiredMs = o.optLong("last_fired_ms", 0L),
                 fireCount = o.optInt("fire_count", 0),
+                schedule = if (o.optString("event") == TIME) Schedule.read(o) else null,
+                sessionId = o.optString("session_id", ""),
+                nextMs = o.optLong("next_ms", 0L),
             )
         }
     }
@@ -82,9 +105,78 @@ class TriggerEngine(
         load()
     }
 
+    companion object {
+        const val TIME = "time"
+        private const val MAX_TIMES = 50
+        /** What was missed waits this long after a start of the app, until the rest of it is ready. */
+        private const val SETTLE_MS = 30_000L
+    }
+
+    private val running = ConcurrentHashMap.newKeySet<String>()
+
+    /** Sets the one alarm that all schedules share. */
+    @Synchronized
+    private fun setAlarm() {
+        val next = rules.filter { it.enabled && it.schedule != null && it.id !in running }.minOfOrNull { it.nextMs }
+        runCatching {
+            val alarms = context.getSystemService(AlarmManager::class.java)
+            val pi = PendingIntent.getBroadcast(context, 0, Intent(context, ScheduleReceiver::class.java).setAction(ScheduleReceiver.ACTION_DUE),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            if (next == null) return alarms.cancel(pi)
+            val at = maxOf(next, System.currentTimeMillis() + if (next <= System.currentTimeMillis()) SETTLE_MS else 0)
+            if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        }.onFailure { android.util.Log.w("TriggerEngine", "Cannot set the alarm", it) }
+    }
+
+    fun runDue() {
+        val now = System.currentTimeMillis()
+        for (rule in rules) {
+            if (!rule.enabled || rule.schedule == null || rule.nextMs > now || !running.add(rule.id)) continue
+            thread(name = "schedule-${rule.id}") {
+                val due = rule.nextMs
+                val wanted = { rule.enabled && rule in rules }
+                val done = runCatching {
+                    if (rule.actionType == "notify") onFireNotify(rule.name, rule.actionPayload)
+                    else onDue(Due(rule.name, rule.actionPayload, rule.sessionId, due, wanted))
+                }.onFailure { android.util.Log.w("TriggerEngine", "Schedule ${rule.id} failed", it) }
+                synchronized(this) {
+                    // Switched off and on again in the meantime: that has set a new time already.
+                    if (wanted() && rule.nextMs == due) {
+                        val ended = System.currentTimeMillis()
+                        if (done.isSuccess) {
+                            rule.lastFiredMs = ended
+                            rule.fireCount += 1
+                        }
+                        val next = rule.schedule.next(ended)
+                        if (next == null) rules.remove(rule) else rule.nextMs = next
+                        save()
+                    }
+                    running.remove(rule.id)
+                }
+                setAlarm()
+            }
+        }
+        setAlarm()
+    }
+
+    /** "At 7:00" means another moment now. What is due already stays due. */
+    fun clockChanged() {
+        val now = System.currentTimeMillis()
+        synchronized(this) {
+            for (r in rules) if (r.schedule?.repeats == true && r.nextMs > now) r.nextMs = r.schedule.next(now) ?: r.nextMs
+            save()
+        }
+        setAlarm()
+    }
+
     fun start() {
         if (started) return
         started = true
+        setAlarm()
         AgentNotificationListener.onNotificationCallback = { item -> handleNotification(item) }
 
         val filter = IntentFilter().apply {
@@ -211,7 +303,7 @@ class TriggerEngine(
     fun addRule(args: JSONObject): JSONObject {
         val validEvents = setOf(
             "notification", "battery_low", "power_connected", "power_disconnected",
-            "wifi_connected", "wifi_disconnected", "usb_attached", "usb_detached"
+            "wifi_connected", "wifi_disconnected", "usb_attached", "usb_detached", TIME
         )
         val event = args.optString("event", "").trim().lowercase()
         if (event !in validEvents) {
@@ -221,6 +313,22 @@ class TriggerEngine(
         if (actionType !in setOf("prompt", "notify")) {
             return JSONObject().put("ok", false).put("error", "Invalid action_type '$actionType'. Use prompt|notify")
         }
+        val enabled = args.optBoolean("enabled", true)
+        val now = System.currentTimeMillis()
+        val schedule = if (event != TIME) null else try {
+            Schedule.parse(args, now)
+        } catch (e: IllegalArgumentException) {
+            return JSONObject().put("ok", false).put("error", e.message)
+        }
+        val next = schedule?.next(now)
+        val problem = when {
+            schedule == null -> null
+            args.optString("action_payload", "").isBlank() -> "'action_payload' is needed: what to do at that time"
+            enabled && next == null -> "That time has passed. It is ${java.time.LocalDateTime.now().withNano(0)} now"
+            rules.count { it.schedule != null } >= MAX_TIMES -> "There are $MAX_TIMES time triggers already. Remove some first"
+            else -> null
+        }
+        if (problem != null) return JSONObject().put("ok", false).put("error", problem)
         val rule = TriggerRule(
             id = "trg_${UUID.randomUUID().toString().take(6)}",
             name = args.optString("name", "$event trigger").trim().ifBlank { "$event trigger" },
@@ -231,24 +339,38 @@ class TriggerEngine(
             actionType = actionType,
             actionPayload = args.optString("action_payload", "").trim(),
             cooldownSec = args.optInt("cooldown_sec", 60).coerceIn(5, 86400),
-            enabled = args.optBoolean("enabled", true),
+            enabled = enabled,
+            schedule = schedule,
+            sessionId = if (schedule != null) args.optString("session_id", "").trim() else "",
+            nextMs = next ?: 0L,
         )
         rules.add(rule)
         save()
+        if (schedule != null) setAlarm()
         return JSONObject().put("ok", true).put("trigger", rule.toJson())
     }
 
     fun removeRule(id: String): JSONObject {
         val removed = rules.removeAll { it.id == id }
-        if (removed) save()
+        if (removed) {
+            save()
+            setAlarm()
+        }
         return JSONObject().put("ok", removed).put("id", id)
     }
 
     fun setEnabled(id: String, enabled: Boolean): JSONObject {
         val hit = rules.firstOrNull { it.id == id }
             ?: return JSONObject().put("ok", false).put("error", "Trigger not found: $id")
-        hit.enabled = enabled
+        synchronized(this) {
+            if (enabled && !hit.enabled && hit.schedule != null) {
+                hit.nextMs = hit.schedule.next(System.currentTimeMillis())
+                    ?: return JSONObject().put("ok", false).put("error", "That time has passed")
+            }
+            hit.enabled = enabled
+        }
         save()
+        setAlarm()
         return JSONObject().put("ok", true).put("trigger", hit.toJson())
     }
 
@@ -258,11 +380,12 @@ class TriggerEngine(
             val arr = JSONArray(storeFile.readText())
             rules.clear()
             for (i in 0 until arr.length()) {
-                rules.add(TriggerRule.fromJson(arr.getJSONObject(i)))
+                runCatching { rules.add(TriggerRule.fromJson(arr.getJSONObject(i))) }
             }
         }
     }
 
+    @Synchronized
     private fun save() {
         runCatching {
             val arr = JSONArray()

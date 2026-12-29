@@ -129,6 +129,9 @@ class DebugBridgeServer(
 
     init {
         app.remoteRelayController.localAuthTokenProvider = { accessToken }
+        app.toolRegistry.callerSessionProvider = {
+            callerSessionIdLocal.get()?.trim().orEmpty().ifEmpty { app.agentRunner.activeSessionId.value }
+        }
         app.toolRegistry.capabilitiesProvider = { buildCapabilitiesJson() }
         app.toolRegistry.appActionHandler = { action, args -> handleAppAction(action, args) }
         app.toolRegistry.localBaseUrlProvider = {

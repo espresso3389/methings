@@ -126,6 +126,7 @@ class MethingsApp : Application() {
             onFireNotify = { title, body ->
                 toolRegistry.deviceControlController.notifyUser(title = title, body = body, silent = true)
             },
+            onDue = ::runScheduled,
         ).also {
             toolRegistry.triggerEngine = it
             it.start()
@@ -210,6 +211,47 @@ class MethingsApp : Application() {
         adb.onPaired = BootstrapLink::sharePairing
         BootstrapLink.start(::passOn)
         Inherit.start(this, adb) { termuxBootstrap.refreshStatus() }
+    }
+
+    /**
+     * Waits for a busy agent as long as it takes, and ten minutes for one that is not ready. Returns once the prompt is
+     * in the chat, not after the work: a restart in the middle of the work must not send it again.
+     */
+    private fun runScheduled(due: TriggerEngine.Due) {
+        val lock = getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "methings:schedule").apply { setReferenceCounted(false) }
+        lock.acquire(30 * 60_000L)
+        try {
+            val patience = android.os.SystemClock.elapsedRealtime() + 10 * 60_000
+            while (due.wanted()) {
+                val late = (System.currentTimeMillis() - due.dueMs) / 60_000
+                val time = java.time.Instant.ofEpochMilli(due.dueMs).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().withNano(0)
+                val text = "[Schedule: ${due.name}, due $time${if (late >= 5) ", $late minutes late" else ""}]\n${due.prompt}"
+                val giveUp = android.os.SystemClock.elapsedRealtime() > patience
+                when (agentRunner.deliver(due.sessionId, "@schedule", text)) {
+                    AgentRunner.Delivery.DONE -> {
+                        val session = agentRunner.deliveryTarget(due.sessionId)
+                        val work = getSystemService(android.os.PowerManager::class.java)
+                            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "methings:scheduled-work")
+                        work.acquire(30 * 60_000L)
+                        kotlin.concurrent.thread(name = "scheduled-work") {
+                            do Thread.sleep(5000) while (work.isHeld && agentRunner.isSessionRunning(session))
+                            if (work.isHeld) work.release()
+                        }
+                        return
+                    }
+                    AgentRunner.Delivery.BUSY -> Unit
+                    AgentRunner.Delivery.NO_AGENT -> if (giveUp) {
+                        agentRunner.deliver(due.sessionId, "@schedule", text, wake = false)
+                        toolRegistry.deviceControlController.notifyUser(title = due.name, body = due.prompt, silent = false, openSessionId = due.sessionId)
+                        return
+                    }
+                }
+                Thread.sleep(5000)
+            }
+        } finally {
+            if (lock.isHeld) lock.release()
+        }
     }
 
     /** Tells the agent what became of its build. Waits while it is busy, and up to a minute for an agent that is not ready. */
