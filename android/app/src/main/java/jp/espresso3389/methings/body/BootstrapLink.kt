@@ -162,8 +162,26 @@ object BootstrapLink {
      * [onAnswer] runs on a thread of its own and may take its time.
      */
     fun start(onAnswer: (BuildAnswer) -> Unit) {
-        if (boot == null) return
         this.onAnswer = onAnswer
+        if (boot != null) report()
+    }
+
+    private val late = Executors.newSingleThreadExecutor()
+
+    /**
+     * The bootstrap is looking for this app. If it was not there or too slow when this app started, it knows nothing
+     * of it and would take it for broken.
+     */
+    fun foundBy() {
+        if (boot != null || !::onAnswer.isInitialized) return
+        late.execute {
+            if (boot != null) return@execute
+            boot = runCatching { find() }.onFailure { Log.w(TAG, "No bootstrap: $it") }.getOrNull()
+            if (boot != null) report()
+        }
+    }
+
+    private fun report() {
         kotlin.concurrent.thread(name = "bootstrap-link") {
             val page = waitForPage()
             runCatching {
@@ -179,8 +197,11 @@ object BootstrapLink {
 
     /** An app that sleeps is healthy without a server, and must be left alone when its process ends. */
     fun reportAsleep() {
-        if (boot == null) return
-        kotlin.concurrent.thread(name = "bootstrap-asleep") { sleeping() }
+        if (!::app.isInitialized) return // Only a body has set it.
+        kotlin.concurrent.thread(name = "bootstrap-asleep") {
+            if (boot == null) boot = runCatching { find() }.getOrNull()
+            sleeping()
+        }
     }
 
     /** Android did not let this app start in the background. It works as soon as the user opens it. */
