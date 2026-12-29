@@ -328,7 +328,6 @@
     voiceRecog.interimResults = true;
     voiceRecog.continuous = false;
     const voiceSession = draftId;
-    const baseText = chatInput.value ? chatInput.value + ' ' : '';
     let finalTranscript = '';
     voiceRecog.onstart = () => {
       voiceListening = true;
@@ -342,10 +341,9 @@
         if (ev.results[i].isFinal) finalTranscript += t;
         else interim += t;
       }
-      if (voiceSession !== draftId) return;
-      chatInput.value = (baseText + finalTranscript + interim).trimStart();
-      chatInput.dispatchEvent(new Event('input'));
-      chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+      // Only the final text goes to the composer: partial text is rewritten many times.
+      const preview = (finalTranscript + interim).trim();
+      if (voiceListening && preview) showVoiceBanner(`🎤 ${preview}`, 'listening');
     };
     voiceRecog.onerror = (ev) => {
       voiceListening = false;
@@ -361,9 +359,14 @@
     voiceRecog.onend = () => {
       voiceListening = false;
       $('btnVoiceMic')?.classList.remove('voice-active');
-      if (finalTranscript.trim()) {
+      const spoken = finalTranscript.trim();
+      if (spoken) {
         hideVoiceBanner();
-        if (autoTtsEnabled && voiceSession === draftId) sendPrompt();
+        if (voiceSession !== draftId) return;
+        chatInput.value = (chatInput.value ? chatInput.value + ' ' : '') + spoken;
+        chatInput.dispatchEvent(new Event('input'));
+        chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+        if (autoTtsEnabled) sendPrompt();
       } else if ($('voiceBanner')?.classList.contains('visible') && !$('voiceBanner')?.classList.contains('info')) {
         hideVoiceBanner();
       }

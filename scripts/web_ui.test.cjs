@@ -4500,16 +4500,19 @@ test('remote browsers recognize speech with tinyasr after one model download', a
   await until(() => posts.some(m => m.type === 'start'));
   const { id, lang } = posts.find(m => m.type === 'start');
   assert.equal(lang, 'ja');
+  get('chatInput').value = 'メモ';
   w.mic.onmessage({ data: new Float32Array(640) });
   assert.equal(posts.at(-1).type, 'audio');
   const word = text => ({ text, start: 0, end: 1, join: true });
   worker.onmessage({ data: { type: 'events', id, events: [{ type: 'partial', open: [word('今日')], tail: [word('は')] }] } });
-  assert.equal(get('chatInput').value, '今日は');
+  assert.match(get('voiceBannerText').textContent, /今日は$/);
+  assert.equal(get('chatInput').value, 'メモ'); // partial text stays out of the composer
   worker.onmessage({ data: { type: 'events', id: id - 1, events: [{ type: 'commit', words: [word('古い')] }] } });
-  assert.equal(get('chatInput').value, '今日は');
+  assert.match(get('voiceBannerText').textContent, /今日は$/);
   worker.onmessage({ data: { type: 'events', id, events: [{ type: 'commit', words: [word('今日は晴れ。.')] }] } });
   await until(() => !get('btnVoiceMic').classList.contains('voice-active'));
-  assert.equal(get('chatInput').value, '今日は晴れ。');
+  assert.equal(get('chatInput').value, 'メモ 今日は晴れ。');
+  assert.equal(get('voiceBanner').classList.contains('visible'), false);
   assert.equal(stopped.length, 1);
 
   // The engine can be changed and the model removed in the voice settings.
