@@ -7,9 +7,17 @@ import android.os.IBinder;
 /** Keeps the rescuer running while the body is in front. */
 public class Keep extends Service {
     static volatile Keep running;
+    private static volatile boolean refused;
     @Override public int onStartCommand(Intent i, int f, int id) {
         channel(this);
-        startForeground(1, notification(this));
+        // Android may allow the start of the service and still refuse this, for example right after a restart of the phone.
+        try { startForeground(1, notification(this)); }
+        catch (IllegalStateException e) {
+            Rescue.log(this, "bootstrap stays in background: " + e.getMessage());
+            refused = true;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         running = this;
         return START_NOT_STICKY;
     }
@@ -39,9 +47,10 @@ public class Keep extends Service {
 
     /** Waits until the service is really in the foreground; stopping it earlier crashes the app. */
     static void begin(android.content.Context c) throws InterruptedException {
+        refused = false;
         try { c.startForegroundService(new Intent(c, Keep.class)); }
         catch (IllegalStateException e) { Rescue.log(c, "bootstrap stays in background: " + e.getClass().getSimpleName()); return; }
-        for (int i = 0; i < 100 && running == null; i++) Thread.sleep(50);
+        for (int i = 0; i < 100 && running == null && !refused; i++) Thread.sleep(50);
     }
     static void end() { Keep k = running; if (k != null) k.stopSelf(); }
     @Override public IBinder onBind(Intent i) { return null; }
