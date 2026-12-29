@@ -166,14 +166,14 @@ public class Main extends Activity {
 
     private void steps(Step now) {
         LinearLayout box = card();
+        int number = 0;
         for (Step s : Step.values()) {
             if (Rescue.recovering && s.ordinal() < Step.SIGN.ordinal()) continue;
             int d = s.compareTo(now);
-            TextView t = words(s.text, 16, d == 0 ? R.color.text : R.color.muted);
-            t.setText((d < 0 ? "\u2713  " : d == 0 ? "\u25b6  " : "\u25cb  ") + getString(s.text));
+            number++;
+            TextView t = words(s.text, 16, d == 0 ? R.color.accent : d < 0 ? R.color.text : R.color.muted);
             if (d == 0) t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setPadding(0, dp(4), 0, dp(4));
-            box.addView(t);
+            box.addView(marked(d < 0 ? "\u2713" : "" + number, d < 0 ? R.color.good : d == 0 ? R.color.accent : 0, t));
         }
         add(box, -1, -2, dp(24));
     }
@@ -187,11 +187,33 @@ public class Main extends Activity {
         for (History.Entry e : all.subList(0, Math.min(4, all.size()))) {
             TextView t = words(R.string.history, 15, R.color.text);
             t.setText(android.text.format.DateUtils.formatDateTime(this, e.time, android.text.format.DateUtils.FORMAT_SHOW_DATE
-                | android.text.format.DateUtils.FORMAT_SHOW_TIME | android.text.format.DateUtils.FORMAT_ABBREV_ALL) + "  " + e.words(this));
-            t.setPadding(0, dp(6), 0, 0);
-            box.addView(t);
+                | android.text.format.DateUtils.FORMAT_SHOW_TIME | android.text.format.DateUtils.FORMAT_ABBREV_ALL) + "\n" + e.words(this));
+            boolean bad = e.kind == History.Kind.KEPT || e.kind == History.Kind.REVERTED;
+            box.addView(marked(bad ? "!" : "\u2713", bad ? R.color.warning : R.color.good, t));
         }
         add(box, -1, -2, dp(12));
+    }
+
+    /** A line of a list behind a round mark. Without a colour, the mark is only an outline. */
+    private LinearLayout marked(String mark, int color, TextView line) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(5), 0, dp(5));
+        TextView m = new TextView(this);
+        m.setText(mark);
+        m.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
+        m.setTypeface(Typeface.DEFAULT_BOLD);
+        m.setGravity(Gravity.CENTER);
+        m.setIncludeFontPadding(false);
+        m.setTextColor(getColor(color == 0 ? R.color.muted : R.color.on_color));
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        if (color == 0) circle.setStroke(dp(1), getColor(R.color.muted)); else circle.setColor(getColor(color));
+        m.setBackground(circle);
+        row.addView(m, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        line.setPadding(dp(12), 0, 0, 0);
+        row.addView(line, new LinearLayout.LayoutParams(0, -2, 1));
+        return row;
     }
 
     private LinearLayout card() {
@@ -208,7 +230,9 @@ public class Main extends Activity {
         words.addView(words(R.string.auto_row, 16, R.color.text));
         words.addView(words(R.string.auto_row_text, 14, R.color.muted));
         row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(words(on ? R.string.auto_on : R.string.auto_set_up, 15, on ? R.color.good : R.color.accent));
+        TextView state = words(on ? R.string.auto_on : R.string.auto_set_up, 15, on ? R.color.good : R.color.accent);
+        state.setPadding(dp(12), 0, 0, 0);
+        row.addView(state);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), dp(12), dp(16), dp(12));
         row.setBackground(ripple(R.color.card, 14));

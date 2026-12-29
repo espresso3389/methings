@@ -40,7 +40,7 @@
     <string name="broken_button">修復する</string>
     <string name="working_title">me.thingsを入れています</string>
     <string name="working_text">Androidの確認画面が出たら、許可してください。新しい版が起動しないときは、元に戻せます。</string>
-    <string name="working_text_auto">30秒ほどで終わります。操作は要りません。新しい版が起動しないときは、自動で前の版に戻します。</string>
+    <string name="working_text_auto">30秒ほどで終わります。操作は要りません。\n起動しないときは、自動で前の版に戻します。</string>
     <string name="recovering_text_auto">最後に動いた版に戻しています。操作は要りません。</string>
     <string name="recovering_title">me.thingsを修復しています</string>
     <string name="recovering_text">最後に動いた版に戻しています。Androidの確認画面が出たら、許可してください。</string>
