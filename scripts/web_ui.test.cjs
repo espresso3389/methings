@@ -615,6 +615,9 @@ test('wide viewport docks left pane by default with status info, nav, quick tool
   // Collapse sidebar & reopen via top-bar toggle
   assert.ok(get('drawerPanel').contains(get('btnDrawerCollapse')));
   assert.ok(get('btnDrawer').querySelector('img[src="/icons/app.png"]'));
+  assert.equal(w.document.body.classList.contains('panes-ready'), false);
+  get('btnDrawerCollapse').dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+  assert.equal(w.document.body.classList.contains('panes-ready'), true);
   get('btnDrawerCollapse').focus();
   get('btnDrawerCollapse').click();
   assert.equal(get('btnDrawer').ownerDocument.activeElement, get('btnDrawer'));

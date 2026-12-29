@@ -5180,7 +5180,7 @@
 
     /* Sidebar and right panel slide in and out. Only they move: the rest takes its final layout at once, so that
        a long chat or a terminal is not laid out again for every frame. Where the browser cannot do this, they
-       appear at once. panes-ready keeps them still while the page loads. */
+       appear at once. panes-ready comes with the first touch or key, so nothing moves while the page loads. */
     :root { --pane-t: 220ms; }
     @media (prefers-reduced-motion: reduce) { :root { --pane-t: 0s; } }
     body.panes-ready #drawerOverlay {
