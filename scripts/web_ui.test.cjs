@@ -4708,3 +4708,46 @@ test('the shipped tinyasr modules have the interface the worker uses', async () 
     assert.equal(out[0].type, 'error'); // a bad model is reported, not a crash
   }
 });
+
+for (const inApp of [true, false]) test(`unsent text ${inApp ? 'survives a new WebView in the app' : 'stays in the tab of a remote browser'}`, async t => {
+  const key = 'methings.draft.one';
+  const state = {
+    status: { active_session_id: 'one' }, permissions: {},
+    termux: { selected_cli: 'codex', authenticated_clis: ['codex'], selected_models: {}, base_ubuntu_ready: true, model_refresh: {} },
+  };
+  const open = async stored => {
+    const dom = new JSDOM(page, {
+      url: 'http://127.0.0.1:33390/', runScripts: 'dangerously', virtualConsole: new VirtualConsole(),
+      beforeParse(w) {
+        if (inApp) w.MethingsBridge = {};
+        if (stored) w.localStorage.setItem(key, stored);
+        w.setInterval = () => {};
+        w.matchMedia = () => ({ matches: false, addEventListener() {} });
+        w.fetch = async url => ({ json: async () => url === '/ui/state' ? structuredClone(state)
+          : url.startsWith('/entries?') ? { session_id: 'one', entries: [] }
+          : url === '/sessions' ? { sessions: [] } : { ok: true } });
+      },
+    });
+    t.after(() => dom.window.close());
+    await tick();
+    await tick();
+    return dom.window;
+  };
+  const type = (w, text) => {
+    const input = w.document.getElementById('chatInput');
+    input.value = text;
+    input.dispatchEvent(new w.Event('input'));
+  };
+
+  const first = await open();
+  type(first, 'not sent yet');
+  const stored = first.localStorage.getItem(key);
+  assert.equal(stored, inApp ? 'not sent yet' : null);
+  assert.equal(first.sessionStorage.getItem(key), inApp ? null : 'not sent yet');
+
+  // A new window keeps local storage only.
+  const second = await open(stored);
+  assert.equal(second.document.getElementById('chatInput').value, inApp ? 'not sent yet' : '');
+  type(second, '');
+  assert.equal(second.localStorage.getItem(key), null);
+});
