@@ -20,7 +20,7 @@ The phone can make that build itself, in the Linux environment of me.things (ARM
 ```bash
 me apk self setup                 # once: JDK 21, Android SDK 36, source code in ~/methings
 me apk self build --bootstrap     # the bootstrap
-me apk self build                 # me.things itself, after changing ~/methings/android, --test also runs the unit tests
+me apk self build                 # me.things itself, after committing changes on a branch in ~/methings, --test also runs the unit tests
 ```
 
 It uses about 3 GB of storage, wants 5 GB free to begin with, and needs 2 GB of free memory, and stops when the phone runs out of memory. Where Linux has less than 6 GB of memory, as in the Linux Terminal of a phone with 8 GB, it uses less memory and builds the app in four steps. That is still tight: if Linux hangs, restart the phone and build again. Half-written files in Gradle's cache are removed first. Google builds `aapt2` for x86-64 only and the one in Ubuntu cannot read Android 16, so Google's runs through `qemu-user`. The SDK files are pinned by SHA-256, and the x86-64 libraries come from the distribution's signed archive.
