@@ -31,11 +31,11 @@ The local page and the remote relay use the same bundle. The default local URL i
   - Newer peer: `POST /ui/app_update/from_peer` updates this device from the peer's installed APK.
   - The APK is copied in chunks over the LAN only, never through the relay. It must match the advertised SHA-256, this package, its signing certificate and a higher version code. A build that differs from the published release is replaced by the published one when that is as new. Otherwise (`trust` is `unlisted` or `offline`) the request needs `allow_unverified`.
   - Peers can offer an update but can never accept one, whatever their scope. `chat_only` peers cannot read the APK.
-- The UI pairs `GET /entries` results with the active session ID. It saves text drafts in tab-scoped session storage and keeps file attachments in memory only until the chat changes.
+- The UI pairs `GET /entries` results with the active session ID. It saves text drafts in local storage in the app and in tab-scoped session storage in remote browsers. It keeps file attachments in memory only until the chat changes.
 
 ## Manual checks
 
-1. On a phone and a desktop relay, check English and Japanese with narrow and wide layouts. Open two chats, select different models, type drafts, switch back and reload. Confirm the selection survives app restart. Drafts only persist for the current browser session.
+1. On a phone and a desktop relay, check English and Japanese with narrow and wide layouts. Open two chats, select different models, type drafts, switch back and reload. Confirm the selection survives app restart. Drafts survive an app restart on the phone. In a remote browser they only persist for the current browser session. On the phone, also rotate the screen (and fold or unfold it) with unsent text and an attachment. Both must stay.
 2. Request models from Codex and Antigravity. Test delayed completion, empty lists, closing the dialog and switching agents during refresh. A late reply must never reopen a dialog or overwrite custom input.
 3. With an unavailable CLI, verify that the draft stays visible and no other provider receives the message. Choose a signed-in CLI explicitly before retrying.
 4. While a turn runs, check that a switch is rejected and does not stop the turn. After completion, test rename, cancelled deletion, confirmed deletion and clearing history.

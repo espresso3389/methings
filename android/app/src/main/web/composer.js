@@ -207,13 +207,16 @@
   let sending = false;
   const drafts = new Map();
   const draftKey = id => 'methings.draft.' + id;
+  // Session storage ends with the WebView, which Android can destroy at any time.
+  // Remote browsers may be shared, so their drafts stay in the tab.
+  const draftStorage = () => bridge() ? localStorage : sessionStorage;
   function writeDraft(id, value) {
     if (!id) return;
     if (value) drafts.set(id, value);
     else drafts.delete(id);
     try {
-      if (value) sessionStorage.setItem(draftKey(id), value);
-      else sessionStorage.removeItem(draftKey(id));
+      if (value) draftStorage().setItem(draftKey(id), value);
+      else draftStorage().removeItem(draftKey(id));
     } catch (_) { $('chatNotice').textContent = tr('save_failed'); }
   }
   function forgetSession(id) {
@@ -230,7 +233,7 @@
     draftId = id;
     $('chatNotice').textContent = '';
     let value = drafts.get(id);
-    try { value ??= sessionStorage.getItem(draftKey(id)); } catch (_) {}
+    try { value ??= draftStorage().getItem(draftKey(id)); } catch (_) {}
     chatInput.value = value || '';
     chatInput.dispatchEvent(new Event('input'));
     hideMentionPopup();
