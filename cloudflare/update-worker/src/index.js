@@ -1081,12 +1081,12 @@ function renderLandingHtml(manifest, origin, bootstrap = null) {
           <span style="width:42px"></span>
         </div>
         <div class="desktop-viewport" onclick="openLb('/screenshots/desktop_remote.jpg', false)" title="Click to enlarge">
-          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 End-to-End Encrypted Remote Web UI on desktop controlling an Android phone, USB-C hardware, sensors, and Linux terminal" loading="lazy" />
+          <img src="/screenshots/desktop_remote.jpg" alt="me.things v2 End-to-End Encrypted Remote Web UI on desktop showing live device status, Android sensors, me.me paired devices, and Linux terminal" loading="lazy" />
         </div>
       </div>
       <div class="desktop-cap">
         <strong>End-to-End Encrypted Remote Access from Any Browser</strong>
-        <span>Real unedited desktop browser view — inspect connected USB-C hardware, live Android sensors, and your phone's built-in Linux environment remotely with zero server-side visibility.</span>
+        <span>Real unedited desktop browser view — inspect live device status, Android sensors, storage health, paired <code>me.me</code> devices, and your phone's built-in Linux terminal remotely with zero server-side visibility.</span>
       </div>
 
       <div class="phones">
@@ -1094,25 +1094,25 @@ function renderLandingHtml(manifest, origin, bootstrap = null) {
           <div class="phone-frame">
             <div class="phone-punch"></div>
             <div class="phone-screen" onclick="openLb('/screenshots/agent.jpg', true)" title="Click to enlarge">
-              <img src="/screenshots/agent.jpg" alt="me.things v2 Agent Chat inspecting USB hardware and Android sensors" loading="lazy" />
+              <img src="/screenshots/agent.jpg" alt="me.things v2 Agent Chat inspecting live device status, Android sensors, and storage health" loading="lazy" />
             </div>
           </div>
           <div class="phone-cap">
             <strong>On-Device AI Agent Chat</strong>
-            <span>Antigravity inspecting USB-C ESP32 hardware &amp; live Android sensors directly on-device via local MCP tools.</span>
+            <span>Antigravity inspecting live device status, Android sensors &amp; storage health directly on-device via local MCP tools.</span>
           </div>
         </div>
         <div class="phone-col">
           <div class="phone-frame">
             <div class="phone-punch"></div>
             <div class="phone-screen scrollable" id="settingsPhone" onscroll="hideScrollHint()" title="Scroll inside to explore all settings">
-              <img src="/screenshots/settings.jpg" alt="me.things v2 Settings: Remote Web UI, Built-in Wireless ADB, Linux Terminal AVF, Harnesses, Permissions, OTA" loading="lazy" />
+              <img src="/screenshots/settings.jpg" alt="me.things v2 Settings: Offline Speech, E2EE Remote Web UI, me.me Device Mesh, Built-in Wireless ADB, Linux Terminal AVF, Harnesses, GitHub CLI" loading="lazy" />
               <div class="scroll-hint" id="scrollHint">Scroll inside ↕</div>
             </div>
           </div>
           <div class="phone-cap">
             <strong>On-Device Control Center</strong>
-            <span>E2EE Remote Relay &amp; LAN, <code>me.me</code> Device Mesh, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses, Permissions &amp; Self-OTA.</span>
+            <span>Offline Speech (<code>tinyasr</code> / <code>kome-tts</code>), E2EE Remote Relay &amp; LAN, <code>me.me</code> Device Mesh, Built-in Wireless ADB, Linux Terminal / Termux, CLI Harnesses &amp; GitHub CLI.</span>
           </div>
         </div>
       </div>

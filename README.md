@@ -15,7 +15,7 @@
 
 <img src="cloudflare/update-worker/src/assets/screenshots/desktop_remote.jpg" alt="me.things v2 End-to-End Encrypted Remote Web UI on desktop" width="840" />
 
-<sub><i>Real unedited desktop browser view over End-to-End Encrypted Remote Access — controlling an Android phone, its USB-C hardware, sensors, and built-in Linux terminal directly from a PC browser.</i></sub>
+<sub><i>Real unedited desktop browser view over End-to-End Encrypted Remote Access — controlling an Android phone, its live status, sensors, storage health, <code>me.me</code> paired devices, and built-in Linux terminal directly from a PC browser.</i></sub>
 
 </div>
 
